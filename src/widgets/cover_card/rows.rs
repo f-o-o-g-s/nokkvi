@@ -330,6 +330,12 @@ pub(super) fn song(
     // pane's (`app_view`).
     // A station has no song menu: the press goes to the card's (or the
     // pane's).
+    let style = match bar.radio_name {
+        Some(_) => Vec::new(),
+        None => vec![vec![widgets::context_menu::PanelMenuEntry::player_style(
+            PlayerBarMessage::OpenPlayerStyle,
+        )]],
+    };
     let lines = widgets::context_menu::wrap_strip_context_menu_as(
         ContextMenuId::CoverCardSong,
         lines.boxed(),
@@ -339,7 +345,7 @@ pub(super) fn song(
         data.song_menu,
         PlayerBarMessage::StripContextAction,
         PlayerBarMessage::SetOpenMenu,
-        Vec::new(),
+        style,
     );
     container(lines).center_y(Length::Fill).boxed()
 }

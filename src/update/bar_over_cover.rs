@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
-    player_settings::{ArtworkColumnMode, CoverCardPosition, NavLayout, OverCoverStyle},
+    player_settings::{
+        ArtworkColumnMode, CoverCardPosition, NavLayout, OverCoverStyle, PlayerStyle,
+    },
 };
 use tracing::debug;
 
@@ -235,14 +237,13 @@ impl Nokkvi {
     /// size): the pane grid is measured with it, so it never reads what is
     /// drawn.
     ///
-    /// The card, where the layout has a Now Playing Card pane (behind a tab
-    /// too), whatever the Player Bar Style: what a pane shows is what the
-    /// player looks like, so it looks the same where the pane is not drawn.
-    /// In a low window it is the short card ([`Self::player_form`]), which
+    /// The card, wherever the player is the card ([`Self::player_style`]): what
+    /// a pane shows is what the player looks like, so it looks the same where
+    /// the pane is not drawn. In a low window it is the short card ([`Self::player_form`]), which
     /// takes no more height than the bar; the bar stands in for it only in a
     /// window too narrow for any card.
     pub(crate) fn docked_face(&self) -> PlayerFace {
-        if !self.layout.holds_card() || self.dock_width() < CARD_BAND_MIN_WIDTH {
+        if self.player_style() != PlayerStyle::Card || self.dock_width() < CARD_BAND_MIN_WIDTH {
             return PlayerFace::Bar;
         }
         match self.player_form() {
@@ -392,7 +393,7 @@ impl Nokkvi {
     /// [`Self::bar_would_host`] names the cover the style in force would
     /// take once it is on, for the menus' door in.
     fn host_roomy(&self, host: BarHost) -> bool {
-        if self.settings.player_bar_over_cover_style == OverCoverStyle::Card {
+        if self.effective_over_cover_style() == OverCoverStyle::Card {
             Self::cover_fits_card(self.host_cover_rect(host))
         } else {
             Self::roomy(self.lifted_bar_host_rect(host))

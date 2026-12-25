@@ -273,13 +273,22 @@ const fn chrome_home(chrome: Chrome) -> ChromePlace {
     }
 }
 
+/// What a change of the panes leaves to save
+/// ([`Nokkvi::pane_layout_to_save`]); `None` is unchanged.
+pub(super) struct LayoutSave {
+    /// The saved layouts' entries (an edit under a size rule).
+    pub(super) saved: Option<Vec<String>>,
+    /// The `pane_layout` value.
+    pub(super) spec: Option<String>,
+}
+
 /// The panes before an editor action, to take the action back to when it
 /// leaves a pane without room ([`Nokkvi::panes_keep_room`]).
-struct PaneGuard {
-    saved: crate::state::LayoutState,
+pub(super) struct PaneGuard {
+    pub(super) saved: crate::state::LayoutState,
     /// Whether the panes had their room before the action. Where they did
     /// not (a window already too small), nothing is taken back.
-    fitted: bool,
+    pub(super) fitted: bool,
 }
 
 /// The narrowest pane the queue shares with the browsing panel. Below it the
@@ -579,6 +588,13 @@ impl Nokkvi {
             width + sidebar,
             region.max(body + self.pane_tabs_height(pane) + docked + title),
         )
+    }
+
+    /// The least height of the pane that holds the player, for the player it
+    /// holds; `None` where no pane does.
+    pub(super) fn player_pane_least(&self) -> Option<f32> {
+        let (pane, _) = self.layout.bar_panel()?;
+        Some(self.pane_min_size(pane, self.measure(false)).height)
     }
 
     /// The least size the panes under `node` need together.
@@ -1392,21 +1408,24 @@ impl Nokkvi {
     /// line the navigation shares with a toolbar. Whether any of them changed,
     /// which resizes the bars or takes one off screen.
     pub(crate) fn sync_pane_hosts(&mut self) -> bool {
-        // First: the seek bar's fold credit counts the bar's menu button.
+        // First: every bar's height is read off the style.
+        let style = self.sync_player_style();
+        // The seek bar's fold credit counts the bar's menu button.
         let nav = self.sync_nav_host();
         let strip = self.sync_strip_host();
         let seek = self.sync_seek_host();
         // Last: whether the panes fit reads the strip's and seek bar's hosts.
         let bar = self.sync_bar_host();
         let line = self.sync_nav_line();
-        nav || strip || seek || bar || line
+        style || nav || strip || seek || bar || line
     }
 
     /// Put the panes back as `saved` held them (an edit taken back, a fit
     /// only tried), with the strip's, the seek bar's and the navigation's
     /// hosts as they are now told to the bars.
-    fn restore_layout(&mut self, saved: crate::state::LayoutState) {
+    pub(super) fn restore_layout(&mut self, saved: crate::state::LayoutState) {
         // The app's own records of what it drew are not the layout's.
+        let told = (self.layout.player_style, self.layout.player_in_pane);
         let (strip, seek, nav, bar, line) = (
             self.layout.strip_drawn,
             self.layout.seek_drawn,
@@ -1417,6 +1436,7 @@ impl Nokkvi {
         let spot = self.layout.toolbar_spot;
         let shown = self.layout.shown.take();
         self.layout = saved;
+        (self.layout.player_style, self.layout.player_in_pane) = told;
         self.layout.strip_drawn = strip;
         self.layout.seek_drawn = seek;
         self.layout.nav_drawn = nav;
@@ -2863,10 +2883,7 @@ impl Nokkvi {
     pub(crate) fn handle_layout(&mut self, msg: LayoutMessage) -> Task<Message> {
         // The panes as they are, for an edit to be taken back to
         // (`Self::panes_keep_room`).
-        let guard = PaneGuard {
-            fitted: self.layout_fits(),
-            saved: self.layout.clone(),
-        };
+        let guard = self.pane_guard();
         match msg {
             LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
             LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
@@ -2990,11 +3007,8 @@ impl Nokkvi {
                 }
                 // As high as the bar is while the grid is drawn, so it
                 // looks as it did on its edge.
-                let layout = now.with_player_bar_split(
-                    axis,
-                    self.grid_chrome_height(Chrome::PlayerBar),
-                    PANE_SPACING,
-                );
+                let (player, band) = self.player_panel();
+                let layout = now.with_player_bar_split(player, axis, band, PANE_SPACING);
                 self.layout.set_layout(&layout);
                 if !self.panes_keep_room(guard) {
                     return Task::none();
@@ -3460,6 +3474,15 @@ impl Nokkvi {
         self.restore_layout(guard.saved);
         self.toast_warn("There is not enough room for that here");
         false
+    }
+
+    /// The panes as they are, for an edit to be taken back to
+    /// ([`Self::panes_keep_room`]).
+    pub(super) fn pane_guard(&self) -> PaneGuard {
+        PaneGuard {
+            fitted: self.layout_fits(),
+            saved: self.layout.clone(),
+        }
     }
 
     /// Whether the panes of `layout` would all have their room in this
@@ -4067,6 +4090,13 @@ impl Nokkvi {
     /// list it took off screen stops, in the settle after the message
     /// ([`Self::settle_pane_layout`]).
     pub(crate) fn pane_layout_changed(&mut self) -> Task<Message> {
+        let task = self.settle_changed_panes();
+        self.persist_pane_layout();
+        task
+    }
+
+    /// [`Self::pane_layout_changed`] less the save.
+    pub(super) fn settle_changed_panes(&mut self) -> Task<Message> {
         // Anchored menus point at the old geometry, and a pane that moved in
         // the tree is rebuilt, so its header's hover and dropdown flags can't
         // be cleared by the widgets that set them (as on a view switch).
@@ -4101,7 +4131,6 @@ impl Nokkvi {
         } else {
             self.resync_slot_counts();
         }
-        self.persist_pane_layout();
 
         let mut tasks = vec![self.reconcile_browsing_tab()];
         // The views that stayed changed size: their rows need artwork. (The
@@ -4214,28 +4243,49 @@ impl Nokkvi {
     /// shows while no size rule holds. Under a rule in force it keeps the
     /// layout to go back to (`auto.return_to`), whatever is done to the
     /// panes, and the panes are saved as the rule's layout instead
-    /// ([`Self::persist_under_rule`]). Panes changed under a rule were once
+    /// ([`Self::keep_under_rule`]). Panes changed under a rule were once
     /// saved here as the user's own layout, with nothing to go back to: a
     /// divider tweaked in the narrow window after a Save left the narrow
     /// layout on screen at every window size (the owner, 2026-12-05).
     fn persist_pane_layout(&mut self) {
-        if let Some(name) = self.layout.auto.active.clone() {
-            self.persist_under_rule(&name);
+        let LayoutSave { saved, spec } = self.pane_layout_to_save();
+        if let Some(entries) = saved {
+            self.shell_spawn("persist_saved_layouts", move |shell| async move {
+                shell.settings().set_saved_layouts(entries).await
+            });
+        }
+        if let Some(spec) = spec {
+            self.shell_spawn("persist_pane_layout", move |shell| async move {
+                shell.settings().set_pane_layout(spec).await
+            });
+        }
+    }
+
+    /// What [`Self::persist_pane_layout`] has to write, taken as written: the
+    /// app's own copies hold it from here on.
+    pub(super) fn pane_layout_to_save(&mut self) -> LayoutSave {
+        let saved = (self.layout.auto.active.clone())
+            .and_then(|name| self.keep_under_rule(&name))
+            .map(|saved| saved.entries())
+            .filter(|entries| *entries != self.settings.saved_layouts);
+        if let Some(entries) = &saved {
+            self.settings.saved_layouts.clone_from(entries);
         }
         let spec = match (&self.layout.auto.active, &self.layout.auto.return_to) {
             (Some(_), Some(back)) => back.to_setting(),
             (Some(_) | None, Some(_) | None) => self.layout.layout().to_setting(),
         };
         if self.layout.saved_spec == spec {
-            return;
+            return LayoutSave { saved, spec: None };
         }
         debug!(" [LAYOUT] saving {spec:?}");
         let replaced = std::mem::replace(&mut self.layout.saved_spec, spec.clone());
         self.layout.superseded = Some((replaced, std::time::Instant::now()));
         self.settings.pane_layout.clone_from(&spec);
-        self.shell_spawn("persist_pane_layout", move |shell| async move {
-            shell.settings().set_pane_layout(spec).await
-        });
+        LayoutSave {
+            saved,
+            spec: Some(spec),
+        }
     }
 
     /// The panes changed while the size rule naming the saved layout `name`
@@ -4248,13 +4298,14 @@ impl Nokkvi {
     /// layout again. A view pane that took the main role since
     /// (`AutoLayout::adopted`) is saved as the pinned view it was: a nav
     /// tab is no edit of the layout.
-    fn persist_under_rule(&mut self, name: &str) {
+    ///
+    /// Returns the saved layouts with the edit in them; `None` when they
+    /// stay as they are.
+    fn keep_under_rule(&mut self, name: &str) -> Option<SavedLayouts> {
         let now = self.layout.layout();
         let mut saved = self.saved_layouts();
         // A rule whose layout was deleted lets go at the next settle.
-        let Some(stored) = saved.get(name).map(|saved| saved.layout.clone()) else {
-            return;
-        };
+        let stored = saved.get(name).map(|saved| saved.layout.clone())?;
         let kept = self
             .layout
             .auto
@@ -4263,17 +4314,20 @@ impl Nokkvi {
             .unwrap_or(now);
         if stored == kept {
             self.layout.auto.picked = false;
-            return;
+            return None;
         }
         if self.layout.auto.picked {
-            return;
+            return None;
         }
         match saved.put(name, kept) {
             Ok(stored) => {
                 debug!(" [LAYOUT] the edit is kept in the rule's layout {stored:?}");
-                self.store_saved_layouts(&saved);
+                Some(saved)
             }
-            Err(reason) => warn!(" [LAYOUT] the rule's layout {name:?} was not updated: {reason}"),
+            Err(reason) => {
+                warn!(" [LAYOUT] the rule's layout {name:?} was not updated: {reason}");
+                None
+            }
         }
     }
 
@@ -4326,6 +4380,8 @@ impl Nokkvi {
         self.settings.player_bar_over_cover = startup.player_bar_over_cover;
         self.settings.player_bar_over_cover_style = startup.player_bar_over_cover_style;
         self.settings.player_bar_over_cover_auto_hide = startup.player_bar_over_cover_auto_hide;
+        self.settings.player_bar_card = startup.player_bar_card;
+        self.settings.player_bar_style = startup.player_bar_style;
         self.settings.player_bar_menu_modes = startup.player_bar_menu_modes.clone();
         self.settings.player_bar_show_active_modes = startup.player_bar_show_active_modes;
         // For the light mode switch before a login (`write_light_mode`).
@@ -4333,6 +4389,7 @@ impl Nokkvi {
         self.restore_columns(startup);
         self.current_view = View::from_start_view_name(&startup.start_view).unwrap_or(View::Queue);
         self.rebuild_panes_if_news(&startup.pane_layout);
+        self.sync_player_style();
         self.sync_main_view();
     }
 
@@ -4410,8 +4467,8 @@ impl Nokkvi {
     /// - no pane or bar stays "carried" once the grid that would see its
     ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
     ///   logout);
-    /// - an open Settings follows the layout gaining or losing a Now Playing
-    ///   Card pane, which lists its Card Surface row.
+    /// - the theme and an open Settings follow what the player is
+    ///   ([`Self::sync_player_style`]).
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
         // Whether the panes are drawn changes by routes all over the app
         // too (Settings, Theater Mode, the window's size), and the metadata
@@ -4448,13 +4505,6 @@ impl Nokkvi {
         {
             self.layout.dragging = None;
             self.layout.carrying = None;
-        }
-        // Settings lists Card Surface for a Now Playing Card pane.
-        let holds_card = self.layout.holds_card();
-        if holds_card != self.layout.held_card {
-            self.layout.held_card = holds_card;
-            self.settings_page.config_dirty = true;
-            self.refresh_settings_entries_if_dirty();
         }
         // What came on screen since the last message loads, and a list that
         // left stops, whichever route did it: one comparison against the

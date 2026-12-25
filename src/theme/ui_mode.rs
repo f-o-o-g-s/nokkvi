@@ -967,12 +967,15 @@ atomic_u8_enum! {
     } default Standard
 }
 
-/// The player bar's shape (the Player Bar Style setting).
+/// Which bar the player is drawn as where it is drawn as a bar. The Mini
+/// Player only while that is what the player is (`Nokkvi::player_style`): the
+/// bar that stands in for the card is the plain one.
 #[inline]
 pub(crate) fn player_bar_style() -> PlayerBarStyle {
     PlayerBarStyle::from_u8(UI_MODE.player_bar_style.load(Ordering::Relaxed))
 }
 
+/// `Nokkvi::sync_player_style` is the one caller.
 #[inline]
 pub(crate) fn set_player_bar_style(style: PlayerBarStyle) {
     UI_MODE
@@ -980,7 +983,7 @@ pub(crate) fn set_player_bar_style(style: PlayerBarStyle) {
         .store(style.to_u8(), Ordering::Relaxed);
 }
 
-/// Whether the player bar is the mini player: a cover and the song's three
+/// Whether the player is the mini player: a cover and the song's three
 /// lines beside the transport, the seek bar a row of its own.
 ///
 /// **Single source of truth**: the mini player was a choice of the Metadata

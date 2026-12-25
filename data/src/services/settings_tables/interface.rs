@@ -19,9 +19,9 @@ use crate::{
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverCardCorners, CoverCardKeys, CoverCardPosition,
             CoverCardSurface, CoverPaneFit, IconSet, ListRowHeight, ListSpacing, NavDisplayMode,
-            NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout, ScrollbarVisibility,
-            SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            NavLayout, OverCoverStyle, PlayerStyle, QueueLayout, ScrollbarVisibility, SeekbarStyle,
+            SlotRowHeight, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -31,9 +31,8 @@ use crate::{
 /// The two Seekbar Style rows (normal bar, mini player) share their choices
 /// (`SeekbarStyle::LABELS`) and copy, so the row reads the same whichever bar
 /// it is editing.
-const SEEKBAR_STYLE_SUBTITLE: &str = "Classic: a track with a drag handle · Line: a thin track \
-     that shows its handle under the cursor · Capsule: a solid block with the times inside · \
-     Cells: a row of blocks · Waveform: the song's shape, worked out once per song";
+const SEEKBAR_STYLE_SUBTITLE: &str = "Classic has a drag handle, Line shows it under the cursor, \
+     Capsule holds the times, Waveform draws the song's shape.";
 
 define_settings! {
     tab: Tab::Interface,
@@ -147,14 +146,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_show_active_modes = ps.player_bar_show_active_modes,
             ui_meta: {
                 label: "Show Active Mode Buttons",
-                category: "Player Bar",
-                subtitle: Some(
-                    "On: a mode button turned off in the two rows above comes back to the \
-                     player bar while its mode is on, and leaves again when the mode is \
-                     turned off. Off: it stays in the overflow menu, whose button shows a dot \
-                     while a mode in it is on. The Now Playing card has Card Mode Keys \
-                     instead.",
-                ),
+                category: "Player",
+                subtitle: Some("Bring a hidden button back while its mode is on."),
                 read_field: |d| d.player_bar_show_active_modes,
             },
         },
@@ -167,13 +160,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_card_keys = ps.player_bar_card_keys,
             ui_meta: {
                 label: "Card Mode Keys",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Which modes have a small key on the Now Playing card (Shuffle and Repeat \
-                     have buttons of their own there). All: every one, lit while the mode is \
-                     on. Only Active: just the modes that are on. None: no keys. With Only \
-                     Active or None, the card's three dots list them all.",
-                ),
+                category: "Player",
+                subtitle: Some("Small keys for Consume, EQ, Lyrics and the other modes. Only Active: just the ones that are on."),
                 options: CoverCardKeys::LABELS,
                 read_field: |d| d.player_bar_card_keys.as_ref(),
             },
@@ -255,8 +243,8 @@ define_settings! {
             write: |ps, ts| ts.horizontal_volume = ps.horizontal_volume,
             ui_meta: {
                 label: "Horizontal Volume Controls",
-                category: "Layout",
-                subtitle: Some("Stack volume sliders horizontally in the player bar"),
+                category: "Player",
+                subtitle: Some("The volume sliders lie flat instead of standing up."),
                 read_field: |d| d.horizontal_volume,
             },
         },
@@ -464,25 +452,23 @@ define_settings! {
         },
         // The Player Bar section shows ONE "Seekbar Style" row: this one in
         // every strip mode except MiniPlayer, the mini player's below it there.
-        PlayerBarStyleSetting {
+        // The app writes a pick of this row itself (`Nokkvi::pick_player_style`):
+        // it can change the pane layout too, in the same save.
+        PlayerStyleSetting {
             key: "general.player_bar_style",
             value_type: Enum,
-            setter: |mgr, v: String| mgr.set_player_bar_style(PlayerBarStyle::from_label(&v)),
+            setter: |mgr, v: String| {
+                mgr.set_player_style(PlayerStyle::from_label(&v), None, None)
+            },
             toml_apply: |ts, p| p.player_bar_style = ts.player_bar_style,
             read: |src, out| out.player_bar_style = src.player_bar_style,
             write: |ps, ts| ts.player_bar_style = ps.player_bar_style,
             ui_meta: {
-                label: "Player Bar Style",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Standard: the transport, the seek bar, the mode buttons and the volume in \
-                     one row. Mini Player: a cover with the title, artist and album beside the \
-                     transport, and the seek bar across the top. The mini player names the \
-                     song itself, so a Metadata Strip set to the player bar is not shown with \
-                     it.",
-                ),
-                options: PlayerBarStyle::LABELS,
-                read_field: |d| d.player_bar_style.as_ref(),
+                label: "Player Style",
+                category: "Player",
+                subtitle: Some("How the player looks, in every view."),
+                options: PlayerStyle::LABELS,
+                read_field: |d| d.player_style.as_ref(),
             },
         },
         PlayerBarOverCover {
@@ -494,14 +480,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_over_cover = ps.player_bar_over_cover,
             ui_meta: {
                 label: "Over the Cover",
-                category: "Player Bar",
-                subtitle: Some(
-                    "On: while the Queue's cover or a Now Playing, Browsing Art, Visualizer or \
-                     Lyrics pane is on screen, the player bar leaves the bottom edge, and the Now \
-                     Playing card (or the bar itself, by its style) comes up over that cover when \
-                     you point at it or press a playback key, then goes away. Off: the bar stays \
-                     docked where the layout puts it.",
-                ),
+                category: "Player",
+                subtitle: Some("The player leaves its edge and comes up over the cover when you point at it."),
                 read_field: |d| d.player_bar_over_cover,
             },
         },
@@ -516,12 +496,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_over_cover_style = ps.player_bar_over_cover_style,
             ui_meta: {
                 label: "Over the Cover Style",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Card: a panel inset over the cover with the song, the seek bar, the \
-                     transport and the volume. Bar: the player bar itself, across the bottom \
-                     of the cover.",
-                ),
+                category: "Player",
+                subtitle: Some("What comes up over the cover."),
                 options: OverCoverStyle::LABELS,
                 read_field: |d| d.player_bar_over_cover_style.as_ref(),
             },
@@ -537,13 +513,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_card_surface = ps.player_bar_card_surface,
             ui_meta: {
                 label: "Card Surface",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Tinted: the cover's main colour, darkened under light text or lightened \
-                     under dark. Frosted: the whole cover, blurred. Theme: the theme's own \
-                     raised surface. Where there is room, a small sharp copy of the cover \
-                     sits beside the controls on all three.",
-                ),
+                category: "Player",
+                subtitle: Some("Tinted takes the cover's main colour, Frosted the whole cover blurred, Theme your theme's own surface."),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),
             },
@@ -559,12 +530,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_card_corners = ps.player_bar_card_corners,
             ui_meta: {
                 label: "Card Corners",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Match App: round only while Rounded Corners is On. Square or Round: the \
-                     card and its small cover stay that way whatever the rest of the app does. \
-                     The card's buttons and sliders follow Rounded Corners either way.",
-                ),
+                category: "Player",
+                subtitle: Some("Match App rounds them while Rounded Corners is on."),
                 options: CoverCardCorners::LABELS,
                 read_field: |d| d.player_bar_card_corners.as_ref(),
             },
@@ -580,13 +547,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_card_position = ps.player_bar_card_position,
             ui_meta: {
                 label: "Card Position",
-                category: "Player Bar",
-                subtitle: Some(
-                    "Top: along the cover's top edge. Middle: across its middle. Bottom: along \
-                     its bottom edge, or its top edge over a Browsing Art pane following a \
-                     library view, whose details sit at the bottom. Where no cover has room \
-                     for it, the card comes up from the window's bottom edge instead.",
-                ),
+                category: "Player",
+                subtitle: Some("Where the card sits on the cover."),
                 options: CoverCardPosition::LABELS,
                 read_field: |d| d.player_bar_card_position.as_ref(),
             },
@@ -600,12 +562,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_card_rating = ps.player_bar_card_rating,
             ui_meta: {
                 label: "Rating Stars",
-                category: "Player Bar",
-                subtitle: Some(
-                    "On: five stars for the playing song beside the card's heart. Click one to \
-                     rate it, or the last filled one to take a star off. A card too narrow for \
-                     them leaves them out.",
-                ),
+                category: "Player",
+                subtitle: Some("Five stars beside the heart rate the playing song."),
                 read_field: |d| d.player_bar_card_rating,
             },
         },
@@ -618,12 +576,8 @@ define_settings! {
             write: |ps, ts| ts.player_bar_over_cover_auto_hide = ps.player_bar_over_cover_auto_hide,
             ui_meta: {
                 label: "Auto-Hide",
-                category: "Player Bar",
-                subtitle: Some(
-                    "On: the card (or the bar) slides away once the pointer rests or leaves the \
-                     cover, and comes back when you point at it or press a playback key. Off: \
-                     it stays up over the cover, even while the window is in the background.",
-                ),
+                category: "Player",
+                subtitle: Some("Slides away when the pointer rests or leaves the cover."),
                 read_field: |d| d.player_bar_over_cover_auto_hide,
             },
         },
@@ -636,7 +590,7 @@ define_settings! {
             write: |ps, ts| ts.seekbar_style = ps.seekbar_style,
             ui_meta: {
                 label: "Seekbar Style",
-                category: "Player Bar",
+                category: "Player",
                 subtitle: Some(SEEKBAR_STYLE_SUBTITLE),
                 options: SeekbarStyle::LABELS,
                 read_field: |d| d.seekbar_style.as_ref(),
@@ -653,7 +607,7 @@ define_settings! {
             write: |ps, ts| ts.mini_player_seekbar_style = ps.mini_player_seekbar_style,
             ui_meta: {
                 label: "Seekbar Style",
-                category: "Player Bar",
+                category: "Player",
                 subtitle: Some(SEEKBAR_STYLE_SUBTITLE),
                 options: SeekbarStyle::LABELS,
                 read_field: |d| d.mini_player_seekbar_style.as_ref(),
@@ -799,7 +753,7 @@ define_settings! {
             ui_meta: {
                 label: "Click Action",
                 category: "Metadata Strip",
-                subtitle: Some("What happens when you click the track info strip"),
+                subtitle: Some("What a click on the song in the strip, or on the Now Playing card's title, does"),
                 options: StripClickAction::LABELS,
                 read_field: |d| d.strip_click_action.as_ref(),
             },
@@ -927,7 +881,7 @@ define_settings! {
                 label: "Theater Controls",
                 category: "Theater",
                 subtitle: Some(
-                    "Auto-hide slides the player bar away 2.5 seconds after the last mouse or \
+                    "Auto-hide slides the player away 2.5 seconds after the last mouse or \
                      key activity and brings it back on any movement. Always shown keeps it on \
                      screen. Always hidden keeps it away; hotkeys still work",
                 ),
@@ -1022,6 +976,14 @@ define_settings! {
         // no dispatch arm, no ui_meta row. Their write paths live elsewhere
         // (see each entry).
         //
+        // `player_bar_card` is half of the Player Style row above, whose
+        // setter writes it with `player_bar_style`.
+        PlayerBarCard {
+            key: "interface.player_bar_card",
+            toml_apply: |ts, p| p.player_bar_card = ts.player_bar_card,
+            read: |src, out| out.player_bar_card = src.player_bar_card,
+            write: |ps, ts| ts.player_bar_card = ps.player_bar_card,
+        },
         // `font_family` routes through `SettingsAction::WriteFontFamily` in
         // the UI crate (the font picker modal), not the tab dispatcher.
         FontFamily {
@@ -1183,7 +1145,7 @@ mod tests {
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
             seekbar_style: "Classic".into(),
-            player_bar_style: "Standard".into(),
+            player_style: "Bar".into(),
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
             number_keys_follow_tab_order: true,
@@ -1199,7 +1161,7 @@ mod tests {
             player_bar_card_rating: true,
             player_bar_card_keys: "All".into(),
             player_bar_over_cover_auto_hide: true,
-            layout_holds_card: false,
+            player_in_pane: false,
             lock_pane_sizes: false,
             nav_one_strip: true,
             nav_view_button: false,
@@ -1677,6 +1639,60 @@ mod tests {
             strip_options.as_deref(),
             Some(TrackInfoDisplay::PLACEMENT_LABELS)
         );
+    }
+
+    /// What a config.toml of any age says the player is. A build from before
+    /// the card was a style never wrote `player_bar_card`, so a file without
+    /// it keeps the bar it had.
+    #[test]
+    fn a_config_says_which_player_it_is() {
+        use crate::types::player_settings::PlayerStyle;
+        for (text, want) in [
+            ("", PlayerStyle::Bar),
+            (
+                "player_bar_style = \"mini_player\"\n",
+                PlayerStyle::MiniPlayer,
+            ),
+            (
+                "track_info_display = \"mini_player\"\n",
+                PlayerStyle::MiniPlayer,
+            ),
+            ("player_bar_card = true\n", PlayerStyle::Card),
+            // The bar it goes back to is kept beside the card.
+            (
+                "player_bar_card = true\nplayer_bar_style = \"mini_player\"\n",
+                PlayerStyle::Card,
+            ),
+            ("player_bar_card = false\n", PlayerStyle::Bar),
+        ] {
+            let ts: TomlSettings = toml::from_str(text).unwrap();
+            let mut p = PersistedPlayerSettings::default();
+            apply_toml_interface_tab(&ts, &mut p);
+            p.validate();
+            assert_eq!(p.player_style(), want, "{text:?}");
+        }
+        // A new install, and the saved state (JSON) of an older build.
+        assert_eq!(
+            PersistedPlayerSettings::default().player_style(),
+            PlayerStyle::Card
+        );
+        let old: PersistedPlayerSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.player_style(), PlayerStyle::Bar);
+    }
+
+    /// Card leaves the bar's own key alone; a bar writes both.
+    #[test]
+    fn a_pick_keeps_the_bar_under_the_card() {
+        use crate::types::player_settings::{PlayerBarStyle, PlayerStyle};
+        let mut p = PersistedPlayerSettings::default();
+        p.pick_player_style(PlayerStyle::MiniPlayer);
+        assert_eq!(p.player_style(), PlayerStyle::MiniPlayer);
+        p.pick_player_style(PlayerStyle::Card);
+        assert_eq!(p.player_style(), PlayerStyle::Card);
+        assert_eq!(p.player_bar_style, PlayerBarStyle::MiniPlayer);
+        p.pick_player_style(PlayerStyle::Bar);
+        assert_eq!(p.player_style(), PlayerStyle::Bar);
+        assert_eq!(p.player_bar_style, PlayerBarStyle::Standard);
     }
 
     #[test]

@@ -38,7 +38,7 @@ use std::sync::LazyLock;
 use iced::Task;
 use nokkvi_data::types::{
     pane_layout::{PanelKind, PlayingLayer},
-    player_settings::{CoverPaneFit, VisualizationMode},
+    player_settings::{CoverPaneFit, OverCoverStyle, PlayerStyle, VisualizationMode},
     settings::PersistedPlayerSettings,
     visualizer_config::{PictureVisualizerPlacement, VisualizerConfig, VisualizerPlacement, keys},
 };
@@ -201,13 +201,10 @@ impl PaneSetting {
     /// A row the menu lists only while this setting holds its default, so a
     /// reset of this setting brings it on screen: the reset writes it too.
     /// Cover Fit back at Native lists Extend Cover Edges, which a reset from
-    /// Crop to Fill or Stretch to Fill would otherwise show off its default;
-    /// the Standard bar, back from the Mini Player, lists its own seek bar
-    /// style.
+    /// Crop to Fill or Stretch to Fill would otherwise show off its default.
     fn row_shown_at_default(self) -> Option<Self> {
         match self {
             Self::CoverFit => Some(Self::CoverExtendEdges),
-            Self::BarStyle => Some(Self::SeekbarStyle),
             // Nothing the menu hides depends on these.
             Self::TheaterCoverFit
             | Self::CoverExtendEdges
@@ -229,6 +226,7 @@ impl PaneSetting {
             | Self::StripSeparator
             | Self::SeekbarStyle
             | Self::MiniSeekbarStyle
+            | Self::BarStyle
             | Self::MiniShowArtwork
             | Self::MiniShowVolume
             | Self::MiniShowModes
@@ -367,13 +365,13 @@ const fn picture_placement(placement: VisualizerPlacement) -> PictureVisualizerP
 /// The heading of a cover pane's own layer rows.
 pub(crate) const OVER_THE_COVER_TITLE: &str = "Over the Cover";
 
-/// The player bar's row under a cover's Over the Cover heading (the Over
-/// the Cover setting, `PaneSetting::BarOverCover`): there the bar is one
+/// The player's row under a cover's Over the Cover heading (the Over
+/// the Cover setting, `PaneSetting::BarOverCover`): there the player is one
 /// more thing drawn over the cover, beside the lyrics and the visualizer.
-pub(crate) const PLAYER_BAR_LAYER_LABEL: &str = "Player Bar";
+pub(crate) const PLAYER_BAR_LAYER_LABEL: &str = "Player";
 
-/// The bar's own menu lists Over the Cover in the cover menus' words: an
-/// "Over the Cover" group holding one "Player Bar" row, right after the
+/// The player's own menu lists Over the Cover in the cover menus' words: an
+/// "Over the Cover" group holding one "Player" row, right after the
 /// style (where the bar lives, beside what it looks like).
 const BAR_OVER_COVER: PaneSettingGroup = PaneSettingGroup::Layers {
     rows: [PaneSetting::BarOverCover; 3],
@@ -626,16 +624,22 @@ impl Nokkvi {
                 }
                 groups
             }
-            // The card in a pane of its own: what it is drawn on, its
-            // corners, its mode keys, its stars and its seek bar's style.
-            // Where it sits and when it hides are the lifted card's.
+            // The card standing, docked or in a pane of its own: the player's
+            // style, what it is drawn on, its corners, its mode keys, its
+            // stars and its seek bar's style. Where it sits and when it hides
+            // are the lifted card's, and Over the Cover is the docked one's:
+            // a card with a pane of its own stays in it.
             PanelKind::NowPlayingCard => {
-                let mut groups = vec![
+                let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::BarStyle)];
+                if self.layout.bar_panel().is_none() {
+                    groups.push(BAR_OVER_COVER);
+                }
+                groups.extend([
                     PaneSettingGroup::Choices(PaneSetting::CardSurface),
                     PaneSettingGroup::Choices(PaneSetting::CardCorners),
                     PaneSettingGroup::Choices(PaneSetting::CardModeKeys),
                     PaneSettingGroup::Checks(&[PaneSetting::CardRating]),
-                ];
+                ]);
                 groups.extend(self.card_visualizer_groups());
                 groups.push(*Self::seek_style_in_force());
                 groups
@@ -650,7 +654,8 @@ impl Nokkvi {
         }
     }
 
-    /// The Over the Cover style's choices (Card / Bar), then Auto-Hide,
+    /// The Over the Cover style's choices (Card / Bar) while the player is a
+    /// bar, then Auto-Hide,
     /// right after the Over the Cover row wherever a menu lists it, while the
     /// setting is on: off, neither changes anything on screen, and the
     /// Settings view hides their rows too.
@@ -658,31 +663,41 @@ impl Nokkvi {
         if !self.settings.player_bar_over_cover {
             return Vec::new();
         }
+        let auto_hide = PaneSettingGroup::Checks(&[PaneSetting::BarOverCoverAutoHide]);
+        // A player that is the card comes up as one.
+        if self.player_style() == PlayerStyle::Card {
+            return vec![auto_hide];
+        }
         vec![
             PaneSettingGroup::Choices(PaneSetting::BarOverCoverStyle),
-            PaneSettingGroup::Checks(&[PaneSetting::BarOverCoverAutoHide]),
+            auto_hide,
         ]
     }
 
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
     /// buttons and Show Active Mode Buttons: the card has its mode keys
-    /// instead). Over the Cover first (off docks the bar: the way out), its
-    /// style, the card's surface, its corners, its position and its mode
+    /// instead). What makes it the card first: the Player Style, or, for a
+    /// player that is a bar and only comes up as the card, the Over the Cover
+    /// Style under its switch. Over the Cover off docks the player, the way
+    /// out. Then the card's surface, its corners, its position and its mode
     /// keys, its stars and Auto-Hide (two checks, one group), then the seek
     /// style the card draws. The one list the menu's rows and its Reset to Defaults read.
     fn cover_card_setting_groups(&self) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
-        let mut groups = vec![
-            BAR_OVER_COVER,
-            Choices(S::BarOverCoverStyle),
+        let mut groups = if self.player_style() == PlayerStyle::Card {
+            vec![Choices(S::BarStyle), BAR_OVER_COVER]
+        } else {
+            vec![BAR_OVER_COVER, Choices(S::BarOverCoverStyle)]
+        };
+        groups.extend([
             Choices(S::CardSurface),
             Choices(S::CardCorners),
             Choices(S::CardPosition),
             Choices(S::CardModeKeys),
             Checks(&[S::CardRating, S::BarOverCoverAutoHide]),
-        ];
+        ]);
         groups.extend(self.card_visualizer_groups());
         groups.push(*Self::seek_style_in_force());
         groups
@@ -970,7 +985,7 @@ impl Nokkvi {
             PaneSetting::MiniSeekbarStyle => {
                 Choice(crate::theme::mini_player_seekbar_style().as_label())
             }
-            PaneSetting::BarStyle => Choice(crate::theme::player_bar_style().as_label()),
+            PaneSetting::BarStyle => Choice(self.player_style().as_label()),
             PaneSetting::MiniShowArtwork => Toggle(crate::theme::mini_player_show_artwork()),
             PaneSetting::MiniShowVolume => Toggle(crate::theme::mini_player_show_volume()),
             PaneSetting::MiniShowModes => Toggle(crate::theme::mini_player_show_modes()),
@@ -1147,7 +1162,24 @@ impl Nokkvi {
         value: PaneSettingValue,
     ) -> Task<Message> {
         self.open_menu = None;
-        self.write_pane_setting(setting, value)
+        // Bar picked on the card where it sits over a cover: the bar would
+        // come up there as the same card again, in the Over the Cover Style
+        // it had before, so the pick is that style's as well.
+        let was_card_on_cover = setting == PaneSetting::BarStyle
+            && self.player_style() == PlayerStyle::Card
+            && matches!(
+                self.card_site(),
+                Some(super::bar_over_cover::CardSite::Cover(_))
+            );
+        let picked = self.write_pane_setting(setting, value);
+        if !was_card_on_cover || self.player_style() == PlayerStyle::Card {
+            return picked;
+        }
+        let style = self.write_pane_setting(
+            PaneSetting::BarOverCoverStyle,
+            PaneSettingValue::Choice(OverCoverStyle::Bar.as_label()),
+        );
+        Task::batch([picked, style])
     }
 
     /// A pane menu's Reset to Defaults: every setting `panel`'s menu lists
@@ -1182,6 +1214,9 @@ impl Nokkvi {
     fn reset_writes(&self, settings: Vec<PaneSetting>) -> Vec<(PaneSetting, PaneSettingValue)> {
         let mut writes: Vec<_> = settings
             .into_iter()
+            // Which player it is is no detail of the player: a reset of its
+            // details keeps it, and the pane it is in.
+            .filter(|setting| *setting != PaneSetting::BarStyle)
             .filter_map(|setting| {
                 let default = Self::pane_setting_default(setting)?;
                 (!self.pane_setting_is_at(setting, default)).then_some((setting, default))

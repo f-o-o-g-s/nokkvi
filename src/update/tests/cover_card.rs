@@ -1229,8 +1229,9 @@ pub(super) mod card {
         let app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
         let listed = app.pane_menu_settings(PanelKind::NowPlayingCard);
         assert_eq!(
-            listed[..4],
+            listed[..5],
             [
+                S::BarStyle,
                 S::CardSurface,
                 S::CardCorners,
                 S::CardModeKeys,
@@ -1238,7 +1239,7 @@ pub(super) mod card {
             ]
         );
         assert!(matches!(
-            listed[4..],
+            listed[5..],
             [
                 S::VisualizerPlacement,
                 S::SeekbarStyle | S::MiniSeekbarStyle
@@ -2020,7 +2021,7 @@ mod card_menu {
 
         let head = text(&[
             "# Over the Cover",
-            "[x] Player Bar",
+            "[x] Player",
             "---",
             "# Over the Cover Style",
             "[x] Card",

@@ -82,6 +82,7 @@ impl Nokkvi {
             PlayerBarMessage::OpenSettings => Task::done(Message::Navigation(
                 NavigationMessage::SwitchView(crate::View::Settings),
             )),
+            PlayerBarMessage::OpenPlayerStyle => self.show_player_style_row(),
             PlayerBarMessage::GoToQueue => Task::done(Message::Navigation(
                 NavigationMessage::SwitchView(crate::View::Queue),
             )),

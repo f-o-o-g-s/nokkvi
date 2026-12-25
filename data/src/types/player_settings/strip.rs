@@ -60,7 +60,8 @@ impl TrackInfoDisplay {
 }
 
 define_labeled_enum! {
-    /// The player bar's shape.
+    /// Which player bar is drawn where the player is a bar (the stored
+    /// `player_bar_style`). Whether it is one is [`PlayerStyle`]'s to say.
     ///
     /// Serializes to snake_case strings in `config.toml` and the redb-backed
     /// `PersistedPlayerSettings`.
@@ -75,6 +76,55 @@ define_labeled_enum! {
         /// with the seek bar across the top. It names the song itself, so
         /// it carries no metadata strip.
         MiniPlayer { label: "Mini Player", wire: "mini_player" },
+    }
+}
+
+define_labeled_enum! {
+    /// What the player looks like: the Player Style row's choices.
+    ///
+    /// Stored as two keys, never as one of its own: `player_bar_card` (the
+    /// card or not) beside [`PlayerBarStyle`] (which bar). A build from before
+    /// the card was a style deletes a `player_bar_style` value it can't read
+    /// at its next save, and keeps a key it does not know. The wire strings are
+    /// what `nokkvi status` calls it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum PlayerStyle {
+        /// The Now Playing card.
+        #[default]
+        Card { label: "Card", wire: "card" },
+        /// The player bar, one row of controls.
+        Bar { label: "Bar", wire: "bar" },
+        /// The player bar with a small cover and the song beside the controls.
+        MiniPlayer { label: "Mini Player", wire: "mini-player" },
+    }
+}
+
+impl PlayerStyle {
+    /// What the two stored keys say.
+    pub const fn stored(card: bool, bar: PlayerBarStyle) -> Self {
+        if card { Self::Card } else { Self::of_bar(bar) }
+    }
+
+    /// The two stored keys of this style, over the bar stored so far.
+    pub fn keys(self, bar: PlayerBarStyle) -> (bool, PlayerBarStyle) {
+        (self == Self::Card, self.bar().unwrap_or(bar))
+    }
+
+    /// The style a bar of this shape is.
+    pub const fn of_bar(bar: PlayerBarStyle) -> Self {
+        match bar {
+            PlayerBarStyle::Standard => Self::Bar,
+            PlayerBarStyle::MiniPlayer => Self::MiniPlayer,
+        }
+    }
+
+    /// Which bar it is; `None` for the card.
+    pub const fn bar(self) -> Option<PlayerBarStyle> {
+        match self {
+            Self::Card => None,
+            Self::Bar => Some(PlayerBarStyle::Standard),
+            Self::MiniPlayer => Some(PlayerBarStyle::MiniPlayer),
+        }
     }
 }
 

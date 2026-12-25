@@ -113,7 +113,7 @@
 //! | `ping`        | respond   | `"pong"` (bare string).                        |
 //! | `status`      | act       | `{state,title,artist,album,position,duration,` |
 //! |               |           | `volume,random,repeat,consume,autoplay,`       |
-//! |               |           | `private,theater,bar,bar_host,`                |
+//! |               |           | `private,theater,player,bar,bar_host,`         |
 //! |               |           | `visualizer,preset,codec,bitrate,sample_rate,` |
 //! |               |           | `delivery,origin,seekable,seek_kind,account}`  |
 //! |               |           | — pure read. Seven describe the stream that    |
@@ -1246,7 +1246,10 @@ fn status_json(app: &Nokkvi) -> serde_json::Value {
         "autoplay": app.settings.autoplay_enabled,
         "private": app.private_mode.is_on(),
         "theater": app.theater.active,
-        // Over the Cover: where the player bar is (`docked`, `over-cover`,
+        // What the player is (`card`, `bar`, `mini-player`): the pane's that
+        // holds it, or the Player Style.
+        "player": app.player_style().to_string(),
+        // Over the Cover: where the player is (`docked`, `over-cover`,
         // `floating`) and, over a cover, which one.
         "bar": app.bar_place().status_word(),
         "bar_host": match app.bar_place() {

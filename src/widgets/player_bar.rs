@@ -1592,6 +1592,8 @@ pub enum PlayerBarMessage {
     /// stale-base bug that drove the wheel-scroll fallback deletion.
     ScrollSfxVolume(f32),
     OpenSettings,
+    /// The song menu's "Player Style…" on the card: open that row in Settings.
+    OpenPlayerStyle,
     ToggleLightMode,
     GoToQueue,
     /// Track info strip was clicked — dispatch depends on strip_click_action setting

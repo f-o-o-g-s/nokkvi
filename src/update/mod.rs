@@ -104,6 +104,7 @@ pub(crate) mod pane_settings;
 mod pending_expand_resolve;
 mod playback;
 mod player_bar;
+mod player_style;
 mod playlist_artwork;
 mod playlists;
 mod private_mode;

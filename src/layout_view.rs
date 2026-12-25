@@ -121,11 +121,10 @@ const fn panel_about(kind: PanelKind) -> &'static str {
         PanelKind::Lyrics => "The playing song's lyrics alone",
         PanelKind::TrackInfo => "The playing song's title, artist, album and details",
         PanelKind::MetadataStrip => "The one-line metadata strip, in place of a bar's",
-        PanelKind::SeekBar => "The seek bar, in place of the player bar's",
-        PanelKind::PlayerBar => "The player bar, in place of the docked one",
+        PanelKind::SeekBar => "The seek bar, in place of the player's",
+        PanelKind::PlayerBar => "The player as a bar, in place of the docked one",
         PanelKind::NowPlayingCard => {
-            "The song, the seek bar, the transport and the volume as one card, in place of the \
-             docked player bar"
+            "The player as a card with the song on it, in place of the docked one"
         }
         PanelKind::Navigation => "The navigation tabs, in place of the docked bar",
         PanelKind::Empty => "Nothing yet",
@@ -1427,13 +1426,13 @@ impl Nokkvi {
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: false,
-                    label: "Split right: the bar becomes a pane, with a new one beside it",
+                    label: "Split right: the player becomes a pane, with a new one beside it",
                     message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Row)),
                 },
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: true,
-                    label: "Split down: the bar becomes a pane, with a new one under it",
+                    label: "Split down: the player becomes a pane, with a new one under it",
                     message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Column)),
                 },
             ],
@@ -1905,7 +1904,7 @@ fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>, lifted: bool) -> Eleme
     let bar = bar.unwrap_or_else(|| {
         if lifted {
             container(
-                text("Over the Cover: the player bar leaves this pane")
+                text("Over the Cover: the player leaves this pane")
                     .size(12)
                     .font(theme::ui_font())
                     .color(theme::fg3()),

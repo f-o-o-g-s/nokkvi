@@ -15,11 +15,11 @@ use crate::{
             CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur,
             LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout,
-            NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
-            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            NormalizationLevel, OverCoverStyle, PlayerBarStyle, PlayerStyle, QueueLayout,
+            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
+            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
@@ -445,7 +445,13 @@ crate::player_settings_schema! {
     /// true). Only affects `TrackInfoDisplay::MiniPlayer`.
     #[serde(default = "default_true")]
     same mini_player_show_artwork: bool = true,
-    /// The player bar's shape (default: Standard). The mini player was a
+    /// Whether the player is the Now Playing card wherever no pane holds it
+    /// (default: true; a store without the key was written with the bar). Read
+    /// with `player_bar_style` through `player_style()`.
+    #[serde(default)]
+    same player_bar_card: bool = true,
+    /// Which player bar is drawn while the player is a bar (default:
+    /// Standard). The mini player was a
     /// choice of `track_info_display` before; `settle_player_bar_style`
     /// carries such a config over.
     #[serde(default)]
@@ -689,6 +695,18 @@ crate::player_settings_schema! {
     /// NEVER redb). `PersistedPlayerSettings` deliberately has no twin field.
     live_only visualizer: crate::types::visualizer_config::VisualizerConfig,
 }
+impl LivePlayerSettings {
+    /// [`PersistedPlayerSettings::player_style`], of the settings the app holds.
+    pub fn player_style(&self) -> PlayerStyle {
+        PlayerStyle::stored(self.player_bar_card, self.player_bar_style)
+    }
+
+    /// [`PersistedPlayerSettings::pick_player_style`], in the app's own copy.
+    pub fn pick_player_style(&mut self, style: PlayerStyle) {
+        (self.player_bar_card, self.player_bar_style) = style.keys(self.player_bar_style);
+    }
+}
+
 impl PersistedPlayerSettings {
     /// Clamp every bounded numeric knob into the range its setter enforces.
     ///
@@ -706,6 +724,18 @@ impl PersistedPlayerSettings {
             self.track_info_display = TrackInfoDisplay::Off;
             self.player_bar_style = PlayerBarStyle::MiniPlayer;
         }
+    }
+
+    /// The Player Style the user picked: what the player is wherever no pane
+    /// of the layout holds it.
+    pub fn player_style(&self) -> PlayerStyle {
+        PlayerStyle::stored(self.player_bar_card, self.player_bar_style)
+    }
+
+    /// Keep a pick of `style`. Card leaves the bar's own key alone, so going
+    /// back is going back to the bar that was there; a bar writes both.
+    pub fn pick_player_style(&mut self, style: PlayerStyle) {
+        (self.player_bar_card, self.player_bar_style) = style.keys(self.player_bar_style);
     }
 
     pub fn validate(&mut self) {

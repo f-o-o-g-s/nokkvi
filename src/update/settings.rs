@@ -8,7 +8,7 @@
 //! - System actions: artwork rebuild, logout
 
 use iced::Task;
-use nokkvi_data::types::library_lists::LibraryList;
+use nokkvi_data::types::{library_lists::LibraryList, player_settings::PlayerStyle};
 
 use crate::{Nokkvi, app_message::Message, views::settings::SettingsFocus};
 
@@ -57,7 +57,7 @@ impl Nokkvi {
             mini_player_show_modes: crate::theme::mini_player_show_modes(),
             mini_player_show_artwork: crate::theme::mini_player_show_artwork(),
             seekbar_style: crate::theme::seekbar_style().as_label().into(),
-            player_bar_style: crate::theme::player_bar_style().as_label().into(),
+            player_style: self.player_style().as_label().into(),
             mini_player_seekbar_style: crate::theme::mini_player_seekbar_style().as_label().into(),
             slot_text_links: crate::theme::is_slot_text_links(),
             number_keys_follow_tab_order: self.settings.number_keys_follow_tab_order,
@@ -77,7 +77,7 @@ impl Nokkvi {
             player_bar_card_rating: self.settings.player_bar_card_rating,
             player_bar_card_keys: self.settings.player_bar_card_keys.as_label().into(),
             player_bar_over_cover_auto_hide: self.settings.player_bar_over_cover_auto_hide,
-            layout_holds_card: self.layout.holds_card(),
+            player_in_pane: self.layout.bar_panel().is_some(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
             nav_one_strip: self.settings.nav_one_strip,
             nav_view_button: self.settings.nav_view_button,
@@ -503,7 +503,7 @@ impl Nokkvi {
     /// overshooting on short ones (Theme) — and walks the focused row out of
     /// view. See [`crate::widgets::scroll_into_view`]. No-op when no row is
     /// focused (e.g. an empty list).
-    fn detail_pane_scroll_task() -> Task<Message> {
+    pub(super) fn detail_pane_scroll_task() -> Task<Message> {
         crate::widgets::scroll_into_view::center_in_scrollable(
             iced::widget::Id::new(crate::views::settings::DETAIL_SCROLLABLE_ID),
             iced::widget::Id::new(crate::views::settings::DETAIL_FOCUSED_ROW_ID),
@@ -863,6 +863,19 @@ impl Nokkvi {
                 }
             }
             return Task::none();
+        }
+        // A pick of the Player Style can change the panes too, saved in the
+        // same write (`pick_player_style`).
+        if key == super::player_style::PLAYER_STYLE_KEY {
+            return match value {
+                crate::views::settings::items::SettingValue::Enum { val, .. } => {
+                    self.pick_player_style(PlayerStyle::from_label(&val))
+                }
+                other => {
+                    tracing::warn!(" [SETTINGS] {key} takes a style, got {other:?}");
+                    Task::none()
+                }
+            };
         }
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();

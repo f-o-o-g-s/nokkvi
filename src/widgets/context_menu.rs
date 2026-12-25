@@ -673,6 +673,19 @@ impl<Message> PanelMenuEntry<Message> {
         }
     }
 
+    /// "Player Style…", the last entry of the song's menu on the card: that
+    /// menu covers a good part of the card, so the way back to the bar is on
+    /// it too.
+    pub(crate) fn player_style(message: Message) -> Self {
+        Self {
+            icon: "assets/icons/settings.svg",
+            label: "Player Style…",
+            message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
+        }
+    }
+
     /// "Enter Theater Mode" — the Queue cover's way into the now-playing
     /// layout.
     pub(crate) fn enter_theater(message: Message) -> Self {

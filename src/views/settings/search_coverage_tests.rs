@@ -51,7 +51,7 @@ fn all_variants() -> Vec<SettingsViewData> {
         toolbar_style: "Full".into(),
         autohide_toolbar: true,
         autohide_collapsed_appearance: "Hairline".into(),
-        player_bar_style: "Mini Player".into(),
+        player_style: "Mini Player".into(),
         // Over the Cover on in its Card style: its style, Card Surface and
         // Auto-Hide rows show.
         player_bar_over_cover: true,
@@ -373,25 +373,26 @@ fn a_placement_is_found_by_its_mode() {
 /// for it finds the card's own setting too, while a card is in use.
 #[test]
 fn a_search_for_show_active_finds_the_cards_setting() {
-    let data = view_data(
-        InterfaceSettingsData {
-            layout_holds_card: true,
-            ..Default::default()
-        },
-        PlaybackSettingsData::default(),
-    );
-    for query in ["show active", "active modes"] {
-        let found = SettingsPage::search_all_entries(&data, query);
-        for key in [
-            "general.player_bar_show_active_modes",
-            "general.player_bar_card_keys",
-        ] {
+    for (style, key) in [
+        ("Card", "general.player_bar_card_keys"),
+        ("Bar", "general.player_bar_show_active_modes"),
+        ("Mini Player", "general.player_bar_show_active_modes"),
+    ] {
+        let data = view_data(
+            InterfaceSettingsData {
+                player_style: style.into(),
+                ..Default::default()
+            },
+            PlaybackSettingsData::default(),
+        );
+        for query in ["show active", "active modes"] {
+            let found = SettingsPage::search_all_entries(&data, query);
             assert!(
                 found.iter().any(|entry| matches!(
                     entry,
                     SettingsEntry::Item(item) if item.key.as_ref() == key
                 )),
-                "{query:?}: {key}"
+                "{query:?}: {style}: {key}"
             );
         }
     }

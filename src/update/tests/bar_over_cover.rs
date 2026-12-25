@@ -1570,7 +1570,7 @@ mod menus {
         let app = app(View::Albums, NOW_PLAYING_BESIDE, true);
         assert_eq!(
             over_the_cover(&rows(&app, PanelKind::NowPlaying)),
-            ["[x] Lyrics", "[x] Visualizer", "[x] Player Bar"]
+            ["[x] Lyrics", "[x] Visualizer", "[x] Player"]
         );
         // With the setting off it is listed on the cover it would sit on,
         // so it can be turned on from there too.
@@ -1578,7 +1578,7 @@ mod menus {
         assert_eq!(app.bar_place(), BarPlace::Docked);
         assert_eq!(
             over_the_cover(&rows(&app, PanelKind::NowPlaying)),
-            ["[x] Lyrics", "[x] Visualizer", "[ ] Player Bar"]
+            ["[x] Lyrics", "[x] Visualizer", "[ ] Player"]
         );
     }
 
@@ -1600,7 +1600,7 @@ mod menus {
             assert!(
                 !rows(&app, panel)
                     .iter()
-                    .any(|row| row.ends_with("Player Bar")),
+                    .any(|row| row.ends_with("] Player")),
                 "{panel:?}"
             );
         }
@@ -1624,7 +1624,7 @@ mod menus {
                 rows[at..],
                 [
                     "# Over the Cover",
-                    "[x] Player Bar",
+                    "[x] Player",
                     "---",
                     "# Over the Cover Style",
                     "[ ] Card",
@@ -1648,7 +1648,7 @@ mod menus {
         // Following a view the pane draws no layer: the bar's row alone.
         assert_eq!(
             over_the_cover(&rows(&app, PanelKind::Artwork)),
-            ["[x] Player Bar"]
+            ["[x] Player"]
         );
     }
 
@@ -1659,7 +1659,7 @@ mod menus {
         let menu = join_panel_groups(app.pane_setting_menu(PanelKind::NowPlaying));
         let row = menu
             .iter()
-            .find(|entry| entry.label == "Player Bar")
+            .find(|entry| entry.label == "Player")
             .expect("the row");
         // The Settings row's own write path, as the bar's menu row uses.
         assert!(matches!(
@@ -1711,6 +1711,17 @@ mod menus {
                 "{panel:?}: {rows:?}"
             );
         }
+        // A player that is the card comes up as one: no style to pick, and
+        // Auto-Hide still is.
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.settings
+            .pick_player_style(nokkvi_data::types::player_settings::PlayerStyle::Card);
+        for panel in [PanelKind::NowPlayingCard, PanelKind::NowPlaying] {
+            let rows = rows(&app, panel);
+            assert!(style_rows(&rows).is_empty(), "{panel:?}: {rows:?}");
+            let auto_hide = rows.iter().any(|row| row.ends_with("Auto-Hide"));
+            assert_eq!(auto_hide, panel == PanelKind::NowPlaying, "{panel:?}");
+        }
         // Off, the style changes nothing on screen: no rows.
         let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, false);
         for panel in [PanelKind::PlayerBar, PanelKind::NowPlaying] {
@@ -1729,7 +1740,8 @@ mod menus {
         let menu = join_panel_groups(app.pane_setting_menu(PanelKind::PlayerBar));
         let bar = menu
             .iter()
-            .find(|entry| entry.label == "Bar")
+            // Past the Player Style's own Bar row, which comes first.
+            .rfind(|entry| entry.label == "Bar")
             .expect("the Bar row");
         assert!(matches!(
             bar.message,

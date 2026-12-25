@@ -1158,11 +1158,22 @@ impl SettingsManager {
         self.save()
     }
 
-    pub fn set_player_bar_style(
+    /// Keep a pick of the Player Style, with the pane layout and the saved
+    /// layouts it changed (`None`: unchanged): one save, so no load in between
+    /// sees the new style over the old panes.
+    pub fn set_player_style(
         &mut self,
-        style: crate::types::player_settings::PlayerBarStyle,
+        style: crate::types::player_settings::PlayerStyle,
+        pane_layout: Option<String>,
+        saved_layouts: Option<Vec<String>>,
     ) -> Result<()> {
-        self.settings.player.player_bar_style = style;
+        self.settings.player.pick_player_style(style);
+        if let Some(spec) = pane_layout {
+            self.settings.player.pane_layout = spec;
+        }
+        if let Some(entries) = saved_layouts {
+            self.settings.player.saved_layouts = entries;
+        }
         self.save()
     }
 
@@ -2271,6 +2282,7 @@ mod sentinel_roundtrip_tests {
             mini_player_show_volume: false,    // default true
             mini_player_show_modes: false,     // default true
             mini_player_show_artwork: false,   // default true
+            player_bar_card: false,            // default true
             player_bar_style: crate::types::player_settings::PlayerBarStyle::MiniPlayer, // default Standard
             seekbar_style: crate::types::player_settings::SeekbarStyle::Cells, // default Classic
             mini_player_seekbar_style: crate::types::player_settings::SeekbarStyle::Line, // default Capsule
@@ -3866,6 +3878,7 @@ q = 2
             "interface.playlists_list_columns",
             "interface.similar_list_columns",
             "interface.player_bar_menu_modes",
+            "interface.player_bar_card",
             "interface.pane_layout",
             "interface.saved_layouts",
             "interface.layout_rules",
@@ -4721,6 +4734,59 @@ mod reload_tests {
     fn opened(redb: &std::path::Path, toml: &std::path::Path) -> SettingsManager {
         let storage = StateStorage::new(redb.to_path_buf()).expect("storage");
         SettingsManager::open(storage, Some(toml.to_path_buf()))
+    }
+
+    /// The Player Style over restarts, in the config.toml of someone who has
+    /// used nokkvi for a while: their bar stays until they pick the card,
+    /// nothing is written by a launch, and going back leaves the file as it
+    /// was, comments and all.
+    #[test]
+    fn a_player_style_pick_and_back_leaves_config_toml_as_it_was() {
+        use crate::types::player_settings::PlayerStyle::{Bar, Card, MiniPlayer};
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        for (start, seeded) in [
+            (
+                Bar,
+                "[settings]\n# mine\nqueue_layout = \"list\"\npane_layout = \"row(60, main, queue)\"\n",
+            ),
+            (
+                MiniPlayer,
+                "[settings]\nplayer_bar_style = \"mini_player\" # small\nqueue_layout = \"list\"\n",
+            ),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+            std::fs::write(&path, seeded).expect("seed");
+            let read = || std::fs::read_to_string(&path).expect("config.toml");
+            let style = |manager: &SettingsManager| manager.get_player_settings().player_style();
+
+            let mut manager = opened(&redb, &path);
+            assert_eq!(style(&manager), start);
+            // A save of anything else first: the stamp a from-memory write adds.
+            manager.set_volume(0.5).expect("a save");
+            manager.set_player_style(start, None, None).expect("a save");
+            let before = read();
+            assert!(!before.contains("player_bar_card"), "{before}");
+
+            manager.set_player_style(Card, None, None).expect("a save");
+            assert!(read().contains("player_bar_card = true"), "{}", read());
+            drop(manager);
+            let mut manager = opened(&redb, &path);
+            assert_eq!(style(&manager), Card, "after a restart");
+            // The keyboard walks through the bar on its way.
+            for step in [Bar, MiniPlayer, Bar, start] {
+                manager.set_player_style(step, None, None).expect("a save");
+                assert_eq!(style(&manager), step);
+            }
+            drop(manager);
+            assert_eq!(style(&opened(&redb, &path)), start);
+            if start == Bar {
+                assert_eq!(read(), before);
+            } else {
+                assert!(read().contains("player_bar_style = \"mini_player\""));
+            }
+            assert!(!read().contains("player_bar_card"), "{}", read());
+        }
     }
 
     /// A new install writes the look it starts with out in full, so a nokkvi

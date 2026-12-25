@@ -9,6 +9,7 @@ use iced::{
 use nokkvi_data::types::{
     library_lists::LibraryList,
     pane_layout::{Chrome, ChromeEdge, SideEdge},
+    player_settings::PlayerStyle,
     song::SongCover,
 };
 
@@ -1582,8 +1583,8 @@ impl Nokkvi {
     }
 
     /// The player bar under its right-click menu: the settings that shape
-    /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the seek bar's
-    /// style, the mode buttons it shows, Reset to Defaults), a second door
+    /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the Player Style,
+    /// the seek bar's style, the mode buttons it shows, Reset to Defaults), a second door
     /// to its Settings section like a pane's menu. A menu inside the bar
     /// keeps its own right press (the metadata strip's song menu).
     fn player_bar_with_menu<'a>(&'a self, bar: Element<'a, Message>) -> Element<'a, Message> {
@@ -1608,8 +1609,9 @@ impl Nokkvi {
     }
 
     /// The Now Playing card in a pane of its own, or docked in the bar's
-    /// place, under that pane's menu (the card's surface and its seek bar's
-    /// style). It is the player bar there, so it opens under the bar's id.
+    /// place, under that pane's menu (the Player Style, the card's surface and
+    /// its seek bar's style). It is the player there, so it opens under the
+    /// bar's id.
     fn card_pane_with_menu<'a>(&'a self, card: Element<'a, Message>) -> Element<'a, Message> {
         use nokkvi_data::types::pane_layout::PanelKind;
         self.chrome_with_settings_menu(
@@ -3242,8 +3244,10 @@ impl Nokkvi {
             bar_over_cover_row: self
                 .queue_column_lists_bar_over_cover()
                 .then_some(self.settings.player_bar_over_cover),
+            // A player that is the card comes up as one, whatever is stored.
             bar_over_cover_style: (self.queue_column_lists_bar_over_cover()
-                && self.settings.player_bar_over_cover)
+                && self.settings.player_bar_over_cover
+                && self.player_style() != PlayerStyle::Card)
                 .then(|| self.settings.player_bar_over_cover_style.as_label()),
             bar_over_cover_auto_hide: (self.queue_column_lists_bar_over_cover()
                 && self.settings.player_bar_over_cover)

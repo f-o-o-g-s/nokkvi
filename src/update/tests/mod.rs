@@ -78,6 +78,7 @@ mod notifications;
 mod page_loader;
 mod pane_settings;
 mod playback;
+mod player_style;
 mod playlist_artwork;
 mod playlist_favourites;
 mod playlists;
