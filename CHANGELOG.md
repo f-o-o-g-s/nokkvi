@@ -26,7 +26,6 @@ All notable changes to this project will be documented in this file.
 - A Now Playing card pane as wide as the window spreads into three columns: the song, the controls, then the mode keys and volume.
 - A card pane with room shows the song's codec, bitrate and bit-perfect badge, and clicking the song's name runs your Click Action.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
-
 - The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
 
 ### Changed

@@ -1369,11 +1369,7 @@ pub(crate) fn render_detail_row<'a>(
 
     let mut label_col = column![label_row].spacing(2);
     if let Some(help) = item.subtitle.as_ref() {
-        let options: &[&str] = match &item.value {
-            SettingValue::Enum { options, .. } => options,
-            _ => &[],
-        };
-        let help = super::words::help_words(help, options);
+        let help = super::words::help_words(help, super::words::choices_of(&item.value));
         label_col = label_col.push(
             text(help.into_owned())
                 .size(help_size)
