@@ -2278,31 +2278,31 @@ fn the_played_part_shows_on_every_frost() {
 }
 
 /// ... and on the plain card, whose played part is the accent: with every
-/// shipped palette, and with the grey accent of a grey cover. The usual track
-/// stays wherever the accent stands off it.
+/// shipped light palette, and on a dark card with the grey accent of a grey
+/// cover. A dark card keeps its usual track under an accent with a hue.
 #[test]
 fn the_played_part_shows_on_every_plain_card() {
-    let apart = |theme: &crate::theme_config::ResolvedTheme, played: Color| {
-        let share = ground::plain_track(played, theme.fg0, theme.bg1);
-        let track = Color {
-            a: share,
-            ..theme.fg0
-        };
-        let apart = theme::contrast_ratio(played, ground::drawn_on(theme.bg1, track));
-        (share, apart)
-    };
-    let mut usual_on_dark = 0;
+    let mut light = 0;
     for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
-        let (share, by) = apart(&theme, theme.accent_bright);
-        assert!(by >= 1.35, "{name}/{mode}: {by:.2} at {share}");
-        usual_on_dark += usize::from(share == 0.38);
-        if (name.as_str(), mode) == ("svalbard", "dark") {
-            assert_eq!(share, 0.38, "the usual track");
-            let (_, by) = apart(&theme, Color::from_rgb8(132, 132, 132));
-            assert!(by >= 2.0, "a grey cover's accent: {by:.2}");
+        let on = |played: Color| {
+            let a = ground::plain_track(played, theme.fg0, theme.bg1);
+            let track = ground::drawn_on(theme.bg1, Color { a, ..theme.fg0 });
+            (a, theme::contrast_ratio(played, track))
+        };
+        if cover_frost::ink_is_light(theme.fg0) {
+            let red = Color::from_rgb8(237, 70, 70);
+            assert_eq!(on(red).0, 0.38, "{name}/{mode}");
+            if name == "svalbard" {
+                let (share, by) = on(Color::from_rgb8(132, 132, 132));
+                assert!(by >= 2.0, "a grey cover's accent: {by:.2} at {share}");
+            }
+        } else {
+            light += 1;
+            let (share, by) = on(theme.accent_bright);
+            assert!(by >= 1.35, "{name}/{mode}: {by:.2} at {share}");
         }
     }
-    assert!(usual_on_dark > 10, "{usual_on_dark} palettes");
+    assert!(light > 10, "{light} light palettes");
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it

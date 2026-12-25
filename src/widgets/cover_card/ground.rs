@@ -92,10 +92,18 @@ pub(super) fn drawn_on(ground: Color, ink: Color) -> Color {
     )
 }
 
+/// No hue to speak of.
+fn is_grey(color: Color) -> bool {
+    let most = color.r.max(color.g).max(color.b);
+    let least = color.r.min(color.g).min(color.b);
+    most - least < 0.08
+}
+
 /// The unplayed track on a plain card's `ground`: the usual share of `main`,
 /// the text's colour, unless `played` (the accent) is lost on it, then the
 /// share further from the accent. A light theme's accent can be a mid tone or
-/// a light one, and a grey cover's is as grey as the track (1.3:1 on Svalbard).
+/// a light one, and a grey cover's is as grey as the track of a dark card
+/// (1.3:1 on Svalbard), where any other accent stands out by its hue.
 pub(super) fn plain_track(played: Color, main: Color, ground: Color) -> f32 {
     let apart = |a: f32| {
         let track = drawn_on(ground, Color { a, ..main });
@@ -103,12 +111,12 @@ pub(super) fn plain_track(played: Color, main: Color, ground: Color) -> f32 {
     };
     // By the text, never by the mode: a theme without light colours keeps its
     // dark card in light mode.
-    let [usual, other] = if cover_frost::ink_is_light(main) {
-        TRACKS_ON_DARK
+    let ([usual, other], told_by_hue) = if cover_frost::ink_is_light(main) {
+        (TRACKS_ON_DARK, !is_grey(played))
     } else {
-        TRACKS_ON_LIGHT
+        (TRACKS_ON_LIGHT, false)
     };
-    if apart(usual) >= TRACK_APART.min(apart(other)) {
+    if told_by_hue || apart(usual) >= TRACK_APART.min(apart(other)) {
         usual
     } else {
         other
@@ -334,19 +342,34 @@ fn solid_layer<'a>(
         .boxed()
 }
 
+/// How much of its length the highlight takes to fade in, and out.
+const HIGHLIGHT_FADE: f32 = 0.22;
+
 /// The rim of something `size` big with `corners`, and the highlight along
 /// its top edge.
 fn rim_layer<'a>(
     size: Size,
     corners: iced::border::Radius,
     rim: Rim,
+    fades: bool,
 ) -> Element<'a, PlayerBarMessage> {
     let inset = corners.top_left.max(4.0);
+    let top = if fades {
+        let out = faded(rim.top, 0.0);
+        iced::gradient::Linear::new(iced::Degrees(90.0))
+            .add_stop(0.0, out)
+            .add_stop(HIGHLIGHT_FADE, rim.top)
+            .add_stop(1.0 - HIGHLIGHT_FADE, rim.top)
+            .add_stop(1.0, out)
+            .into()
+    } else {
+        iced::Background::Color(rim.top)
+    };
     let highlight = container(Space::new())
         .width(Length::Fixed((size.width - 2.0 * inset).max(0.0)))
         .height(Length::Fixed(1.0))
         .style(move |_: &Theme| container::Style {
-            background: Some(rim.top.into()),
+            background: Some(top),
             ..Default::default()
         });
     container(container(highlight).padding([0.0, inset]))
@@ -421,7 +444,7 @@ pub(super) fn ground_layers<'a>(
         solid_layer(size, radius, theme::bg1(), true),
         under,
         over,
-        rim_layer(size, radius, rim),
+        rim_layer(size, radius, rim, false),
     ]
 }
 
@@ -468,7 +491,7 @@ pub(super) fn small_cover<'a>(
         under,
         over,
         drawn_over,
-        rim_layer(size, radius, Rim::on_picture()),
+        rim_layer(size, radius, Rim::on_picture(), true),
     ])
     .width(Length::Fixed(side))
     .height(Length::Fixed(side))
