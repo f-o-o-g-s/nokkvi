@@ -11,13 +11,17 @@ use super::*;
 /// `HoverOverlay`.
 fn icon_button<'a>(
     icon: &'static str,
-    side: f32,
+    size: Size,
     icon_size: f32,
     color: Color,
     on: bool,
     message: PlayerBarMessage,
 ) -> Element<'a, PlayerBarMessage> {
-    let face = fixed_centered(svg_icon(icon, icon_size, color).boxed(), side, side);
+    let face = fixed_centered(
+        svg_icon(icon, icon_size, color).boxed(),
+        size.width,
+        size.height,
+    );
     let btn = button(face)
         .padding(0)
         .style(move |_: &Theme, _| button::Style {
@@ -52,7 +56,14 @@ fn mode_toggle<'a>(
         ink.small
     };
     widgets::menu_chrome::tooltip_on(
-        icon_button(icon, SMALL_BUTTON, SMALL_ICON, color, on, message),
+        icon_button(
+            icon,
+            Size::new(SMALL_BUTTON, SMALL_BUTTON),
+            SMALL_ICON,
+            color,
+            on,
+            message,
+        ),
         tip,
         iced::widget::tooltip::Position::Top,
     )
@@ -174,28 +185,33 @@ fn menu_button(
 }
 
 /// The ellipsis: the player bar's modes menu (`OpenMenu::PlayerModes`)
-/// listing every mode the card draws no button for
-/// (`player_bar::card_mode_rows`), shuffle and repeat too on a narrow card,
-/// hung from the button itself: above it, or `below` it on a card along the
-/// top of its cover. A narrow button: its dots sit in the middle
+/// listing the modes that live in it (`player_bar::card_mode_rows`), shuffle
+/// and repeat too on a narrow card, with the bar's dot while it hides one
+/// that is on. Hung from the button itself: above it, or below it on a card
+/// along the top of its cover. A narrow button: its dots sit in the middle
 /// of the glyph's box, so a full-width one left them short of the right
 /// edge the times and the volume slider end on.
 fn modes_menu(
-    bar: &PlayerBarViewData,
+    data: &CoverCardData<'_>,
     narrow: bool,
-    below: bool,
+    height: f32,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
-    use crate::widgets::player_modes_menu::PlayerModesMenu;
-    let size = Size::new(KEBAB_WIDTH, SMALL_BUTTON);
+    use crate::widgets::{
+        player_bar::{card_menu_hides_a_lit_mode, card_mode_rows},
+        player_modes_menu::PlayerModesMenu,
+    };
+    let bar = data.bar;
+    let size = Size::new(KEBAB_WIDTH, height);
     let open = bar.player_modes_open;
     let trigger = PlayerModesMenu::new(
-        widgets::player_bar::card_mode_rows(bar, narrow),
+        card_mode_rows(bar, data.mode_keys, narrow),
         |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
         open,
     )
     .bare(size)
-    .prefer_below(below);
+    .bare_badge(card_menu_hides_a_lit_mode(bar, data.mode_keys, narrow))
+    .prefer_below(data.at_top);
     let button = menu_button(
         menu_face(
             menu_glyph("assets/icons/ellipsis-vertical.svg", ink.small, open),
@@ -216,12 +232,15 @@ fn modes_menu(
 /// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
 /// it where no navigation does: the longship, or private mode's hat in the
 /// accent.
-pub(super) fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+pub(super) fn app_menu_button(
+    bar: &PlayerBarViewData,
+    height: f32,
+) -> Element<'static, PlayerBarMessage> {
     use crate::widgets::{
         app_logo,
         hamburger_menu::{HamburgerMenu, PRIVATE_MODE_ICON},
     };
-    let size = Size::new(SMALL_BUTTON, SMALL_BUTTON);
+    let size = Size::new(SMALL_BUTTON, height);
     let open = bar.hamburger_open;
     let glyph = if bar.private_mode {
         menu_glyph(PRIVATE_MODE_ICON, theme::accent(), open)
@@ -248,47 +267,77 @@ pub(super) fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, Playe
 }
 
 /// The playing song's stars, the heart's size and on its line: as tall as
-/// the song row, so a press anywhere up or down it hits the star there.
+/// that line, `height`, so a press anywhere up or down it hits the star there.
 /// Filled in the rating colour with an outline in the small ink, empty the
 /// outline alone (a filled colour alone read quieter than an empty outline
 /// on a light ground).
-fn song_stars(song: &CardSong, m: Metrics, ink: Ink) -> Element<'static, PlayerBarMessage> {
+fn song_stars(song: &CardSong, height: f32, ink: Ink) -> Element<'static, PlayerBarMessage> {
     widgets::rating_stars::RatingStars::new(
         song.id.clone(),
         song.rating,
         PlayerBarMessage::RateSong,
     )
     .glyph(SMALL_ICON, STARS_GAP)
-    .height(m.song_row)
+    .height(height)
     .lead(STARS_LEAD)
     .clear(STARS_CLEAR)
     .colors(theme::rating_color(), ink.small)
     .boxed()
 }
 
-/// The song (title, artist · album), its stars (`with_stars`: the setting
-/// on and the width for them, [`stars_fit`]) and the heart where a song
-/// plays, the app menu where
-/// the card carries the app menu, and the ⋯. The text stays the row's first
-/// child, so the stars coming or going never rebuild its marquees.
+/// What the song row holds besides the song.
+pub(super) struct SongRow {
+    /// Its stars: the setting on and the width for them ([`stars_fit`]).
+    pub(super) stars: bool,
+    pub(super) extras: Extras,
+    /// The mode keys standing on the artist's line, where that is their
+    /// place ([`KeySpot::UnderStars`]), none lit there included: everything
+    /// else in the row then keeps to the title's line.
+    pub(super) small_keys: Option<Vec<widgets::player_bar::ModeKey>>,
+}
+
+/// The song (title, artist · album), its stars and the heart where a song
+/// plays, the app menu where the card carries it, and the ⋯ where it lists a
+/// mode. The text stays the row's first child, and the row the first layer
+/// under the small keys', so none of them coming or going rebuilds its
+/// marquees.
 pub(super) fn song_row(
     data: &CoverCardData<'_>,
-    compact: bool,
-    narrow: bool,
-    m: Metrics,
-    with_stars: bool,
+    body: &Body,
+    holds: SongRow,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
-    let (title, subtitle) = song_lines(bar, compact);
+    let m = body.m;
+    let SongRow {
+        stars: with_stars,
+        extras,
+        small_keys: keys,
+    } = holds;
+    let (title, subtitle) = song_lines(bar, data.room.compact());
+    let (title_line, artist_line) = song_lines_split(m);
+    // Over small keys the stars and the buttons keep to the title's line.
+    let (button_height, stars_height) = match keys {
+        Some(_) => (title_line, title_line),
+        None => (SMALL_BUTTON, m.song_row),
+    };
+    let corner = corner_width(
+        with_stars && data.song.is_some(),
+        data.song.is_some(),
+        extras,
+    );
+    let (key_width, name_inset) = small_keys(body, keys.as_ref().map_or(0, Vec::len), corner);
     let lines = column![
         widgets::marquee_text::marquee_text(title)
             .size(m.title)
             .font(theme::weighted_ui_font(Weight::Semibold))
             .color(ink.main),
-        widgets::marquee_text::marquee_text(subtitle)
-            .size(SUBTITLE_SIZE)
-            .color(ink.small),
+        container(
+            widgets::marquee_text::marquee_text(subtitle)
+                .size(SUBTITLE_SIZE)
+                .color(ink.small),
+        )
+        .padding(iced::Padding::default().right(name_inset)),
     ]
     .spacing(SONG_LINES_GAP)
     .padding(iced::Padding::default().left(BUTTON_INSET))
@@ -319,7 +368,7 @@ pub(super) fn song_row(
         };
         icon_button(
             icon,
-            SMALL_BUTTON,
+            Size::new(SMALL_BUTTON, button_height),
             SMALL_ICON,
             color,
             false,
@@ -332,18 +381,49 @@ pub(super) fn song_row(
         .song
         .as_ref()
         .filter(|_| with_stars)
-        .map(|song| song_stars(song, m, ink));
+        .map(|song| song_stars(song, stars_height, ink));
     // Where the bar would carry the app menu (no navigation draws it), the
     // card carries it in the bar's place, or it is out of reach.
-    let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar));
-    iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
+    let app_menu = extras.app_menu.then(|| app_menu_button(bar, button_height));
+    let dots = extras
+        .dots
+        .then(|| modes_menu(data, data.room.narrow(), button_height, ink));
+    let on_the_title = keys.is_some();
+    let seat = |control: Element<'static, PlayerBarMessage>| {
+        if on_the_title {
+            container(control)
+                .height(Length::Fixed(m.song_row))
+                .align_y(Alignment::Start)
+                .boxed()
+        } else {
+            control
+        }
+    };
+    let song = iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
         .push(lines)
-        .extend(stars)
-        .extend(heart)
-        .extend(app_menu)
-        .push(modes_menu(bar, narrow, data.at_top, ink))
+        .extend(
+            [stars, heart, app_menu, dots]
+                .into_iter()
+                .flatten()
+                .map(seat),
+        )
         .spacing(SONG_ROW_GAP)
         .align_y(Alignment::Center)
+        .height(Length::Fixed(m.song_row));
+    let keys = match keys {
+        Some(keys) => container(
+            container(super::keys::small_keys_line(keys, key_width, ink))
+                .center_y(Length::Fixed(artist_line)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(m.song_row))
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
+        .boxed(),
+        None => Space::new().boxed(),
+    };
+    Stack::with_children([song.boxed(), keys])
+        .width(Length::Fill)
         .height(Length::Fixed(m.song_row))
         .boxed()
 }
@@ -491,7 +571,7 @@ pub(super) fn seek_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Pl
 
 pub(super) fn transport_row(
     bar: &PlayerBarViewData,
-    slider: Option<f32>,
+    sides: Sides,
     narrow: bool,
     m: Metrics,
     ink: Ink,
@@ -529,10 +609,11 @@ pub(super) fn transport_row(
         .boxed()
     };
     let skip_color = skip_color(bar, ink);
+    let skip = Size::new(m.skip, m.skip);
     let transport = row![
         icon_button(
             "assets/icons/skip-back.svg",
-            m.skip,
+            skip,
             SKIP_ICON,
             skip_color,
             false,
@@ -541,7 +622,7 @@ pub(super) fn transport_row(
         play_button(bar, m.play),
         icon_button(
             "assets/icons/skip-forward.svg",
-            m.skip,
+            skip,
             SKIP_ICON,
             skip_color,
             false,
@@ -552,10 +633,10 @@ pub(super) fn transport_row(
     .align_y(Alignment::Center);
     let volume_icon = fixed_centered(
         svg_icon("assets/icons/volume-2.svg", SMALL_ICON, ink.small).boxed(),
-        SMALL_BUTTON,
+        sides.volume_icon,
         SMALL_BUTTON,
     );
-    let volume: Element<'static, PlayerBarMessage> = match slider {
+    let volume: Element<'static, PlayerBarMessage> = match sides.slider {
         None => volume_icon.boxed(),
         Some(length) => row![
             volume_icon,
@@ -572,10 +653,11 @@ pub(super) fn transport_row(
         .boxed(),
     };
     // Equal Fill sides keep the transport centred on the card whatever the
-    // two sides hold.
+    // two sides hold; beside mode keys the left one is as wide as it is
+    // without them, so the transport stays where it was.
     row![
         container(modes)
-            .width(Length::Fill)
+            .width(sides.left.map_or(Length::Fill, Length::Fixed))
             .align_x(Alignment::Start),
         transport,
         container(volume)

@@ -52,6 +52,7 @@
   "player_bar_card_corners": "square",
   "player_bar_card_position": "top",
   "player_bar_card_rating": false,
+  "player_bar_card_mode_keys": false,
   "player_bar_over_cover_auto_hide": false,
   "number_keys_follow_tab_order": true,
   "pane_layout": "row(62, main, queue)",

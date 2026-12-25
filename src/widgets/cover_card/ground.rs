@@ -319,7 +319,7 @@ fn picture_layer<'a>(
     }
 }
 
-fn faded(color: Color, shown: f32) -> Color {
+pub(super) fn faded(color: Color, shown: f32) -> Color {
     Color {
         a: color.a * shown,
         ..color

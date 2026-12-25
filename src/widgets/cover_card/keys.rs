@@ -1,0 +1,157 @@
+//! The card's mode keys: the modes the docked bar has buttons for, less
+//! shuffle and repeat, which have toggles in the transport row. Two columns
+//! between the rows and the small cover, or small ones on the artist's line
+//! ([`KeySpot`]; their sizes are `geometry.rs`'s). Which modes have one is
+//! [`CardModeKeys`](widgets::player_bar::CardModeKeys)'s.
+
+use iced::widget::tooltip::Position;
+
+use super::*;
+use crate::widgets::player_bar::ModeKey;
+
+/// An unlit key's ground: black, so it is a darker shade of whatever the
+/// card is drawn on, a picture too. Light cards take less of it.
+const UNLIT_ON_DARK: f32 = 0.16;
+const UNLIT_ON_LIGHT: f32 = 0.05;
+/// Its edge: white on a dark card, black on a light one.
+const EDGE_ON_DARK: f32 = 0.07;
+const EDGE_ON_LIGHT: f32 = 0.085;
+/// What is left of a key that does nothing right now (a station plays): its
+/// ground and edge, and its icon.
+const INERT_GROUND: f32 = 0.45;
+const INERT_ICON: f32 = 0.35;
+
+/// How big a key is, and its icon and corners.
+#[derive(Clone, Copy)]
+struct KeyFace {
+    size: Size,
+    icon: f32,
+    radius: iced::border::Radius,
+}
+
+/// A lit key's fill and icon: the accent's own two, or black or white where
+/// the theme's ink is too faint on its accent for an icon this small.
+fn lit_colors() -> (Color, Color) {
+    let fill = theme::accent_fill();
+    (fill, icon_on(fill, theme::on_accent_fill()))
+}
+
+/// `own` where it reads on `fill`, else the stronger of black and white.
+pub(super) fn icon_on(fill: Color, own: Color) -> Color {
+    if theme::contrast_ratio(fill, own) >= LIT_CONTRAST {
+        own
+    } else {
+        theme::legible_text_on(fill)
+    }
+}
+
+/// The least contrast of a lit key's icon on its fill.
+const LIT_CONTRAST: f32 = 4.5;
+
+/// One key. `tip` is where its tooltip opens, and how far off.
+fn mode_key(
+    key: ModeKey,
+    face: KeyFace,
+    ink: Ink,
+    tip: (Position, f32),
+) -> Element<'static, PlayerBarMessage> {
+    let KeyFace { size, icon, radius } = face;
+    let lit = key.on && key.enabled;
+    let (fill, on_fill) = lit_colors();
+    let glyph = svg_icon(key.icon, icon, if lit { on_fill } else { ink.small })
+        .opacity(if key.enabled { 1.0 } else { INERT_ICON });
+    let (ground, edge) = if lit {
+        (fill, theme::highlight_border(fill, 0.45))
+    } else {
+        let whole = if key.enabled { 1.0 } else { INERT_GROUND };
+        let (ground, edge) = if cover_frost::ink_is_light(theme::fg0()) {
+            (UNLIT_ON_DARK, faded(Color::WHITE, EDGE_ON_DARK))
+        } else {
+            (UNLIT_ON_LIGHT, faded(Color::BLACK, EDGE_ON_LIGHT))
+        };
+        (faded(Color::BLACK, ground * whole), faded(edge, whole))
+    };
+    let button = button(fixed_centered(glyph.boxed(), size.width, size.height))
+        .padding(0)
+        .style(move |_: &Theme, _| button::Style {
+            background: Some(ground.into()),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius,
+            },
+            ..Default::default()
+        })
+        .on_press_maybe(key.enabled.then_some(key.message));
+    let (position, gap) = tip;
+    widgets::menu_chrome::tooltip_apart(
+        HoverOverlay::new(button)
+            .border_radius(radius)
+            .on_accent_surface(lit)
+            .boxed(),
+        key.tip,
+        position,
+        gap,
+    )
+}
+
+/// The keys between the rows and the small cover, [`COLUMN_KEYS`] to a
+/// column, the first column next to the cover, so its keys keep their seats
+/// when a second one opens. Every tooltip opens over the cover, past the
+/// keys at its right: nowhere else would it hide no star, heart or key.
+pub(super) fn side_keys(
+    mut near: Vec<ModeKey>,
+    m: Metrics,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
+    let size = key_size(m);
+    let face = KeyFace {
+        size,
+        icon: if size.height > SMALL_BUTTON {
+            SMALL_ICON
+        } else {
+            14.0
+        },
+        radius: theme::ui_radius_sm_player(),
+    };
+    let over_the_cover = KEYS_TO_COVER + BUTTON_INSET;
+    let column = |keys: Vec<ModeKey>, gap: f32| {
+        iced::widget::Column::with_children(
+            keys.into_iter()
+                .map(|key| mode_key(key, face, ink, (Position::Right, gap))),
+        )
+        .spacing(KEY_GAP)
+        .boxed()
+    };
+    let far = near.split_off(near.len().min(COLUMN_KEYS));
+    if far.is_empty() {
+        column(near, over_the_cover)
+    } else {
+        row![
+            column(far, over_the_cover + KEY_WIDTH + KEY_GAP),
+            column(near, over_the_cover),
+        ]
+        .spacing(KEY_GAP)
+        .boxed()
+    }
+}
+
+/// The small keys on the artist's line, each `width` wide, ending on the
+/// text's inset.
+pub(super) fn small_keys_line(
+    keys: Vec<ModeKey>,
+    width: f32,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
+    let face = KeyFace {
+        size: Size::new(width, SMALL_KEY.height),
+        icon: SMALL_KEY_ICON.min(width - 3.0),
+        radius: theme::ui_radius_xs_player(),
+    };
+    let keys = keys
+        .into_iter()
+        .map(|key| mode_key(key, face, ink, (Position::Bottom, 4.0)));
+    container(iced::widget::Row::with_children(keys).spacing(SMALL_KEY_GAP))
+        .padding(iced::Padding::default().right(BUTTON_INSET))
+        .boxed()
+}

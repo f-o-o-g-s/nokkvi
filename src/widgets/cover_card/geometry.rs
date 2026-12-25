@@ -83,7 +83,12 @@ impl Metrics {
     /// [`SIDE_CLEAR`] of the transport: its two sides are as wide as each
     /// other, so the transport stays centred between them.
     fn transport_needs(self, side: f32) -> f32 {
-        2.0 * self.skip + self.play + 2.0 * TRANSPORT_GAP + 2.0 * (side + SIDE_CLEAR)
+        self.transport_width() + 2.0 * (side + SIDE_CLEAR)
+    }
+
+    /// Previous, play and next.
+    fn transport_width(self) -> f32 {
+        2.0 * self.skip + self.play + 2.0 * TRANSPORT_GAP
     }
 }
 
@@ -174,6 +179,12 @@ impl Body {
         self.tile
             .filter(|tile| !tile.above)
             .map_or(0.0, |tile| TILE_GAP + tile.side)
+    }
+
+    /// The width of the rows, from the glyphs' inset on one side to the
+    /// other's, with no mode key beside them.
+    pub(super) fn rows(&self) -> f32 {
+        Self::rows_width(self.width, self.padding, self.beside())
     }
 
     /// The height of the rows and a small cover above them.
@@ -537,28 +548,170 @@ pub(super) fn card_halo() -> f32 {
     shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs())
 }
 
-/// The width the song row's two text lines get beside the heart, the app menu where
-/// the card carries the app menu, and the ⋯ (the row's 4 px apart), from
-/// the text's own inset: what the title shows of itself with no stars.
-pub(super) fn song_text_width(body: &Body, app_menu: bool) -> f32 {
-    let rows = Body::rows_width(body.width, body.padding, body.beside());
-    let menu = if app_menu {
-        SMALL_BUTTON + SONG_ROW_GAP
-    } else {
-        0.0
-    };
-    rows - BUTTON_INSET - SMALL_BUTTON - KEBAB_WIDTH - 2.0 * SONG_ROW_GAP - menu
+/// What the settings and the card's width put on the card besides its song
+/// and its controls. Nothing here follows the modes that are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Extras {
+    /// A mode key can stand on the card
+    /// ([`CardModeKeys::can_stand`](widgets::player_bar::CardModeKeys::can_stand)).
+    pub(super) keys: bool,
+    /// The three dots have a mode to list.
+    pub(super) dots: bool,
+    /// The card carries the app menu.
+    pub(super) app_menu: bool,
+}
+
+/// The width of the song's stars, the clear space at both their ends
+/// included.
+fn stars_width() -> f32 {
+    crate::widgets::rating_stars::span(SMALL_ICON, STARS_GAP) + STARS_LEAD + STARS_CLEAR
+}
+
+/// The width of what stands right of the song's text, each with the gap
+/// before it: the stars, the heart, the app menu and the three dots.
+pub(super) fn corner_width(stars: bool, heart: bool, extras: Extras) -> f32 {
+    [
+        stars.then(stars_width),
+        heart.then_some(SMALL_BUTTON),
+        extras.app_menu.then_some(SMALL_BUTTON),
+        extras.dots.then_some(KEBAB_WIDTH),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|width| width + SONG_ROW_GAP)
+    .sum()
+}
+
+/// The width the title gets beside the heart, the app menu and the three
+/// dots, from the text's own inset, with `keys` px of the rows given to the
+/// mode keys beside them: what it shows of itself with no stars.
+pub(super) fn song_text_width(body: &Body, extras: Extras, keys: f32) -> f32 {
+    body.rows() - keys - BUTTON_INSET - corner_width(false, true, extras)
 }
 
 /// Whether the card in `body` has the width for the song's stars in its song
-/// row, left of the heart: the title keeps at least [`STARS_TITLE_FLOOR`].
-/// The card never grows for them, and the small cover, the transport and the
-/// volume never give way to them: they give way first. One answer for the
-/// drawing and its tests.
-pub(super) fn stars_fit(body: &Body, app_menu: bool) -> bool {
-    let stars = crate::widgets::rating_stars::span(SMALL_ICON, STARS_GAP)
-        + STARS_LEAD
-        + STARS_CLEAR
-        + SONG_ROW_GAP;
-    song_text_width(body, app_menu) - stars >= STARS_TITLE_FLOOR
+/// row, left of the heart, with `keys` px given to the mode keys: the title
+/// keeps at least [`STARS_TITLE_FLOOR`]. The card never grows for them, and
+/// the small cover, the transport and the volume never give way to them:
+/// they give way first. One answer for the drawing and its tests.
+pub(super) fn stars_fit(body: &Body, extras: Extras, keys: f32) -> bool {
+    song_text_width(body, extras, keys) - stars_width() - SONG_ROW_GAP >= STARS_TITLE_FLOOR
+}
+
+/// Where the mode keys stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeySpot {
+    /// No key can stand on the card.
+    Nowhere,
+    /// In columns of [`COLUMN_KEYS`] between the rows and the small cover,
+    /// the first one next to it.
+    Beside,
+    /// Small, on the artist's line, under the stars.
+    UnderStars,
+}
+
+/// Where the mode keys stand on the card in `body`: beside the small cover
+/// where it stands beside rows wide enough to give two columns and still
+/// hold the song's stars. By two columns also while one is drawn, and
+/// whether or not stars are, so no mode and no song moves the keys. Every
+/// other card has them small on the artist's line, which costs no control.
+pub(super) fn key_spot(body: &Body, extras: Extras) -> KeySpot {
+    if !extras.keys {
+        KeySpot::Nowhere
+    } else if body.beside() > 0.0 && stars_fit(body, extras, keys_width(2)) {
+        KeySpot::Beside
+    } else {
+        KeySpot::UnderStars
+    }
+}
+
+/// The columns `keys` keys stand in beside the small cover: the first is
+/// kept with none in it, so the first mode turned on moves nothing.
+pub(super) fn key_columns(keys: usize) -> usize {
+    keys.div_ceil(COLUMN_KEYS).max(1)
+}
+
+/// What `columns` of keys take of the rows' width.
+pub(super) fn keys_width(columns: usize) -> f32 {
+    if columns == 0 {
+        return 0.0;
+    }
+    let columns = columns as f32;
+    KEYS_LEAD + columns * KEY_WIDTH + (columns - 1.0) * KEY_GAP + KEYS_TO_COVER - TILE_GAP
+}
+
+/// A key beside the small cover: a column of them is as tall as it.
+pub(super) fn key_size(m: Metrics) -> Size {
+    let gaps = (COLUMN_KEYS - 1) as f32 * KEY_GAP;
+    Size::new(KEY_WIDTH, (m.rows_height() - gaps) / COLUMN_KEYS as f32)
+}
+
+/// The song row's height split between the title's line, where the stars, the
+/// heart and the menus stand over small keys, and the artist's, where those
+/// keys do.
+pub(super) fn song_lines_split(m: Metrics) -> (f32, f32) {
+    let title = m.song_row / 2.0 + 1.0;
+    (title, m.song_row - title)
+}
+
+/// The small keys on the artist's line of the card in `body`: how wide each
+/// is, and how far the artist's name stops short of the title's end for them
+/// (`corner` px stand right of the title, [`corner_width`]). They narrow
+/// before the name is down to [`ARTIST_FLOOR`].
+pub(super) fn small_keys(body: &Body, keys: usize, corner: f32) -> (f32, f32) {
+    if keys == 0 {
+        return (SMALL_KEY.width, 0.0);
+    }
+    let count = keys as f32;
+    let gaps = (count - 1.0) * SMALL_KEY_GAP;
+    // The name starts at the text's inset; the last key ends on it.
+    let line = body.rows() - 2.0 * BUTTON_INSET;
+    let width = ((line - ARTIST_FLOOR - ARTIST_CLEAR - gaps) / count)
+        .floor()
+        .clamp(SMALL_KEY_MIN, SMALL_KEY.width);
+    let taken = count * width + gaps + ARTIST_CLEAR + BUTTON_INSET;
+    (width, (taken - corner).max(0.0))
+}
+
+/// The transport row round previous, play and next, which stand where a card
+/// with no mode key has them: `keys` px come off its right end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Sides {
+    /// The width left of them; `None` for as much as there is right of them.
+    pub(super) left: Option<f32>,
+    /// The width of the volume icon's box.
+    pub(super) volume_icon: f32,
+    /// The volume slider's length, or `None` for the icon alone.
+    pub(super) slider: Option<f32>,
+}
+
+impl Sides {
+    pub(super) fn new(body: &Body, keys: f32) -> Self {
+        if keys <= 0.0 {
+            return Self {
+                left: None,
+                volume_icon: SMALL_BUTTON,
+                slider: body.slider,
+            };
+        }
+        let side = (body.rows() - body.m.transport_width()) / 2.0;
+        let right = side - keys;
+        // The slider gives way first, down to its least; then the clear
+        // space round the volume's icon, which is only drawn, not pressed.
+        let (volume_icon, slider) = match body.slider {
+            None => (right.min(SMALL_BUTTON), None),
+            Some(longest) => {
+                let room = right - VOLUME_GAP - BUTTON_INSET;
+                let length = (room - SMALL_BUTTON - VOLUME_CLEAR)
+                    .floor()
+                    .clamp(VOLUME_MIN, longest);
+                ((room - length).min(SMALL_BUTTON), Some(length))
+            }
+        };
+        Self {
+            left: Some(side),
+            volume_icon,
+            slider,
+        }
+    }
 }

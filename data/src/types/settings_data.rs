@@ -155,6 +155,8 @@ pub struct InterfaceSettingsData {
     pub player_bar_card_position: Cow<'static, str>,
     /// Rating Stars toggle (the Now Playing card's).
     pub player_bar_card_rating: bool,
+    /// All Mode Keys toggle (the Now Playing card's).
+    pub player_bar_card_mode_keys: bool,
     /// Over the Cover's Auto-Hide toggle.
     pub player_bar_over_cover_auto_hide: bool,
     /// The pane layout holds a Now Playing Card pane, which draws on the Card
@@ -247,6 +249,7 @@ impl InterfaceSettingsData {
             player_bar_card_corners: live.player_bar_card_corners.as_label().into(),
             player_bar_card_position: live.player_bar_card_position.as_label().into(),
             player_bar_card_rating: live.player_bar_card_rating,
+            player_bar_card_mode_keys: live.player_bar_card_mode_keys,
             player_bar_over_cover_auto_hide: live.player_bar_over_cover_auto_hide,
             // The app's panes know; the settings hold only a layout's text.
             layout_holds_card: false,
@@ -319,6 +322,7 @@ impl Default for InterfaceSettingsData {
             player_bar_card_corners: Cow::Borrowed("test-default"),
             player_bar_card_position: Cow::Borrowed("test-default"),
             player_bar_card_rating: true,
+            player_bar_card_mode_keys: true,
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,

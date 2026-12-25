@@ -182,6 +182,8 @@ pub struct TomlSettings {
     pub player_bar_card_position: CoverCardPosition,
     /// Whether the Now Playing card draws the playing song's stars.
     pub player_bar_card_rating: bool,
+    /// Whether the Now Playing card always has a key for each playback mode.
+    pub player_bar_card_mode_keys: bool,
     /// Whether the Over the Cover card or bar slides away when idle.
     pub player_bar_over_cover_auto_hide: bool,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
@@ -548,6 +550,7 @@ impl Default for TomlSettings {
             player_bar_card_corners: CoverCardCorners::default(),
             player_bar_card_position: CoverCardPosition::default(),
             player_bar_card_rating: true,
+            player_bar_card_mode_keys: true,
             player_bar_over_cover_auto_hide: true,
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),

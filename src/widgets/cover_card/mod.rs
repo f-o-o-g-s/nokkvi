@@ -34,7 +34,9 @@ pub(crate) use nokkvi_data::types::player_settings::{
     CoverCardCorners, CoverCardPosition, CoverCardSurface,
 };
 
-use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
+use super::player_bar::{
+    CardModeKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon,
+};
 use crate::{
     app_message::{ContextMenuId, OpenMenu},
     theme,
@@ -49,6 +51,7 @@ use crate::{
 
 mod geometry;
 mod ground;
+mod keys;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -125,6 +128,32 @@ const STARS_LEAD: f32 = 4.0;
 /// in flat mode, 498 round), so they never blink off and on as a cover
 /// widens (`the_stars_never_blink_as_a_cover_widens`).
 const STARS_TITLE_FLOOR: f32 = 116.0;
+/// The keys in one column beside the small cover.
+const COLUMN_KEYS: usize = 4;
+const KEY_WIDTH: f32 = 24.0;
+/// Between two keys of a column, and between two columns.
+const KEY_GAP: f32 = 4.0;
+/// Between the rows' text and the first column of keys, and between the last
+/// one and the small cover.
+const KEYS_LEAD: f32 = 12.0;
+const KEYS_TO_COVER: f32 = 4.0;
+/// The least volume slider beside mode keys: enough under its 14 px handle to
+/// drag.
+const VOLUME_MIN: f32 = 36.0;
+/// Between the transport and the volume's icon beside mode keys, while there
+/// is room for it: the icon's own box adds 6 px of air.
+const VOLUME_CLEAR: f32 = 4.0;
+/// A key on the artist's line, its least width on the narrowest cards, and
+/// the gap between two.
+const SMALL_KEY: Size = Size::new(18.0, 16.0);
+const SMALL_KEY_MIN: f32 = 13.0;
+const SMALL_KEY_GAP: f32 = 2.0;
+const SMALL_KEY_ICON: f32 = 11.5;
+/// Between the artist's name and the first small key.
+const ARTIST_CLEAR: f32 = 8.0;
+/// The least of the artist's name the small keys leave: about ten letters,
+/// and the rest scrolls by.
+const ARTIST_FLOOR: f32 = 64.0;
 /// How much closer to the card's edge a button sits than the text: a 16 px
 /// glyph centred in a 28 px button starts 6 px inside it.
 const BUTTON_INSET: f32 = (SMALL_BUTTON - SMALL_ICON) / 2.0;
@@ -150,6 +179,8 @@ pub(crate) struct CoverCardData<'a> {
     /// draws no stars anywhere: the song row holds the text, the heart,
     /// the app menu and the ⋯ alone.
     pub rating_stars: bool,
+    /// Which modes have a key on the card, and which its three dots list.
+    pub mode_keys: CardModeKeys,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -175,17 +206,19 @@ pub(crate) struct CoverCardData<'a> {
     pub at_top: bool,
 }
 
+/// Whether the card in `room` has its three dots: a mode lives in its menu
+/// ([`CardModeKeys::has_menu`]), or the card is too narrow for shuffle and
+/// repeat, which do nothing on a station. `Nokkvi` closes the menu with them.
+pub(crate) fn has_modes_menu(room: CardRoom, keys: CardModeKeys, station: bool) -> bool {
+    keys.has_menu(room.narrow() && !station)
+}
+
 /// The card.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
-    let compact = data.room.compact();
     let narrow = data.room.narrow();
     let body = card_body(data.room);
     let Body {
-        m,
-        padding,
-        tile,
-        slider,
-        ..
+        m, padding, tile, ..
     } = body;
     // In a pane the card is the pane, its rows (with a small cover above
     // them) centred in what is left over.
@@ -194,9 +227,24 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         CardRoom::Pane { size, .. } => size,
     };
     let top = data.room.group_top(&body);
+    let extras = Extras {
+        keys: data.mode_keys.can_stand(),
+        dots: has_modes_menu(data.room, data.mode_keys, data.bar.is_radio),
+        app_menu: data.bar.layout.app_menu,
+    };
+    let keys = widgets::player_bar::card_mode_keys(data.bar, data.mode_keys);
+    let (side_keys, small_keys, columns) = match key_spot(&body, extras) {
+        KeySpot::Nowhere => (None, None, 0),
+        KeySpot::Beside => {
+            let columns = key_columns(keys.len());
+            (Some(keys), None, columns)
+        }
+        KeySpot::UnderStars => (None, Some(keys), 0),
+    };
+    let keys_width = keys_width(columns);
     // The one switch for the stars, the setting and the width: off, the song
     // row has no stars child.
-    let stars = data.rating_stars && stars_fit(&body, data.bar.layout.app_menu);
+    let stars = data.rating_stars && stars_fit(&body, extras, keys_width);
     let visualizer = data
         .visualizer
         .as_ref()
@@ -207,16 +255,25 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     };
     let rim = Rim::on(data.surface);
     let rows = column![
-        song_row(&data, compact, narrow, m, stars, ink),
+        song_row(
+            &data,
+            &body,
+            SongRow {
+                stars,
+                extras,
+                small_keys,
+            },
+            ink,
+        ),
         container(seek_row(data.bar, ink)).padding([0.0, BUTTON_INSET]),
-        transport_row(data.bar, slider, narrow, m, ink),
+        transport_row(data.bar, Sides::new(&body, keys_width), narrow, m, ink),
     ]
     .spacing(m.row_gap)
     .width(Length::Fill);
-    // The rows, then the small cover, each a layer of its own whatever the
-    // card holds and wherever the cover sits: the rows keep their place in
-    // the tree through every step, so none rebuilds them (a marquee, a drag
-    // of a slider).
+    // The rows, then the small cover, then the mode keys beside it, each a
+    // layer of its own whatever the card holds and wherever the cover sits:
+    // the rows keep their place in the tree through every step, so none
+    // rebuilds them (a marquee, a drag of a slider).
     let layer = |content: Element<'static, PlayerBarMessage>, padding: iced::Padding| {
         container(content)
             .padding(padding)
@@ -230,7 +287,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         iced::Padding::default()
             .top(top + body.above_the_rows())
             .left(side)
-            .right(side + beside),
+            .right(side + beside + keys_width),
     );
     // The visualizer has a layer in both its places, drawn or not.
     let over_cover = |side: f32| match visualizer {
@@ -261,9 +318,20 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .boxed(),
         None => Space::new().boxed(),
     };
+    let mode_keys = match side_keys {
+        Some(side_keys) => layer(
+            keys::side_keys(side_keys, m, ink),
+            iced::Padding::default()
+                .top(top)
+                .right(padding + beside - TILE_GAP + KEYS_TO_COVER),
+        )
+        .align_x(Alignment::End)
+        .boxed(),
+        None => Space::new().boxed(),
+    };
     let layers = ground_layers(data.ground, &data.cover, size, rim, data.corners)
         .into_iter()
-        .chain([behind, rows.boxed(), small]);
+        .chain([behind, rows.boxed(), small, mode_keys]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
     // docked bar (the same message; the slider takes its own wheel first).
     // A hidden card gets no cursor from its layer's gate, so the wheel there
