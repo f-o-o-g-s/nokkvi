@@ -37,15 +37,19 @@ impl NameSet {
         self.0.iter().any(|each| each == name.key())
     }
 
+    /// The names this build doesn't know.
+    pub fn unknown<N: Named>(&self) -> impl Iterator<Item = &String> {
+        let unknown = |name: &&String| N::ALL.iter().all(|each| each.key() != *name);
+        self.0.iter().filter(unknown)
+    }
+
     /// Switch `name` on or off. The names stay in [`Named::ALL`]'s order, the
     /// ones this build doesn't know after them.
     pub fn set<N: Named>(&mut self, name: N, on: bool) {
         let known = N::ALL.iter().copied();
         let mut set =
             Self::of(known.filter(|&each| if each == name { on } else { self.has(each) }));
-        let unknown = |name: &String| N::ALL.iter().all(|each| each.key() != name);
-        set.0
-            .extend(std::mem::take(&mut self.0).into_iter().filter(unknown));
+        set.0.extend(self.unknown::<N>().cloned());
         *self = set;
     }
 }

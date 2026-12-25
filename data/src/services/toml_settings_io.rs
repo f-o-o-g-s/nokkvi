@@ -14,7 +14,11 @@ use tracing::debug;
 
 use crate::{
     types::{
-        hotkey_config::HotkeyConfig, toml_settings::TomlSettings, toml_views::TomlViewPreferences,
+        hotkey_config::HotkeyConfig,
+        library_lists::LibraryList,
+        name_set::{NameSet, Named},
+        toml_settings::TomlSettings,
+        toml_views::TomlViewPreferences,
         visualizer_config::VisualizerConfig,
     },
     utils::paths::get_config_path,
@@ -310,6 +314,28 @@ pub fn read_all_toml_sections(
     Ok(sections_from_value(&doc, current))
 }
 
+/// What the log says about the names in `library_lists` that are no view's.
+/// They do nothing and stay in the file, where a newer build may have put
+/// them, so nobody would find a misspelt one.
+fn unknown_lists(doc: &toml::Value) -> Option<String> {
+    let section = TomlSection::Settings;
+    // The file's own list. One that can't be read is told as such.
+    let lists = doc.get(section.table_name())?.get("library_lists")?;
+    let lists = lists.clone().try_into::<NameSet>().ok()?;
+    let unknown: Vec<_> = (lists.unknown::<LibraryList>())
+        .map(|name| format!("{name:?}"))
+        .collect();
+    let names: Vec<_> = LibraryList::ALL.iter().map(|list| list.key()).collect();
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "Ignoring {} in {section} library_lists in config.toml: not the name of a view. \
+             The names are {}",
+            unknown.join(", "),
+            names.join(", ")
+        )
+    })
+}
+
 /// Pure section extraction from an already-parsed document. A value that can't
 /// be read keeps its `current` one ([`section_leniently`]); a SECTION that can't
 /// degrades to `None`. Both warn, and neither poisons anything else.
@@ -333,6 +359,9 @@ fn sections_from_value(doc: &toml::Value, current: &CurrentSections) -> TomlSect
         }
     }
 
+    if let Some(line) = unknown_lists(doc) {
+        tracing::warn!("{line}");
+    }
     let mut sections = TomlSections::default();
     sections.settings = extract(doc, TomlSection::Settings, &current.settings, &mut sections);
     if let Some(map) = extract(doc, TomlSection::Hotkeys, &current.hotkeys, &mut sections) {
@@ -1245,6 +1274,32 @@ mod tests {
             sections.malformed,
             vec![super::TomlSection::Views, super::TomlSection::Visualizer]
         );
+    }
+
+    /// A name in `library_lists` that is no view's is told once for the whole
+    /// list, with the names there are. A list with none says nothing.
+    #[test]
+    fn a_misspelt_view_in_library_lists_is_told() {
+        use crate::types::{library_lists::LibraryList, name_set::Named};
+        let told = |lists: &str| {
+            let text = format!("[settings]\nlibrary_lists = {lists}\n");
+            super::unknown_lists(&toml::from_str(&text).unwrap())
+        };
+        assert_eq!(told(r#"["albums", "playlist_editor"]"#), None);
+        assert_eq!(told("[]"), None);
+        assert_eq!(
+            told(r#""albums""#),
+            None,
+            "told as a value that can't be read"
+        );
+        assert_eq!(super::unknown_lists(&toml::from_str("").unwrap()), None);
+
+        let line = told(r#"["Albums", "songs", "podcasts"]"#).expect("a line");
+        assert!(line.contains(r#""Albums", "podcasts""#), "{line}");
+        assert!(!line.contains(r#""songs""#), "{line}");
+        for list in LibraryList::ALL {
+            assert!(line.contains(list.key()), "{line}");
+        }
     }
 
     /// A launch names every value it left out, in all four sections: the next
