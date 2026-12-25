@@ -2280,6 +2280,76 @@ pub(crate) fn on_baseline<'a, Message: 'a>(
         .boxed()
 }
 
+/// Where a name's second one stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SecondName {
+    /// Right after it, cut down to `least` px where the name leaves it no more
+    /// and left out under that.
+    Beside { least: f32 },
+    /// On a line of its own.
+    Under,
+}
+
+/// A list row's name, any number of `marks` after it that always show, the
+/// `tags` that fit whole after those, and the second name.
+pub(crate) fn slot_list_name<'a, Message: Clone + 'a + 'static>(
+    text: SlotTextColumn<Message>,
+    marks: Vec<SubtitleMark>,
+    tags: Vec<TitleTag>,
+    second: SecondName,
+    style: SlotListSlotStyle,
+) -> Element<'a, Message> {
+    use iced::Alignment;
+
+    let SlotTextColumn {
+        title,
+        title_on_press,
+        title_size,
+        subtitle,
+        subtitle_on_press,
+        subtitle_size,
+        is_bold,
+    } = text;
+    let gap = (title_size * 0.75).round();
+    let close = (title_size * 0.5).round();
+    let name = title_line(title, title_on_press, title_size, is_bold, style);
+    let mut line = crate::widgets::fit_row::FitRow::new(name).spacing(close);
+    if !marks.is_empty() {
+        let marks = marks
+            .into_iter()
+            .map(|mark| mark_glyph(mark, subtitle_size, style));
+        let marks = iced::widget::Row::with_children(marks)
+            .spacing((subtitle_size * 0.3).round())
+            .align_y(Alignment::Center);
+        line = line.keep(marks.boxed());
+    }
+    let tag_size = (title_size * 0.72).round();
+    for tag in tags {
+        line = line.push(title_tag_chip(tag, tag_size, style, style.text_color.a));
+    }
+    let on_press = subtitle_on_press.filter(|_| crate::theme::is_slot_text_links());
+    let content: Element<'a, Message> = if subtitle.is_empty() {
+        line.boxed()
+    } else {
+        let subtitle = subtitle_line(subtitle, on_press, subtitle_size, None, style);
+        match second {
+            SecondName::Beside { least } => {
+                let subtitle = on_baseline(subtitle, subtitle_size, title_size);
+                line.rest(subtitle, least, gap).boxed()
+            }
+            SecondName::Under => column![line, subtitle]
+                .spacing(SLOT_LIST_COL_SPACING)
+                .boxed(),
+        }
+    };
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .align_y(Alignment::Center)
+        .boxed()
+}
+
 /// [`slot_list_text_column_marked`] on one line: the subtitle right after the
 /// title, cut down to `least` px where the title leaves it no more and left
 /// out under that. The mark stands between them and always shows.

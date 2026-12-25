@@ -1,7 +1,9 @@
-//! The rows of a scrolling list that are one line high: the sizes their cells
-//! are drawn at, the cells every view's rows share, and the row itself.
+//! The rows of a scrolling list that are one line high: the sizes a list's
+//! cells are drawn at, the cells every row of any list shares, and the row
+//! itself, all at full strength: a list has no far rows that fade. A library
+//! view's rows ([`super::library_row`]) are made of them too.
 //!
-//! A view asks [`OneLineSizes`] for its columns, lets [`LineColumns::fit`]
+//! A view asks [`RowSizes`] for its columns, lets [`LineColumns::fit`]
 //! decide which of them the row has room for, and hands [`one_line_row`] what
 //! each one says ([`LineCell`]). Each column keeps the width it is given; the
 //! title and the dimmer name right after it share what is left, by measure.
@@ -21,8 +23,8 @@ use super::{
 use crate::widgets::{
     list_layout::ListLayout,
     slot_list::{
-        self, FavoriteIconKind, SLOT_LIST_SLOT_PADDING, STAR_ROW_SPACING, SlotListRowContext,
-        SlotListRowMetrics, SlotListSlotStyle, SlotTextColumn, SubtitleMark, slot_list_text,
+        self, FavoriteIconKind, SLOT_LIST_SLOT_PADDING, STAR_ROW_SPACING, SlotListRowMetrics,
+        SlotListSlotStyle, SlotTextColumn, SubtitleMark, slot_list_text,
     },
     text_measure::{TextFace, text_width},
 };
@@ -69,10 +71,10 @@ impl NameShare {
     };
 }
 
-/// The sizes a list's one-line rows are drawn at: Row Density's letters and
-/// what follows from them. One set for the whole list.
+/// The sizes a list's rows are drawn at: Row Density's letters and what follows
+/// from them. One set for the whole list.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct OneLineSizes {
+pub(crate) struct RowSizes {
     pub title: f32,
     pub artist: f32,
     /// Everything after the title, the index and the track number.
@@ -82,7 +84,7 @@ pub(crate) struct OneLineSizes {
     pub cover: f32,
 }
 
-impl OneLineSizes {
+impl RowSizes {
     /// The sizes of rows `height` px tall, `metrics` being their letters.
     /// `cards`: they are drawn as rounded cards, with a gap between them.
     pub(crate) fn new(height: f32, metrics: &SlotListRowMetrics, cards: bool) -> Self {
@@ -213,7 +215,7 @@ pub(crate) struct SongFigures {
 
 impl SongFigures {
     /// What the songs of `layout` need, in a list of `count` rows in all.
-    pub(crate) fn of(layout: &ListLayout, count: usize, sizes: &OneLineSizes) -> Self {
+    pub(crate) fn of(layout: &ListLayout, count: usize, sizes: &RowSizes) -> Self {
         Self {
             index: sizes.index(count),
             number: layout.grouped().then(|| sizes.number()),
@@ -241,7 +243,7 @@ pub(crate) struct SongTicks {
 /// heart never go.
 pub(crate) fn song_columns(
     width: f32,
-    sizes: &OneLineSizes,
+    sizes: &RowSizes,
     figures: &SongFigures,
     ticked: SongTicks,
     sorted: Option<SongCell>,
@@ -268,10 +270,10 @@ pub(crate) fn song_columns(
             .then(|| sizes.stars_column(SongCell::Stars).leaving(3)),
         ticked
             .time
-            .then(|| OneLineSizes::figures_column(SongCell::Time, figures.time)),
+            .then(|| RowSizes::figures_column(SongCell::Time, figures.time)),
         ticked
             .plays
-            .then(|| OneLineSizes::figures_column(SongCell::Plays, figures.plays).leaving(0)),
+            .then(|| RowSizes::figures_column(SongCell::Plays, figures.plays).leaving(0)),
         ticked.heart.then(|| sizes.heart_column(SongCell::Heart)),
     ];
     LineColumns::fit(width, sizes, lead, after.into_iter().flatten(), sorted)
@@ -281,7 +283,7 @@ pub(crate) fn song_columns(
 /// brings in.
 pub(crate) fn queue_song_columns(
     width: f32,
-    sizes: &OneLineSizes,
+    sizes: &RowSizes,
     figures: &SongFigures,
     ticked: &QueueColumnVisibility,
     sort: Option<QueueSortMode>,
@@ -309,9 +311,32 @@ pub(crate) fn queue_song_columns(
     song_columns(width, sizes, figures, ticks, sorted)
 }
 
-/// What leads a one-line row.
-pub(crate) enum OneLineLead<'a> {
-    Cover(Option<&'a Handle>),
+/// A row's picture.
+pub(crate) enum RowCover<'a> {
+    /// One picture, or the square it comes to: in the cover's own colour where
+    /// the server says it.
+    One(Option<&'a Handle>, Option<[u8; 3]>),
+    /// The four covers a playlist or a genre is known by.
+    Tiles(Vec<&'a Handle>),
+}
+
+impl<'a> RowCover<'a> {
+    /// The picture `size` px a side.
+    pub(crate) fn draw<M: 'a>(self, size: f32) -> Element<'a, M> {
+        match self {
+            Self::One(handle, fill) => {
+                slot_list::slot_list_artwork_column_filled(handle, size, true, false, 1.0, fill)
+            }
+            Self::Tiles(tiles) => {
+                slot_list::slot_list_artwork_quad_column(&tiles, size, true, false, 1.0)
+            }
+        }
+    }
+}
+
+/// What leads a row.
+pub(crate) enum RowLead<'a> {
+    Cover(RowCover<'a>),
     /// A track number, empty for a song without one; `None` where none of the
     /// album's songs has any.
     Number(Option<String>),
@@ -323,12 +348,28 @@ pub(crate) struct NameLink<M> {
     pub open: Option<M>,
 }
 
+impl<M> NameLink<M> {
+    pub(crate) fn plain(name: String) -> Self {
+        Self { name, open: None }
+    }
+
+    /// `name`, which opens `page` while slot text links are on.
+    pub(crate) fn to(name: String, page: Option<M>) -> Self {
+        Self {
+            name,
+            open: page.filter(|_| crate::theme::is_slot_text_links()),
+        }
+    }
+}
+
 /// What one column of a row says.
 pub(crate) enum LineCell<'a, M> {
     /// A name, from the left, cut to its column.
     Name(NameLink<M>),
     /// A number with its unit, a time or a date, against the right edge.
     Figures(String),
+    /// Figures that open a page.
+    Count(NameLink<M>),
     Stars {
         rating: usize,
         /// The message a click on a star sends.
@@ -344,97 +385,116 @@ pub(crate) enum LineCell<'a, M> {
 pub(crate) struct OneLineRow<'a, M> {
     /// What the Index column says.
     pub index: String,
-    pub lead: OneLineLead<'a>,
+    pub lead: RowLead<'a>,
     /// The title and, where the row names one, the artist after it.
     pub text: SlotTextColumn<M>,
     pub mark: Option<SubtitleMark>,
 }
 
-/// A row on one line, as the content of its button: `row`, then what `cell`
-/// says for each of `columns`. A column it has nothing for is left out of this
-/// row, whose title takes the room (the album of a song under its header).
-pub(crate) fn one_line_row<'a, C: Copy + PartialEq, M: Clone + 'static>(
-    row: OneLineRow<'a, M>,
-    columns: &LineColumns<C>,
-    mut cell: impl FnMut(C) -> Option<LineCell<'a, M>>,
-    sizes: &OneLineSizes,
-    style: SlotListSlotStyle,
-    ctx: &SlotListRowContext,
-    is_current: bool,
-) -> Element<'a, M> {
-    let small = |text: String, color| {
-        slot_list::on_baseline(
-            slot_list_text(text, sizes.small, color),
-            sizes.small,
-            sizes.title,
-        )
-    };
-    let framed = |content: Element<'a, M>, width: f32, align: Alignment| {
-        container(content)
-            .width(Length::Fixed(width))
-            .height(Length::Fill)
-            .clip(true)
-            .align_x(align)
-            .align_y(Alignment::Center)
-            .boxed()
-    };
+/// A cell `width` px wide, its content cut to it.
+fn framed<'a, M: 'a>(content: Element<'a, M>, width: f32, align: Alignment) -> Element<'a, M> {
+    container(content)
+        .width(Length::Fixed(width))
+        .height(Length::Fill)
+        .clip(true)
+        .align_x(align)
+        .align_y(Alignment::Center)
+        .boxed()
+}
 
-    let mut line = Row::<Element<'a, M>>::new()
-        .spacing(SONG_ROW_COLUMN_SPACING)
-        .align_y(Alignment::Center);
-    if let Some(width) = columns.index {
-        let ink =
-            slot_list::slot_list_static_icon_color(style, crate::theme::fg4(), ctx.opacity * 0.7);
-        line = line.push(framed(small(row.index, ink), width, Alignment::End));
-    }
-    match (row.lead, columns.lead) {
-        (OneLineLead::Cover(handle), Some(size)) if columns.cover => {
-            line = line.push(slot_list::slot_list_artwork_column(
-                handle,
-                size,
-                ctx.is_center,
-                is_current,
-                ctx.opacity,
-            ));
-        }
-        (OneLineLead::Number(number), Some(width)) if columns.cover || number.is_some() => {
-            let ink =
-                slot_list::slot_list_static_icon_color(style, crate::theme::fg4(), ctx.opacity);
-            line = line.push(framed(
-                small(number.unwrap_or_default(), ink),
-                width,
-                Alignment::End,
-            ));
+/// The row's figures and their like, in letters of `sizes.small`. On one line
+/// they stand on the title's baseline, `beside` being its size; in a taller row
+/// each is centred, `beside` its own.
+fn small<'a, M: 'a>(
+    text: String,
+    sizes: &RowSizes,
+    beside: f32,
+    ink: iced::Color,
+) -> Element<'a, M> {
+    let text = slot_list_text(text, sizes.small, ink);
+    slot_list::on_baseline(text, sizes.small, beside)
+}
+
+/// The index cell, faint.
+pub(crate) fn index_cell<'a, M: 'a>(
+    label: String,
+    width: f32,
+    sizes: &RowSizes,
+    beside: f32,
+    style: SlotListSlotStyle,
+) -> Element<'a, M> {
+    let ink = slot_list::slot_list_static_icon_color(style, crate::theme::fg4(), 0.7);
+    framed(small(label, sizes, beside, ink), width, Alignment::End)
+}
+
+/// The cell before the title, pushed in by the columns' indent: `None` for a
+/// row that starts with its title.
+pub(crate) fn lead_cell<'a, C: Copy + PartialEq, M: 'a>(
+    lead: RowLead<'a>,
+    columns: &LineColumns<C>,
+    sizes: &RowSizes,
+    style: SlotListSlotStyle,
+) -> Option<Element<'a, M>> {
+    let cell = match (lead, columns.lead) {
+        (RowLead::Cover(cover), Some(size)) if columns.cover => cover.draw(size),
+        (RowLead::Number(number), Some(width)) if columns.cover || number.is_some() => {
+            let ink = slot_list::slot_list_static_icon_color(style, crate::theme::fg4(), 1.0);
+            let number = small(number.unwrap_or_default(), sizes, sizes.title, ink);
+            framed(number, width, Alignment::End)
         }
         // A lone song without its cover starts at the row's edge.
-        (OneLineLead::Cover(_) | OneLineLead::Number(_), _) => {}
+        (RowLead::Cover(_) | RowLead::Number(_), _) => return None,
+    };
+    Some(pushed_in(cell, columns.indent))
+}
+
+/// `content` with `indent` px before it.
+fn pushed_in<'a, M: 'a>(content: Element<'a, M>, indent: f32) -> Element<'a, M> {
+    if indent == 0.0 {
+        return content;
     }
-    line = line.push(slot_list::slot_list_text_beside(
-        row.text,
-        row.mark,
-        style,
-        OneLineSizes::artist_least(sizes.artist),
-    ));
+    let left = iced::Padding {
+        left: indent,
+        ..iced::Padding::ZERO
+    };
+    container(content).padding(left).boxed()
+}
+
+/// What `cell` says for each of `columns` after the title. A column it has
+/// nothing for is left out, and the title takes the room.
+pub(crate) fn column_cells<'a, C: Copy + PartialEq, M: Clone + 'static>(
+    columns: &LineColumns<C>,
+    mut cell: impl FnMut(C) -> Option<LineCell<'a, M>>,
+    sizes: &RowSizes,
+    beside: f32,
+    style: SlotListSlotStyle,
+) -> Vec<Element<'a, M>> {
+    let link = |link: NameLink<M>| {
+        let text = crate::widgets::link_text::LinkText::new(link.name)
+            .size(sizes.small)
+            .color(style.subtext_color)
+            .hover_color(style.hover_text_color)
+            .font(crate::theme::ui_font())
+            .on_press(link.open);
+        slot_list::on_baseline(text, sizes.small, beside)
+    };
+    let mut cells = Vec::with_capacity(columns.after.len());
     for column in &columns.after {
         let (content, align) = match cell(column.id) {
             None => continue,
-            Some(LineCell::Name(link)) => {
-                let text = crate::widgets::link_text::LinkText::new(link.name)
-                    .size(sizes.small)
-                    .color(style.subtext_color)
-                    .hover_color(style.hover_text_color)
-                    .font(crate::theme::ui_font())
-                    .on_press(link.open);
-                let text = container(slot_list::on_baseline(text, sizes.small, sizes.title));
+            Some(LineCell::Name(name)) => {
                 let lead = iced::Padding {
                     left: COLUMN_LEAD,
                     ..iced::Padding::ZERO
                 };
-                (text.padding(lead).boxed(), Alignment::Start)
+                let name = container(link(name)).padding(lead);
+                (name.boxed(), Alignment::Start)
             }
             Some(LineCell::Figures(figures)) => {
-                (small(figures, style.subtext_color), Alignment::End)
+                let figures = small(figures, sizes, beside, style.subtext_color);
+                (figures, Alignment::End)
             }
+            Some(LineCell::Count(count)) => (link(count), Alignment::End),
             Some(LineCell::Stars { rating, rate }) => (
                 slot_list::slot_list_star_rating(rating, sizes.star, style, None, Some(rate)),
                 Alignment::End,
@@ -450,15 +510,51 @@ pub(crate) fn one_line_row<'a, C: Copy + PartialEq, M: Clone + 'static>(
                 Alignment::Center,
             ),
         };
-        line = line.push(framed(content, column.width, align));
+        cells.push(framed(content, column.width, align));
     }
-    line.padding(iced::Padding {
-        left: SLOT_LIST_SLOT_PADDING + columns.indent,
-        right: columns.right_padding(),
-        ..iced::Padding::ZERO
-    })
-    .height(Length::Fill)
-    .boxed()
+    cells
+}
+
+/// A row's cells side by side, between its edges.
+pub(crate) fn cells_in_a_row<'a, C: Copy + PartialEq, M: 'a>(
+    columns: &LineColumns<C>,
+    cells: impl IntoIterator<Item = Element<'a, M>>,
+) -> Element<'a, M> {
+    Row::with_children(cells)
+        .spacing(SONG_ROW_COLUMN_SPACING)
+        .align_y(Alignment::Center)
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            right: columns.right_padding(),
+            ..iced::Padding::ZERO
+        })
+        .height(Length::Fill)
+        .boxed()
+}
+
+/// A row on one line, as the content of its button: `row`, then what `cell`
+/// says for each of `columns`. A column it has nothing for is left out of this
+/// row, whose title takes the room (the album of a song under its header).
+pub(crate) fn one_line_row<'a, C: Copy + PartialEq, M: Clone + 'static>(
+    row: OneLineRow<'a, M>,
+    columns: &LineColumns<C>,
+    cell: impl FnMut(C) -> Option<LineCell<'a, M>>,
+    sizes: &RowSizes,
+    style: SlotListSlotStyle,
+) -> Element<'a, M> {
+    let index = columns
+        .index
+        .map(|width| index_cell(row.index, width, sizes, sizes.title, style));
+    let lead = lead_cell(row.lead, columns, sizes, style);
+    let title = slot_list::slot_list_text_beside(
+        row.text,
+        row.mark,
+        style,
+        RowSizes::artist_least(sizes.artist),
+    );
+    let after = column_cells(columns, cell, sizes, sizes.title, style);
+    let cells = index.into_iter().chain(lead).chain([title]).chain(after);
+    cells_in_a_row(columns, cells)
 }
 
 #[cfg(test)]
@@ -466,7 +562,7 @@ mod tests {
     use super::*;
 
     /// Row Density's four steps, flat and as cards, in List and in Albums.
-    fn every_size() -> Vec<(OneLineSizes, SongFigures)> {
+    fn every_size() -> Vec<(RowSizes, SongFigures)> {
         use crate::widgets::list_layout::{ListItem, ListMetrics};
         let mut all = Vec::new();
         for (letters, song) in [(50.0, 28.0), (70.0, 40.0), (90.0, 50.0), (110.0, 56.0)] {
@@ -494,7 +590,7 @@ mod tests {
                     let layout = ListLayout::new(&items, metrics, grouped);
                     let card = if cards { letters - 3.0 } else { letters };
                     let letters = SlotListRowMetrics::from_row(card);
-                    let sizes = OneLineSizes::new(song, &letters, cards);
+                    let sizes = RowSizes::new(song, &letters, cards);
                     let figures = SongFigures::of(&layout, layout.item_count(), &sizes);
                     all.push((sizes, figures));
                 }
@@ -503,7 +599,7 @@ mod tests {
         all
     }
 
-    fn compact() -> (OneLineSizes, SongFigures) {
+    fn compact() -> (RowSizes, SongFigures) {
         every_size()[0]
     }
 
@@ -546,7 +642,7 @@ mod tests {
     /// The Queue's columns at `width`.
     fn of(
         width: f32,
-        (sizes, figures): &(OneLineSizes, SongFigures),
+        (sizes, figures): &(RowSizes, SongFigures),
         ticked: &QueueColumnVisibility,
         sort: Option<QueueSortMode>,
     ) -> LineColumns<SongCell> {
@@ -644,14 +740,14 @@ mod tests {
                         assert!(columns.title_room(width) >= 40.0, "{at}");
                     }
                     let room = columns.title_room(width);
-                    if room < OneLineSizes::title_least(sizes.title) {
+                    if room < RowSizes::title_least(sizes.title) {
                         let left = shown(&columns);
                         assert!(left.iter().all(|cell| Some(*cell) == sorted), "{at}");
                     }
-                    if room < OneLineSizes::title_least_beside_sorted(sizes.title) {
+                    if room < RowSizes::title_least_beside_sorted(sizes.title) {
                         assert!(shown(&columns).is_empty(), "{at}");
                     }
-                    if columns.title_room(width) >= OneLineSizes::artist_least(sizes.artist)
+                    if columns.title_room(width) >= RowSizes::artist_least(sizes.artist)
                         && width >= 420.0
                     {
                         assert!(columns.index.is_some() && columns.cover, "{at}");
@@ -691,19 +787,19 @@ mod tests {
     /// same number of pixels.
     #[test]
     fn the_titles_limits_grow_with_its_letters() {
-        assert_eq!(OneLineSizes::title_least(compact().0.title), 150.0);
+        assert_eq!(RowSizes::title_least(compact().0.title), 150.0);
         assert_eq!(
-            OneLineSizes::title_least_beside_sorted(compact().0.title),
+            RowSizes::title_least_beside_sorted(compact().0.title),
             100.0
         );
         for (sizes, _) in every_size() {
-            let letters = OneLineSizes::title_least(sizes.title) / sizes.title;
+            let letters = RowSizes::title_least(sizes.title) / sizes.title;
             assert!((letters - 150.0 / 13.0).abs() < 0.05, "{sizes:?}");
         }
         // The owner's Comfortable list: the stars make room there, and stay at
         // Compact.
         let ticks = QueueColumnVisibility::default();
-        let at = |list: (OneLineSizes, SongFigures)| shown(&of(516.0, &list, &ticks, None));
+        let at = |list: (RowSizes, SongFigures)| shown(&of(516.0, &list, &ticks, None));
         assert_eq!(at(compact()), [SongCell::Stars]);
         assert!(at(every_size()[8]).is_empty());
     }
@@ -743,13 +839,13 @@ mod tests {
     /// letters; a cover clears its row by whole pixels.
     #[test]
     fn sizes_follow_the_letters() {
-        assert_eq!(OneLineSizes::artist_least(compact().0.artist), 56.0);
+        assert_eq!(RowSizes::artist_least(compact().0.artist), 56.0);
         assert_eq!(compact().0.cover, 22.0);
-        assert_eq!(OneLineSizes::cover(28.0, true), 18.0);
+        assert_eq!(RowSizes::cover(28.0, true), 18.0);
         let least: Vec<f32> = every_size()
             .iter()
             .step_by(4)
-            .map(|(sizes, _)| OneLineSizes::artist_least(sizes.artist))
+            .map(|(sizes, _)| RowSizes::artist_least(sizes.artist))
             .collect();
         assert!(least.is_sorted_by(|a, b| a < b), "{least:?}");
     }

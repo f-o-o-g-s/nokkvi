@@ -673,7 +673,7 @@ impl AlbumsPage {
 
 /// Dynamic-slot value based on current sort mode. Rating and MostPlayed are
 /// no longer rendered here — they're dedicated, toggleable columns now.
-fn get_extra_column_value(album: &AlbumUIViewData, sort_mode: SortMode) -> String {
+pub(crate) fn get_extra_column_value(album: &AlbumUIViewData, sort_mode: SortMode) -> String {
     match sort_mode {
         SortMode::RecentlyAdded => album
             .created_at

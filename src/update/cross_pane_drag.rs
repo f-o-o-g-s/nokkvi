@@ -774,7 +774,7 @@ impl Nokkvi {
         use iced::{Alignment, Length, widget::row};
 
         use crate::{
-            views::one_line_row::OneLineSizes,
+            views::one_line_row::RowSizes,
             widgets::slot_list::{
                 SLOT_LIST_SLOT_PADDING, SlotListRowMetrics, SlotListSlotStyle, SlotTextColumn,
                 slot_list_artwork_column, slot_list_text_beside,
@@ -783,13 +783,7 @@ impl Nokkvi {
 
         let metrics = SlotListRowMetrics::from_row(letters);
         row![
-            slot_list_artwork_column(
-                artwork,
-                OneLineSizes::cover(height, false),
-                true,
-                false,
-                1.0
-            ),
+            slot_list_artwork_column(artwork, RowSizes::cover(height, false), true, false, 1.0),
             slot_list_text_beside(
                 SlotTextColumn {
                     title,
@@ -802,7 +796,7 @@ impl Nokkvi {
                 },
                 None,
                 SlotListSlotStyle::drag_preview(),
-                OneLineSizes::artist_least(metrics.subtitle_size),
+                RowSizes::artist_least(metrics.subtitle_size),
             ),
         ]
         .spacing(6.0)

@@ -6,14 +6,14 @@
 //! so every row of a list shows the same. Each column keeps the width it is
 //! given; the title and the name after it share what is left.
 
-use super::{one_line_row::OneLineSizes, song_list_pane::SONG_ROW_COLUMN_SPACING};
+use super::{one_line_row::RowSizes, song_list_pane::SONG_ROW_COLUMN_SPACING};
 use crate::widgets::slot_list::SLOT_LIST_SLOT_PADDING;
 
 /// The row's right edge, and beside a column that brings room of its own.
 const RIGHT_PADDING: f32 = 12.0;
 const RIGHT_PADDING_BESIDE_ROOM: f32 = 4.0;
 
-/// A column after a one-line row's title. [`OneLineSizes`] makes them: a
+/// A column after a one-line row's title. [`RowSizes`] makes them: a
 /// `name`, `figures`, `stars` or a `heart`, each at the width it needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LineColumn<C> {
@@ -40,7 +40,8 @@ impl<C> LineColumn<C> {
 /// what is not ticked.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct LineLead {
-    /// Room before everything else: a row under an open parent.
+    /// Room before the cover or the number, after the index: a row under an
+    /// open parent is pushed in by it.
     pub indent: f32,
     pub index: Option<f32>,
     pub cover: Option<f32>,
@@ -60,17 +61,33 @@ pub(crate) struct LineColumns<C> {
     pub cover: bool,
     /// Those after the title, from the left.
     pub after: Vec<LineColumn<C>>,
+    /// None had to step aside.
+    pub whole: bool,
+}
+
+impl<C> LineColumns<C> {
+    /// A cover, where `cover`, and nothing after the name: an album's header.
+    pub(crate) fn bare(cover: bool) -> Self {
+        Self {
+            indent: 0.0,
+            index: None,
+            lead: None,
+            cover,
+            after: Vec::new(),
+            whole: true,
+        }
+    }
 }
 
 impl<C: Copy + PartialEq> LineColumns<C> {
     /// What a row `width` px wide shows of `lead` and `after`. While the title
-    /// has less than [`OneLineSizes::title_least`], the columns that may step
+    /// has less than [`RowSizes::title_least`], the columns that may step
     /// aside do, one by one in their turn. The one the list is `sorted` by goes
     /// last, and stays with less room for the title. In a sliver the index and
     /// then the cover follow.
     pub(crate) fn fit(
         width: f32,
-        sizes: &OneLineSizes,
+        sizes: &RowSizes,
         lead: LineLead,
         after: impl IntoIterator<Item = LineColumn<C>>,
         sorted: Option<C>,
@@ -81,6 +98,7 @@ impl<C: Copy + PartialEq> LineColumns<C> {
             lead: lead.cover.or(lead.number),
             cover: lead.cover.is_some(),
             after: after.into_iter().collect(),
+            whole: true,
         };
         let mut turns: Vec<_> = columns
             .after
@@ -93,23 +111,29 @@ impl<C: Copy + PartialEq> LineColumns<C> {
         turns.sort_by_key(|(sorted, turn, _)| (*sorted, *turn));
         for (sorted, _, id) in turns {
             let least = if sorted {
-                OneLineSizes::title_least_beside_sorted(sizes.title)
+                RowSizes::title_least_beside_sorted(sizes.title)
             } else {
-                OneLineSizes::title_least(sizes.title)
+                RowSizes::title_least(sizes.title)
             };
             if columns.title_room(width) >= least {
                 break;
             }
             columns.after.retain(|column| column.id != id);
+            columns.whole = false;
         }
-        if columns.title_room(width) < OneLineSizes::artist_least(sizes.artist) {
+        if columns.title_room(width) < RowSizes::artist_least(sizes.artist) {
             columns.index = None;
         }
-        if columns.title_room(width) < OneLineSizes::artist_least(sizes.artist) && columns.cover {
+        if columns.title_room(width) < RowSizes::artist_least(sizes.artist) && columns.cover {
             columns.cover = false;
             columns.lead = lead.number;
         }
         columns
+    }
+
+    /// Whether `id`'s column is there.
+    pub(crate) fn shows(&self, id: C) -> bool {
+        self.after.iter().any(|column| column.id == id)
     }
 
     /// The width `id`'s column has, `None` when it is not there.
@@ -145,8 +169,8 @@ mod tests {
     use crate::widgets::slot_list::SlotListRowMetrics;
 
     /// One-line rows at Compact.
-    fn sizes() -> OneLineSizes {
-        OneLineSizes::new(28.0, &SlotListRowMetrics::from_row(50.0), false)
+    fn sizes() -> RowSizes {
+        RowSizes::new(28.0, &SlotListRowMetrics::from_row(50.0), false)
     }
 
     fn column(id: char, leaves: Option<u8>) -> LineColumn<char> {

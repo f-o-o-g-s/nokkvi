@@ -31,6 +31,8 @@ use crate::{
 mod update;
 mod view;
 
+pub(crate) use view::get_extra_column_value;
+
 /// Albums page local state
 #[derive(Debug)]
 pub struct AlbumsPage {
