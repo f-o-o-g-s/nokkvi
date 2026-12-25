@@ -40,7 +40,7 @@ pub struct ListMetrics {
     /// The row height whose letters every song is drawn in: a smaller row
     /// keeps the type, so the list reads as one.
     pub letters: f32,
-    /// Songs are one line each (Queue Row Height's One Line), under a header
+    /// Songs are one line each (List Row Height's One Line), under a header
     /// or not.
     pub one_line: bool,
 }

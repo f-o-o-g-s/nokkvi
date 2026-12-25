@@ -81,4 +81,4 @@ Root dispatch in `update/mod.rs`; `ls src/update/` for handler files.
 ## View Data Refresh
 
 - **Manual**: `r` → the view's `reload_message()`; the header Refresh button → `RefreshViewData` → `handle_common_view_action`'s `reload_msg`. Both bust the cache and refetch.
-- **Automatic**: a Navidrome SSE event → `update/library_refresh.rs` → a background reload (gotchas/paged-loads.md). Playlists reload whole and keep their row, skipped under Random like the paged views; Genres reload whole and go back to the top. `suppress_library_refresh_toasts` silences its toast.
+- **Automatic**: a Navidrome SSE event → `update/library_refresh.rs` → a background reload (gotchas/paged-loads.md). Playlists reload whole and keep their row, skipped under Random like the paged views; Genres reload whole: a list keeps its place (`reload_genres_in_background`), the slots go back to the top. `suppress_library_refresh_toasts` silences its toast.

@@ -126,7 +126,7 @@ define_labeled_enum! {
         /// scrolled a row at a time with the focused one in the middle.
         #[default]
         Slots { label: "Slots", wire: "slots" },
-        /// A plain list: rows of the chosen Queue Row Height, scrolled freely.
+        /// A plain list: rows of the chosen List Row Height, scrolled freely.
         List { label: "List", wire: "list" },
         /// The list, with neighbouring songs of one album under a header.
         Albums { label: "Albums", wire: "albums" },
