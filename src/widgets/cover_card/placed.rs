@@ -1,5 +1,5 @@
 //! `Placed`: the card's parts, each in the box the geometry gives it
-//! ([`Seats`]).
+//! ([`Seats`](super::geometry::Seats)).
 //!
 //! The tall card and the wide one hold the same parts in the same order and
 //! differ only in the boxes. As rows of rows they would be two trees, and iced

@@ -469,7 +469,7 @@ pub(crate) fn lifted_player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
 }
 
 /// Whether the lifted bar names what plays: the mini player always does, the
-/// Standard bar while it carries the strip ([`lifted_strip_edge`]). A song
+/// bar while it carries the strip ([`lifted_player_bar_strip_edge`]). A song
 /// that changes by itself brings the lifted bar up only then.
 #[inline]
 pub(crate) fn lifted_bar_names_song() -> bool {

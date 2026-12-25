@@ -266,6 +266,8 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
         ("default", "Row Density"),
         ("slot list", "Row Density"),
         ("slot text links", "Clickable Text Links"),
+        ("slot list up", "List Up"),
+        ("slot list down", "List Down"),
         ("big covers", "Show as a List"),
         ("slots", "Queue Layout"),
     ] {

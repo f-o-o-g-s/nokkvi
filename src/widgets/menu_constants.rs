@@ -51,6 +51,21 @@ pub(crate) const MENU_TEXT_SIZE: f32 = 13.0;
 /// Vertical height allocated to a single menu item (px).
 pub(crate) const MENU_ITEM_HEIGHT: f32 = 28.0;
 
+/// What each of a menu's `rows` rows gives up of its height where the menu is
+/// `over` px too tall for its window: what is over, shared among them, up to
+/// the `spare` px a row has beside its words (past that the menu scrolls or is
+/// cut). A menu that fits gives up nothing.
+pub(crate) fn row_gives_up(over: f32, rows: usize, spare: f32) -> f32 {
+    /// Rows that fill the room to the last bit can round over it, and iced
+    /// draws a scrollbar for that.
+    const HAIR: f32 = 0.05;
+    if over > 0.0 {
+        ((over + HAIR) / rows.max(1) as f32).min(spare)
+    } else {
+        0.0
+    }
+}
+
 /// Vertical padding applied above and below the menu's outermost border (px).
 pub(crate) const MENU_PADDING: f32 = 4.0;
 

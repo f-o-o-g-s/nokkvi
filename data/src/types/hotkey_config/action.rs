@@ -397,16 +397,16 @@ define_hotkey_actions! {
 
         // --- Slot list navigation (category: "Navigation") ---
         SlotListUp {
-            display: "Slot List Up",
-            description: "Navigate up in the slot list",
+            display: "List Up",
+            description: "Move up in the list",
             category: "Navigation",
             toml_key: "slot_list_up",
             settings_key: "hotkey.slot_list_up",
             default: KeyCombo::key(KeyCode::Backspace),
         },
         SlotListDown {
-            display: "Slot List Down",
-            description: "Navigate down in the slot list",
+            display: "List Down",
+            description: "Move down in the list",
             category: "Navigation",
             toml_key: "slot_list_down",
             settings_key: "hotkey.slot_list_down",

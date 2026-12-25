@@ -1414,7 +1414,7 @@ impl Nokkvi {
                 .is_some_and(|bar| bar.contains(position));
         self.lifted_bar.bar_hovered = on_bar;
         if host.contains(position) {
-            self.lifted_bar.stamp_pointer(now, HIDE_DELAY);
+            self.lifted_bar.stamp_pointer(now);
         } else {
             self.lifted_bar.cut_pointer(now, LEAVE_DELAY);
         }

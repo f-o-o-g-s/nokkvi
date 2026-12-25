@@ -27,7 +27,9 @@ use iced::{
 use crate::{
     theme,
     widgets::{
-        menu_constants::{MENU_ICON_SIZE, MENU_MIN_WIDTH, MENU_TEXT_SIZE, menu_layer_bounds},
+        menu_constants::{
+            MENU_ICON_SIZE, MENU_MIN_WIDTH, MENU_TEXT_SIZE, menu_layer_bounds, row_gives_up,
+        },
         menu_dismiss,
     },
 };
@@ -1553,8 +1555,8 @@ where
 
 /// The air over and under a row's words.
 const ROW_AIR: f32 = 4.0;
-/// ... and the least of it in a low window: a row is as tall there as the
-/// playback modes' menu makes its own (`player_modes_menu`).
+/// ... and the least of it in a low window, which makes a row as tall as the
+/// least one of the playback modes' menu (`player_modes_menu`).
 const LEAST_ROW_AIR: f32 = 1.5;
 /// Between a menu and the window's edges.
 const WINDOW_INSET: f32 = 5.0;
@@ -1572,9 +1574,8 @@ fn tight_air<Message>(
     let limits = layout::Limits::new(Size::ZERO, Size::new(window.width, f32::INFINITY));
     menu.layout(&mut tree, renderer, &limits);
     let over = tree.size.height - (window.height - 2.0 * WINDOW_INSET);
-    // A hair to spare: rows that fill the room to the last bit can round over
-    // it, and iced draws a scrollbar for that.
-    (over > 0.0).then(|| (ROW_AIR - (over + 0.05) / (2.0 * rows as f32)).max(LEAST_ROW_AIR))
+    let given = row_gives_up(over, rows, 2.0 * (ROW_AIR - LEAST_ROW_AIR));
+    (given > 0.0).then_some(ROW_AIR - given / 2.0)
 }
 
 /// The scrollbar of a menu taller than the window: thin, over the rows'

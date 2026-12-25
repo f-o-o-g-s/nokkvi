@@ -1181,21 +1181,19 @@ impl SettingsManager {
         self.save()
     }
 
-    /// Keep a pick of the Player Style, with the pane layout and the saved
-    /// layouts it changed (`None`: unchanged): one save, so no load in between
-    /// sees the new style over the old panes.
+    /// Keep a pick of the Player Style that changed no layout.
     pub fn set_player_style(
         &mut self,
         style: crate::types::player_settings::PlayerStyle,
-        pane_layout: Option<String>,
-        saved_layouts: Option<Vec<String>>,
     ) -> Result<()> {
         let keys = style.keys(self.settings.player.player_bar_style);
-        self.set_player_keys(keys, pane_layout, saved_layouts)
+        self.set_player_keys(keys, None, None)
     }
 
-    /// [`Self::set_player_style`] for the two stored keys themselves
-    /// (`player_bar_card`, `player_bar_style`).
+    /// Keep the two keys a pick of the Player Style is stored in
+    /// (`player_bar_card`, `player_bar_style`), with the pane layout and the
+    /// saved layouts it changed (`None`: unchanged): one save, so no load in
+    /// between sees the new style over the old panes.
     pub fn set_player_keys(
         &mut self,
         keys: crate::types::player_settings::PlayerKeys,
@@ -4796,18 +4794,18 @@ mod reload_tests {
             assert_eq!(style(&manager), start);
             // A save of anything else first: the stamp a from-memory write adds.
             manager.set_volume(0.5).expect("a save");
-            manager.set_player_style(start, None, None).expect("a save");
+            manager.set_player_style(start).expect("a save");
             let before = read();
             assert!(!before.contains("player_bar_card"), "{before}");
 
-            manager.set_player_style(Card, None, None).expect("a save");
+            manager.set_player_style(Card).expect("a save");
             assert!(read().contains("player_bar_card = true"), "{}", read());
             drop(manager);
             let mut manager = opened(&redb, &path);
             assert_eq!(style(&manager), Card, "after a restart");
             // The keyboard walks through the bar on its way.
             for step in [Bar, MiniPlayer, Bar, start] {
-                manager.set_player_style(step, None, None).expect("a save");
+                manager.set_player_style(step).expect("a save");
                 assert_eq!(style(&manager), step);
             }
             drop(manager);

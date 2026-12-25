@@ -458,7 +458,7 @@ define_settings! {
             key: "general.player_bar_style",
             value_type: Enum,
             setter: |mgr, v: String| {
-                mgr.set_player_style(PlayerStyle::from_label(&v), None, None)
+                mgr.set_player_style(PlayerStyle::from_label(&v))
             },
             toml_apply: |ts, p| p.player_bar_style = ts.player_bar_style,
             read: |src, out| out.player_bar_style = src.player_bar_style,
@@ -481,7 +481,7 @@ define_settings! {
             ui_meta: {
                 label: "Over the Cover",
                 category: "Player",
-                subtitle: Some("The player sits on the cover instead of at its edge."),
+                subtitle: Some("The player comes up over a cover on screen that has room for it, instead of standing at the window's edge."),
                 read_field: |d| d.player_bar_over_cover,
             },
         },
@@ -755,7 +755,7 @@ define_settings! {
             ui_meta: {
                 label: "Click Action",
                 category: "Metadata Strip",
-                subtitle: Some("What a click on the song in the strip, or on the Now Playing card's title, does"),
+                subtitle: Some("What a click on the song does, in the strip or on the Now Playing card"),
                 options: StripClickAction::LABELS,
                 read_field: |d| d.strip_click_action.as_ref(),
             },
@@ -773,7 +773,7 @@ define_settings! {
                 category: "Artwork Column",
                 subtitle: Some(
                     "Auto: hides on narrow windows · Always: drag the handle to resize · \
-                     Always (Vertical): stack artwork above the slot list · \
+                     Always (Vertical): stack artwork above the list · \
                      Never: hidden everywhere",
                 ),
                 options: ArtworkColumnMode::LABELS,
@@ -1685,8 +1685,11 @@ mod tests {
     /// Card leaves the bar's own key alone; a bar writes both.
     #[test]
     fn a_pick_keeps_the_bar_under_the_card() {
-        use crate::types::player_settings::{PlayerBarStyle, PlayerStyle};
-        let mut p = PersistedPlayerSettings::default();
+        use crate::types::{
+            player_settings::{PlayerBarStyle, PlayerStyle},
+            settings::LivePlayerSettings,
+        };
+        let mut p = LivePlayerSettings::default();
         p.pick_player_style(PlayerStyle::MiniPlayer);
         assert_eq!(p.player_style(), PlayerStyle::MiniPlayer);
         p.pick_player_style(PlayerStyle::Card);

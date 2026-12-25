@@ -190,7 +190,7 @@ crate::player_settings_schema! {
     /// The player bar's mode buttons the user keeps in the bar's overflow
     /// menu only (mode keys: `shuffle`, `repeat`, `consume`, `autoplay`,
     /// `crossfade`, `bit_perfect`, `eq`, `visualizer`, `sfx`, `lyrics`).
-    /// Set in Settings → Interface → Player Bar. Empty = every button shows
+    /// Set in Settings → Interface → Player. Empty = every button shows
     /// while the bar has room; the UI drops unknown keys.
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same player_bar_menu_modes: Vec<String> = Vec::new(),
@@ -705,7 +705,8 @@ impl LivePlayerSettings {
         PlayerStyle::stored(self.player_bar_card, self.player_bar_style)
     }
 
-    /// [`PersistedPlayerSettings::pick_player_style`], in the app's own copy.
+    /// Keep a pick of `style`. Card leaves the bar's own key alone, so going
+    /// back is going back to the bar that was there; a bar writes both.
     pub fn pick_player_style(&mut self, style: PlayerStyle) {
         self.set_player_keys(style.keys(self.player_bar_style));
     }
@@ -721,12 +722,6 @@ impl LivePlayerSettings {
 }
 
 impl PersistedPlayerSettings {
-    /// Clamp every bounded numeric knob into the range its setter enforces.
-    ///
-    /// Runs after config.toml is applied (startup and hot-reload), because a
-    /// hand-edited value never passes through a setter. Same pattern as
-    /// `VisualizerConfig::validate`: NaN snaps to the low bound. The bounds are
-    /// the shared constants the setters and sliders also use.
     /// Carry a config from before the mini player became the player bar's
     /// own style: `track_info_display = "mini_player"` reads as the Mini
     /// Player style with no strip. Runs on every load (the saved state and
@@ -745,12 +740,12 @@ impl PersistedPlayerSettings {
         PlayerStyle::stored(self.player_bar_card, self.player_bar_style)
     }
 
-    /// Keep a pick of `style`. Card leaves the bar's own key alone, so going
-    /// back is going back to the bar that was there; a bar writes both.
-    pub fn pick_player_style(&mut self, style: PlayerStyle) {
-        (self.player_bar_card, self.player_bar_style) = style.keys(self.player_bar_style);
-    }
-
+    /// Clamp every bounded numeric knob into the range its setter enforces.
+    ///
+    /// Runs after config.toml is applied (startup and hot-reload), because a
+    /// hand-edited value never passes through a setter. Same pattern as
+    /// `VisualizerConfig::validate`: NaN snaps to the low bound. The bounds are
+    /// the shared constants the setters and sliders also use.
     pub fn validate(&mut self) {
         self.settle_player_bar_style();
 

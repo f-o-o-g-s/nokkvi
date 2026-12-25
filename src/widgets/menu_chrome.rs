@@ -29,19 +29,9 @@ pub(crate) fn tooltip_on<'a, Message: 'a>(
     label: impl text::IntoFragment<'a>,
     position: tooltip::Position,
 ) -> Element<'a, Message> {
-    tooltip_apart(button, label, position, 4.0)
-}
-
-/// [`tooltip_on`], `gap` px off the button: past what stands beside it.
-pub(crate) fn tooltip_apart<'a, Message: 'a>(
-    button: Element<'a, Message>,
-    label: impl text::IntoFragment<'a>,
-    position: tooltip::Position,
-    gap: f32,
-) -> Element<'a, Message> {
     let tip = container(text(label).size(11.0).font(theme::ui_font())).padding(4);
     tooltip(button, tip, position)
-        .gap(gap)
+        .gap(4.0)
         .style(theme::container_tooltip)
         .boxed()
 }
@@ -49,8 +39,8 @@ pub(crate) fn tooltip_apart<'a, Message: 'a>(
 /// Between a [`tooltip_wrapped`] and the window's edge, at the least.
 const TIP_MARGIN: f32 = 4.0;
 
-/// [`tooltip_apart`] whose lines wrap at `width`, for a sentence. It keeps
-/// [`TIP_MARGIN`] from the window's edge, where iced alone sets a tooltip
+/// [`tooltip_on`], `gap` px off the button, whose lines wrap at `width`, for a
+/// sentence. It keeps [`TIP_MARGIN`] from the window's edge, where iced alone sets a tooltip
 /// flush against it: the margin is clear air around the box, inside what iced
 /// keeps in the window, and comes off the gap.
 pub(crate) fn tooltip_wrapped<'a, Message: 'a>(

@@ -242,9 +242,9 @@ impl LiftedBarState {
         self.activity_until = Some(later(self.activity_until, now + hold));
     }
 
-    /// Keep the bar up until at least `now + hold` by the pointer.
-    pub(crate) fn stamp_pointer(&mut self, now: Instant, hold: Duration) {
-        self.pointer_until = Some(later(self.pointer_until, now + hold));
+    /// The pointer moved: it keeps the bar up for [`HIDE_DELAY`] from now.
+    pub(crate) fn stamp_pointer(&mut self, now: Instant) {
+        self.pointer_until = Some(later(self.pointer_until, now + HIDE_DELAY));
     }
 
     /// The pointer left: its hold ends `hold` from now at the latest.

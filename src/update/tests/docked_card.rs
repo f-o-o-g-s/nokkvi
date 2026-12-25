@@ -1,8 +1,7 @@
 //! The Now Playing card docked in the player bar's place: where a layout has
 //! a Now Playing Card pane and that pane is not drawn (Settings, the playlist
 //! editor, a view zoomed over the panes, a window too small for them, the card
-//! behind a tab). `Nokkvi::docked_face` is the one answer (ui-cover-card.md
-//! "The card at a dock").
+//! behind a tab). `Nokkvi::docked_face` is the one answer (ui-cover-card-dock.md).
 
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeDock, ChromeEdge, PaneLayout, PanelKind, SHIPPED_LAYOUT},

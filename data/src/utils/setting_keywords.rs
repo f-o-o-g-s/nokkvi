@@ -153,8 +153,9 @@ keyword_table! {
         "hotkey.seek_backward" => &["scrub", "rewind", "skip back", "jump"],
 
         // ── Hotkeys · Navigation ─────────────────────────────────────────────
-        "hotkey.slot_list_up" | "hotkey.slot_list_down" => {
-            &["scroll", "move cursor", "navigate", "arrow"]
+        "hotkey.slot_list_up" => &["scroll", "move cursor", "navigate", "arrow", "slot list up"],
+        "hotkey.slot_list_down" => {
+            &["scroll", "move cursor", "navigate", "arrow", "slot list down"]
         },
         "hotkey.activate" => &["enter", "play", "open", "select"],
         "hotkey.expand_center" => &["open", "unfold", "drill down", "show tracks"],

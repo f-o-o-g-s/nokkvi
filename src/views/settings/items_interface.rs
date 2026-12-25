@@ -1,4 +1,4 @@
-//! Interface tab setting entries — navigation, lists, player bar, font, and
+//! Interface tab setting entries — navigation, lists, player, font, and
 //! metadata strip.
 //!
 //! Most rows come from `define_settings!` via `build_interface_tab_settings_items`,
@@ -8,21 +8,8 @@
 //! `autohide_toolbar_height` / `autohide_toolbar_grip`) are inserted beneath the
 //! Auto-hide Toolbar toggle only while it's enabled (height + grip only for the
 //! Hairline appearance).
-//! The Player section shows ONE of its two Seekbar Style rows
-//! (`general.mini_player_seekbar_style` in MiniPlayer mode,
-//! `general.seekbar_style` otherwise). A MiniPlayer-only "Visible Controls"
-//! ToggleSet (`__toggle_mini_player_controls` → the data-only
-//! `general.mini_player_show_artwork` / `_show_volume` / `_show_modes`
-//! settings) is hand-inserted beneath the mini Seekbar Style row only when
-//! the Player Style is Mini Player. Over the Cover's macro rows
-//! (`general.player_bar_over_cover_style`, then
-//! `general.player_bar_card_surface`, `general.player_bar_card_corners`,
-//! `general.player_bar_card_position` and
-//! `general.player_bar_card_rating` for the Card style only, then
-//! `general.player_bar_over_cover_auto_hide`)
-//! are inserted beneath its toggle only while it is on. The card's
-//! `general.player_bar_card_keys` shows with its other rows, but under the
-//! bar's own mode button rows. Section headers, the
+//! The Player section lists the rows of the player there is and leaves out
+//! the rest; which, and in what order, is [`player_rows`]. Section headers, the
 //! eight ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
 //! `__toggle_library_lists`, `__toggle_bar_modes_queue`,
 //! `__toggle_bar_modes_audio` (the player bar's mode buttons: one list,

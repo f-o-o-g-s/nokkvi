@@ -37,7 +37,7 @@ use crate::{
         menu_constants::{
             MENU_ITEM_HEIGHT, MENU_PADDING, MENU_PLAYER_MODES_WIDTH as MENU_WIDTH,
             MENU_SEPARATOR_HEIGHT, MENU_SEPARATOR_ROW_HEIGHT, MENU_SEPARATOR_VPAD, MENU_SHADOW,
-            MENU_TEXT_SIZE, menu_layer_bounds,
+            MENU_TEXT_SIZE, menu_layer_bounds, row_gives_up,
         },
         menu_dismiss,
         sizes::TOOLBAR_BUTTON_SIZE as TRIGGER_BUTTON_SIZE,
@@ -218,10 +218,14 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
     /// The height of an item in a menu for `window`: the menus' own, or as
     /// much less as it takes a window lower than the menu to hold every row.
     fn item_height(&self, window: Size) -> f32 {
-        let least = self.menu_inner_height(0.0);
-        let items = (self.menu_inner_height(1.0) - least).max(1.0);
-        let room = window.height - 2.0 * (WINDOW_INSET + MENU_PADDING) - least;
-        (room / items).clamp(LEAST_ITEM_HEIGHT, MENU_ITEM_HEIGHT)
+        let items = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row, ModeMenuRow::Item(_)))
+            .count();
+        let whole = self.menu_inner_height(MENU_ITEM_HEIGHT) + 2.0 * MENU_PADDING;
+        let over = whole - (window.height - 2.0 * WINDOW_INSET);
+        MENU_ITEM_HEIGHT - row_gives_up(over, items, MENU_ITEM_HEIGHT - LEAST_ITEM_HEIGHT)
     }
 }
 
