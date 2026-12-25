@@ -450,7 +450,7 @@ define_settings! {
             read: |src, out| out.mini_player_show_artwork = src.mini_player_show_artwork,
             write: |ps, ts| ts.mini_player_show_artwork = ps.mini_player_show_artwork,
         },
-        // The Player Bar section shows ONE "Seekbar Style" row: this one in
+        // The Player section shows ONE "Seekbar Style" row: this one in
         // every strip mode except MiniPlayer, the mini player's below it there.
         // The app writes a pick of this row itself (`Nokkvi::pick_player_style`):
         // it can change the pane layout too, in the same save.

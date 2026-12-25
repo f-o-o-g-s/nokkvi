@@ -27,6 +27,12 @@ use crate::{
     },
 };
 
+/// The saved settings didn't read whole ([`SettingsManager::read_saved`]).
+struct Unread {
+    /// What the user is told: with nothing left of them, what that costs.
+    notice: Option<String>,
+}
+
 /// Manages user settings persistence with hybrid storage:
 ///
 /// - **config.toml** (`[settings]`, `[hotkeys]`, `[views]`): Source of truth for
@@ -191,20 +197,41 @@ impl SettingsManager {
         self.load_notice.take()
     }
 
-    /// The settings redb holds, value by value when the blob doesn't read
-    /// whole: one written by a newer nokkvi can name a mode, a sort or a
-    /// hotkey this build lacks, and the volume and the default playlist are
-    /// stored nowhere else. The original is kept before what could be read
-    /// replaces it ([`unreadable`](crate::services::unreadable)).
-    /// `None` when it holds none: a first run, or a deleted app.redb.
+    /// The settings redb holds ([`Self::read_saved`]). Of a blob that doesn't
+    /// read whole the original is kept before what could be read replaces it
+    /// ([`unreadable`](crate::services::unreadable)).
     fn load_saved(storage: &StateStorage) -> Option<UserSettings> {
         use crate::services::{
             storage_keys::{USER_SETTINGS, USER_SETTINGS_UNREADABLE},
             unreadable,
         };
 
+        let (settings, unread) = Self::read_saved(storage)?;
+        if let Some(Unread { notice }) = unread {
+            let replaced = unreadable::set_aside(
+                storage,
+                &[(USER_SETTINGS, USER_SETTINGS_UNREADABLE)],
+                notice,
+            )
+            .and_then(|()| storage.save(USER_SETTINGS, &settings));
+            if let Err(e) = replaced {
+                tracing::warn!("Could not keep a copy of the unreadable settings: {e:#}");
+            }
+        }
+        Some(settings)
+    }
+
+    /// The settings redb holds, and what of them did not read. Value by value
+    /// when the blob doesn't read whole: one written by a newer nokkvi can name
+    /// a mode, a sort or a hotkey this build lacks, and the volume and the
+    /// default playlist are stored nowhere else. `None` when it holds none: a
+    /// first run, or a deleted app.redb. Only reads, for the first frame too
+    /// ([`startup_settings`]), which must show what the load then brings.
+    fn read_saved(storage: &StateStorage) -> Option<(UserSettings, Option<Unread>)> {
+        use crate::services::{storage_keys::USER_SETTINGS, unreadable};
+
         let whole = match storage.load::<UserSettings>(USER_SETTINGS) {
-            Ok(saved) => return saved,
+            Ok(saved) => return saved.map(|settings| (settings, None)),
             Err(e) => e,
         };
         tracing::warn!("The saved settings don't read whole, trying value by value: {whole:#}");
@@ -244,17 +271,7 @@ impl SettingsManager {
         if look_lost {
             apply_toml_settings_to_internal(&TomlSettings::default(), &mut settings.player);
         }
-
-        let replaced = unreadable::set_aside(
-            storage,
-            &[(USER_SETTINGS, USER_SETTINGS_UNREADABLE)],
-            notice,
-        )
-        .and_then(|()| storage.save(USER_SETTINGS, &settings));
-        if let Err(e) = replaced {
-            tracing::warn!("Could not keep a copy of the unreadable settings: {e:#}");
-        }
-        Some(settings)
+        Some((settings, Some(Unread { notice })))
     }
 
     /// Read config.toml over the settings now in effect.
@@ -2006,24 +2023,20 @@ fn saved_at(db_path: &std::path::Path) -> Option<TomlSettings> {
     if !db_path.exists() {
         return None;
     }
-    let saved = StateStorage::new(db_path.to_path_buf())
-        .and_then(|storage| {
-            storage.load::<UserSettings>(crate::services::storage_keys::USER_SETTINGS)
+    let storage = StateStorage::new(db_path.to_path_buf())
+        .inspect_err(|e| {
+            tracing::warn!("Could not open the saved settings for the first frame: {e:#}");
         })
-        .unwrap_or_else(|e| {
-            tracing::warn!("Could not read the saved settings for the first frame: {e:#}");
-            None
-        });
-    saved.map(|mut saved| {
-        saved.player.validate();
-        TomlSettings::from_player_settings_with_existing(
-            &crate::services::settings_tables::live_from_persisted(
-                &saved.player,
-                &crate::types::visualizer_config::VisualizerConfig::default(),
-            ),
-            None,
-        )
-    })
+        .ok()?;
+    let (mut saved, _) = SettingsManager::read_saved(&storage)?;
+    saved.player.validate();
+    Some(TomlSettings::from_player_settings_with_existing(
+        &crate::services::settings_tables::live_from_persisted(
+            &saved.player,
+            &crate::types::visualizer_config::VisualizerConfig::default(),
+        ),
+        None,
+    ))
 }
 
 /// config.toml's `[settings]` (`config`) over what a fresh install has, clamped
@@ -5304,7 +5317,8 @@ mod reload_tests {
     }
 
     /// The first frame is drawn with the settings the load brings a moment
-    /// later, whatever config.toml says and whether nokkvi ran here before.
+    /// later, whatever config.toml says, whether nokkvi ran here before and
+    /// however much of what it saved then still reads.
     #[test]
     fn a_launch_starts_on_the_settings_its_load_brings() {
         let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
@@ -5312,17 +5326,29 @@ mod reload_tests {
             let settings = TomlSettings::from_player_settings_with_existing(live, None);
             toml::Value::try_from(settings).expect("serialize")
         };
+        let json = |saved: &UserSettings| serde_json::to_value(saved).expect("json");
         let before = {
             let mut saved = UserSettings::default();
             super::apply_toml_settings_to_internal(&TomlSettings::default(), &mut saved.player);
             saved.player.pane_layout = "row(60, main, queue)".to_string();
             saved.player.nav_view_button = false;
+            json(&saved)
+        };
+        let with = |path: &str, value: serde_json::Value| {
+            let mut saved = before.clone();
+            *saved.pointer_mut(path).expect("a saved key") = value;
             saved
         };
         for (who, saved) in [
             ("nobody", None),
-            ("an old look", Some(before)),
-            ("the new look", Some(UserSettings::default())),
+            ("an old look", Some(before.clone())),
+            ("the new look", Some(json(&UserSettings::default()))),
+            ("nothing that reads", Some("not settings".into())),
+            ("no player that reads", Some(with("/player", 3.into()))),
+            (
+                "a newer nokkvi's mode",
+                Some(with("/player/visualization_mode", "kaleidoscope".into())),
+            ),
         ] {
             for config in [
                 None,
@@ -5348,6 +5374,16 @@ mod reload_tests {
                 }
                 let first = super::startup_settings_at(&path, &redb);
                 assert_eq!(redb.exists(), saved.is_some(), "no app.redb is made for it");
+                if saved.is_some() {
+                    let kept = StateStorage::new(redb.clone())
+                        .and_then(|storage| {
+                            storage.load::<serde_json::Value>(
+                                crate::services::storage_keys::USER_SETTINGS,
+                            )
+                        })
+                        .expect("load");
+                    assert_eq!(kept, saved, "{who}: the first frame only reads");
+                }
                 let loaded = opened(&redb, &path).get_player_settings();
                 assert_eq!(as_toml(&first), as_toml(&loaded), "{who}, {config:?}");
             }

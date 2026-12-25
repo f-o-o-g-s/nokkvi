@@ -364,7 +364,7 @@ mod tests {
     }
 
     /// The Metadata Strip row offers every place and not the mini player,
-    /// which is the Player Bar Style's.
+    /// which is a Player Style.
     #[test]
     fn the_strip_rows_choices_leave_the_mini_player_out() {
         assert_eq!(

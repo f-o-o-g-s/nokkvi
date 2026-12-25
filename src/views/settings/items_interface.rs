@@ -8,13 +8,13 @@
 //! `autohide_toolbar_height` / `autohide_toolbar_grip`) are inserted beneath the
 //! Auto-hide Toolbar toggle only while it's enabled (height + grip only for the
 //! Hairline appearance).
-//! The Player Bar section shows ONE of its two Seekbar Style rows
+//! The Player section shows ONE of its two Seekbar Style rows
 //! (`general.mini_player_seekbar_style` in MiniPlayer mode,
 //! `general.seekbar_style` otherwise). A MiniPlayer-only "Visible Controls"
 //! ToggleSet (`__toggle_mini_player_controls` → the data-only
 //! `general.mini_player_show_artwork` / `_show_volume` / `_show_modes`
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
-//! the Player Bar Style is Mini Player. Over the Cover's macro rows
+//! the Player Style is Mini Player. Over the Cover's macro rows
 //! (`general.player_bar_over_cover_style`, then
 //! `general.player_bar_card_surface`, `general.player_bar_card_corners`,
 //! `general.player_bar_card_position` and
