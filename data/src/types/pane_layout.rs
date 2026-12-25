@@ -796,9 +796,9 @@ impl PaneNode {
         }
     }
 
-    /// Give every side kept `was` pixels high that holds `kind` the height
-    /// `now`. Returns whether this node holds it.
-    fn follow_least_height(&mut self, kind: PanelKind, was: f32, now: f32) -> bool {
+    /// Give every side kept at one of the heights `was` that holds `kind` the
+    /// height `now`. Returns whether this node holds it.
+    fn follow_least_height(&mut self, kind: PanelKind, was: &[f32], now: f32) -> bool {
         match self {
             PaneNode::Leaf(leaf) => *leaf == kind,
             PaneNode::Tabs { panels, .. } => panels.contains(&kind),
@@ -811,7 +811,9 @@ impl PaneNode {
                     && *axis == SplitAxis::Column
                     && let Some(side) = fixed
                     && side.first == first
-                    && side.pixels().is_some_and(|px| (px - was).abs() < 1.0)
+                    && side
+                        .pixels()
+                        .is_some_and(|px| was.iter().any(|was| (px - was).abs() < 1.0))
                 {
                     *side = FixedSide::px(first, now).clamped();
                 }
@@ -1073,13 +1075,19 @@ impl LayoutPreset {
     /// This layout in place of `shown`, the bars where the user docked them.
     /// A built-in layout that docked the navigation itself takes it along
     /// when it goes. It is known by its panels, so one whose panes were
-    /// resized or added to still is that layout.
+    /// resized or added to still is that layout, and so is one with the
+    /// player in its other shape.
     pub fn in_place_of(&self, shown: &PaneLayout) -> Result<PaneLayout, PaneLayoutError> {
         let mut chrome = shown.chrome();
         let docked_by = |preset: &LayoutPreset| {
             preset.nav == chrome.nav
-                && PaneLayout::parse(preset.spec)
-                    .is_ok_and(|own| own.leaves().into_iter().all(|panel| shown.contains(panel)))
+                && PaneLayout::parse(preset.spec).is_ok_and(|own| {
+                    own.leaves().into_iter().all(|panel| {
+                        shown.contains(panel)
+                            || (panel.is_player_bar()
+                                && shown.leaves().into_iter().any(PanelKind::is_player_bar))
+                    })
+                })
         };
         if chrome.nav != ChromeDock::Default && LAYOUT_PRESETS.iter().any(docked_by) {
             chrome.nav = ChromeDock::Default;
@@ -1287,11 +1295,11 @@ impl PaneLayout {
     }
 
     /// This layout with the player's pane kept `now` pixels high where a split
-    /// keeps it `was`, the least the player that was there needed: a pane as
-    /// low as it goes stays so under another player. A size of the user's own
-    /// is left alone.
+    /// keeps it at one of `was`, the least heights of the player that was
+    /// there (a card has two): a pane as low as it goes stays so under another
+    /// player. A size of the user's own is left alone.
     #[must_use]
-    pub fn with_player_height(&self, was: f32, now: f32) -> Self {
+    pub fn with_player_height(&self, was: &[f32], now: f32) -> Self {
         let mut resized = self.clone();
         if let Some(player) = self.leaves().into_iter().find(|leaf| leaf.is_player_bar()) {
             resized.root.follow_least_height(player, was, now);
@@ -3369,6 +3377,8 @@ mod tests {
         for changed in [
             "row(-square, col(-260px, over(main, nav), now-playing-card), browsing-art, line)",
             "row(70, row(-square, col(-24px, over(main, nav), now-playing-card), browsing-art), queue)",
+            // And with the player picked as a bar.
+            "row(-square, col(-72px, over(main, nav), player-bar, line), browsing-art, line)",
         ] {
             let shown = PaneLayout::parse(changed).unwrap();
             assert_eq!(

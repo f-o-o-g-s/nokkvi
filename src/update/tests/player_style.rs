@@ -224,6 +224,106 @@ fn a_pick_with_no_room_changes_nothing() {
     assert!(toast.starts_with("No room for the card"), "{toast}");
 }
 
+/// In a low window the card's pane is short, whatever height it is kept at:
+/// the bar's is as low as it goes, and the way back is the layout as it was.
+#[test]
+fn a_pick_in_a_low_window_keeps_the_least_height() {
+    let _look = Look::take();
+    let bar = crate::widgets::player_bar::player_bar_height().round();
+    for height in [420.0, 480.0, 560.0, 700.0] {
+        let mut app = app_with("col(-135px, main, now-playing-card)", PlayerStyle::Card);
+        let _ = app.handle_window_resized(1600.0, height);
+        settle(&mut app);
+        pick(&mut app, PlayerStyle::Bar);
+        let low = format!("col(-{bar}px, main, player-bar)");
+        assert_eq!(spec(&app), low, "at {height}");
+        pick(&mut app, PlayerStyle::Card);
+        assert_eq!(
+            spec(&app),
+            "col(-135px, main, now-playing-card)",
+            "at {height}"
+        );
+    }
+}
+
+/// A pick never makes the panes go: with no room for the player picked, on a
+/// dock or in its pane, nothing changes.
+#[test]
+fn no_pick_makes_the_panes_go() {
+    let _look = Look::take();
+    let mut refused = 0;
+    for (spec_of, width) in [
+        ("col(50, main, queue)", 1600.0),
+        ("col(-135px, main, player-bar)", 1600.0),
+        ("row(200px, under(queue, player-bar), main)", 390.0),
+    ] {
+        // Around where each has room for the bar and not for the card.
+        for height in [260, 300, 340, 380, 436, 440, 520] {
+            for from in STYLES {
+                for to in STYLES.into_iter().filter(|to| *to != from) {
+                    let mut app = app_with(spec_of, from);
+                    let _ = app.handle_window_resized(width, height as f32);
+                    settle(&mut app);
+                    let (fitted, before) = (app.layout_fits(), app.player_style());
+                    pick(&mut app, to);
+                    if !fitted {
+                        continue;
+                    }
+                    let on = format!("{spec_of} at {height}: {from:?} to {to:?}");
+                    assert!(app.layout_fits(), "{on}");
+                    if app.player_style() != to {
+                        assert_eq!(app.player_style(), before, "{on}");
+                        assert!(app.toast.toasts.back().is_some(), "{on}");
+                        refused += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused > 0, "some window was too small for one of them");
+}
+
+/// Over the Cover hides the bar's pane. The pane picked in its place is
+/// measured as one on screen, or the room for a docked card was asked for too.
+#[test]
+fn a_pick_over_a_pane_that_stepped_aside_has_its_room() {
+    let _look = Look::take();
+    let mut app = app_with(
+        "col(-72px, row(50, main, now-playing), player-bar)",
+        PlayerStyle::Bar,
+    );
+    app.settings.player_bar_over_cover = true;
+    let _ = app.handle_window_resized(1600.0, 310.0);
+    settle(&mut app);
+    assert!(
+        !app.layout.collapsed.is_empty(),
+        "the bar is over the cover"
+    );
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(app.player_style(), PlayerStyle::Card);
+    assert!(app.layout_fits());
+}
+
+/// A saved layout nokkvi can't read stays in config.toml for the user to put
+/// right: a pick saves the panes only where it changed them, and never over
+/// that text.
+#[test]
+fn a_pick_leaves_a_layout_it_cannot_read() {
+    let _look = Look::take();
+    let typo = "row(60, main, queue";
+    for panes in ["main", "col(-135px, main, now-playing-card)"] {
+        let mut app = app_with(panes, PlayerStyle::Card);
+        app.layout.saved_spec = typo.to_string();
+        app.settings.pane_layout = typo.to_string();
+        for style in [PlayerStyle::Bar, PlayerStyle::Card] {
+            pick(&mut app, style);
+            assert_eq!(app.player_style(), style, "{panes}");
+            assert_eq!(app.layout.saved_spec, typo, "{panes}");
+            assert_eq!(app.settings.pane_layout, typo, "{panes}");
+        }
+    }
+}
+
 /// Under a size rule the pick is an edit of the rule's layout, and what was
 /// there before the rule stays as it was.
 #[test]

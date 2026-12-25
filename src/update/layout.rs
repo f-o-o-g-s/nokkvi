@@ -590,11 +590,17 @@ impl Nokkvi {
         )
     }
 
-    /// The least height of the pane that holds the player, for the player it
-    /// holds; `None` where no pane does.
-    pub(super) fn player_pane_least(&self) -> Option<f32> {
+    /// The least heights of the pane that holds the player, for the player it
+    /// holds: with the tall card, and with the short one a low window has
+    /// (the same for a bar). `None` where no pane does.
+    pub(super) fn player_pane_leasts(&self) -> Option<[f32; 2]> {
         let (pane, _) = self.layout.bar_panel()?;
-        Some(self.pane_min_size(pane, self.measure(false)).height)
+        let m = self.measure(false);
+        let cards = [
+            crate::widgets::cover_card::PANE_MIN_CARD.height,
+            crate::widgets::cover_card::SHORT_CARD,
+        ];
+        Some(cards.map(|card| self.pane_min_size(pane, Measure { card, ..m }).height))
     }
 
     /// The least size the panes under `node` need together.
@@ -4258,16 +4264,41 @@ impl Nokkvi {
         }
     }
 
+    /// The saved layouts' entries with an edit of the panes a size rule put up;
+    /// `None` when they stay as they are.
+    fn rule_layouts_to_save(&mut self) -> Option<Vec<String>> {
+        let name = self.layout.auto.active.clone()?;
+        let entries = self.keep_under_rule(&name)?.entries();
+        if entries == self.settings.saved_layouts {
+            return None;
+        }
+        self.settings.saved_layouts.clone_from(&entries);
+        Some(entries)
+    }
+
+    /// What a pick of the player saves of the panes, `changed` or not by it. A
+    /// `pane_layout` that can't be read stays as it is typed: the pick is no
+    /// edit of the layout, and the user was told to put it right.
+    pub(super) fn picked_layout_to_save(&mut self, changed: bool) -> LayoutSave {
+        if !changed {
+            LayoutSave {
+                saved: None,
+                spec: None,
+            }
+        } else if PaneLayout::parse(&self.layout.saved_spec).is_err() {
+            LayoutSave {
+                saved: self.rule_layouts_to_save(),
+                spec: None,
+            }
+        } else {
+            self.pane_layout_to_save()
+        }
+    }
+
     /// What [`Self::persist_pane_layout`] has to write, taken as written: the
     /// app's own copies hold it from here on.
     pub(super) fn pane_layout_to_save(&mut self) -> LayoutSave {
-        let saved = (self.layout.auto.active.clone())
-            .and_then(|name| self.keep_under_rule(&name))
-            .map(|saved| saved.entries())
-            .filter(|entries| *entries != self.settings.saved_layouts);
-        if let Some(entries) = &saved {
-            self.settings.saved_layouts.clone_from(entries);
-        }
+        let saved = self.rule_layouts_to_save();
         let spec = match (&self.layout.auto.active, &self.layout.auto.return_to) {
             (Some(_), Some(back)) => back.to_setting(),
             (Some(_) | None, Some(_) | None) => self.layout.layout().to_setting(),

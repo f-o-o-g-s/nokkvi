@@ -534,6 +534,8 @@ impl LayoutState {
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        // Ids of the grid that went: a new pane can have the same one.
+        self.collapsed.clear();
         self.intent.clear();
         self.sync_intent();
         // The grid is the layout's own tree: walk the two together to give

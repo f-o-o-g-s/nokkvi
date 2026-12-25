@@ -92,63 +92,64 @@ impl Nokkvi {
     /// Make the player `style`, whichever choice was lit: a pick is stored
     /// also where a pane already shows it, so it is still the player once that
     /// layout is gone. A pane that holds the player holds the new one, in the
-    /// same place; where the new one has no room there, nothing changes and a
-    /// toast says what would help.
+    /// same place; where the new one has no room, there or on its dock,
+    /// nothing changes and a toast says what would help.
     pub(crate) fn pick_player_style(&mut self, style: PlayerStyle) -> Task<Message> {
         let before = (
             self.settings.player_bar_card,
             self.settings.player_bar_style,
         );
         let guard = self.pane_guard();
-        let was = self.player_pane_least();
+        let (was_style, was) = (self.player_style(), self.player_pane_leasts());
         self.settings.pick_player_style(style);
-        let mut panes = Task::none();
-        if let Some(was) = was {
-            let now = self.layout.layout();
-            let mut swapped = now.with_player(panel_of(style));
-            if swapped != now {
-                self.layout.set_layout(&swapped);
-            }
-            // The least heights below are the new player's.
-            self.sync_player_style();
-            if let Some(least) = self.player_pane_least()
-                && (least - was).abs() >= 1.0
-            {
-                swapped = swapped.with_player_height(was, least);
-            }
-            if swapped != now {
-                self.layout.set_layout(&swapped);
-                if guard.fitted && !self.layout_fits() {
-                    (
-                        self.settings.player_bar_card,
-                        self.settings.player_bar_style,
-                    ) = before;
-                    self.restore_layout(guard.saved);
-                    self.toast_warn(match style {
-                        PlayerStyle::Card => {
-                            "No room for the card in this pane. Make the pane bigger, or the window."
-                        }
-                        PlayerStyle::Bar => {
-                            "No room for the bar in this pane. Make the pane bigger, or the window."
-                        }
-                        PlayerStyle::MiniPlayer => {
-                            "No room for the Mini Player in this pane. Make the pane bigger, or \
-                             the window."
-                        }
-                    });
-                    return Task::none();
-                }
-                panes = self.settle_changed_panes();
-            }
+        let now = self.layout.layout();
+        let mut swapped = now.with_player(panel_of(style));
+        if swapped != now {
+            self.layout.set_layout(&swapped);
         }
-        Task::batch([panes, self.store_player_style(style)])
+        // The least heights below are the new player's.
+        self.sync_player_style();
+        if self.player_style() != was_style
+            && let (Some(was), Some([least, _])) = (was, self.player_pane_leasts())
+        {
+            swapped = swapped.with_player_height(&was, least);
+        }
+        let changed = swapped != now;
+        if changed {
+            self.layout.set_layout(&swapped);
+        }
+        if guard.fitted && !self.layout_fits() {
+            (
+                self.settings.player_bar_card,
+                self.settings.player_bar_style,
+            ) = before;
+            self.restore_layout(guard.saved);
+            self.toast_warn(match style {
+                PlayerStyle::Card => {
+                    "No room for the card here. Make the window bigger, or its pane."
+                }
+                PlayerStyle::Bar => {
+                    "No room for the bar here. Make the window bigger, or its pane."
+                }
+                PlayerStyle::MiniPlayer => {
+                    "No room for the Mini Player here. Make the window bigger, or its pane."
+                }
+            });
+            return Task::none();
+        }
+        let panes = if changed {
+            self.settle_changed_panes()
+        } else {
+            Task::none()
+        };
+        Task::batch([panes, self.store_player_style(style, changed)])
     }
 
     /// Save a pick with the panes it changed, in one write under one lock, and
     /// take the settings that leaves. Two writes would let the load after the
     /// first bring the old panes back.
-    fn store_player_style(&mut self, style: PlayerStyle) -> Task<Message> {
-        let LayoutSave { saved, spec } = self.pane_layout_to_save();
+    fn store_player_style(&mut self, style: PlayerStyle, changed: bool) -> Task<Message> {
+        let LayoutSave { saved, spec } = self.picked_layout_to_save(changed);
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();
         };
