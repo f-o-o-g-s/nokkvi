@@ -12,7 +12,14 @@ use crate::{
     Nokkvi, View,
     app_message::{Message, OpenMenu},
     test_helpers::test_app,
-    views::{self, list_menu::ListMenuMessage, settings::items::SettingValue},
+    views::{
+        self, SettingsMessage,
+        list_menu::ListMenuMessage,
+        settings::{
+            SettingsTab,
+            items::{SettingValue, SettingsEntry},
+        },
+    },
     widgets::{
         checkbox_dropdown::MenuRows,
         view_header::{HeaderButton, SortMode, ToolbarRoom},
@@ -317,23 +324,50 @@ fn the_select_all_bar_follows_the_layout_on_screen() {
     assert!(bar(&app));
 }
 
-/// A badge of Show as a List turns that view alone, and its Settings row is
-/// built again to show it.
+/// Settings open at its row Show as a List.
+fn at_show_as_a_list() -> Nokkvi {
+    let mut app = test_app();
+    app.current_view = View::Settings;
+    app.settings_page.active_category = SettingsTab::Interface;
+    app.settings_page.config_dirty = true;
+    app.refresh_settings_entries_if_dirty();
+    let row = (app.settings_page.cached_entries.iter())
+        .position(|entry| lit_badges(entry).is_some())
+        .expect("the row");
+    let _ = app.handle_settings(SettingsMessage::SlotListClickItem(row));
+    app
+}
+
+/// The keys of the lit badges, of the row Show as a List alone.
+fn lit_badges(entry: &SettingsEntry) -> Option<Vec<&str>> {
+    let SettingsEntry::Item(item) = entry else {
+        return None;
+    };
+    let SettingValue::ToggleSet(badges) = &item.value else {
+        return None;
+    };
+    let lit = badges.iter().filter(|(.., on)| *on);
+    (item.key == "__toggle_library_lists").then(|| lit.map(|(_, key, _)| key.as_str()).collect())
+}
+
+/// A click on a badge of Show as a List turns that view alone, and its
+/// Settings row is built again to show it.
 #[test]
 fn a_badge_of_show_as_a_list_turns_its_view() {
-    let mut app = test_app();
+    let _rows = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = at_show_as_a_list();
     for &view in LibraryList::ALL {
         for list in [true, false] {
-            app.settings_page.config_dirty = false;
-            let badge = view.setting_key().to_string();
-            let _ = app.handle_settings_general(badge, SettingValue::Bool(list));
+            let badge = view.setting_key();
+            let _ = app.handle_settings(SettingsMessage::ToggleSetToggle(badge.to_string()));
             let lists: Vec<_> = LibraryList::ALL
                 .iter()
                 .copied()
                 .filter(|each| app.settings.library_lists.has(*each))
                 .collect();
-            assert_eq!(lists, if list { vec![view] } else { vec![] });
-            assert!(app.settings_page.config_dirty, "{view:?}");
+            assert_eq!(lists, if list { vec![view] } else { vec![] }, "{view:?}");
+            let lit = (app.settings_page.cached_entries.iter()).find_map(lit_badges);
+            assert_eq!(lit, Some(if list { vec![badge] } else { vec![] }));
         }
     }
 }

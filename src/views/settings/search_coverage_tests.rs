@@ -100,7 +100,7 @@ fn all_variants() -> Vec<SettingsViewData> {
 
 /// Every row the settings UI can render, across all variants, deduplicated by
 /// key.
-fn all_rows() -> Vec<SettingItem> {
+pub(super) fn all_rows() -> Vec<SettingItem> {
     let mut seen = std::collections::BTreeMap::new();
     for data in all_variants() {
         for tab in SettingsTab::ALL {
