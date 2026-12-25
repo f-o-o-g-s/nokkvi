@@ -2344,8 +2344,9 @@ mod on_screen {
     }
 
     /// Each of the song's lines is a button as wide as its own text: the blank
-    /// after a short artist under a long title is none, and a press that
-    /// closes an open menu does nothing else.
+    /// after a short artist under a long title is none, and a press while a
+    /// menu is open closes it and does nothing else. Also a menu that is open
+    /// in name only, whose row has left the list: the song would stay dead.
     #[tokio::test]
     async fn the_song_is_pressed_on_its_own_words() {
         let renderer = software_renderer().await;
@@ -2384,6 +2385,8 @@ mod on_screen {
                     .filter(|message| matches!(message, PlayerBarMessage::StripClicked))
                     .count();
                 assert_eq!(clicked, clicks, "{room:?} at {at:?}, menu {menu_open}");
+                let closed = matches!(sent[..], [PlayerBarMessage::SetOpenMenu(None)]);
+                assert_eq!(closed, menu_open, "{room:?} at {at:?}: {sent:?}");
             }
         }
         crate::theme::set_strip_click_action(was);
@@ -2893,7 +2896,7 @@ fn the_played_part_shows_on_every_plain_card() {
         }
         for (whose, ground) in grounds {
             for played in [theme.accent_bright, Color::from_rgb8(132, 132, 132)] {
-                let a = ground::plain_track(played, theme.fg0, ground);
+                let a = ground::plain_track(played, theme.fg0, [ground; 2]);
                 let apart = |a: f32| {
                     let track = ground::drawn_on(ground, Color { a, ..theme.fg0 });
                     theme::contrast_ratio(played, track)
@@ -2919,24 +2922,46 @@ fn the_played_part_shows_on_every_plain_card() {
     );
 }
 
-/// The card's own colours go by the ground it is drawn on: a Tinted card's is
-/// the cover's colour, not the theme's.
+/// Between two covers a Tinted card is on the theme's surface for a moment: its
+/// track has one tone through a change of song, whatever the covers.
 #[test]
-fn the_track_goes_by_the_ground_under_it() {
+fn the_track_keeps_its_tone_from_cover_to_cover() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    crate::theme::wear_builtin_theme("catppuccin_frappe");
-    let main = theme::fg0();
-    let color = Color::from_rgb8(16, 44, 42);
-    let tinted = CardGround::Tinted { color, shown: 1.0 };
-    let on = |ground| Ink::on(TINTED, ground).unplayed.a;
-    let of = |ground| ground::plain_track(theme::accent_fill(), main, ground);
-    let same = [
-        on(tinted) == of(color),
-        on(CardGround::Theme) == of(theme::bg1()),
-    ];
-    let apart = on(tinted) != on(CardGround::Theme);
+    let mut blinks = Vec::new();
+    for stem in nokkvi_data::services::theme_loader::builtin_theme_stems() {
+        crate::theme::wear_builtin_theme(stem);
+        let bare = Ink::on(TINTED, CardGround::Theme).unplayed.a;
+        for rgb in [
+            [128, 128, 128],
+            [30, 160, 150],
+            [200, 30, 40],
+            [220, 200, 40],
+            [180, 40, 200],
+            [40, 60, 200],
+            [250, 250, 250],
+            [5, 5, 5],
+        ] {
+            let cover = ::image::RgbImage::from_pixel(64, 64, ::image::Rgb(rgb));
+            let color = crate::update::cover_card::frost_toward(&cover.into(), theme::fg0());
+            let tinted = Ink::on(TINTED, CardGround::Tinted { color, shown: 1.0 });
+            if tinted.unplayed.a != bare {
+                blinks.push(format!("{stem} {rgb:?}"));
+            }
+        }
+    }
     crate::theme::reload_theme();
-    assert_eq!((same, apart), ([true; 2], true));
+    assert!(blinks.is_empty(), "{blinks:#?}");
+}
+
+/// The usual track stays only where the played part shows on both grounds a
+/// card has: the theme's surface and the cover's tint.
+#[test]
+fn the_track_goes_by_both_grounds_of_a_card() {
+    let grey = |c: u8| Color::from_rgb8(c, c, c);
+    let track = |grounds| ground::plain_track(grey(132), Color::WHITE, grounds);
+    assert_eq!(track([grey(0), grey(0)]), 0.38);
+    assert_eq!(track([grey(0), grey(60)]), 0.20);
+    assert_eq!(track([grey(60), grey(0)]), 0.20);
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it

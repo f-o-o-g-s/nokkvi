@@ -411,15 +411,21 @@ fn stands_alone(room: CardRoom, subtitle: &str) -> bool {
 }
 
 /// A left click on the song: the metadata strip's Click Action. It lies under
-/// the song's texts, whose menu takes the right press before it. Nothing while
-/// a menu is open: the press that closes it gets here as well.
+/// the song's texts, whose menu takes the right press before it. While a menu
+/// is open it closes that instead: the press that does so gets here as well,
+/// and a menu whose row has left its list is closed by no other.
 pub(super) fn song_press(menu_open: bool) -> Element<'static, PlayerBarMessage> {
     use nokkvi_data::types::player_settings::StripClickAction;
-    if menu_open || theme::strip_click_action() == StripClickAction::DoNothing {
+    if theme::strip_click_action() == StripClickAction::DoNothing {
         return Space::new().boxed();
     }
+    let press = if menu_open {
+        PlayerBarMessage::SetOpenMenu(None)
+    } else {
+        PlayerBarMessage::StripClicked
+    };
     mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
-        .on_press(PlayerBarMessage::StripClicked)
+        .on_press(press)
         .interaction(iced::mouse::Interaction::Pointer)
         .boxed()
 }

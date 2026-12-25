@@ -103,15 +103,20 @@ pub(super) fn drawn_on(ground: Color, ink: Color) -> Color {
     )
 }
 
-/// The unplayed track on a plain card's `ground`: the usual share of `main`,
-/// the text's colour, unless `played` (the accent) is lost on it, then the
-/// share further from the accent. By the contrast alone: a hue of its own does
-/// not make up for it (Dracula's accent on its own card had 1.07:1 at the usual
-/// share, a line with no playhead), and no one share does for every theme.
-pub(super) fn plain_track(played: Color, main: Color, ground: Color) -> f32 {
+/// The unplayed track on a plain card: the usual share of `main`, the text's
+/// colour, unless `played` (the accent) is lost on it, then the share further
+/// from the accent. By the contrast alone: a hue of its own does not make up
+/// for it (Dracula's accent on its own card had 1.07:1 at the usual share, a
+/// line with no playhead). It has to show on each of `grounds`: a Tinted card
+/// is on the theme's surface between two covers, and by the tint alone the
+/// track of six themes changed tone at every song.
+pub(super) fn plain_track(played: Color, main: Color, grounds: [Color; 2]) -> f32 {
     let apart = |a: f32| {
-        let track = drawn_on(ground, Color { a, ..main });
-        theme::contrast_ratio(played, track)
+        let [one, other] = grounds.map(|ground| {
+            let track = drawn_on(ground, Color { a, ..main });
+            theme::contrast_ratio(played, track)
+        });
+        one.min(other)
     };
     // By the text, never by the mode: a theme without light colours keeps its
     // dark card in light mode.
@@ -168,7 +173,11 @@ impl Ink {
                     small: theme::fg2(),
                     dimmed: theme::fg4(),
                     played: None,
-                    unplayed: at(plain_track(theme::accent_fill(), main, ground.colour())),
+                    unplayed: at(plain_track(
+                        theme::accent_fill(),
+                        main,
+                        [theme::bg1(), ground.colour()],
+                    )),
                     rail: by_ground(0.18, 0.14),
                     line: at(0.20),
                 }
