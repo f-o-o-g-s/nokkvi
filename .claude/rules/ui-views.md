@@ -14,7 +14,7 @@ paths:
 
 # UI Views & Update Handlers
 
-Slot-list views and the handler plumbing they share. Split off by area: `ui-views-header.md`, `ui-views-expansion.md`, `ui-row-menus.md`, `ui-harbour.md`, `ui-albums.md`, `ui-roulette.md`, `ui-accounts.md`, `gotchas/paged-loads.md`.
+Slot-list views and the handler plumbing they share. Split off by area: `ui-views-header.md`, `ui-views-expansion.md`, `ui-row-menus.md`, `ui-harbour.md`, `ui-albums.md`, `ui-songs.md`, `ui-roulette.md`, `ui-accounts.md`, `gotchas/paged-loads.md`.
 
 ## ViewPage Trait
 
