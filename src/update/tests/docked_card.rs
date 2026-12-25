@@ -1431,6 +1431,76 @@ mod one_card {
         }
     }
 
+    /// A window dragged under the limit and back takes the card to its short
+    /// form and to the tall one again: the title scrolls on through both, and
+    /// a seek held meanwhile lands where it is let go. In the card's pane and
+    /// at the dock, on the narrow card and in three columns.
+    #[tokio::test]
+    async fn the_title_and_a_held_seek_outlive_the_step_to_the_short_card() {
+        const BOTTOM: &str = "col(-24px, main, now-playing-card, line)";
+        let cases = [
+            (564.0, View::Queue),
+            (1280.0, View::Queue),
+            (564.0, View::Settings),
+            (1280.0, View::Settings),
+        ];
+        let mut renderers = Vec::new();
+        for _ in cases {
+            renderers.push(software_renderer().await);
+        }
+        let _guard = Look::shipped();
+        theme::set_seekbar_style(SeekbarStyle::Line);
+        for ((width, view), renderer) in cases.into_iter().zip(renderers) {
+            let on = format!("{width} in {view:?}");
+            let mut app = playing(BOTTOM, width, 700.0);
+            go(&mut app, view);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let left = mouse::Button::Left;
+            // The seek line's row, found by where a press starts a drag.
+            let moved = |at: Point| Event::Mouse(mouse::Event::CursorMoved { position: at });
+            let seeks = |ui: &mut Ui, y: f32| {
+                let at = Point::new(width / 2.0, y);
+                ui.send(moved(at), at);
+                ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+                let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+                sent.iter().any(|message| message.contains("Seek("))
+            };
+            let y = (570..696)
+                .step_by(4)
+                .map(|y| y as f32)
+                .find(|y| seeks(&mut ui, *y))
+                .expect("a seek line on the card");
+            ui.redraw(5.0);
+            let scrolling = loops_started(ui.tree());
+            assert!(!scrolling.is_empty(), "{on}: a title scrolls");
+            let (from, to) = (width / 2.0 - 30.0, width / 2.0 + 30.0);
+            let at = Point::new(from, y);
+            ui.send(moved(at), at);
+            ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+            for (height, face) in [
+                (500.0, PlayerFace::ShortCard),
+                (700.0, PlayerFace::Card),
+                (500.0, PlayerFace::ShortCard),
+            ] {
+                sized(&mut ui.app, width, height);
+                assert_eq!(ui.app.docked_face(), face, "{on}");
+                ui.redraw(5.0);
+                let now = loops_started(ui.tree());
+                assert!(
+                    scrolling.iter().all(|started| now.contains(started)),
+                    "{on}: the title anew at {height}"
+                );
+            }
+            let at = Point::new(to, y - 200.0);
+            ui.send(moved(at), at);
+            let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+            assert!(
+                sent.iter().any(|message| message.contains("Seek(")),
+                "{on}: {sent:?}"
+            );
+        }
+    }
+
     /// The pointer rests on the card as Settings opens: the card still knows
     /// it (its keys stand still), until the pointer leaves it, or the card
     /// goes from under the pointer.
