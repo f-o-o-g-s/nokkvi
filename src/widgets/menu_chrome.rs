@@ -49,7 +49,7 @@ pub(crate) fn tooltip_apart<'a, Message: 'a>(
 /// Between a [`tooltip_wrapped`] and the window's edge, at the least.
 const TIP_MARGIN: f32 = 4.0;
 
-/// [`tooltip_apart`] for a sentence: its lines wrap at `width`. It keeps
+/// [`tooltip_apart`] whose lines wrap at `width`, for a sentence. It keeps
 /// [`TIP_MARGIN`] from the window's edge, where iced alone sets a tooltip
 /// flush against it: the margin is clear air around the box, inside what iced
 /// keeps in the window, and comes off the gap.
@@ -213,10 +213,15 @@ mod tests {
                 .boxed()
         };
         let label = "FLAC 44.1kHz · 1411kbps";
-        for x in [0.0, 190.0, 380.0] {
+        for (x, width) in [
+            (0.0, 232.0),
+            (190.0, 232.0),
+            (190.0, f32::INFINITY),
+            (380.0, 232.0),
+        ] {
             let top = tooltip::Position::Top;
             let plain = tip_at(&mut renderer, tooltip_on(button(), label, top), x);
-            let wrapped = tooltip_wrapped(button(), label, top, 4.0, 232.0);
+            let wrapped = tooltip_wrapped(button(), label, top, 4.0, width);
             let kept = tip_at(&mut renderer, wrapped, x);
             let right = |tip: Rectangle<u32>| 400 - tip.x - tip.width;
             assert_eq!((kept.y, kept.height), (plain.y, plain.height), "{x}");

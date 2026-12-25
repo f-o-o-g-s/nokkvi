@@ -40,13 +40,12 @@ fn icon_button<'a>(
         .boxed()
 }
 
-/// `button` with `tip` over it, off the window's edge.
-fn card_tip<'a>(
+/// `button` with `tip` over it on one line, off the window's edge.
+fn button_tip<'a>(
     button: Element<'a, PlayerBarMessage>,
-    tip: impl iced::widget::text::IntoFragment<'a>,
-    position: Position,
+    tip: &'static str,
 ) -> Element<'a, PlayerBarMessage> {
-    widgets::menu_chrome::tooltip_wrapped(button, tip, position, 4.0, TIP_WIDTH)
+    widgets::menu_chrome::tooltip_wrapped(button, tip, Position::Top, 4.0, f32::INFINITY)
 }
 
 /// The button of one of the card's menus with its tooltip, left out while
@@ -59,7 +58,7 @@ fn menu_tip(
     if open {
         button
     } else {
-        card_tip(button, tip, Position::Top)
+        button_tip(button, tip)
     }
 }
 
@@ -79,7 +78,7 @@ fn mode_toggle<'a>(
     } else {
         ink.small
     };
-    card_tip(
+    button_tip(
         icon_button(
             icon,
             Size::new(SMALL_BUTTON, SMALL_BUTTON),
@@ -89,7 +88,6 @@ fn mode_toggle<'a>(
             message,
         ),
         tip,
-        Position::Top,
     )
 }
 
@@ -470,7 +468,7 @@ fn time_tip(
         return label;
     };
     let position = if sideways { side } else { Position::Top };
-    card_tip(label, tip, position)
+    widgets::menu_chrome::tooltip_wrapped(label, tip, position, 4.0, TIP_WIDTH)
 }
 
 fn time_label(
