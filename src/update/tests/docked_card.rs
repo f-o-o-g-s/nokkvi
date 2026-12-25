@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     Nokkvi, View,
-    app_message::{ContextMenuId, Message, NavigationMessage, OpenMenu},
+    app_message::{ContextMenuId, LayoutMessage, Message, NavigationMessage, OpenMenu},
     state::PlaylistEditorState,
     test_helpers::*,
     theme::{self, PlayerDock, PlayerFace},
@@ -475,9 +475,9 @@ fn a_list_too_narrow_for_the_card_leaves_it_the_window() {
     assert!(narrow > 0, "some list is too narrow");
 }
 
-/// What rides on a card pane moves with its divider a pixel at a time, from
-/// the band of the least pane, whose rows fill it, up to where the pane has
-/// room for the card's full rows and they spread out in it.
+/// What rides on a card pane moves with its divider, from the band of the
+/// least pane, whose rows fill it. One step is left: where the pane has room
+/// for the card's full rows they fill it again.
 #[test]
 fn nothing_jumps_while_a_card_panes_divider_is_dragged() {
     let _guard = Look::shipped();
@@ -495,7 +495,9 @@ fn nothing_jumps_while_a_card_panes_divider_is_dragged() {
         }
         assert!(bar.y >= card.y - 4.0, "{pane}: {bar:?}");
         assert!(bar.y + bar.height <= 900.5, "{pane}: {bar:?}");
-        if was.is_some_and(|was: f32| (bar.y - was).abs() > 1.0) {
+        let step = was.map_or(0.0, |was: f32| (bar.y - was).abs());
+        assert!(step <= 21.0, "{pane}: {step} px");
+        if step > 1.0 {
             spread.push(pane);
         }
         was = Some(bar.y);
@@ -558,6 +560,16 @@ fn opening_settings_closes_the_cards_menus() {
         )));
         assert_docked(&app, "Settings");
         assert!(app.open_menu.is_none(), "{id:?}");
+        // However the panes went (a hotkey that switches no view).
+        app.current_view = View::Albums;
+        let _ = app.settle_pane_layout();
+        app.open_menu = Some(OpenMenu::Context {
+            id: id.clone(),
+            position: iced::Point::new(200.0, 650.0),
+        });
+        let _ = app.settle_pane_layout();
+        go(&mut app, View::Settings);
+        assert!(app.open_menu.is_none(), "{id:?}, with the panes");
         // ... and opens on the docked card.
         app.open_menu = Some(OpenMenu::Context {
             id: id.clone(),
@@ -584,19 +596,7 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
     sized(&mut app, 1000.0, height - 1.0);
     assert_bar(&app, "under the limit");
 
-    let lowest = |app: &mut Nokkvi| {
-        let row = (0..200)
-            .rev()
-            .find(|row| {
-                let list = &mut app.queue_page.common.slot_list;
-                list.selected_offset = Some(*row);
-                list.cursor_on_show().is_some()
-            })
-            .expect("a row on show");
-        app.queue_page.common.slot_list.selected_offset = Some(row);
-        row
-    };
-    let row = lowest(&mut app);
+    let row = lowest_row_on_show(&mut app);
     sized(&mut app, 1000.0, height);
     assert_docked(&app, "at the limit");
     let list = &app.queue_page.common.slot_list;
@@ -606,7 +606,7 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
     app.theater.active = true;
     let _ = app.settle_pane_layout();
     assert_bar(&app, "Theater Mode");
-    let row = lowest(&mut app);
+    let row = lowest_row_on_show(&mut app);
     app.theater.active = false;
     let _ = app.settle_pane_layout();
     assert_docked(&app, "back from it");
@@ -614,21 +614,110 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
     assert_eq!(list.cursor_on_show(), Some(row), "the player grew");
 }
 
+/// Another tab brought up over the card docks it, and every pane gives up its
+/// band: the cursor's row stays in view there too.
+#[test]
+fn the_cursors_row_stays_in_view_as_a_tab_covers_the_card() {
+    let _guard = Look::shipped();
+    let mut app = at_home(
+        View::Queue,
+        "row(60, main, tabs(*now-playing-card, lyrics))",
+    );
+    app.settings.queue_layout = QueueLayout::List;
+    app.library.queue_songs = (0..200)
+        .map(|n| make_queue_song(&format!("s{n}"), "Song", "Artist", "Album"))
+        .collect::<Vec<_>>()
+        .into();
+    sized(&mut app, 1000.0, 900.0);
+    assert!(matches!(app.card_site(), Some(CardSite::Pane(_))));
+    let row = lowest_row_on_show(&mut app);
+    let pane = super::cover_card::card::card_pane(&app);
+    let _ = app.update(Message::Layout(LayoutMessage::ShowTab(
+        pane,
+        PanelKind::Lyrics,
+    )));
+    assert_docked(&app, "behind the lyrics");
+    let list = &app.queue_page.common.slot_list;
+    assert_eq!(list.cursor_on_show(), Some(row));
+}
+
+/// A resize fits the panes before anything reads them: a cover pane kept at
+/// its width reads as too small for the lifted card beside the new window's
+/// width, and the card came up on every halved tile.
+#[test]
+fn a_halved_window_brings_no_lifted_card_up() {
+    let _guard = Look::shipped();
+    let spec = "row(300px, now-playing, main)";
+    for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+        let mut app = styled_app(View::Albums, spec, true, style);
+        app.window.focused = true;
+        sized(&mut app, 2560.0, 1000.0);
+        let place = app.bar_place();
+        app.lifted_bar.activity_until = None;
+        sized(&mut app, 1270.0, 1000.0);
+        assert_eq!(app.bar_place(), place, "{style:?}");
+        assert_eq!(app.lifted_bar.activity_until, None, "{style:?}");
+    }
+}
+
+/// With a card pane along the window's top there is no room over it: the
+/// toasts and the bottom band stand on the window's bottom, as under a player
+/// docked along the top.
+#[test]
+fn a_card_pane_along_the_top_leaves_the_toasts_the_bottom() {
+    let _guard = Look::shipped();
+    for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
+        theme::set_nav_layout(nav);
+        let mut app = at_home(View::Albums, "col(30, now-playing-card, main)");
+        sized(&mut app, 1280.0, 900.0);
+        assert_eq!(app.bottom_chrome_reserve(), 0.0, "{nav:?}");
+        assert!(app.bottom_band_height(0.4) > 100.0, "{nav:?}");
+    }
+}
+
+/// Put the Queue's cursor on the lowest row its list shows.
+fn lowest_row_on_show(app: &mut Nokkvi) -> usize {
+    let row = (0..200)
+        .rev()
+        .find(|row| {
+            let list = &mut app.queue_page.common.slot_list;
+            list.selected_offset = Some(*row);
+            list.cursor_on_show().is_some()
+        })
+        .expect("a row on show");
+    app.queue_page.common.slot_list.selected_offset = Some(row);
+    row
+}
+
 /// One settle after a resize across the limit, every page counts the rows it
 /// draws: nothing is one message late.
 #[test]
 fn the_counts_are_right_the_moment_the_window_crosses_the_limit() {
     let _guard = Look::shipped();
-    let mut app = at_home(View::Albums, COVERED);
-    let height = limit(&mut app, 1280.0);
-    for height in [height - 1.0, height, height - 1.0, height + 40.0] {
-        let _ = app.handle_window_resized(1280.0, height);
-        let counted = app.albums_page.common.slot_list.slot_count;
-        let _ = app.settle_pane_layout();
-        app.resync_slot_counts();
-        assert_eq!(
-            app.albums_page.common.slot_list.slot_count, counted,
-            "{height}"
+    // Beside the panes, and alone in a window too narrow for them, where the
+    // page has the whole height the player leaves.
+    for (spec, width) in [
+        (COVERED, 1280.0),
+        (
+            "row(33, col(-24px, main, now-playing-card), row(50, queue, songs))",
+            500.0,
+        ),
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        let limit = limit(&mut app, width);
+        let mut counts = Vec::new();
+        for height in [limit - 1.0, limit, limit - 1.0, limit + 140.0] {
+            let _ = app.handle_window_resized(width, height);
+            let counted = app.albums_page.common.slot_list.slot_count;
+            let _ = app.settle_pane_layout();
+            app.resync_slot_counts();
+            let drawn = app.albums_page.common.slot_list.slot_count;
+            assert_eq!(drawn, counted, "{spec} at {height}");
+            counts.push(drawn);
+        }
+        assert!(
+            counts[0] < counts[3],
+            "{spec}: the size matters, {counts:?}"
         );
     }
 }

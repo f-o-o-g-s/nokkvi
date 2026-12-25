@@ -1620,7 +1620,8 @@ impl Nokkvi {
             // The Now Playing card fills it, its rows centred. What rides on
             // the bar stands clear of the least card, whose rows fill it, on
             // the gap to the page above, as on a docked card's band; over a
-            // taller one it comes down with the rows, a pixel at a time.
+            // taller one it comes down with the rows, and goes back up once,
+            // where the pane has room for the card's full rows.
             if chrome == Chrome::PlayerBar
                 && let Some(card) = self.card_pane_rect()
             {
@@ -1849,6 +1850,13 @@ impl Nokkvi {
             ChromeEdge::Bottom => {
                 let bar_top = self.chrome_rect(Chrome::PlayerBar).y
                     - self.chrome_handle_height(Chrome::PlayerBar);
+                // Over a Now Playing Card pane along the page's top there is
+                // no room for them: the window's bottom, as under a player
+                // docked along the top.
+                let over_it = bar_top - self.layout_grid_origin().y;
+                if self.card_pane_rect().is_some() && over_it < super::bar_over_cover::TOAST_BAND {
+                    return self.window_chrome_height(ChromeEdge::Bottom);
+                }
                 (self.window.height - bar_top).max(0.0)
             }
             ChromeEdge::Top => self.window_chrome_height(ChromeEdge::Bottom),
@@ -4004,6 +4012,7 @@ impl Nokkvi {
         // So can the Now Playing card in a pane, or docked beside or on one.
         // The one on a cover is drawn over the panes and stays: no second
         // enter would follow.
+        let was_docked = self.card_hold.at(CardSpot::Dock);
         match self.card_hold.seat {
             Some((CardSpot::Pane | CardSpot::Dock, _)) => {
                 self.card_hold = crate::state::CardHold::default();
@@ -4027,7 +4036,11 @@ impl Nokkvi {
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
-        self.resync_slot_counts();
+        if !was_docked && self.card_comes_to_the_dock() {
+            self.resync_slot_counts_on_the_cursors();
+        } else {
+            self.resync_slot_counts();
+        }
         self.persist_pane_layout();
 
         let mut tasks = vec![self.reconcile_browsing_tab()];
@@ -4347,12 +4360,9 @@ impl Nokkvi {
         // The counts are read after the fit below, which sizes the panes for
         // the bars' new heights (a Player Bar pane steps aside or back with
         // Over the Cover): read before it, they held for one message.
-        let room = crate::widgets::player_bar::player_bar_reserve();
         let mut hosts_changed = self.sync_pane_hosts();
-        // The docked card takes more of the page than what it stands in for:
-        // the lists keep their cursors' rows clear of it.
-        let card_docked = self.layout.player_dock == theme::PlayerDock::Card
-            && crate::widgets::player_bar::player_bar_reserve() > room;
+        // Before the hold below records where the card is now.
+        let card_docked = self.card_comes_to_the_dock();
         // A new song or station, a play, a pause or a mode brings the lifted
         // player bar up, whichever route changed it.
         self.note_bar_changes();

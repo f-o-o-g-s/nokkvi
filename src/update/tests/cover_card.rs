@@ -504,7 +504,9 @@ pub(super) mod card {
     }
 
     /// The pane the layout shows the Now Playing card in.
-    pub(super) fn card_pane(app: &crate::Nokkvi) -> iced::widget::pane_grid::Pane {
+    pub(in crate::update::tests) fn card_pane(
+        app: &crate::Nokkvi,
+    ) -> iced::widget::pane_grid::Pane {
         app.layout
             .pane_of(PanelKind::NowPlayingCard)
             .expect("a card pane")

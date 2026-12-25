@@ -25,11 +25,13 @@ impl Nokkvi {
         // screen (in the settle after this message).
         self.window.width = width;
         self.window.height = height;
+        // The panes are read below: fit them to their minimums at this size.
         // What the player is drawn as follows the window's height, and the
-        // panes are read below: settle both at this size, so the lists keep
-        // their cursors' rows clear of the player that will be drawn.
-        self.sync_pane_hosts();
+        // lists keep their cursors' rows clear of it: settled after the fit,
+        // which its hosts are read through (a cover pane kept at its width
+        // read as too small for the lifted card, and brought it up).
         self.fit_panes();
+        self.sync_pane_hosts();
         // Anchored overlays (context menus, checkbox dropdowns) point at
         // pixel positions captured pre-resize; close them so they don't end
         // up in the wrong spot.

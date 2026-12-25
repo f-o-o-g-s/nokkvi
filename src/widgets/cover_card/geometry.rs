@@ -510,7 +510,8 @@ pub(crate) fn in_pane(pane: Size) -> (CardRoom, f32) {
 pub(crate) struct RowsInPane {
     /// The empty space above the rows: what the card has over its padding
     /// there, the small cover of a stacked card included. 0 where the rows
-    /// fill the card, and it grows a pixel at a time from there.
+    /// fill the card, and it grows with the pane from there, up to where the
+    /// full rows fit and fill it again.
     pub spare: f32,
     /// The card's padding.
     pub padding: f32,

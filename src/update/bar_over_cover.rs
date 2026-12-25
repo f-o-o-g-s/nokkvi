@@ -544,6 +544,13 @@ impl Nokkvi {
         Some(self.card_place_on(host, area))
     }
 
+    /// Whether the card is docked and was not at the last settle: it takes
+    /// its band from pages that had the bar's height, or none, off them, so
+    /// their lists keep their cursors' rows clear of it.
+    pub(crate) fn card_comes_to_the_dock(&self) -> bool {
+        !self.card_hold.at(CardSpot::Dock) && matches!(self.card_site(), Some(CardSite::Dock(_)))
+    }
+
     /// Where the Now Playing card is drawn right now: lifted on its cover or
     /// floating, in a Now Playing Card pane, or docked in the bar's place;
     /// `None` where the player bar is drawn, or nothing is (the editor
@@ -731,10 +738,12 @@ impl Nokkvi {
         true
     }
 
-    /// The card's two menus close once no card is drawn, on a cover or in its
-    /// pane (the bar docked, the style turned to Bar, the editor withholding
-    /// it): nothing draws them then, so nothing could dismiss them, and
-    /// `bar_menu_open` held the bar up. So does a song's menu once a station
+    /// The card's two menus close once no card is drawn, on a cover, in its
+    /// pane or at the dock (the bar docked, the style turned to Bar, the
+    /// editor withholding it): nothing draws them then, so nothing could
+    /// dismiss them, and `bar_menu_open` held the bar up. So does every menu
+    /// that hangs from the card once it is drawn in another of its places
+    /// ([`CardSpot`]): it stood where the card was. So does a song's menu once a station
     /// plays, the card's and, while the bar is lifted, the strip's: neither
     /// row has one for a station. The card's modes menu closes with its
     /// three dots, which go once every mode has a key. The bar's own menus stay while
@@ -768,7 +777,26 @@ impl Nokkvi {
                     on_station,
                 )
             });
-        if (card_menu && card.is_none()) || (song_menu && on_station) || modes_menu_went {
+        // A card in a pane or at the dock opens the bar's menu.
+        let from_the_card = card_menu
+            || matches!(
+                &self.open_menu,
+                Some(
+                    OpenMenu::PlayerModes
+                        | OpenMenu::Context {
+                            id: ContextMenuId::PlayerBar,
+                            ..
+                        }
+                )
+            );
+        // The bar in the card's place draws those two itself.
+        let card_moved = self.card_hold.seat.is_some()
+            && card.is_some_and(|site| !self.card_hold.at(site.spot()));
+        if (card_menu && card.is_none())
+            || (from_the_card && card_moved)
+            || (song_menu && on_station)
+            || modes_menu_went
+        {
             self.open_menu = None;
         }
     }
