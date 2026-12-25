@@ -118,6 +118,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
                 self.viewport,
                 &items,
                 &self.config,
+                select,
                 self.on_list,
                 SlotHoverCallback::for_slot_list(self.on_list),
                 headers.as_deref(),

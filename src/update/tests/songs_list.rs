@@ -17,6 +17,7 @@ use crate::{
         base_slot_list_layout::ArtworkBleed,
         context_menu::{LibraryContextEntry, batch_entries},
         list_layout::ListLayout,
+        slot_list::SLOT_LIST_SELECT_WIDTH,
     },
 };
 
@@ -241,4 +242,26 @@ fn a_click_on_a_header_ticks_the_album() {
         matches!(&action, SongsAction::PlaySelection(items, false) if items.items.len() == 3),
         "{action:?}"
     );
+}
+
+/// A row that is not loaded yet keeps the Select column's room free, as the
+/// loaded rows have it, so it does not step aside as it lands.
+#[tokio::test]
+async fn a_missing_row_keeps_room_for_the_select_column() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for row_height in HEIGHTS {
+        let mut app = app(row_height);
+        app.songs_page.common.current_sort_mode = SortMode::Title;
+        app.library.songs.set_first_page(songs_indexed(2), 40);
+        let mut number_at = |select: bool| {
+            tick(&mut app, SongsListColumn::Select, select);
+            at(&shown(&app, &renderer), "5").expect("row 5's number").x
+        };
+        assert_eq!(
+            number_at(true),
+            number_at(false) + SLOT_LIST_SELECT_WIDTH,
+            "{row_height:?}"
+        );
+    }
 }
