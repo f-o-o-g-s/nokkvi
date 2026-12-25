@@ -288,14 +288,84 @@ fn drawn(
             QueueMessage::ToggleListColumn(QueueListColumn::Artist),
         );
     }
+    drawn_by(renderer, app, 700, change)
+}
+
+/// The rows `app` draws in a queue `width` px wide, with `change` made to
+/// every song.
+fn drawn_by(
+    renderer: &mut iced::Renderer,
+    mut app: Nokkvi,
+    width: u32,
+    change: impl Fn(&mut nokkvi_data::backend::queue::QueueSongUIViewData),
+) -> Vec<u8> {
     let mut songs = app.library.queue_songs.to_vec();
     songs.iter_mut().for_each(change);
     app.library.queue_songs = songs.into();
+    app.window.width = width as f32;
     app.resync_slot_counts();
     let view = app
         .queue_page
         .view(app.build_queue_view_data(ArtworkBleed::NONE), None);
-    picture(renderer, view, Size::new(700, 500))
+    picture(renderer, view, Size::new(width, 500))
+}
+
+/// How many px across two pictures `width` px wide differ.
+fn changed_across(width: u32, a: &[u8], b: &[u8]) -> u32 {
+    let changed: Vec<u32> = (0_u32..)
+        .zip(a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0))
+        .filter(|(_, (a, b))| a != b)
+        .map(|(at, _)| at % width)
+        .collect();
+    let edges = changed.iter().min().zip(changed.iter().max());
+    edges.map_or(0, |(left, right)| right - left + 1)
+}
+
+/// Large letters in a narrow list cut a title, never a time, a heart or the
+/// figures of a play count: "4:…" says nothing.
+#[tokio::test]
+async fn a_narrow_two_line_row_cuts_no_figures() {
+    use nokkvi_data::types::player_settings::SlotRowHeight;
+    let mut renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let prior = crate::theme::slot_row_height_variant();
+    let mut cut = Vec::new();
+    for (density, plays) in [
+        (SlotRowHeight::Comfortable, true),
+        (SlotRowHeight::Spacious, false),
+    ] {
+        crate::theme::set_slot_row_height(density);
+        for layout in QueueLayout::ALL {
+            let mut row = |width: u32, time: &str, count: u32, loved: bool| {
+                let mut app = app_with(layout);
+                app.queue_page.column_visibility.plays = plays;
+                drawn_by(&mut renderer, app, width, |song| {
+                    song.duration = time.to_string();
+                    song.play_count = Some(count);
+                    song.starred = loved;
+                })
+            };
+            let whole = {
+                let (plain, loved) = (row(1000, "12:41", 23, false), row(1000, "12:41", 23, true));
+                changed_across(1000, &plain, &loved)
+            };
+            for width in [330, 516] {
+                let first = row(width, "12:41", 23, false);
+                let heart = changed_across(width, &first, &row(width, "12:41", 23, true));
+                for (what, is_cut) in [
+                    ("heart", heart + 1 < whole),
+                    ("time", first == row(width, "12:47", 23, false)),
+                    ("plays", plays && first == row(width, "12:41", 28, false)),
+                ] {
+                    if is_cut {
+                        cut.push(format!("{what}: {density:?} {layout:?} {width}"));
+                    }
+                }
+            }
+        }
+    }
+    crate::theme::set_slot_row_height(prior);
+    assert!(cut.is_empty(), "{cut:#?}");
 }
 
 /// Off is off everywhere a song names its artist: a lone song, a song under a

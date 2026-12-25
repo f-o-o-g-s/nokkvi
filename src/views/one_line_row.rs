@@ -42,7 +42,7 @@ const ARTIST_LEAST_EM: f32 = 5.1;
 const COLUMN_LEAD: f32 = 6.0;
 
 /// Room beside the heart, on each side.
-const HEART_PADDING: f32 = 4.0;
+pub(crate) const HEART_PADDING: f32 = 4.0;
 
 /// The row's right edge: less beside a heart, which brings its own.
 fn right_padding(heart: bool) -> f32 {

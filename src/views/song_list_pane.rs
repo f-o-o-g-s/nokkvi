@@ -28,7 +28,8 @@ use nokkvi_data::{
 
 use super::{
     one_line_row::{
-        NameLink, OneLineColumns, OneLineLead, OneLineSizes, OneLineSong, one_line_row,
+        HEART_PADDING, NameLink, OneLineColumns, OneLineLead, OneLineSizes, OneLineSong,
+        one_line_row,
     },
     queue::{QueueColumnVisibility, QueueSortMode},
 };
@@ -123,6 +124,50 @@ pub(crate) enum SongListRowEvent {
     SetRating(usize, usize),
     /// Toggle the row's love (heart) — `item_index`.
     ToggleLove(usize),
+}
+
+/// The room a two-line row's title keeps before its figures give way with it,
+/// in the letters under it.
+const TITLE_LEFT_EM: f32 = 3.0;
+
+/// The least room a two-line row's time, plays and heart take, over their share
+/// of it: "4:…" says nothing, so in a narrow list the title gives the
+/// difference. One set for every row on screen, so their columns line up; a
+/// list whose figures all fit their share is laid out by the shares alone.
+#[derive(Debug, Clone, Copy, Default)]
+struct Figures {
+    time: f32,
+    plays: f32,
+    heart: f32,
+}
+
+impl Figures {
+    /// What the times and counts of `songs` need in letters of `size`: a time
+    /// whole, a count its figures.
+    fn of<'s>(songs: impl Iterator<Item = &'s QueueSongUIViewData>, size: f32) -> Self {
+        let face = TextFace::new(size, crate::theme::ui_font());
+        songs.fold(Self::default(), |most, song| {
+            let plays = format!("{}…", song.play_count.unwrap_or(0));
+            Self {
+                time: most.time.max(text_width(&song.duration, face)),
+                plays: most.plays.max(text_width(&plays, face)),
+                ..most
+            }
+        })
+    }
+
+    /// What of these a row with `room` px for them and a title can keep, with
+    /// `title` px left to it: all, all but the plays, or nothing.
+    fn beside_a_title(self, room: f32, title: f32) -> Self {
+        let without_plays = Self { plays: 0.0, ..self };
+        [self, without_plays]
+            .into_iter()
+            .find(|kept| {
+                let taken = kept.time + kept.plays + kept.heart;
+                room - taken - 3.0 * SONG_ROW_COLUMN_SPACING >= title
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// What an album header says over its songs.
@@ -282,15 +327,30 @@ where
 
     // A list laid out in one-line rows is drawn in them; the slots and the
     // playlist editor have no list, so they never are.
-    let one_line = slot_list
-        .list()
-        .map(|list| list.viewport().layout())
+    let layout = slot_list.list().map(|list| list.viewport().layout());
+    let letters = layout.map_or_else(
+        || list_config.row_height(),
+        |layout| layout.metrics().letters,
+    );
+    let chrome = RowChrome::new(list_config, letters);
+    let one_line = layout
         .filter(|layout| layout.metrics().one_line)
         .map(|layout| {
-            let chrome = RowChrome::new(list_config, layout.metrics().letters);
             let cards = chrome.card_padding != iced::Padding::ZERO;
             OneLineSizes::of(layout, &chrome.metrics, cards)
         });
+    let figures = if one_line.is_some() {
+        Figures::default()
+    } else {
+        let shown: Vec<_> = match slot_list.list() {
+            Some(list) => list.viewport().visible_items().collect(),
+            None => (0..list_config.slot_count)
+                .filter_map(|slot| slot_list.slot_to_item_index(slot, songs.len()))
+                .collect(),
+        };
+        let shown = shown.into_iter().filter_map(|item| songs.get(item));
+        Figures::of(shown, chrome.metrics.metadata_size)
+    };
 
     // Build the render_item closure (shared between drag and non-drag paths)
     let render_item = |song: &QueueSongUIViewData, ctx: SlotListRowContext| -> Element<'a, M> {
@@ -447,6 +507,27 @@ where
             let show_rating_column =
                 rating_column_visible(current_sort_mode, panel_width, column_visibility.stars);
             let title_portion: u16 = if show_rating_column { 35 } else { 40 };
+            // When the love column is hidden, the rightmost trailing
+            // column (duration or plays) sits flush against the slot
+            // edge — bump the row's right padding to restore the
+            // breathing room the love column would have provided.
+            let row_right_padding = if show_love_column { 4.0 } else { 12.0 };
+            let least = {
+                let cover = if column_visibility.thumbnail {
+                    artwork_size + SONG_ROW_COLUMN_SPACING
+                } else {
+                    0.0
+                };
+                Figures {
+                    time: figures.time * f32::from(show_duration_column),
+                    plays: figures.plays * f32::from(show_plays_column),
+                    heart: (icon_size + 2.0 * HEART_PADDING) * f32::from(show_love_column),
+                }
+                .beside_a_title(
+                    panel_width - SLOT_LIST_SLOT_PADDING - row_right_padding - cover,
+                    subtitle_size * TITLE_LEFT_EM,
+                )
+            };
 
             // Layout: [Index?] [Thumbnail?] [Title/Artist] [Album?] [Rating?] [Duration] [Heart]
             let mut content_row = Row::new()
@@ -614,7 +695,7 @@ where
             if show_duration_column {
                 content_row = content_row.push(
                     container(slot_list_text(duration, duration_size, style.subtext_color))
-                        .width(Length::FillPortion(10))
+                        .width(Length::FillPortion(10).min(least.time))
                         .align_x(Alignment::End)
                         .align_y(Alignment::Center)
                         .boxed(),
@@ -630,7 +711,7 @@ where
                         duration_size,
                         style.subtext_color,
                     ))
-                    .width(Length::FillPortion(10))
+                    .width(Length::FillPortion(10).min(least.plays))
                     .align_x(Alignment::End)
                     .align_y(Alignment::Center)
                     .boxed(),
@@ -653,10 +734,10 @@ where
                             Some(on_event(SongListRowEvent::ToggleLove(ctx.item_index))),
                         )
                     })
-                    .width(Length::FillPortion(5))
+                    .width(Length::FillPortion(5).min(least.heart))
                     .padding(iced::Padding {
-                        left: 4.0,
-                        right: 4.0,
+                        left: HEART_PADDING,
+                        right: HEART_PADDING,
                         ..Default::default()
                     })
                     .align_x(Alignment::Center)
@@ -665,11 +746,6 @@ where
                 );
             }
 
-            // When the love column is hidden, the rightmost trailing
-            // column (duration or plays) sits flush against the slot
-            // edge — bump the row's right padding to restore the
-            // breathing room the love column would have provided.
-            let row_right_padding = if show_love_column { 4.0 } else { 12.0 };
             let content = content_row
                 .padding(iced::Padding {
                     left: SLOT_LIST_SLOT_PADDING,
