@@ -368,6 +368,37 @@ async fn a_narrow_two_line_row_cuts_no_figures() {
     assert!(cut.is_empty(), "{cut:#?}");
 }
 
+/// The figures give way before the title is one letter, also where the index
+/// and the album take their share of a narrow row.
+#[tokio::test]
+async fn a_narrow_row_with_every_column_still_names_its_song() {
+    use nokkvi_data::types::player_settings::SlotRowHeight;
+    let mut renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let prior = crate::theme::slot_row_height_variant();
+    crate::theme::set_slot_row_height(SlotRowHeight::Compact);
+    let mut cut = Vec::new();
+    for layout in QueueLayout::ALL {
+        for width in [250, 260, 270, 280, 290, 300] {
+            let mut by = |title: &str| {
+                let mut app = app_with(layout);
+                let ticks = &mut app.queue_page.column_visibility;
+                (ticks.index, ticks.album, ticks.genre, ticks.plays) = (true, true, true, true);
+                drawn_by(&mut renderer, app, width, |song| {
+                    song.title = title.to_string();
+                    song.duration = "12:41".to_string();
+                    song.play_count = Some(23);
+                })
+            };
+            if by("Moon over water") == by("Main over water") {
+                cut.push((layout, width));
+            }
+        }
+    }
+    crate::theme::set_slot_row_height(prior);
+    assert!(cut.is_empty(), "one letter of a title: {cut:?}");
+}
+
 /// A rounded row is a card inset in its cell, and its columns are those of the
 /// card's width: the title keeps its least room there too.
 #[tokio::test]

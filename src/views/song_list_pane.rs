@@ -68,6 +68,11 @@ pub(crate) const SONG_ROW_COLUMN_SPACING: f32 = 6.0;
 /// under a header, the album of a song without one.
 const BESIDE_PORTION: u16 = 25;
 
+/// Share of a two-line row the album (over the genre) and the stars take,
+/// beside the title's 35 to 40.
+const INFO_PORTION: u16 = 30;
+const STARS_PORTION: u16 = 15;
+
 /// Pure decision: should a two-line row's stars rating column be rendered?
 ///
 /// Two independent gates: the user toggle (always wins when off) and the
@@ -159,14 +164,15 @@ impl Figures {
     }
 
     /// What of these a row with `room` px for them and a title can keep, with
-    /// `title` px left to it: all, all but the plays, or nothing.
+    /// `title` px left to it and the columns that share its room: all, all but
+    /// the plays, or nothing.
     fn beside_a_title(self, room: f32, title: f32) -> Self {
         let without_plays = Self { plays: 0.0, ..self };
         [self, without_plays]
             .into_iter()
             .find(|kept| {
                 let taken = kept.time + kept.plays + kept.heart;
-                room - taken - 3.0 * SONG_ROW_COLUMN_SPACING >= title
+                room - taken >= title
             })
             .unwrap_or_default()
     }
@@ -434,7 +440,8 @@ where
 
             // Get centralized slot list slot styling
             use crate::widgets::slot_list::{
-                SLOT_LIST_SLOT_PADDING, slot_list_index_column, slot_list_text,
+                SLOT_LIST_INDEX_WIDTH, SLOT_LIST_SLOT_PADDING, slot_list_index_column,
+                slot_list_text,
             };
             let style = ctx.slot_style(is_current, is_current, 0);
             let thumbnail = || {
@@ -516,20 +523,32 @@ where
             // edge — bump the row's right padding to restore the
             // breathing room the love column would have provided.
             let row_right_padding = if show_love_column { 4.0 } else { 12.0 };
+            // By the ticks alone, never by what this row shows: every row on
+            // screen has to come to the same widths.
             let least = {
-                let cover = if column_visibility.thumbnail {
-                    artwork_size + SONG_ROW_COLUMN_SPACING
-                } else {
-                    0.0
-                };
+                let column =
+                    |shown: bool, width: f32| f32::from(shown) * (width + SONG_ROW_COLUMN_SPACING);
+                let info = column_visibility.album || show_genre_column;
+                let beside = column(column_visibility.index, SLOT_LIST_INDEX_WIDTH)
+                    + column(column_visibility.thumbnail, artwork_size)
+                    + column(info, 0.0)
+                    + column(show_rating_column, 0.0)
+                    + column(show_duration_column, 0.0)
+                    + column(show_plays_column, 0.0)
+                    + column(show_love_column, 0.0);
+                // The album and the stars take a share of the title's room.
+                let title = f32::from(title_portion);
+                let shares = title
+                    + f32::from(info) * f32::from(INFO_PORTION)
+                    + f32::from(show_rating_column) * f32::from(STARS_PORTION);
                 Figures {
                     time: figures.time * f32::from(show_duration_column),
                     plays: figures.plays * f32::from(show_plays_column),
                     heart: (icon_size + 2.0 * HEART_PADDING) * f32::from(show_love_column),
                 }
                 .beside_a_title(
-                    row_width - SLOT_LIST_SLOT_PADDING - row_right_padding - cover,
-                    subtitle_size * TITLE_LEFT_EM,
+                    row_width - SLOT_LIST_SLOT_PADDING - row_right_padding - beside,
+                    subtitle_size * TITLE_LEFT_EM * shares / title,
                 )
             };
 
@@ -642,7 +661,7 @@ where
                     };
                     content
                 })
-                .width(Length::FillPortion(30))
+                .width(Length::FillPortion(INFO_PORTION))
                 .height(Length::Fill)
                 .clip(true)
                 .align_y(Alignment::Center))
@@ -681,7 +700,7 @@ where
                     rating,
                     star_icon_size,
                     style,
-                    Some(15),
+                    Some(STARS_PORTION),
                     Some(move |star: usize| {
                         on_event_rating(SongListRowEvent::SetRating(idx, star))
                     }),
