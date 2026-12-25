@@ -17,7 +17,7 @@ use super::{
         expansion::SlotListEntry,
         library_cells::{AlbumCells, BesideAlbum, ListChildAlbum, list_child_album_row},
         library_list::{ChildRows, LibraryListView, ListLines, child_line},
-        library_row::{LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks},
+        library_row::{FactsUnder, LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks},
         one_line_row::{LineCell, NameLink, RowCover, RowLead},
         song_list_pane::SONG_ROW_COLUMN_SPACING,
     },
@@ -47,7 +47,7 @@ impl ArtistsPage {
         data: &ArtistsViewData<'a>,
         viewport: &'a ListViewport,
         config: SlotListConfig,
-        ticks: RowTicks,
+        mut ticks: RowTicks,
     ) -> Element<'a, ArtistsMessage> {
         let artists = data.artists;
         let covers = |minis| RowCovers {
@@ -57,6 +57,8 @@ impl ArtistsPage {
         let (pictures, covers) = (covers(data.artist_art), covers(data.album_art));
         let open_menu = data.open_menu;
         let layout = viewport.layout();
+        let facts = [LibraryCell::AlbumCount, LibraryCell::SongCount];
+        let under = ticks.facts_under_names(&facts, &layout.metrics());
         let list = LibraryListView {
             slot_list: &self.common.slot_list,
             viewport,
@@ -72,7 +74,7 @@ impl ArtistsPage {
             move |entry, lines, ctx| match entry {
                 SlotListEntry::Parent(artist) => {
                     let number = layout.own_row(ctx.item_index) + 1;
-                    self.list_artist_row(artist, number, pictures, lines, ctx)
+                    self.list_artist_row(artist, number, pictures, under, lines, ctx)
                 }
                 SlotListEntry::Child(DiscographyRow::Section(header), _) => {
                     section_line(header, lines, ctx)
@@ -105,13 +107,14 @@ impl ArtistsPage {
         )
     }
 
-    /// An artist's row, the `number`th of the view. Open, its counts are its
-    /// second line, and a click on them closes it.
+    /// An artist's row, the `number`th of the view. Its counts are its second
+    /// line, open or in Two Lines, and a click on them opens and closes it.
     fn list_artist_row<'a>(
         &self,
         artist: &ArtistUIViewData,
         number: usize,
         pictures: RowCovers<'a>,
+        under: FactsUnder,
         lines: &ListLines,
         ctx: &SlotListRowContext,
     ) -> Element<'a, ArtistsMessage> {
@@ -120,8 +123,11 @@ impl ArtistsPage {
         let albums = Noun::ALBUM.count(artist.album_count);
         let songs = Noun::SONG.count(artist.song_count);
         let unfold = ArtistsMessage::FocusAndExpand(item);
-        let counts =
-            open.then(|| NameLink::to(format!("{albums} · {songs}"), Some(unfold.clone())));
+        let counts = [
+            (LibraryCell::AlbumCount, albums.as_str()),
+            (LibraryCell::SongCount, songs.as_str()),
+        ];
+        let counts = (under.line(open, counts)).map(|it| NameLink::to(it, Some(unfold.clone())));
         let row = LibraryRow {
             form: if open { RowForm::Open } else { RowForm::Closed },
             index: number.to_string(),

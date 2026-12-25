@@ -122,8 +122,8 @@ async fn an_artist_without_an_album_opens_all_the_same() {
     assert!(y("9 albums · 100 songs") > y("Radiohead"));
 }
 
-/// Closed, the counts are columns; open, they are the second line, and the
-/// room of the columns is the name's.
+/// Closed in One Line, the counts are columns; open, or in Two Lines, they are
+/// the second line, and the room of the columns is the name's.
 #[tokio::test]
 async fn an_open_artist_says_its_counts_under_its_name() {
     let renderer = software_renderer().await;
@@ -131,14 +131,22 @@ async fn an_open_artist_says_its_counts_under_its_name() {
     for height in [ListRowHeight::OneLine, ListRowHeight::TwoLines] {
         let mut app = app(height);
         let closed = shown(&app, &renderer);
-        assert!(at(&closed, "9 albums").is_some() && at(&closed, "100 songs").is_some());
+        let in_columns =
+            |shown: &Shown| ["9 albums", "100 songs"].map(|it| at(shown, it).is_some());
+        assert_eq!(in_columns(&closed), [height == ListRowHeight::OneLine; 2]);
         open(&mut app);
-        let shown = shown(&app, &renderer);
-        let counts = at(&shown, "9 albums · 100 songs").expect("the second line");
-        assert!(at(&shown, "9 albums").is_none() && at(&shown, "100 songs").is_none());
-        let name = at(&shown, "Radiohead").expect("its name");
-        assert_eq!(counts.x, name.x, "{height:?}");
-        assert!(counts.y > name.y);
+        let open = shown(&app, &renderer);
+        let mut second_lines = vec![&open];
+        if height == ListRowHeight::TwoLines {
+            second_lines.push(&closed);
+        }
+        for shown in second_lines {
+            let counts = at(shown, "9 albums · 100 songs").expect("the second line");
+            assert_eq!(in_columns(shown), [false; 2]);
+            let name = at(shown, "Radiohead").expect("its name");
+            assert_eq!(counts.x, name.x, "{height:?}");
+            assert!(counts.y > name.y);
+        }
     }
 }
 
