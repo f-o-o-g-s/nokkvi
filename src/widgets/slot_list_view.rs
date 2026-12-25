@@ -66,7 +66,7 @@ pub struct ListSource {
 /// A scroll owed to a row. Handlers name the row while the layout may still
 /// be the one from before their change, so it is paid once the layout is
 /// current ([`SlotListView::show_list`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum ListReveal {
     /// The cursor stepped here: scroll just enough to show it.
     Step(usize),
@@ -79,6 +79,22 @@ enum ListReveal {
     /// Dropped here: scroll just enough to show them, the first ones where
     /// they don't all fit.
     Dropped(Range<usize>),
+    /// A parent whose rows just landed: see `ListViewport::reveal_opened`.
+    Opened(usize),
+    /// Stays where it is in the window while the rows above it change: a
+    /// parent that closed, or one opened under another that closes.
+    Hold { item: usize, y: f32 },
+    /// A parent that closed, nothing having scrolled since it opened: back to
+    /// where the list was then.
+    Back { item: usize, scroll: f64 },
+}
+
+/// Where the list was before a parent opened, and where bringing in its rows
+/// left it: closing it goes back while the list is still there.
+#[derive(Debug, Clone, Copy)]
+struct Opened {
+    before: f64,
+    after: f64,
 }
 
 /// A slot list shown as a list instead: rows of their own heights, scrolled
@@ -93,6 +109,7 @@ pub struct ListMode {
     /// The `scroll_generation_id` of a scrollbar drag whose covers wait for it
     /// to come to rest ([`SlotListView::covers_wait_for_the_seek`]).
     seeking: Option<u64>,
+    opened: Option<Opened>,
 }
 
 impl ListMode {
@@ -118,6 +135,14 @@ impl ListMode {
                 self.viewport.reveal(items.end.saturating_sub(1));
                 self.viewport.reveal(items.start);
             }
+            Some(ListReveal::Opened(parent)) => {
+                let before = self.viewport.scroll();
+                self.viewport.reveal_opened(parent);
+                let after = self.viewport.scroll();
+                self.opened = Some(Opened { before, after });
+            }
+            Some(ListReveal::Hold { item, y }) => self.viewport.hold_at(item, y),
+            Some(ListReveal::Back { item, scroll }) => self.viewport.go_back(scroll, item),
             None => {}
         }
     }
@@ -246,8 +271,12 @@ impl SlotListView {
                 let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
                 let reshaped =
                     (list.source.metrics, list.source.grouped) != (source.metrics, source.grouped);
-                if reshaped && list.reveal.is_none() && list.viewport.shows_song(cursor) {
-                    list.reveal = Some(ListReveal::Step(cursor));
+                if reshaped {
+                    // Rows of other heights: that place is another one now.
+                    list.opened = None;
+                    if list.reveal.is_none() && list.viewport.shows_song(cursor) {
+                        list.reveal = Some(ListReveal::Step(cursor));
+                    }
                 }
                 list.viewport.set_layout(layout);
                 list.source = source;
@@ -260,6 +289,7 @@ impl SlotListView {
                     )),
                     covered: None,
                     seeking: None,
+                    opened: None,
                 });
             }
         }
@@ -322,6 +352,71 @@ impl SlotListView {
     /// land out of sight.
     pub fn show_dropped(&mut self, items: Range<usize>) {
         self.reveal(ListReveal::Dropped(items));
+    }
+
+    /// Start over at the first row, as other rows replace the ones there were
+    /// (a first load, a sort, a search).
+    pub fn start_over(&mut self) {
+        self.viewport_offset = 0;
+        self.reveal(ListReveal::Jump(0));
+    }
+
+    /// The cursor's row on record: the marker, or the row the slots centre.
+    pub fn cursor(&self) -> usize {
+        self.selected_offset.unwrap_or(self.viewport_offset)
+    }
+
+    /// Put a list's cursor on `row`, its new number after rows came in or went
+    /// above it. Nothing scrolls.
+    pub fn renumber_cursor(&mut self, row: usize) {
+        self.selected_offset = None;
+        self.selected_offset_pinned = false;
+        self.viewport_offset = row;
+    }
+
+    /// The rows of `parent` landed: show some of them.
+    pub fn show_opened(&mut self, parent: usize) {
+        self.reveal(ListReveal::Opened(parent));
+    }
+
+    /// Drop a scroll owed to a row: rows changed out of sight of the cursor,
+    /// and the picture holds.
+    pub fn stay(&mut self) {
+        if let Some(list) = &mut self.list {
+            list.reveal = None;
+        }
+    }
+
+    /// `parent` closes: back to where the list was before it opened, if
+    /// nothing scrolled since. Otherwise it stays where it is, at the top if it
+    /// was held there. Called while the layout still has its rows.
+    pub fn show_closed(&mut self, parent: usize) {
+        let Some(list) = &mut self.list else {
+            return;
+        };
+        let back = list
+            .opened
+            .take()
+            .filter(|opened| opened.after == list.viewport.scroll());
+        list.reveal = Some(match (back, list.viewport.shown_at(parent)) {
+            (Some(opened), _) => ListReveal::Back {
+                item: parent,
+                scroll: opened.before,
+            },
+            (None, Some(y)) => ListReveal::Hold { item: parent, y },
+            (None, None) => ListReveal::Step(parent),
+        });
+    }
+
+    /// Keep the row now at `from` where it is in the window: it is about to be
+    /// row `to`, as a parent above it closes.
+    pub fn hold_row(&mut self, from: usize, to: usize) {
+        if let Some(list) = &mut self.list {
+            list.reveal = Some(match list.viewport.shown_at(from) {
+                Some(y) => ListReveal::Hold { item: to, y },
+                None => ListReveal::Step(to),
+            });
+        }
     }
 
     /// Bring in the album of `item` when none of its songs shows.

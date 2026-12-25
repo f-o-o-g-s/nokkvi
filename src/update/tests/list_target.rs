@@ -25,7 +25,7 @@ use crate::{
         PlaylistsMessage, QueueMessage, RadiosMessage, SimilarMessage, SongsMessage,
     },
     widgets::{
-        SlotListPageMessage,
+        HoveredSlot, SlotListPageMessage,
         list_layout::{ListLayout, ListShape, ListViewport},
         list_view::list_metrics,
     },
@@ -515,4 +515,305 @@ fn closing_a_parent_drops_the_ticks() {
 
     assert!(!app.artists_page.expansion.is_expanded());
     assert_eq!(ticks(&app), 0);
+}
+
+// ============================================================================
+// Opening and closing a row moves as little as it can
+// ============================================================================
+
+fn album(app: &mut Nokkvi, message: AlbumsMessage) {
+    let _ = app.update(Message::Albums(message));
+}
+
+fn album_list(app: &mut Nokkvi, message: SlotListPageMessage) {
+    album(app, AlbumsMessage::SlotList(message));
+}
+
+/// Open the album drawn as row `row`, and its `count` songs land.
+fn open_album(app: &mut Nokkvi, row: usize, count: usize) {
+    album(app, AlbumsMessage::FocusAndExpand(row));
+    songs_land(app, count);
+}
+
+/// The songs the last expand asked for.
+fn songs_land(app: &mut Nokkvi, count: usize) {
+    let page = &app.albums_page.expansion;
+    let asked = |id: &&String| page.takes_children(id);
+    let ids = app.library.albums.iter().map(|a| &a.id);
+    let id = ids.clone().find(asked).expect("an expand").clone();
+    album(app, AlbumsMessage::TracksLoaded(id, songs_indexed(count)));
+}
+
+/// Where row `row` is drawn in the window.
+fn album_y(app: &Nokkvi, row: usize) -> f32 {
+    let view = viewport::<AlbumsTarget>(app);
+    view.shown_at(row).unwrap_or(f32::NAN)
+}
+
+fn album_scroll(app: &Nokkvi) -> f64 {
+    viewport::<AlbumsTarget>(app).scroll()
+}
+
+/// Whether row `row` shows from top to bottom.
+fn whole(app: &Nokkvi, row: usize) -> bool {
+    let view = viewport::<AlbumsTarget>(app);
+    let y = view.row_y(row);
+    y >= -0.5 && y + view.layout().row_height(row) <= view.height() + 0.5
+}
+
+/// Albums as a list of both row heights, 1000 pixels down.
+fn in_both_heights(test: impl Fn(Nokkvi)) {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for height in QueueRowHeight::ALL {
+        let mut app = app_of_lists(View::Albums);
+        list::<AlbumsTarget>(&mut app, Some(as_list(height)));
+        app.resync_slot_counts();
+        album_list(&mut app, SlotListPageMessage::ScrollListBy(1000.0));
+        test(app);
+    }
+}
+
+/// The last album that shows whole.
+fn lowest(app: &Nokkvi) -> usize {
+    let shown = viewport::<AlbumsTarget>(app).visible_items();
+    shown.rev().find(|row| whole(app, *row)).expect("a row")
+}
+
+#[test]
+fn opening_a_row_moves_nothing_while_three_of_its_own_show() {
+    in_both_heights(|mut app| {
+        let row = viewport::<AlbumsTarget>(&app).visible_items().start + 2;
+        let (scroll, y) = (album_scroll(&app), album_y(&app, row));
+        open_album(&mut app, row, 12);
+        assert_eq!(album_scroll(&app), scroll);
+        assert_eq!(album_y(&app, row), y);
+        assert!(whole(&app, row + 3));
+    });
+}
+
+#[test]
+fn opening_a_low_row_brings_in_three_of_its_own() {
+    in_both_heights(|mut app| {
+        let row = lowest(&app);
+        let before = album_scroll(&app);
+        open_album(&mut app, row, 12);
+        assert!(album_scroll(&app) > before);
+        assert!(whole(&app, row) && whole(&app, row + 3));
+        assert!(!whole(&app, row + 4), "no further than it takes");
+
+        // Closed again with nothing scrolled since: as it was.
+        album(&mut app, AlbumsMessage::CollapseExpansion);
+        assert_eq!(album_scroll(&app), before);
+    });
+}
+
+#[test]
+fn a_row_with_two_of_its_own_brings_in_both() {
+    in_both_heights(|mut app| {
+        let row = lowest(&app);
+        open_album(&mut app, row, 2);
+        assert!(whole(&app, row) && whole(&app, row + 2));
+        assert!(!whole(&app, row + 3));
+    });
+}
+
+/// The held row stays at the top as it closes, and one closed in the middle
+/// stays where it is.
+#[test]
+fn a_row_closed_after_a_scroll_stays_where_it_is() {
+    in_both_heights(|mut app| {
+        let row = viewport::<AlbumsTarget>(&app).visible_items().start + 2;
+        open_album(&mut app, row, 60);
+        album_list(&mut app, SlotListPageMessage::ScrollListBy(900.0));
+        let view = viewport::<AlbumsTarget>(&app);
+        assert!(view.sticky_header().is_some(), "held");
+        album(&mut app, AlbumsMessage::CollapseExpansion);
+        assert!(album_y(&app, row).abs() < 1.0);
+
+        open_album(&mut app, row, 12);
+        album_list(&mut app, SlotListPageMessage::ScrollListBy(-120.0));
+        let y = album_y(&app, row);
+        assert!(y > 100.0);
+        album(&mut app, AlbumsMessage::CollapseExpansion);
+        assert_eq!(album_y(&app, row), y);
+    });
+}
+
+/// A row opened under an open one stays under the pointer while the one above
+/// it closes, and its songs come in below.
+#[test]
+fn a_row_opened_under_an_open_one_stays_where_it_is() {
+    in_both_heights(|mut app| {
+        let first = viewport::<AlbumsTarget>(&app).visible_items().start + 1;
+        open_album(&mut app, first, 3);
+        let second = first + 3 + 2;
+        let y = album_y(&app, second);
+        assert!(y > 0.0);
+
+        album(&mut app, AlbumsMessage::FocusAndExpand(second));
+        assert!(
+            !app.albums_page.expansion.is_expanded(),
+            "songs on their way"
+        );
+        let row = second - 3;
+        assert_eq!(album_y(&app, row), y, "the first one closed above it");
+        assert_eq!(app.albums_page.common.slot_list.cursor(), row);
+
+        songs_land(&mut app, 12);
+        assert_eq!(album_y(&app, row), y);
+        assert!(whole(&app, row + 3));
+    });
+}
+
+/// The songs land after the user moved on: neither the picture nor the cursor
+/// follows them.
+#[test]
+fn songs_that_land_late_move_nothing() {
+    in_both_heights(|mut app| {
+        let row = viewport::<AlbumsTarget>(&app).visible_items().start + 1;
+        album(&mut app, AlbumsMessage::FocusAndExpand(row));
+        album_list(&mut app, SlotListPageMessage::ScrollListBy(2000.0));
+        let under = viewport::<AlbumsTarget>(&app).visible_items().start + 3;
+        album_list(
+            &mut app,
+            SlotListPageMessage::SetOffset(under, Modifiers::empty()),
+        );
+        let y = album_y(&app, under);
+        songs_land(&mut app, 12);
+
+        assert_eq!(app.albums_page.common.slot_list.cursor(), under + 12);
+        assert_eq!(album_y(&app, under + 12), y);
+    });
+}
+
+/// The open album's songs again, one more of them: the reload is no opening.
+#[test]
+fn songs_that_come_again_move_nothing() {
+    in_both_heights(|mut app| {
+        let row = viewport::<AlbumsTarget>(&app).visible_items().start + 2;
+        open_album(&mut app, row, 40);
+        album_list(&mut app, SlotListPageMessage::ScrollListBy(400.0));
+        let cursor = row + 40 + 3;
+        app.albums_page.common.slot_list.renumber_cursor(cursor);
+        let scroll = album_scroll(&app);
+        songs_land(&mut app, 41);
+        assert_eq!(album_scroll(&app), scroll);
+        assert_eq!(app.albums_page.common.slot_list.cursor(), cursor + 1);
+    });
+}
+
+/// A new sort or search is another list: it starts at its first row.
+#[test]
+fn a_new_load_starts_at_the_top() {
+    in_both_heights(|mut app| {
+        assert!(album_scroll(&app) > 0.0);
+        let loaded = crate::app_message::AlbumsLoaderMessage::Loaded {
+            result: Ok(albums_indexed(150)),
+            total_count: 150,
+            background: false,
+            anchor_id: None,
+            replace: None,
+        };
+        let _ = app.update(Message::AlbumsLoader(loaded));
+        assert_eq!(album_scroll(&app), 0.0);
+        assert_eq!(app.albums_page.common.slot_list.cursor(), 0);
+    });
+}
+
+/// An album header in Songs stands for all its songs: a drag to another pane
+/// takes them, wherever on them it was held. A tick on one of them is no
+/// batch the rest would be left out of.
+#[test]
+fn a_drag_on_an_album_header_takes_the_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for ticked in [None, Some(4)] {
+        let mut app = app_of_lists(View::Queue);
+        app.browsing_panel = Some(BrowsingPanel::new());
+        let mut songs = songs_indexed(30);
+        for (at, song) in songs.iter_mut().enumerate() {
+            song.album_id = Some(format!("al{}", at / 3));
+        }
+        seed_songs(&mut app, songs);
+        let shape = ListShape {
+            albums: true,
+            ..as_list(QueueRowHeight::TwoLines)
+        };
+        list::<SongsTarget>(&mut app, Some(shape));
+        app.resync_slot_counts();
+        app.songs_page.common.slot_list.selected_indices = ticked.into_iter().collect();
+        // Rows as drawn: a header, three songs, a header, three songs.
+        let layout = viewport::<SongsTarget>(&app).layout();
+        assert_eq!(layout.groups()[1].header_row, 4);
+        app.songs_page.common.slot_list.hovered_slot = Some(HoveredSlot::Item {
+            slot_index: 4,
+            item_index: 3,
+            items_len: 30,
+        });
+
+        let _ = app.handle_cross_pane_drag_pressed();
+        let _ = app.handle_cross_pane_drag_moved(iced::Point::new(60.0, 60.0));
+
+        let drag = app.cross_pane_drag.active.as_ref().expect("a drag");
+        assert_eq!((drag.center_index, drag.selection_count), (Some(3), 3));
+        let picked = &app.songs_page.common.slot_list.selected_indices;
+        assert!(picked.iter().copied().eq(3..6), "{picked:?}");
+    }
+}
+
+// ============================================================================
+// Center on Playing
+// ============================================================================
+
+/// `T`'s list 3000 pixels down, the playing song's row above that: it goes to
+/// the middle. One that shows already goes there too.
+fn centres<T: ListTarget>(view: View, row: usize) {
+    let mut app = app_of_lists(view);
+    let song = &mut app.library.queue_songs[5];
+    song.album_id = "a60".into();
+    song.artist_id = "r60".into();
+    song.genre = "Genre 60".into();
+    song.id = "s60".into();
+    app.queue_current.entry_id = Some(app.library.queue_songs[5].entry_id);
+    app.scrobble.tracked_song_id = Some("s60".into());
+
+    for down in [6000.0, -300.0] {
+        let common = T::common_mut(&mut app).expect("a page");
+        common.slot_list.scroll_list_by(down);
+        let _ = app.handle_center_on_playing();
+        app.resync_slot_counts();
+
+        let list = viewport::<T>(&app);
+        let middle = list.row_y(row) + list.layout().row_height(row) / 2.0;
+        assert!((middle - list.height() / 2.0).abs() < 1.0, "{view:?}");
+        let common = T::common(&app).expect("a page");
+        assert_eq!(common.slot_list.cursor(), row, "{view:?}");
+    }
+}
+
+#[test]
+fn the_playing_row_is_centred_in_every_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    centres::<SongsTarget>(View::Songs, 60);
+    centres::<AlbumsTarget>(View::Albums, 60);
+    centres::<ArtistsTarget>(View::Artists, 60);
+    centres::<GenresTarget>(View::Genres, 60);
+}
+
+/// An open genre's albums count as rows above the ones after it: Center on
+/// Playing landed that many rows short, in the slots too.
+#[test]
+fn the_playing_genre_is_found_past_an_open_one() {
+    let mut app = app_of_lists(View::Genres);
+    list::<GenresTarget>(&mut app, None);
+    app.resync_slot_counts();
+    app.genres_page.expansion.await_children("g3");
+    let albums = GenresMessage::AlbumsLoaded("g3".into(), albums_indexed(7));
+    let _ = app.update(Message::Genres(albums));
+    app.library.queue_songs[5].genre = "Genre 60".into();
+    app.queue_current.entry_id = Some(app.library.queue_songs[5].entry_id);
+    app.scrobble.tracked_song_id = Some(app.library.queue_songs[5].id.clone());
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.genres_page.common.slot_list.viewport_offset, 67);
 }

@@ -139,7 +139,7 @@ fn anchored_viewport_on_load<T: LoaderTarget + ?Sized>(
 ) {
     if !background {
         let sl = T::slot_list_mut(app);
-        sl.viewport_offset = 0;
+        sl.start_over();
         // The whole buffer is replaced and the viewport goes back to 0, so
         // the click-to-focus marker goes with the indices and the anchor:
         // it is an absolute index into the OLD rows, and
@@ -626,7 +626,7 @@ impl LoaderTarget for GenresTarget {
 
     // Genres are a small, fully-refreshed list — always start at 0.
     fn apply_viewport_on_load(app: &mut Nokkvi, _background: bool, _anchor_id: Option<&str>) {
-        Self::slot_list_mut(app).viewport_offset = 0;
+        Self::slot_list_mut(app).start_over();
     }
 
     fn prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>> {
@@ -723,7 +723,7 @@ impl LoaderTarget for PlaylistsTarget {
         if background {
             anchored_viewport_on_load::<Self>(app, true, anchor_id);
         } else {
-            Self::slot_list_mut(app).viewport_offset = 0;
+            Self::slot_list_mut(app).start_over();
         }
     }
 
