@@ -771,7 +771,8 @@ fn mode_descriptor(mode: ModeId, data: &PlayerBarViewData) -> ModeDescriptor {
         ModeId::Sfx => ModeDescriptor {
             face: ModeFace::Text {
                 label: "SFX",
-                icon: "assets/icons/bell.svg",
+                // The sounds answer a click; a bell is Notifications in Settings.
+                icon: "assets/icons/mouse-pointer-click.svg",
             },
             // The inline SFX button only renders when SFX is on, so its
             // tooltip is a static "enabled" string — intentionally asymmetric

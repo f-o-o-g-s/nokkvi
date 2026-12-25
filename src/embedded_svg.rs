@@ -141,6 +141,10 @@ const NAME_MAP: &[(&str, &str)] = &[
     ),
     ("monitor", "assets/icons-phosphor/monitor-regular.svg"),
     ("mouse-pointer", "assets/icons-phosphor/cursor-regular.svg"),
+    (
+        "mouse-pointer-click",
+        "assets/icons-phosphor/cursor-click-regular.svg",
+    ),
     ("music", "assets/icons-phosphor/music-note-regular.svg"),
     ("music-2", "assets/icons-phosphor/music-note-regular.svg"),
     ("music-4", "assets/icons-phosphor/queue-regular.svg"),
