@@ -3410,16 +3410,35 @@ fn pressing_an_empty_shelf_plays_nothing_and_says_so() {
     assert!(!app.toast.toasts.is_empty(), "the user is told why");
 }
 
+/// Every shelf up is thirteen rows: Trawl, Instant Mix, the six shelves and the
+/// five Random rows. The header said "24 items" over them, the picks behind the
+/// shelves.
+#[test]
+fn the_header_counts_the_rows_on_screen() {
+    let mut app = one_press_app();
+    app.harbour.recently_played = (0..SHELF_SONG_BATCH)
+        .map(|i| make_recent_song(&format!("s{i}"), "Song", "Artist", "al"))
+        .collect();
+
+    assert_eq!(app.harbour_rows().len(), 13);
+    assert_eq!(harbour_item_count(&app.harbour), 13);
+}
+
 #[test]
 fn the_header_count_reads_the_same_in_both_styles() {
     let mut app = one_press_app();
     let one_press = rows_item_count(&app.harbour_rows());
     assert_eq!(harbour_item_count(&app.harbour), one_press);
     app.settings.harbour_expandable_shelves = true;
-    let expandable = rows_item_count(&app.harbour_rows());
+    let closed = rows_item_count(&app.harbour_rows());
+    app.harbour_page.collapsed.clear();
+    let open = rows_item_count(&app.harbour_rows());
 
-    assert_eq!(one_press, expandable);
-    assert!(one_press > 0);
+    assert_eq!(one_press, closed);
+    assert_eq!(
+        one_press, open,
+        "opening a shelf adds no item, as an album's"
+    );
 }
 
 /// The toolbar counts Harbour's items without building the rows, so the two
@@ -3434,14 +3453,15 @@ fn the_item_count_is_the_rows_total() {
         rows
     };
 
-    assert_eq!(same("nothing loaded", &test_app()), 0);
+    // The Most Played shelves wait for plays; the other nine rows always draw.
+    assert_eq!(same("nothing loaded", &test_app()), 9);
 
     let mut app = one_press_app();
     let full = same("every shelf", &app);
     app.harbour.recently_played = (0..HOT_PICKS_PER_SECTION + 3)
         .map(|i| make_recent_song(&format!("s{i}"), "Song", "Artist", "al"))
         .collect();
-    assert!(same("a shelf past its cap", &app) > full);
+    assert_eq!(same("a shelf past its cap", &app), full);
     app.harbour_page.collapsed.clear();
     app.settings.harbour_expandable_shelves = true;
     same("expanded shelves", &app);
@@ -3457,7 +3477,7 @@ fn the_item_count_is_the_rows_total() {
             "no track plays: the Tracks and Genres shelves go",
             &unplayed
         ),
-        full - 5
+        full - 2
     );
     unplayed.harbour.most_played_albums[0].play_count = Some(0);
     same("no album plays", &unplayed);

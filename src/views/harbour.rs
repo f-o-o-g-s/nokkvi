@@ -602,8 +602,9 @@ pub(crate) enum HarbourRow {
         id: HarbourSectionId,
         title: String,
         /// Items under this header (capped at the hot-picks / preview limit).
-        /// Not rendered inline anymore — it feeds the view-header "N items"
-        /// sum and the expanded "{count} picks" / "{n} matches" subtitle.
+        /// Not rendered inline anymore: it feeds the expanded "{count} picks" /
+        /// "{n} matches" subtitle, and a search's groups sum to the header's
+        /// "N items".
         count: usize,
         expanded: bool,
         see_all: Option<HarbourSection>,
@@ -640,9 +641,6 @@ pub(crate) enum HarbourRow {
     /// it never joins the collapse machinery (the RandomPlay precedent).
     ShelfPlay {
         id: HarbourSectionId,
-        /// The shelf's pick count, so the view header's total reads the same
-        /// in both shelf styles.
-        count: usize,
         /// The row's cover and subtitle; `None` for an empty shelf.
         teaser: Option<SectionTeaser>,
     },
@@ -685,11 +683,14 @@ impl MostPlayedShelves {
     }
 }
 
-/// The toolbar's "N items" total: every shelf's pick count (expanded,
-/// collapsed or one-press alike), so it reflects the populated home rather
-/// than dropping to "0 items" when every shelf is collapsed (the default
-/// landing state) and reads the same in both shelf styles. A search counts
-/// its groups' matches.
+/// The rows of the landing list that are always drawn: Trawl, Instant Mix, the
+/// two Recently shelves and the Random block. The Most Played shelves come and
+/// go ([`MostPlayedShelves`]).
+const STANDING_ROWS: usize = 4 + RandomKind::ALL.len();
+
+/// The toolbar's "N items" total: the rows the landing list draws, the same in
+/// both shelf styles. An open shelf's picks don't add to it, as an open album's
+/// tracks don't add to the Albums count. A search counts its groups' matches.
 ///
 /// Counted without building the rows (each is a handful of strings):
 /// `the_item_count_is_the_rows_total` holds it to [`build_harbour_rows`].
@@ -697,19 +698,11 @@ pub(crate) fn harbour_item_count(harbour: &crate::state::HarbourState) -> usize 
     let query = harbour.search_query.trim();
     if query.is_empty() {
         let shown = MostPlayedShelves::of(harbour);
-        let shelf = |shows: bool, len: usize| {
-            if shows {
-                len.min(HOT_PICKS_PER_SECTION)
-            } else {
-                0
-            }
-        };
-        return shelf(true, harbour.recently_played.len())
-            + shelf(true, harbour.recently_added.len())
-            + shelf(shown.songs, harbour.most_played_songs.len())
-            + shelf(shown.albums, harbour.most_played_albums.len())
-            + shelf(shown.artists, harbour.most_played_artists.len())
-            + shelf(shown.genres, harbour.most_played_genres.len());
+        return STANDING_ROWS
+            + usize::from(shown.songs)
+            + usize::from(shown.albums)
+            + usize::from(shown.artists)
+            + usize::from(shown.genres);
     }
     if query.chars().count() < SEARCH_MIN_CHARS {
         return 0;
@@ -723,19 +716,21 @@ pub(crate) fn harbour_item_count(harbour: &crate::state::HarbourState) -> usize 
     })
 }
 
-/// The pick counts `rows` carry: what [`harbour_item_count`] must come to.
-/// Item and Hint rows add nothing (a section's items are tallied through its
-/// header).
+/// What [`harbour_item_count`] must come to, read off the built `rows`: the
+/// landing list's rows bar the picks an open shelf shows, or a search's
+/// matches (tallied through the group headers, so a closed group counts too).
 #[cfg(test)]
 pub(crate) fn rows_item_count(rows: &[HarbourRow]) -> usize {
+    let landing = rows.iter().any(|r| matches!(r, HarbourRow::Trawl { .. }));
     rows.iter()
         .map(|r| match r {
-            HarbourRow::Section { count, .. } | HarbourRow::ShelfPlay { count, .. } => *count,
+            HarbourRow::Section { count, .. } if !landing => *count,
             HarbourRow::Trawl { .. }
             | HarbourRow::InstantMix { .. }
-            | HarbourRow::Item { .. }
-            | HarbourRow::RandomPlay { .. }
-            | HarbourRow::Hint(_) => 0,
+            | HarbourRow::Section { .. }
+            | HarbourRow::ShelfPlay { .. }
+            | HarbourRow::RandomPlay { .. } => 1,
+            HarbourRow::Item { .. } | HarbourRow::Hint(_) => 0,
         })
         .sum()
 }
@@ -1234,7 +1229,6 @@ fn push_song_section(
             .map(|d| format!("Played {}", format_relative_time(d))),
         ShelfFlavor::MostPlayed => Some(Noun::PLAY.count(s.play_count.unwrap_or(0))),
     };
-    let count = songs.len().min(HOT_PICKS_PER_SECTION);
     if style == ShelfStyle::OnePress {
         // A press plays the batch, so the third fact counts it (the Random
         // Songs row's shape) instead of dating the first song.
@@ -1251,7 +1245,7 @@ fn push_song_section(
                 art_album_ids: song_cover(s).into_iter().collect(),
                 custom_playlist_id: None,
             });
-        rows.push(HarbourRow::ShelfPlay { id, count, teaser });
+        rows.push(HarbourRow::ShelfPlay { id, teaser });
         return;
     }
     let teaser = songs.first().map(|s| SectionTeaser {
@@ -1267,7 +1261,7 @@ fn push_song_section(
     rows.push(HarbourRow::Section {
         id,
         title: shelf_title(id, style).to_string(),
-        count,
+        count: songs.len().min(HOT_PICKS_PER_SECTION),
         expanded,
         see_all: None,
         glyph: section_icon(id),
@@ -1321,15 +1315,14 @@ fn push_album_section(
         art_album_ids: vec![a.id.clone()],
         custom_playlist_id: None,
     });
-    let count = albums.len().min(HOT_PICKS_PER_SECTION);
     if style == ShelfStyle::OnePress {
-        rows.push(HarbourRow::ShelfPlay { id, count, teaser });
+        rows.push(HarbourRow::ShelfPlay { id, teaser });
         return;
     }
     rows.push(HarbourRow::Section {
         id,
         title: shelf_title(id, style).to_string(),
-        count,
+        count: albums.len().min(HOT_PICKS_PER_SECTION),
         expanded,
         see_all: None,
         glyph: section_icon(id),
@@ -1376,15 +1369,14 @@ fn push_artist_section(
         art_album_ids: Vec::new(),
         custom_playlist_id: None,
     });
-    let count = artists.len().min(HOT_PICKS_PER_SECTION);
     if style == ShelfStyle::OnePress {
-        rows.push(HarbourRow::ShelfPlay { id, count, teaser });
+        rows.push(HarbourRow::ShelfPlay { id, teaser });
         return;
     }
     rows.push(HarbourRow::Section {
         id,
         title: shelf_title(id, style).to_string(),
-        count,
+        count: artists.len().min(HOT_PICKS_PER_SECTION),
         expanded,
         see_all: None,
         glyph: section_icon(id),
@@ -1438,15 +1430,14 @@ fn push_genre_section(
         art_album_ids: g.artwork_album_ids.clone(),
         custom_playlist_id: None,
     });
-    let count = genres.len().min(HOT_PICKS_PER_SECTION);
     if style == ShelfStyle::OnePress {
-        rows.push(HarbourRow::ShelfPlay { id, count, teaser });
+        rows.push(HarbourRow::ShelfPlay { id, teaser });
         return;
     }
     rows.push(HarbourRow::Section {
         id,
         title: shelf_title(id, style).to_string(),
-        count,
+        count: genres.len().min(HOT_PICKS_PER_SECTION),
         expanded,
         see_all: None,
         glyph: section_icon(id),
@@ -2177,7 +2168,7 @@ fn render_row<'a>(
                 HarbourMessage::SlotList,
             )
         }
-        HarbourRow::ShelfPlay { id, count, teaser } => {
+        HarbourRow::ShelfPlay { id, teaser } => {
             // A one-press shelf, drawn like a RandomPlay row: the first pick's
             // cover through the shared custom→quad→single ladder (the shelf
             // glyph in the quiet fg2 chassis while it's empty), the facts of
@@ -2216,7 +2207,7 @@ fn render_row<'a>(
                         title: shelf_title(*id, ShelfStyle::OnePress).to_string(),
                         title_on_press: None,
                         title_size: m.title_size_lg,
-                        subtitle: section_header_subtitle(teaser.as_ref(), false, *count, false),
+                        subtitle: section_header_subtitle(teaser.as_ref(), false, 0, false),
                         subtitle_on_press: None,
                         subtitle_size: m.subtitle_size,
                         is_bold: ctx.is_center,

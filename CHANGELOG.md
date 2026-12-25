@@ -82,6 +82,7 @@ All notable changes to this project will be documented in this file.
 - Starting nokkvi no longer flashes the Classic layout for a moment before your own appears.
 - Resetting Opacity Gradient in Settings now turns it off, the way nokkvi ships it; it turned it on.
 - Shuffle, Repeat and the ⋮ on the Now Playing card now say what they are when pointed at, like the player bar's buttons.
+- Harbour's header counts the rows you see instead of the songs and albums behind them.
 
 ### Removed
 
