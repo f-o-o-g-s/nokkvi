@@ -1198,7 +1198,7 @@ impl SettingsManager {
     /// (`player_bar_card`, `player_bar_style`).
     pub fn set_player_keys(
         &mut self,
-        keys: (bool, crate::types::player_settings::PlayerBarStyle),
+        keys: crate::types::player_settings::PlayerKeys,
         pane_layout: Option<String>,
         saved_layouts: Option<Vec<String>>,
     ) -> Result<()> {

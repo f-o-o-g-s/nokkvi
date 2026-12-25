@@ -697,20 +697,18 @@ impl Nokkvi {
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
     /// buttons and Show Active Mode Buttons: the card has its mode keys
-    /// instead). What makes it the card first: the Player Style, or, for a
-    /// player that is a bar and only comes up as the card, the Over the Cover
-    /// Style under its switch. Over the Cover off docks the player, the way
-    /// out. Then the card's surface, its corners, its position and its mode
-    /// keys, its stars and Auto-Hide (two checks, one group), then the seek
+    /// instead). What makes it the card first: the Player Style, whose Card is
+    /// lit on every card ([`Self::style_on_screen`]). It says what Over the
+    /// Cover Style would, for a player that is a bar and only comes up as the
+    /// card, so that one is not listed: two groups with a Card and a Bar each
+    /// read as one question asked twice. Over the Cover off docks the player,
+    /// the way out. Then the card's surface, its corners, its position and its
+    /// mode keys, its stars and Auto-Hide (two checks, one group), then the seek
     /// style the card draws. The one list the menu's rows and its Reset to Defaults read.
     fn cover_card_setting_groups(&self) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
-        let mut groups = if self.player_style() == PlayerStyle::Card {
-            vec![Choices(S::BarStyle), BAR_OVER_COVER]
-        } else {
-            vec![BAR_OVER_COVER, Choices(S::BarOverCoverStyle)]
-        };
+        let mut groups = vec![Choices(S::BarStyle), BAR_OVER_COVER];
         groups.extend([
             Choices(S::CardSurface),
             Choices(S::CardCorners),
@@ -1009,7 +1007,7 @@ impl Nokkvi {
             PaneSetting::MiniSeekbarStyle => {
                 Choice(crate::theme::mini_player_seekbar_style().as_label())
             }
-            PaneSetting::BarStyle => Choice(self.player_style().as_label()),
+            PaneSetting::BarStyle => Choice(self.style_on_screen().as_label()),
             PaneSetting::MiniShowArtwork => Toggle(crate::theme::mini_player_show_artwork()),
             PaneSetting::MiniShowVolume => Toggle(crate::theme::mini_player_show_volume()),
             PaneSetting::MiniShowModes => Toggle(crate::theme::mini_player_show_modes()),
@@ -1186,24 +1184,27 @@ impl Nokkvi {
         value: PaneSettingValue,
     ) -> Task<Message> {
         self.open_menu = None;
-        // Bar picked on the card where it sits over a cover: the bar would
-        // come up there as the same card again, in the Over the Cover Style
-        // it had before, so the pick is that style's as well.
-        let was_card_on_cover = setting == PaneSetting::BarStyle
-            && self.player_style() == PlayerStyle::Card
-            && matches!(
-                self.card_site(),
-                Some(super::bar_over_cover::CardSite::Cover(_))
-            );
+        let (shown, was) = (self.style_on_screen(), self.player_style());
         let picked = self.write_pane_setting(setting, value);
-        if !was_card_on_cover || self.player_style() == PlayerStyle::Card {
+        // A bar picked on a card is a bar over a cover as well; a pick that
+        // had no room is none.
+        let now = self.player_style();
+        let bar_for_card = setting == PaneSetting::BarStyle
+            && shown == PlayerStyle::Card
+            && now != PlayerStyle::Card
+            && value == PaneSettingValue::Choice(now.as_label());
+        if !bar_for_card || !self.settings.player_bar_over_cover {
             return picked;
         }
-        let style = self.write_pane_setting(
+        Task::batch([picked, self.bar_over_cover_picked(was)])
+    }
+
+    /// Write the Over the Cover Style, as its row does.
+    pub(super) fn write_over_cover_style(&mut self, style: OverCoverStyle) -> Task<Message> {
+        self.write_pane_setting(
             PaneSetting::BarOverCoverStyle,
-            PaneSettingValue::Choice(OverCoverStyle::Bar.as_label()),
-        );
-        Task::batch([picked, style])
+            PaneSettingValue::Choice(style.as_label()),
+        )
     }
 
     /// A pane menu's Reset to Defaults: every setting `panel`'s menu lists

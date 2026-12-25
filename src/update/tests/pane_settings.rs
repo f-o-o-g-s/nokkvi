@@ -1923,12 +1923,10 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
     let (mut app, runtime, path) = app_with_backend();
     let _entered = runtime.enter();
     start_from_the_defaults(&mut app);
-    // A bar that comes up as the card: its menu has the Over the Cover Style.
     set(&mut app, PaneSetting::BarStyle, Choice("Bar"));
 
-    const CARD: [PaneSetting; 9] = [
+    const CARD: [PaneSetting; 8] = [
         PaneSetting::BarOverCover,
-        PaneSetting::BarOverCoverStyle,
         PaneSetting::CardSurface,
         PaneSetting::CardCorners,
         PaneSetting::CardPosition,
@@ -1949,7 +1947,6 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
     );
     let changed = [
         Toggle(true),
-        Choice("Bar"),
         Choice("Theme"),
         Choice("Square"),
         Choice("Top"),
@@ -1962,6 +1959,8 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
         set(&mut app, setting, value);
     }
     assert_eq!(now(&app), changed);
+    // Which player comes up over a cover is no detail of the card.
+    set(&mut app, PaneSetting::BarOverCoverStyle, Choice("Bar"));
     // One of the bar's own, which the card's menu does not list.
     let Some(Toggle(shown)) = crate::Nokkvi::pane_setting_default(PaneSetting::BarShowActiveModes)
     else {
@@ -1977,6 +1976,11 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
 
     assert_eq!(app.open_menu, None);
     assert_eq!(now(&app), defaults);
+    assert_eq!(app.pane_setting_now(PaneSetting::BarStyle), Choice("Bar"));
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::BarOverCoverStyle),
+        Choice("Bar")
+    );
     assert_eq!(
         app.pane_setting_now(PaneSetting::BarShowActiveModes),
         Toggle(!shown),

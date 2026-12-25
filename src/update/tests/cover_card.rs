@@ -1962,12 +1962,13 @@ mod card_menu {
         crate::theme::set_mini_player_seekbar_style(seek.1);
 
         let head = text(&[
-            "# Over the Cover",
-            "[x] Player",
-            "---",
-            "# Over the Cover Style",
+            "# Player Style",
             "[x] Card",
             "[ ] Bar",
+            "[ ] Mini Player",
+            "---",
+            "# Over the Cover",
+            "[x] Player",
             "---",
             "# Card Surface",
             "[x] Tinted",
@@ -2012,8 +2013,8 @@ mod card_menu {
         use PaneSetting as S;
         let listed = |seek| {
             vec![
+                S::BarStyle,
                 S::BarOverCover,
-                S::BarOverCoverStyle,
                 S::CardSurface,
                 S::CardCorners,
                 S::CardPosition,

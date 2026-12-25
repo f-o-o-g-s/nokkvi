@@ -99,6 +99,10 @@ define_labeled_enum! {
     }
 }
 
+/// The two stored keys of a [`PlayerStyle`]: `player_bar_card` and
+/// `player_bar_style`.
+pub type PlayerKeys = (bool, PlayerBarStyle);
+
 impl PlayerStyle {
     /// What the two stored keys say.
     pub const fn stored(card: bool, bar: PlayerBarStyle) -> Self {
@@ -106,7 +110,7 @@ impl PlayerStyle {
     }
 
     /// The two stored keys of this style, over the bar stored so far.
-    pub fn keys(self, bar: PlayerBarStyle) -> (bool, PlayerBarStyle) {
+    pub fn keys(self, bar: PlayerBarStyle) -> PlayerKeys {
         (self == Self::Card, self.bar().unwrap_or(bar))
     }
 

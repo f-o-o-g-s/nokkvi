@@ -14,7 +14,7 @@ use nokkvi_data::types::{
         Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, PanelLayers,
         SplitAxis,
     },
-    player_settings::{PlayerBarStyle, PlayerStyle},
+    player_settings::{OverCoverStyle, PlayerBarStyle, PlayerStyle},
 };
 
 use crate::{View, views::BrowsingView};
@@ -124,15 +124,25 @@ pub(crate) const fn pane_view_of(view: View) -> Option<PaneView> {
     }
 }
 
-/// The panes with one player in them, and the texts that say so in
-/// config.toml.
+/// Where a layout is kept, for a pick of the player to know it again
+/// (`Nokkvi::pick_player_style`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LayoutPlace {
+    /// The user's own layout (`pane_layout`).
+    Own,
+    /// The saved layout a size rule names, by its name in lower case.
+    Saved(String),
+    /// On screen and kept nowhere: one picked by hand under a size rule.
+    Screen,
+}
+
+/// The texts one layout had with each player a pick put in it. A pick of a
+/// player that was there gives its text back to the letter for as long as the
+/// layout still reads as the last pick left it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PickedPanes {
-    pub layout: PaneLayout,
-    /// `pane_layout` as it was, typed by hand or not.
-    pub spec: String,
-    /// The saved layouts' entries (a size rule's own is among them).
-    pub saved: Vec<String>,
+pub(crate) struct PlayerTexts {
+    pub place: LayoutPlace,
+    pub texts: Vec<(PlayerStyle, String)>,
 }
 
 /// What was on screen at one moment: the views drawn, and the panels that
@@ -322,13 +332,16 @@ pub(crate) struct LayoutState {
     /// as the last fit of the panes left it (`Nokkvi::fit_panes`): without one
     /// it stays docked. `true` until a fit says otherwise.
     pub cover_has_room: bool,
-    /// The panes as each Player Style picked in them left them, the last one's
-    /// at the end: a pick of a style that was there puts them back to the
-    /// letter while nothing else changed them (`Nokkvi::pick_player_style`).
-    pub picked_panes: Vec<(PlayerStyle, PickedPanes)>,
+    /// The way back of each layout a pick of the Player Style changed, one
+    /// each. By their texts, not by what is on screen, so it holds when a size
+    /// rule brings up another layout in between.
+    pub player_texts: Vec<PlayerTexts>,
     /// The bar's own stored style as it was under the card, while the picks
     /// since then started there (`Nokkvi::pick_player_style`).
     pub bar_under_card: Option<PlayerBarStyle>,
+    /// The Over the Cover Style a bar picked on the card replaced, for the way
+    /// back to the card (`Nokkvi::bar_over_cover_picked`).
+    pub over_cover_under_card: Option<OverCoverStyle>,
     /// What was on screen when the last message ended: the one record a
     /// change is measured against (`Nokkvi::settle_pane_layout` diffs it
     /// after every message and loads what came on screen, by whatever
@@ -440,8 +453,9 @@ impl Default for LayoutState {
             lines: std::collections::HashSet::new(),
             collapsed: Vec::new(),
             cover_has_room: true,
-            picked_panes: Vec::new(),
+            player_texts: Vec::new(),
             bar_under_card: None,
+            over_cover_under_card: None,
             shown: None,
             stacks: BTreeMap::new(),
             last_stack: None,

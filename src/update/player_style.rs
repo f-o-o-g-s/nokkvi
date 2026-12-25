@@ -9,12 +9,17 @@
 
 use iced::Task;
 use nokkvi_data::types::{
-    pane_layout::{Chrome, PanelKind},
-    player_settings::{OverCoverStyle, PlayerStyle},
+    pane_layout::{Chrome, PaneLayout, PanelKind, SavedLayout, SavedLayouts},
+    player_settings::{OverCoverStyle, PlayerBarStyle, PlayerKeys, PlayerStyle},
 };
 
-use super::{bar_over_cover::CardSite, layout::LayoutSave};
-use crate::{Nokkvi, app_message::Message, state::PickedPanes, theme};
+use super::bar_over_cover::CardSite;
+use crate::{
+    Nokkvi,
+    app_message::Message,
+    state::{LayoutPlace, PlayerTexts},
+    theme,
+};
 
 /// The Player Style row of Settings. The key is the one the bar's own style
 /// has always had: the card's half is a second one, written with it.
@@ -28,6 +33,60 @@ const fn panel_of(style: PlayerStyle) -> PanelKind {
     }
 }
 
+/// The style of a player a pane holds as `kind`. Which bar a Player Bar pane
+/// shows is the bar's own key, under a pick of the card too.
+const fn style_in_pane(kind: PanelKind, bar: PlayerBarStyle) -> PlayerStyle {
+    match kind {
+        PanelKind::NowPlayingCard => PlayerStyle::Card,
+        _ => PlayerStyle::of_bar(bar),
+    }
+}
+
+/// A layout a pick changes the player of, and what config.toml says of it.
+#[derive(Debug, Clone)]
+struct KeptLayout {
+    place: LayoutPlace,
+    panes: PaneLayout,
+    /// The text as it was typed: `pane_layout`, or the saved layout's whole
+    /// line. `None` where none stands for the panes (a `pane_layout` that
+    /// can't be read, a layout kept nowhere).
+    text: Option<String>,
+}
+
+/// The panes a text kept at `place` holds.
+fn read_at(place: &LayoutPlace, text: &str) -> Option<PaneLayout> {
+    match place {
+        LayoutPlace::Saved(_) => SavedLayouts::read(text).map(|saved| saved.layout),
+        LayoutPlace::Own | LayoutPlace::Screen => PaneLayout::parse(text).ok(),
+    }
+}
+
+impl KeptLayout {
+    /// This layout, which a pick leaves as it is: there is nothing to write.
+    fn unchanged(self) -> Self {
+        Self { text: None, ..self }
+    }
+
+    /// `panes` as this layout's text.
+    fn write(&self, panes: &PaneLayout) -> String {
+        match &self.text {
+            // Its name as it is stored.
+            Some(line) if matches!(self.place, LayoutPlace::Saved(_)) => SavedLayouts::read(line)
+                .map_or_else(
+                    || line.clone(),
+                    |saved| {
+                        SavedLayout {
+                            layout: panes.clone(),
+                            ..saved
+                        }
+                        .entry()
+                    },
+                ),
+            Some(_) | None => panes.to_spec(),
+        }
+    }
+}
+
 impl Nokkvi {
     /// What the player is: the one answer the docked face, the Settings rows,
     /// the menus, the seek bar's look and `nokkvi status` follow. The kind of
@@ -36,10 +95,7 @@ impl Nokkvi {
     /// a card with no room leaves the player a card.
     pub(crate) fn player_style(&self) -> PlayerStyle {
         match self.layout.bar_panel() {
-            Some((_, PanelKind::NowPlayingCard)) => PlayerStyle::Card,
-            // Which bar a Player Bar pane shows is the bar's own key, under a
-            // pick of the card too.
-            Some(_) => PlayerStyle::of_bar(self.settings.player_bar_style),
+            Some((_, kind)) => style_in_pane(kind, self.settings.player_bar_style),
             None => self.settings.player_style(),
         }
     }
@@ -52,6 +108,23 @@ impl Nokkvi {
         match self.player_style() {
             PlayerStyle::Card => OverCoverStyle::Card,
             PlayerStyle::Bar | PlayerStyle::MiniPlayer => self.settings.player_bar_over_cover_style,
+        }
+    }
+
+    /// Whether the Now Playing card is up over a cover (or would be on the
+    /// next move there), for a player that is the card or a bar.
+    pub(super) fn card_is_lifted(&self) -> bool {
+        matches!(self.card_site(), Some(CardSite::Cover(_)))
+    }
+
+    /// What the player on screen looks like, for the menu a right press on it
+    /// opens: the card where Over the Cover shows one for a bar, else
+    /// [`Self::player_style`].
+    pub(super) fn style_on_screen(&self) -> PlayerStyle {
+        if self.card_is_lifted() {
+            PlayerStyle::Card
+        } else {
+            self.player_style()
         }
     }
 
@@ -91,52 +164,30 @@ impl Nokkvi {
 
     /// Make the player `style`, whichever choice was lit: a pick is stored
     /// also where a pane already shows it, so it is still the player once that
-    /// layout is gone. A pane that holds the player holds the new one, in the
-    /// same place; where the new one has no room, there or on its dock,
-    /// nothing changes and a toast says what would help.
+    /// layout is gone. It holds in every layout the window switches between: a
+    /// pane that holds the player holds the new one, in the same place, on
+    /// screen and in each layout a size rule can bring up or go back to. Where
+    /// the new one has no room on screen, in its pane or on its dock, nothing
+    /// changes anywhere and a toast says what would help.
     pub(crate) fn pick_player_style(&mut self, style: PlayerStyle) -> Task<Message> {
-        let before = (
-            self.settings.player_bar_card,
-            self.settings.player_bar_style,
-        );
         let guard = self.pane_guard();
-        let (was_style, was) = (self.player_style(), self.player_pane_least());
-        let mut known = self.known_panes();
-        self.pick_keys(style);
+        let before = self.settings.player_keys();
         let now = self.layout.layout();
-        // A style that was here before, with nothing else changed since: the
-        // panes and their text as they were. Else the player at its own height.
-        let back = known
-            .iter()
-            .find(|(known, _)| style != was_style && *known == style)
-            .map(|(_, panes)| panes.clone());
-        let mut swapped = back.as_ref().map_or_else(
-            || now.with_player(panel_of(style)),
-            |back| back.layout.clone(),
-        );
-        if swapped != now {
-            self.layout.set_layout(&swapped);
-        }
-        // The least height below is the new player's.
-        self.sync_player_style();
-        if back.is_none()
-            && self.player_style() != was_style
-            && let (Some(was), Some(least)) = (was, self.player_pane_least())
-        {
-            swapped = swapped.with_player_height(was, least);
-        }
-        let changed = swapped != now;
+        let (on_screen, others) = self.layouts_of_the_window();
+        let mut ways_back = self.layout.player_texts.clone();
+        self.pick_keys(style);
+        let on_screen = self.with_player_picked(on_screen, before, style, &mut ways_back);
+        let shown = self.as_on_screen(&on_screen.panes);
+        let changed = shown != now;
         if changed {
-            self.layout.set_layout(&swapped);
+            self.layout.set_layout(&shown);
         }
+        self.sync_player_style();
         // Whether a cover takes the new player says how much room it needs.
         self.fit_panes();
         // One view with nothing pinned has no panes to lose.
         if guard.fitted && !self.layout.is_classic() && !self.layout_fits() {
-            (
-                self.settings.player_bar_card,
-                self.settings.player_bar_style,
-            ) = before;
+            self.settings.set_player_keys(before);
             self.restore_layout(guard.saved);
             self.toast_warn(match style {
                 PlayerStyle::Card => {
@@ -151,18 +202,197 @@ impl Nokkvi {
             });
             return Task::none();
         }
+        let mut picked = vec![on_screen];
+        for other in others {
+            picked.push(self.with_player_picked(other, before, style, &mut ways_back));
+        }
+        self.layout.player_texts = ways_back;
         let panes = if changed {
             self.settle_changed_panes()
         } else {
             Task::none()
         };
-        let stored = self.store_player_style(changed, back);
-        if self.layout.bar_panel().is_some() {
-            known.retain(|(known, _)| *known != style);
-            known.push((style, self.panes_and_texts()));
-            self.layout.picked_panes = known;
+        let stored = self.store_player_style(picked);
+        Task::batch([panes, stored, self.over_cover_style_back(style)])
+    }
+
+    /// Back on the card (`style`), the Over the Cover Style a bar picked on it
+    /// brought along ([`Self::bar_over_cover_picked`]) is what it was.
+    fn over_cover_style_back(&mut self, style: PlayerStyle) -> Task<Message> {
+        if style != PlayerStyle::Card {
+            return Task::none();
         }
-        Task::batch([panes, stored])
+        match self.layout.over_cover_under_card.take() {
+            Some(under) => self.write_over_cover_style(under),
+            None => Task::none(),
+        }
+    }
+
+    /// A bar was picked on a card, with Over the Cover on: it is a bar there
+    /// too, on the cover on screen and on one the next layout brings up. Its
+    /// stored style would have brought up the card in its place. `from` is what
+    /// the player was: from the card itself, that style is kept for the way
+    /// back.
+    pub(super) fn bar_over_cover_picked(&mut self, from: PlayerStyle) -> Task<Message> {
+        let stored = self.settings.player_bar_over_cover_style;
+        if stored == OverCoverStyle::Bar {
+            return Task::none();
+        }
+        self.layout.over_cover_under_card = (from == PlayerStyle::Card).then_some(stored);
+        self.write_over_cover_style(OverCoverStyle::Bar)
+    }
+
+    /// The layouts the window switches between, each once: the one on screen,
+    /// and apart from it the user's own and every saved one a size rule names.
+    fn layouts_of_the_window(&self) -> (KeptLayout, Vec<KeptLayout>) {
+        // The text that stands for `panes`: as typed while it says the same (a
+        // divider can have moved since the last save).
+        let text_of = |typed: &str, read: &PaneLayout, panes: &PaneLayout| {
+            (read.to_spec() == panes.to_spec()).then(|| typed.to_string())
+        };
+        let panes = self.own_layout();
+        let typed = &self.layout.saved_spec;
+        let own = KeptLayout {
+            place: LayoutPlace::Own,
+            text: PaneLayout::parse(typed)
+                .ok()
+                .map(|read| text_of(typed, &read, &panes).unwrap_or_else(|| panes.to_setting())),
+            panes,
+        };
+        let entries = &self.settings.saved_layouts;
+        let line_of = |saved: &SavedLayout, panes: &PaneLayout| {
+            let line = &entries[SavedLayouts::entry_of(entries, &saved.name)?];
+            Some(text_of(line, &saved.layout, panes).unwrap_or_else(|| {
+                SavedLayout {
+                    layout: panes.clone(),
+                    ..saved.clone()
+                }
+                .entry()
+            }))
+        };
+        let saved = self.saved_layouts();
+        let place = |saved: &SavedLayout| LayoutPlace::Saved(saved.name.to_lowercase());
+        let on_screen = self.rules_layout_on_screen().and_then(|shown| {
+            let stored = saved.get(&shown.name)?;
+            Some(KeptLayout {
+                place: place(stored),
+                text: line_of(stored, &shown.layout),
+                panes: shown.layout,
+            })
+        });
+        let mut others: Vec<KeptLayout> = Vec::new();
+        let on_screen = match (on_screen, &self.layout.auto.active) {
+            (None, None) => own,
+            (Some(rules), _) => {
+                others.push(own);
+                rules
+            }
+            (None, Some(_)) => {
+                others.push(own);
+                KeptLayout {
+                    place: LayoutPlace::Screen,
+                    panes: self.layout.layout(),
+                    text: None,
+                }
+            }
+        };
+        for rule in self.layout_rules().iter() {
+            let Some(named) = saved.get(&rule.layout) else {
+                continue;
+            };
+            let place = place(named);
+            if place != on_screen.place && others.iter().all(|other| other.place != place) {
+                others.push(KeptLayout {
+                    place,
+                    text: line_of(named, &named.layout),
+                    panes: named.layout.clone(),
+                });
+            }
+        }
+        (on_screen, others)
+    }
+
+    /// `kept` with the player in it as `style`, where a pane of it holds one
+    /// that was another under the stored keys `before`. A style that was there
+    /// before, with the layout unchanged since: its text to the letter, or
+    /// the panes another layout that read the same had (a saved one brought up
+    /// by its chip). Else the player at its own height. `ways_back` learns the
+    /// text it had.
+    fn with_player_picked(
+        &mut self,
+        kept: KeptLayout,
+        before: PlayerKeys,
+        style: PlayerStyle,
+        ways_back: &mut Vec<PlayerTexts>,
+    ) -> KeptLayout {
+        let mut leaves = kept.panes.leaves().into_iter();
+        let Some(held) = leaves.find(|leaf| leaf.is_player_bar()) else {
+            return kept.unchanged();
+        };
+        let was = style_in_pane(held, before.1);
+        if was == style {
+            return kept.unchanged();
+        }
+        let text = kept.text.clone().unwrap_or_else(|| kept.panes.to_spec());
+        let had = (was, text);
+        let known = ways_back
+            .iter()
+            .position(|way| way.place == kept.place && way.texts.contains(&had));
+        let back = known.and_then(|at| {
+            let (_, text) = ways_back[at].texts.iter().find(|(old, _)| *old == style)?;
+            Some((read_at(&kept.place, text)?, text.clone()))
+        });
+        let back = back.or_else(|| {
+            let now = kept.panes.to_spec();
+            let panes = ways_back.iter().find_map(|way| {
+                let panes_as = |wanted| {
+                    let mut texts = way.texts.iter();
+                    let (_, text) = texts.find(|(style, _)| *style == wanted)?;
+                    read_at(&way.place, text)
+                };
+                (panes_as(was)?.to_spec() == now).then(|| panes_as(style))?
+            })?;
+            let text = kept.write(&panes);
+            Some((panes, text))
+        });
+        let (panes, text) = back.unwrap_or_else(|| {
+            let now = self.settings.player_keys();
+            let least = self.player_pane_least(&kept.panes, before);
+            let mut panes = kept.panes.with_player(panel_of(style));
+            if let (Some(was), Some(now)) = (least, self.player_pane_least(&panes, now)) {
+                panes = panes.with_player_height(was, now);
+            }
+            let text = kept.write(&panes);
+            (panes, text)
+        });
+        match known {
+            Some(at) => {
+                let texts = &mut ways_back[at].texts;
+                texts.retain(|(old, _)| *old != style);
+                texts.push((style, text.clone()));
+            }
+            None => {
+                ways_back.retain(|way| way.place != kept.place);
+                ways_back.push(PlayerTexts {
+                    place: kept.place.clone(),
+                    texts: vec![had, (style, text.clone())],
+                });
+            }
+        }
+        KeptLayout {
+            place: kept.place,
+            panes,
+            text: kept.text.map(|_| text),
+        }
+    }
+
+    /// `panes`, the layout on screen as it is kept, as it is shown: with the
+    /// view a nav tab opened in a pane of the rule's layout still in it.
+    fn as_on_screen(&self, panes: &PaneLayout) -> PaneLayout {
+        let adopted = self.layout.auto.adopted;
+        adopted
+            .and_then(|view| panes.adopting(view))
+            .unwrap_or_else(|| panes.clone())
     }
 
     /// The two stored keys for a pick of `style`. A pick of the card leaves the
@@ -181,41 +411,38 @@ impl Nokkvi {
         self.settings.pick_player_style(style);
     }
 
-    /// The panes right now, and what config.toml says of them.
-    fn panes_and_texts(&self) -> PickedPanes {
-        PickedPanes {
-            layout: self.layout.layout(),
-            spec: self.layout.saved_spec.clone(),
-            saved: self.settings.saved_layouts.clone(),
+    /// Save a pick with the texts of the layouts it changed, in one write under
+    /// one lock, and take the settings that leaves. Two writes would let the
+    /// load after the first bring the old panes back.
+    fn store_player_style(&mut self, picked: Vec<KeptLayout>) -> Task<Message> {
+        let mut entries = self.settings.saved_layouts.clone();
+        let mut spec = None;
+        for kept in picked {
+            match (&kept.place, kept.text) {
+                (LayoutPlace::Own, text) => {
+                    if self.layout.auto.active.is_some() {
+                        self.layout.auto.return_to = Some(kept.panes);
+                    }
+                    spec = text
+                        .filter(|text| *text != self.layout.saved_spec)
+                        .map(|text| self.take_as_saved(text));
+                }
+                (LayoutPlace::Saved(name), Some(line)) => {
+                    if let Some(at) = SavedLayouts::entry_of(&entries, name) {
+                        entries[at] = line;
+                    }
+                }
+                (LayoutPlace::Saved(_) | LayoutPlace::Screen, _) => {}
+            }
         }
-    }
-
-    /// The panes each style had in this layout, the ones there now at the end.
-    /// Only those: once anything but a pick changed the panes or their texts,
-    /// what they were before is no way back.
-    fn known_panes(&self) -> Vec<(PlayerStyle, PickedPanes)> {
-        if self.layout.bar_panel().is_none() {
-            return Vec::new();
-        }
-        let now = (self.player_style(), self.panes_and_texts());
-        match self.layout.picked_panes.last() {
-            Some(last) if *last == now => self.layout.picked_panes.clone(),
-            Some(_) | None => vec![now],
-        }
-    }
-
-    /// Save a pick with the panes it changed, in one write under one lock, and
-    /// take the settings that leaves. Two writes would let the load after the
-    /// first bring the old panes back.
-    fn store_player_style(&mut self, changed: bool, back: Option<PickedPanes>) -> Task<Message> {
-        let LayoutSave { saved, spec } = self.picked_layout_to_save(changed, back);
+        let saved = (entries != self.settings.saved_layouts).then(|| {
+            self.settings.saved_layouts.clone_from(&entries);
+            entries
+        });
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();
         };
-        let keys = (
-            self.settings.player_bar_card,
-            self.settings.player_bar_style,
-        );
+        let keys = self.settings.player_keys();
         let manager = shell.settings().settings_manager();
         let stored = {
             let mut manager = manager.blocking_lock();
@@ -240,8 +467,7 @@ impl Nokkvi {
         // Settings already open behind Theater Mode would stay behind it.
         let leave = self.exit_theater();
         self.open_menu = None;
-        let lifted = matches!(self.card_site(), Some(CardSite::Cover(_)));
-        let key = if lifted && self.player_style() != PlayerStyle::Card {
+        let key = if self.card_is_lifted() && self.player_style() != PlayerStyle::Card {
             "general.player_bar_over_cover_style"
         } else {
             PLAYER_STYLE_KEY

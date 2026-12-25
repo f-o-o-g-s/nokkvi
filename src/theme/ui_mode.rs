@@ -263,7 +263,8 @@ pub(crate) fn strip_in_pane() -> bool {
 }
 
 /// Say whether a pane draws the metadata strip. `Nokkvi::sync_strip_host`
-/// is the one caller: it knows when the panel's pane is on screen.
+/// says it: it knows when the panel's pane is on screen. `player_pane_least`
+/// tries a layout and puts it back.
 #[inline]
 pub(crate) fn set_strip_in_pane(in_pane: bool) {
     UI_MODE.strip_in_pane.store(in_pane, Ordering::Relaxed);
@@ -279,8 +280,9 @@ pub(crate) fn seek_in_pane() -> bool {
     UI_MODE.seek_in_pane.load(Ordering::Relaxed)
 }
 
-/// Say whether a pane draws the seek bar. `Nokkvi::sync_seek_host` is the one
-/// caller: it knows when the panel's pane is on screen.
+/// Say whether a pane draws the seek bar. `Nokkvi::sync_seek_host` says it: it
+/// knows when the panel's pane is on screen. `player_pane_least` tries a layout
+/// and puts it back.
 #[inline]
 pub(crate) fn set_seek_in_pane(in_pane: bool) {
     UI_MODE.seek_in_pane.store(in_pane, Ordering::Relaxed);
@@ -974,7 +976,8 @@ pub(crate) fn player_bar_style() -> PlayerBarStyle {
     PlayerBarStyle::from_u8(UI_MODE.player_bar_style.load(Ordering::Relaxed))
 }
 
-/// `Nokkvi::sync_player_style` is the one caller.
+/// `Nokkvi::sync_player_style` says it; `player_pane_least` tries a layout and
+/// puts it back.
 #[inline]
 pub(crate) fn set_player_bar_style(style: PlayerBarStyle) {
     UI_MODE

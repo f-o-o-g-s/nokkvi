@@ -1385,23 +1385,30 @@ impl PaneLayout {
         }
         self.leaves()
             .into_iter()
-            .filter(|kind| matches!(kind, PanelKind::View(_)))
-            .any(|kind| {
-                let mut root = self.root.clone();
-                // A view behind a tab keeps its pane: the main view has
-                // one to itself.
-                if !root.replace_pane(kind, PanelKind::Main) {
-                    return false;
-                }
-                let mut chrome = self.chrome;
-                chrome.retarget(kind, PanelKind::Main);
-                Self::from_parts(root, chrome).with_layers(self.layers) == *shown
-            })
+            .any(|kind| self.adopting(kind).as_ref() == Some(shown))
+    }
+
+    /// This layout with the pane of `view` showing the main view instead, the
+    /// bars docked on that pane still on it: what a view pane taking the main
+    /// role makes of it ([`Self::adopted_as`]). `None` where the layout has a
+    /// main pane, `view` is no view, or no pane shows it alone (behind a tab it
+    /// keeps its pane: the main view has one to itself).
+    pub fn adopting(&self, view: PanelKind) -> Option<PaneLayout> {
+        if !matches!(view, PanelKind::View(_)) || self.has_main() {
+            return None;
+        }
+        let mut root = self.root.clone();
+        if !root.replace_pane(view, PanelKind::Main) {
+            return None;
+        }
+        let mut chrome = self.chrome;
+        chrome.retarget(view, PanelKind::Main);
+        Some(Self::from_parts(root, chrome).with_layers(self.layers))
     }
 
     /// This layout with its main pane pinned to `view` instead, the bars
     /// docked on that pane still on it: the reverse of a view pane taking
-    /// the main role ([`Self::adopted_as`]). `None` when there is no main
+    /// the main role ([`Self::adopting`]). `None` when there is no main
     /// pane to turn back, `view` is no view, or the layout already holds it.
     pub fn with_main_as(&self, view: PanelKind) -> Option<PaneLayout> {
         if !matches!(view, PanelKind::View(_)) || self.leaves().contains(&view) {
@@ -2072,6 +2079,13 @@ pub struct SavedLayout {
     pub layout: PaneLayout,
 }
 
+impl SavedLayout {
+    /// The line it is persisted as.
+    pub fn entry(&self) -> String {
+        format!("{}: {}", self.name, self.layout.to_spec())
+    }
+}
+
 /// The user's saved layouts, in the order they were saved.
 ///
 /// Persisted as one list of `"<name>: <spec>"` strings (`saved_layouts`), a
@@ -2091,30 +2105,38 @@ impl SavedLayouts {
     /// Read a persisted list.
     pub fn from_entries(entries: &[String]) -> Self {
         let mut saved = Self::default();
-        for entry in entries {
-            let Some((name, spec)) = entry.split_once(':') else {
-                continue;
-            };
-            let name = Self::tidy_name(name);
-            if name.is_empty() || Self::is_command(&name) {
-                continue;
-            }
-            let Ok(layout) = PaneLayout::parse(spec) else {
-                continue;
-            };
-            if saved.get(&name).is_none() && saved.0.len() < MAX_SAVED_LAYOUTS {
-                saved.0.push(SavedLayout { name, layout });
+        for read in entries.iter().filter_map(|entry| Self::read(entry)) {
+            if saved.get(&read.name).is_none() && saved.0.len() < MAX_SAVED_LAYOUTS {
+                saved.0.push(read);
             }
         }
         saved
     }
 
+    /// The layout one persisted entry holds; `None` for an entry that is no
+    /// name and a layout that parses.
+    pub fn read(entry: &str) -> Option<SavedLayout> {
+        let (name, spec) = entry.split_once(':')?;
+        let name = Self::tidy_name(name);
+        if name.is_empty() || Self::is_command(&name) {
+            return None;
+        }
+        let layout = PaneLayout::parse(spec).ok()?;
+        Some(SavedLayout { name, layout })
+    }
+
+    /// Which of `entries` the layout saved under `name`, whatever its case, is
+    /// read from: the first that holds one under that name.
+    pub fn entry_of(entries: &[String], name: &str) -> Option<usize> {
+        let wanted = name.trim().to_lowercase();
+        entries
+            .iter()
+            .position(|entry| Self::read(entry).is_some_and(|r| r.name.to_lowercase() == wanted))
+    }
+
     /// The list to persist.
     pub fn entries(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .map(|saved| format!("{}: {}", saved.name, saved.layout.to_spec()))
-            .collect()
+        self.0.iter().map(SavedLayout::entry).collect()
     }
 
     /// The name as it is stored: trimmed, inner runs of spaces single, cut
@@ -2878,6 +2900,50 @@ mod tests {
         assert!(saved.remove("TWO"));
         assert!(!saved.remove("Two"));
         assert_eq!(saved.len(), 1);
+    }
+
+    #[test]
+    fn a_saved_layout_is_found_in_the_line_it_is_read_from() {
+        let entries = [
+            "Tall: col(50, queue",
+            "TALL : col( 50, queue, main )",
+            "tall: queue",
+            "edit: main",
+            "Plain: main",
+        ]
+        .map(ToString::to_string);
+        let saved = SavedLayouts::from_entries(&entries);
+        assert_eq!(saved.len(), 2);
+        for (name, at) in [("tall", Some(1)), (" Tall ", Some(1)), ("plain", Some(4))] {
+            assert_eq!(SavedLayouts::entry_of(&entries, name), at, "{name}");
+            let read = at.and_then(|at| SavedLayouts::read(&entries[at]));
+            assert_eq!(saved.get(name), read.as_ref(), "{name}");
+        }
+        for gone in ["edit", "gone", ""] {
+            assert_eq!(SavedLayouts::entry_of(&entries, gone), None);
+        }
+    }
+
+    #[test]
+    fn a_view_pane_takes_the_main_role_and_gives_it_back() {
+        for spec in [
+            "col(95.2, queue, now-playing-card, line)",
+            "row(30, queue, under(albums, player-bar))",
+            "over(row(-320px, albums, tabs(lyrics, queue)), nav)",
+        ] {
+            let layout = PaneLayout::parse(spec).unwrap();
+            for view in layout.leaves() {
+                let Some(adopted) = layout.adopting(view) else {
+                    continue;
+                };
+                assert!(layout.adopted_as(&adopted), "{spec}");
+                assert_eq!(adopted.with_main_as(view), Some(layout.clone()), "{spec}");
+                assert_eq!(adopted.adopting(view), None, "it has a main pane");
+            }
+        }
+        let behind = PaneLayout::parse("row(50, albums, tabs(queue, lyrics))").unwrap();
+        assert_eq!(behind.adopting(PanelKind::View(PaneView::Queue)), None);
+        assert_eq!(behind.adopting(PanelKind::Lyrics), None);
     }
 
     #[test]

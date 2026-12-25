@@ -16,9 +16,9 @@ use crate::{
             CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur,
             LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout,
-            NormalizationLevel, OverCoverStyle, PlayerBarStyle, PlayerStyle, QueueLayout,
-            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
-            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            NormalizationLevel, OverCoverStyle, PlayerBarStyle, PlayerKeys, PlayerStyle,
+            QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
+            SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
             StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
             TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
@@ -707,7 +707,16 @@ impl LivePlayerSettings {
 
     /// [`PersistedPlayerSettings::pick_player_style`], in the app's own copy.
     pub fn pick_player_style(&mut self, style: PlayerStyle) {
-        (self.player_bar_card, self.player_bar_style) = style.keys(self.player_bar_style);
+        self.set_player_keys(style.keys(self.player_bar_style));
+    }
+
+    /// The two stored keys of the Player Style.
+    pub const fn player_keys(&self) -> PlayerKeys {
+        (self.player_bar_card, self.player_bar_style)
+    }
+
+    pub fn set_player_keys(&mut self, keys: PlayerKeys) {
+        (self.player_bar_card, self.player_bar_style) = keys;
     }
 }
 

@@ -18,10 +18,10 @@ use nokkvi_data::types::{
     hotkey_config::HotkeyAction,
     pane_layout::{
         Chrome, ChromeDock, ChromeEdge, FixedSide, LayoutRules, MAX_PANES, PaneLayout, PaneView,
-        PanelKind, PanelLayers, PlayingLayer, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge,
-        SplitAxis,
+        PanelKind, PanelLayers, PlayingLayer, SIDE_NAV_KEY, SavedLayout, SavedLayouts, SideDock,
+        SideEdge, SplitAxis,
     },
-    player_settings::{NavLayout, VisualizationMode},
+    player_settings::{NavLayout, PlayerKeys, VisualizationMode},
 };
 use tracing::{debug, warn};
 
@@ -31,8 +31,8 @@ use crate::{
     state::{
         AUTO_LAYOUT_SETTLE, ArtSubject, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, OnScreen,
         PANE_BODY_MIN, PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox,
-        PickedPanes, STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
-        pane_view_of, view_of,
+        STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of,
+        view_of,
     },
     theme,
     views::BrowsingView,
@@ -286,11 +286,11 @@ const fn chrome_home(chrome: Chrome) -> ChromePlace {
 
 /// What a change of the panes leaves to save
 /// ([`Nokkvi::pane_layout_to_save`]); `None` is unchanged.
-pub(super) struct LayoutSave {
+struct LayoutSave {
     /// The saved layouts' entries (an edit under a size rule).
-    pub(super) saved: Option<Vec<String>>,
+    saved: Option<Vec<String>>,
     /// The `pane_layout` value.
-    pub(super) spec: Option<String>,
+    spec: Option<String>,
 }
 
 /// The panes before an editor action, to take the action back to when it
@@ -640,12 +640,36 @@ impl Nokkvi {
         )
     }
 
-    /// The least height of the pane that holds the player, for the player it
-    /// holds: the tall card's in a low window too, which docks the short one. A
-    /// bar over a cover has one as well: its pane is where it docks once the
+    /// The least height of the pane that holds the player in `panes`, whether
+    /// they are on screen or not, with the player the stored `keys` make it:
+    /// the tall card's in a low window too, which docks the short one, and a
+    /// docked bar's under Over the Cover, whose pane is where it docks once the
     /// cover is gone. `None` where no pane holds the player.
-    pub(super) fn player_pane_least(&mut self) -> Option<f32> {
-        let lifted = std::mem::replace(&mut self.layout.cover_has_room, false);
+    pub(super) fn player_pane_least(
+        &mut self,
+        panes: &PaneLayout,
+        keys: PlayerKeys,
+    ) -> Option<f32> {
+        // Only tried: the panes, the keys and what the bars were told are put
+        // back, so nothing on screen hears of it. The strip's and the seek
+        // bar's panes count as not drawn, which `grid_player_height` makes up
+        // for by the panes it is asked of.
+        let told = (
+            theme::strip_in_pane(),
+            theme::seek_in_pane(),
+            theme::player_bar_style(),
+        );
+        let saved = (self.layout.clone(), self.settings.player_keys());
+        self.layout.set_layout(panes);
+        self.layout.cover_has_room = false;
+        self.settings.set_player_keys(keys);
+        if told.0 {
+            theme::set_strip_in_pane(false);
+        }
+        if told.1 {
+            theme::set_seek_in_pane(false);
+        }
+        theme::set_player_bar_style(self.player_style().bar().unwrap_or_default());
         let least = self.layout.bar_panel().map(|(pane, _)| {
             let tall = Measure {
                 card: crate::widgets::cover_card::PANE_MIN_CARD.height,
@@ -653,7 +677,15 @@ impl Nokkvi {
             };
             self.pane_min_size(pane, tall).height
         });
-        self.layout.cover_has_room = lifted;
+        self.layout = saved.0;
+        self.settings.set_player_keys(saved.1);
+        if told.0 {
+            theme::set_strip_in_pane(true);
+        }
+        if told.1 {
+            theme::set_seek_in_pane(true);
+        }
+        theme::set_player_bar_style(told.2);
         least
     }
 
@@ -3975,7 +4007,7 @@ impl Nokkvi {
                 self.layout.auto.active = Some(wanted.name);
                 self.layout.auto.picked = false;
                 self.layout.auto.adopted = None;
-                self.apply_pane_layout(&wanted.layout)
+                self.show_kept_layout(&wanted.layout)
             }
             None => {
                 if self.layout.auto.active.take().is_none() {
@@ -3986,12 +4018,23 @@ impl Nokkvi {
                 match self.layout.auto.return_to.take() {
                     Some(back) => {
                         debug!(" [LAYOUT] no rule holds: back to the layout before them");
-                        self.apply_pane_layout(&back)
+                        self.show_kept_layout(&back)
                     }
                     None => Task::none(),
                 }
             }
         }
+    }
+
+    /// Put a layout the settings hold already on screen. No edit, so nothing
+    /// is saved: a `pane_layout` that can't be read outlives the window's
+    /// switching between layouts.
+    fn show_kept_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
+        let dock = self.layout.player_dock;
+        self.layout.set_layout(layout);
+        let settled = self.settle_changed_panes();
+        self.show_a_player_the_window_lifted(dock);
+        settled
     }
 
     /// The left button came up with a bar carried: dock it on the edge under
@@ -4398,67 +4441,61 @@ impl Nokkvi {
         Some(entries)
     }
 
-    /// What a pick of the player saves of the panes, `changed` or not by it. A
-    /// `pane_layout` that can't be read stays as it is typed: the pick is no
-    /// edit of the layout, and the user was told to put it right. A pick that
-    /// went `back` to panes that were there saves the texts they had.
-    pub(super) fn picked_layout_to_save(
-        &mut self,
-        changed: bool,
-        back: Option<PickedPanes>,
-    ) -> LayoutSave {
-        let mut save = self.changed_layout_to_save(changed);
-        let Some(back) = back else {
-            return save;
-        };
-        if back.spec != self.layout.saved_spec {
-            self.layout.saved_spec.clone_from(&back.spec);
-            self.settings.pane_layout.clone_from(&back.spec);
-            save.spec = Some(back.spec);
-        }
-        if back.saved != self.settings.saved_layouts {
-            self.settings.saved_layouts.clone_from(&back.saved);
-            save.saved = Some(back.saved);
-        }
-        save
-    }
-
-    /// [`Self::picked_layout_to_save`] in the app's own words.
-    fn changed_layout_to_save(&mut self, changed: bool) -> LayoutSave {
-        if !changed {
-            LayoutSave {
-                saved: None,
-                spec: None,
-            }
-        } else if PaneLayout::parse(&self.layout.saved_spec).is_err() {
-            LayoutSave {
-                saved: self.rule_layouts_to_save(),
-                spec: None,
-            }
-        } else {
-            self.pane_layout_to_save()
-        }
-    }
-
     /// What [`Self::persist_pane_layout`] has to write, taken as written: the
     /// app's own copies hold it from here on.
-    pub(super) fn pane_layout_to_save(&mut self) -> LayoutSave {
+    fn pane_layout_to_save(&mut self) -> LayoutSave {
         let saved = self.rule_layouts_to_save();
-        let spec = match (&self.layout.auto.active, &self.layout.auto.return_to) {
-            (Some(_), Some(back)) => back.to_setting(),
-            (Some(_) | None, Some(_) | None) => self.layout.layout().to_setting(),
-        };
-        if self.layout.saved_spec == spec {
-            return LayoutSave { saved, spec: None };
+        let spec = self.own_layout().to_setting();
+        // A text typed by hand that says the same stays as it was typed.
+        let same = PaneLayout::parse(&self.layout.saved_spec)
+            .is_ok_and(|typed| typed.to_setting() == spec);
+        LayoutSave {
+            saved,
+            spec: (!same).then(|| self.take_as_saved(spec)),
         }
+    }
+
+    /// The user's own layout, what the window shows while no size rule holds:
+    /// the panes on screen, or under a rule in force the ones to go back to.
+    pub(super) fn own_layout(&self) -> PaneLayout {
+        let auto = &self.layout.auto;
+        match auto.return_to.as_ref().filter(|_| auto.active.is_some()) {
+            Some(back) => back.clone(),
+            None => self.layout.layout(),
+        }
+    }
+
+    /// Take `spec` as the `pane_layout` the store holds from here on, for the
+    /// caller to save.
+    pub(super) fn take_as_saved(&mut self, spec: String) -> String {
         debug!(" [LAYOUT] saving {spec:?}");
         let replaced = std::mem::replace(&mut self.layout.saved_spec, spec.clone());
         self.layout.superseded = Some((replaced, std::time::Instant::now()));
         self.settings.pane_layout.clone_from(&spec);
-        LayoutSave {
-            saved,
-            spec: Some(spec),
-        }
+        spec
+    }
+
+    /// The layout of the size rule in force where the panes on screen are that
+    /// layout, kept as an edit of them would be: with the view a nav tab
+    /// opened over it (`AutoLayout::adopted`) pinned again. `None` with no rule
+    /// in force, under a layout picked by hand and once the rule's is deleted.
+    pub(super) fn rules_layout_on_screen(&self) -> Option<SavedLayout> {
+        let auto = &self.layout.auto;
+        let name = auto.active.as_deref().filter(|_| !auto.picked)?;
+        let name = self.saved_layouts().get(name)?.name.clone();
+        let layout = self.rules_layout_as_kept();
+        Some(SavedLayout { name, layout })
+    }
+
+    /// The panes on screen, a view pane that took the main role under the rule
+    /// in force pinned to its view again.
+    fn rules_layout_as_kept(&self) -> PaneLayout {
+        let now = self.layout.layout();
+        self.layout
+            .auto
+            .adopted
+            .and_then(|view| now.with_main_as(view))
+            .unwrap_or(now)
     }
 
     /// The panes changed while the size rule naming the saved layout `name`
@@ -4475,16 +4512,10 @@ impl Nokkvi {
     /// Returns the saved layouts with the edit in them; `None` when they
     /// stay as they are.
     fn keep_under_rule(&mut self, name: &str) -> Option<SavedLayouts> {
-        let now = self.layout.layout();
         let mut saved = self.saved_layouts();
         // A rule whose layout was deleted lets go at the next settle.
         let stored = saved.get(name).map(|saved| saved.layout.clone())?;
-        let kept = self
-            .layout
-            .auto
-            .adopted
-            .and_then(|view| now.with_main_as(view))
-            .unwrap_or(now);
+        let kept = self.rules_layout_as_kept();
         if stored == kept {
             self.layout.auto.picked = false;
             return None;

@@ -2,8 +2,10 @@
 //! (`update/player_style.rs`).
 
 use nokkvi_data::types::{
-    pane_layout::{PaneLayout, PanelKind, SHIPPED_LAYOUT},
-    player_settings::{NavLayout, PlayerBarStyle, PlayerStyle, RoundedMode, SeekbarStyle},
+    pane_layout::{PaneLayout, PanelKind, SHIPPED_LAYOUT, SavedLayouts},
+    player_settings::{
+        NavLayout, PlayerBarStyle, PlayerStyle, RoundedMode, SeekbarStyle, TrackInfoDisplay,
+    },
 };
 
 use super::bar_over_cover::BarGuard;
@@ -17,7 +19,8 @@ use crate::{
 
 const STYLES: [PlayerStyle; 3] = [PlayerStyle::Card, PlayerStyle::Bar, PlayerStyle::MiniPlayer];
 
-/// A flat top bar and the shipped seek bars, whatever another test left.
+/// A flat top bar, no metadata strip and the shipped seek bars, whatever
+/// another test left.
 struct Look {
     nav: NavLayout,
     rounded: RoundedMode,
@@ -34,6 +37,7 @@ impl Look {
         };
         theme::set_nav_layout(NavLayout::Top);
         theme::set_rounded_mode(RoundedMode::Off);
+        theme::set_track_info_display(TrackInfoDisplay::Off);
         theme::set_player_bar_style(PlayerBarStyle::Standard);
         look
     }
@@ -443,34 +447,395 @@ fn a_pick_leaves_a_layout_it_cannot_read() {
     }
 }
 
-/// Under a size rule the pick is an edit of the rule's layout, and what was
-/// there before the rule stays as it was.
+/// The owner's window: Gallery, and at 788 px or less the saved "narrow".
+const OWN: &str =
+    "row(-square, col(-24px, over(main, nav), now-playing-card, line), browsing-art, line)";
+const OWN_SAVED: [&str; 2] = [
+    "wide: row(37.1, col(-square, navigation, under(now-playing, player-bar), line), main, line)",
+    "narrow: col(95.2, queue, now-playing-card, line)",
+];
+
+/// An app whose config.toml has these texts, in a window `width` wide.
+fn app_ruled(own: &str, saved: &[&str], rules: &[&str], stored: PlayerStyle, width: f32) -> Nokkvi {
+    let mut app = app_with("main", stored);
+    let texts = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    app.settings.saved_layouts = texts(saved);
+    app.settings.layout_rules = texts(rules);
+    app.settings.pane_layout = own.to_string();
+    let _ = app.pane_layout_setting_loaded(own, false);
+    app.sync_player_style();
+    settle(&mut app);
+    cross(&mut app, width);
+    app
+}
+
+/// The window `width` wide, rested, with the size rules read.
+fn cross(app: &mut Nokkvi, width: f32) {
+    let _ = app.handle_window_resized(width, 1000.0);
+    let _ = app.settle_auto_layout();
+    settle(app);
+}
+
+/// What config.toml says of the panes: `pane_layout`, then the saved ones.
+fn texts(app: &Nokkvi) -> (String, Vec<String>) {
+    (
+        app.layout.saved_spec.clone(),
+        app.settings.saved_layouts.clone(),
+    )
+}
+
+/// One pick, at either width, is the player at both, and the way back gives
+/// every text back to the letter, whichever width it is taken at (the owner's
+/// own config).
 #[test]
-fn a_pick_under_a_rule_is_kept_in_the_rules_layout() {
+fn one_pick_holds_in_every_layout_the_window_switches_between() {
     let _look = Look::take();
-    let own = "row(60, main, col(-135px, queue, now-playing-card))";
-    let mut app = app_with(own, PlayerStyle::Bar);
-    app.settings.saved_layouts = vec!["narrow: col(-135px, main, now-playing-card)".to_string()];
-    app.settings.layout_rules = vec!["w<=788: narrow".to_string()];
-    let size = |app: &mut Nokkvi, width: f32| {
-        let _ = app.handle_window_resized(width, 900.0);
-        let _ = app.settle_auto_layout();
-        settle(app);
-    };
-    size(&mut app, 700.0);
-    assert_eq!(app.layout.auto.active.as_deref(), Some("narrow"));
+    let widths = [1852.0, 564.0];
+    for over_cover in [false, true] {
+        for picked_at in widths {
+            for back_at in widths {
+                for style in [PlayerStyle::Bar, PlayerStyle::MiniPlayer] {
+                    let on = format!("{style:?} at {picked_at}, back at {back_at}");
+                    let mut app = app_ruled(
+                        OWN,
+                        &OWN_SAVED,
+                        &["w<=788: narrow"],
+                        PlayerStyle::Bar,
+                        picked_at,
+                    );
+                    app.settings.player_bar_over_cover = over_cover;
+                    settle(&mut app);
+                    let typed = texts(&app);
+                    assert_eq!(typed.0, OWN);
+                    pick(&mut app, style);
+                    let picked = texts(&app);
+                    for width in [564.0, 1852.0, 564.0, 1852.0, back_at] {
+                        cross(&mut app, width);
+                        assert_eq!(app.player_style(), style, "{on}, seen at {width}");
+                        assert_eq!(texts(&app), picked, "a crossing writes nothing: {on}");
+                    }
+                    assert_eq!(picked.1[0], OWN_SAVED[0], "no rule names \"wide\"");
+                    pick(&mut app, PlayerStyle::Card);
+                    assert_eq!(texts(&app), typed, "{on}");
+                    for width in widths {
+                        cross(&mut app, width);
+                        assert_eq!(app.player_style(), PlayerStyle::Card, "{on}");
+                        assert_eq!(texts(&app), typed, "{on}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The bar and the card in different layouts stay so until a pick; the first
+/// one holds in both, also where its choice was lit already.
+#[test]
+fn a_pick_ends_two_players_in_two_layouts() {
+    let _look = Look::take();
+    let narrow = "narrow: col( -72px, queue, player-bar )";
+    let mut app = app_ruled(
+        OWN,
+        &[narrow],
+        &["w<=788: narrow"],
+        PlayerStyle::Bar,
+        1600.0,
+    );
+    for (width, style) in [(700.0, PlayerStyle::Bar), (1600.0, PlayerStyle::Card)] {
+        cross(&mut app, width);
+        assert_eq!(app.player_style(), style, "as they were set up");
+    }
+    assert_eq!(texts(&app), (OWN.to_string(), vec![narrow.to_string()]));
+    // Lit already, and a pick all the same.
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(texts(&app).0, OWN);
+    cross(&mut app, 700.0);
+    assert_eq!(app.player_style(), PlayerStyle::Card);
+    assert_eq!(spec(&app), "col(-135px, queue, now-playing-card)");
+    // Back to the bar there: the text it was typed in.
     pick(&mut app, PlayerStyle::Bar);
-    let narrow = spec(&app);
-    assert!(narrow.contains("player-bar"), "{narrow}");
-    assert_eq!(app.settings.saved_layouts, [format!("narrow: {narrow}")]);
-    assert_eq!(app.settings.pane_layout, own, "the wide window's own");
-    for _ in 0..2 {
-        size(&mut app, 1600.0);
-        assert_eq!(spec(&app), own);
-        assert_eq!(app.player_style(), PlayerStyle::Card);
-        size(&mut app, 700.0);
-        assert_eq!(spec(&app), narrow);
-        assert_eq!(app.player_style(), PlayerStyle::Bar);
+    assert_eq!(app.settings.saved_layouts, [narrow]);
+    cross(&mut app, 1600.0);
+    assert_eq!(app.player_style(), PlayerStyle::Bar);
+}
+
+/// Only what a rule can bring up changes: a layout named twice changes once,
+/// whatever the case it is named in, and a rule for a layout that is gone or
+/// can't be read leaves every text as it was typed.
+#[test]
+fn a_pick_leaves_every_other_text_as_typed() {
+    let _look = Look::take();
+    let saved = [
+        "broken: col(50, queue, now-playing-card",
+        "Spare:  col( -135px, main, now-playing-card )",
+        "Tall: col( -140px, main, now-playing-card )",
+        "no colon here",
+        "tall: col(-200px, queue, now-playing-card)",
+        "Plain: row( 60, main, queue )",
+    ];
+    let rules = [
+        "w<=500: broken",
+        "w<=600: gone",
+        "w<=788: tall",
+        "portrait: TALL",
+        "h<=300: Plain",
+    ];
+    let own = "col( -135px, main, now-playing-card )";
+    for width in [1600.0, 700.0] {
+        let mut app = app_ruled(own, &saved, &rules, PlayerStyle::Card, width);
+        let bar = crate::widgets::player_bar::player_bar_height().round();
+        pick(&mut app, PlayerStyle::Bar);
+        let (own_now, saved_now) = texts(&app);
+        assert_eq!(own_now, format!("col(-{bar}px, main, player-bar)"));
+        for (at, text) in saved.iter().enumerate() {
+            if at == 2 {
+                assert_eq!(
+                    saved_now[at],
+                    format!("Tall: col(-{bar}px, main, player-bar)")
+                );
+            } else {
+                assert_eq!(saved_now[at], *text);
+            }
+        }
+        cross(&mut app, 2300.0 - width);
+        pick(&mut app, PlayerStyle::Card);
+        assert_eq!(texts(&app).0, own);
+        assert_eq!(app.settings.saved_layouts, saved);
+    }
+}
+
+/// A layout with no pane for the player shows the pick; the one with a pane
+/// changes with it, whichever of the two is on screen.
+#[test]
+fn a_pick_reaches_the_pane_from_a_layout_without_one() {
+    let _look = Look::take();
+    let narrow = "narrow: col(-135px, main, now-playing-card)";
+    let own = "row( 60, main, queue )";
+    for width in [1600.0, 700.0] {
+        let mut app = app_ruled(
+            own,
+            &[narrow],
+            &["w<=788: narrow"],
+            PlayerStyle::Card,
+            width,
+        );
+        pick(&mut app, PlayerStyle::MiniPlayer);
+        for width in [700.0, 1600.0] {
+            cross(&mut app, width);
+            assert_eq!(app.player_style(), PlayerStyle::MiniPlayer, "{width}");
+        }
+        assert_eq!(texts(&app).0, own, "nothing there to change");
+        pick(&mut app, PlayerStyle::Card);
+        assert_eq!(texts(&app), (own.to_string(), vec![narrow.to_string()]));
+    }
+}
+
+/// Where the player picked has no room in the layout on screen nothing changes
+/// in the others either.
+#[test]
+fn a_pick_with_no_room_changes_no_other_layout() {
+    let _look = Look::take();
+    let saved = ["narrow: col(-56px, main, player-bar)"];
+    let own = "row(60, main, col(-72px, queue, player-bar))";
+    let mut app = app_ruled(own, &saved, &["w<=788: narrow"], PlayerStyle::Bar, 700.0);
+    let _ = app.handle_window_resized(200.0, 420.0);
+    settle(&mut app);
+    assert!(app.layout_fits(), "the bar has its room");
+    let before = texts(&app);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(texts(&app), before);
+    assert_eq!(app.settings.player_style(), PlayerStyle::Bar);
+    cross(&mut app, 1600.0);
+    assert_eq!(app.player_style(), PlayerStyle::Bar);
+    assert_eq!(spec(&app), own);
+}
+
+/// A layout picked by hand under a rule is kept nowhere, and the pick of the
+/// player holds in it, in the rule's and in the one before the rules.
+#[test]
+fn a_pick_over_a_layout_picked_by_hand_reaches_the_kept_ones() {
+    let _look = Look::take();
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        700.0,
+    );
+    let typed = texts(&app);
+    let by_hand = "row(50, main, col(-150px, queue, now-playing-card))";
+    let _ = app.pick_pane_layout(&PaneLayout::parse(by_hand).expect("a spec"));
+    settle(&mut app);
+    assert!(app.layout.auto.picked);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(app.player_style(), PlayerStyle::Bar);
+    assert!(app.layout.auto.picked, "still the one picked by hand");
+    let picked = texts(&app);
+    assert!(picked.0.contains("player-bar"), "{picked:?}");
+    assert!(picked.1[1].contains("player-bar"), "{picked:?}");
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(spec(&app), by_hand);
+    assert_eq!(texts(&app), typed);
+    pick(&mut app, PlayerStyle::Bar);
+    for width in [1600.0, 700.0] {
+        cross(&mut app, width);
+        assert_eq!(app.player_style(), PlayerStyle::Bar, "{width}");
+    }
+}
+
+/// A view opened from the navigation in the rule's layout takes a pane there;
+/// the pick keeps that on screen and saves the layout with its view pinned.
+#[test]
+fn a_pick_keeps_the_view_a_nav_tab_opened_under_a_rule() {
+    let _look = Look::take();
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        564.0,
+    );
+    let typed = texts(&app);
+    let _ = app.handle_switch_view(View::Albums);
+    settle(&mut app);
+    assert_eq!(spec(&app), "col(95.2, main, now-playing-card, line)");
+    assert_eq!(texts(&app), typed);
+    let bar = crate::widgets::player_bar::player_bar_height().round();
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), format!("col(-{bar}px, main, player-bar, line)"));
+    assert_eq!(app.layout.main_view, View::Albums);
+    assert_eq!(
+        texts(&app).1[1],
+        format!("narrow: col(-{bar}px, queue, player-bar, line)")
+    );
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(spec(&app), "col(95.2, main, now-playing-card, line)");
+    assert_eq!(texts(&app), typed);
+}
+
+/// Each text has a way back of its own: one edited between two picks gets the
+/// new player at its own height, and the other its old text all the same.
+#[test]
+fn a_hand_edit_of_one_layout_leaves_the_others_way_back() {
+    let _look = Look::take();
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        1852.0,
+    );
+    pick(&mut app, PlayerStyle::Bar);
+    // config.toml edited: the narrow layout shows Albums from here on.
+    app.settings.saved_layouts[1] = "narrow: col(-72px, albums, player-bar)".to_string();
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(texts(&app).0, OWN);
+    assert_eq!(
+        app.settings.saved_layouts[1],
+        "narrow: col(-135px, albums, now-playing-card)"
+    );
+    // And the own one edited while the rule's is on screen.
+    pick(&mut app, PlayerStyle::Bar);
+    cross(&mut app, 564.0);
+    let edited = "col(-72px, main, player-bar)";
+    app.settings.pane_layout = edited.to_string();
+    let _ = app.pane_layout_setting_loaded(edited, false);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(
+        app.settings.saved_layouts[1],
+        "narrow: col(-135px, albums, now-playing-card)"
+    );
+    cross(&mut app, 1852.0);
+    assert_eq!(spec(&app), "col(-135px, main, now-playing-card)");
+}
+
+/// A `pane_layout` nokkvi can't read is left as typed on a crossing and by a
+/// pick at either width, and the panes that stand in for it change.
+#[test]
+fn a_layout_it_cannot_read_outlives_a_pick_under_a_rule() {
+    let _look = Look::take();
+    let typo = "row(60, main, queue";
+    let mut app = app_ruled(
+        "col(-135px, main, now-playing-card)",
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        1600.0,
+    );
+    app.settings.pane_layout = typo.to_string();
+    let _ = app.pane_layout_setting_loaded(typo, false);
+    for (width, style) in [
+        (564.0, PlayerStyle::Bar),
+        (1600.0, PlayerStyle::Card),
+        (1600.0, PlayerStyle::Bar),
+        (564.0, PlayerStyle::Card),
+    ] {
+        cross(&mut app, width);
+        pick(&mut app, style);
+        assert_eq!(app.player_style(), style);
+        assert_eq!(app.layout.saved_spec, typo, "{style:?} at {width}");
+    }
+    assert_eq!(app.settings.saved_layouts, OWN_SAVED);
+}
+
+/// There and back over many texts, by many ways round: every text is the one
+/// that was typed, and each style on the way holds at every width.
+#[test]
+fn there_and_back_is_every_text_to_the_letter() {
+    let _look = Look::take();
+    let cards = [
+        OWN,
+        "col(95.2, queue, now-playing-card, line)",
+        "col(-24px, main, now-playing-card)",
+        "col(-260px, main, now-playing-card)",
+        "col( 70 , main, card, line )",
+        "col(200px, card, main)",
+        "col(-135px, main, row(50, now-playing-card, track-info))",
+        "col(60, main, tabs(now-playing-card, *lyrics))",
+        "over(col(-140px, row(50, main, queue), player-card), nav)",
+        "col(-135px, main, row(50, col(-30px, now-playing-card, seek-bar), metadata-strip))",
+        "row(60, main, queue)",
+        "",
+    ];
+    let walks: [&[(PlayerStyle, f32)]; 4] = [
+        &[(PlayerStyle::Bar, 1852.0), (PlayerStyle::Card, 564.0)],
+        &[(PlayerStyle::MiniPlayer, 564.0), (PlayerStyle::Card, 564.0)],
+        &[
+            (PlayerStyle::Bar, 564.0),
+            (PlayerStyle::MiniPlayer, 1100.0),
+            (PlayerStyle::Bar, 1852.0),
+            (PlayerStyle::Card, 1100.0),
+        ],
+        &[
+            (PlayerStyle::MiniPlayer, 1852.0),
+            (PlayerStyle::Bar, 1852.0),
+            (PlayerStyle::Card, 1852.0),
+            (PlayerStyle::Bar, 564.0),
+            (PlayerStyle::Card, 1852.0),
+        ],
+    ];
+    for (at, own) in cards.iter().enumerate() {
+        for walk in walks {
+            let (narrow, middle) = (cards[(at + 1) % cards.len()], cards[(at + 5) % cards.len()]);
+            let (narrow, middle) = (format!("n: {narrow}"), format!("Mid dle : {middle}"));
+            let mut app = app_ruled(
+                own,
+                &[&narrow, &middle],
+                &["w<=788: n", "w<=1200: mid dle", "w<=1300: N"],
+                PlayerStyle::Card,
+                1852.0,
+            );
+            let typed = texts(&app);
+            for &(style, width) in walk {
+                cross(&mut app, width);
+                pick(&mut app, style);
+                for seen in [564.0, 1100.0, 1852.0] {
+                    cross(&mut app, seen);
+                    assert_eq!(app.player_style(), style, "{typed:?} {walk:?} at {seen}");
+                }
+            }
+            assert_eq!(texts(&app), typed, "{walk:?}");
+        }
     }
 }
 
@@ -585,11 +950,8 @@ fn a_bar_picked_on_the_lifted_card_comes_up_as_a_bar() {
             app.cover_card_place().is_none(),
             "{layout}: no card is left"
         );
-        let want = if over {
-            OverCoverStyle::Bar
-        } else {
-            OverCoverStyle::Card
-        };
+        // A cover the next layout brings up has the bar as well.
+        let want = OverCoverStyle::Bar;
         assert_eq!(app.settings.player_bar_over_cover_style, want, "{layout}");
         let stored = app
             .app_service
@@ -601,6 +963,223 @@ fn a_bar_picked_on_the_lifted_card_comes_up_as_a_bar() {
             .get_player_settings();
         assert_eq!(stored.player_style(), PlayerStyle::Bar);
         assert_eq!(stored.player_bar_over_cover_style, want);
+    }
+    // The test config as a fresh install has it, for the tests after this.
+    set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+    set(&mut app, PaneSetting::BarOverCoverStyle, Choice("Card"));
+    set(&mut app, PaneSetting::BarOverCover, Toggle(false));
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Bar picked on a card that stands in its pane is a bar over the cover too,
+/// also one only the next layout has; the card again leaves the Over the Cover
+/// Style as it was, wherever it is picked.
+#[test]
+fn a_bar_picked_on_a_standing_card_is_a_bar_over_the_cover() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    use crate::{
+        app_message::LayoutMessage,
+        update::{
+            bar_over_cover::BarPlace,
+            pane_settings::{
+                PaneSetting,
+                PaneSettingValue::{Choice, Toggle},
+            },
+        },
+    };
+    let _look = Look::take();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
+    let _entered = runtime.enter();
+    app.start_view_applied = true;
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let set = |app: &mut Nokkvi, setting, value| {
+        let _ = app.update(Message::Layout(LayoutMessage::SetPaneSetting(
+            setting, value,
+        )));
+        settle(app);
+    };
+    let stored = |app: &Nokkvi| {
+        let shell = app.app_service.as_ref().expect("a backend").settings();
+        shell
+            .settings_manager()
+            .blocking_lock()
+            .get_player_settings()
+            .player_bar_over_cover_style
+    };
+    for (spec, over_at_once) in [(OWN, true), ("col(80, main, now-playing-card)", false)] {
+        for (label, back_in_settings) in [("Bar", false), ("Mini Player", true)] {
+            set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+            set(&mut app, PaneSetting::BarOverCoverStyle, Choice("Card"));
+            set(&mut app, PaneSetting::BarOverCover, Toggle(true));
+            let _ = app.apply_pane_layout(&PaneLayout::parse(spec).expect("a spec"));
+            settle(&mut app);
+            assert!(!app.bar_is_lifted(), "{spec}: a card in its pane stays");
+            set(&mut app, PaneSetting::BarStyle, Choice(label));
+            assert_ne!(app.player_style(), PlayerStyle::Card);
+            assert_eq!(app.bar_is_lifted(), over_at_once, "{spec}");
+            assert!(app.cover_card_place().is_none(), "{spec}: a card came up");
+            assert_eq!(stored(&app), OverCoverStyle::Bar);
+            if !over_at_once {
+                let wider = PaneLayout::parse("row(50, main, now-playing)").expect("a spec");
+                let _ = app.apply_pane_layout(&wider);
+                settle(&mut app);
+                assert!(matches!(app.bar_place(), BarPlace::OverCover(_)));
+                assert!(app.cover_card_place().is_none(), "{spec}: a card came up");
+            }
+            if back_in_settings {
+                pick(&mut app, PlayerStyle::Card);
+            } else {
+                set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+            }
+            assert_eq!(app.player_style(), PlayerStyle::Card);
+            assert_eq!(
+                app.settings.player_bar_over_cover_style,
+                OverCoverStyle::Card,
+                "{spec}: as it was"
+            );
+            assert_eq!(stored(&app), OverCoverStyle::Card, "{spec}: as it was");
+        }
+    }
+    // Over the Cover off, nothing says how a bar comes up there.
+    set(&mut app, PaneSetting::BarOverCover, Toggle(false));
+    set(&mut app, PaneSetting::BarStyle, Choice("Bar"));
+    assert_eq!(stored(&app), OverCoverStyle::Card);
+    // The test config as a fresh install has it, for the tests after this.
+    set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
+/// A pick that changes no player in a layout writes nothing of it: the lit
+/// choice, picked after the line in force was edited by hand (the panes keep
+/// what they show until the rule's next say), leaves the edit.
+#[test]
+fn the_lit_choice_leaves_a_line_edited_by_hand() {
+    let _look = Look::take();
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        564.0,
+    );
+    let edited = "narrow: col(80, queue, now-playing-card, line)";
+    app.settings.saved_layouts[1] = edited.to_string();
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(
+        texts(&app),
+        (OWN.to_string(), vec![OWN_SAVED[0].into(), edited.into()])
+    );
+}
+
+/// A saved layout brought up by its chip, with no rule in force, after a pick
+/// changed its line: the way back gives the panes on screen what the line gets,
+/// so the chip stays lit and no height a person set is lost.
+#[test]
+fn a_layout_brought_up_by_hand_goes_back_with_its_line() {
+    let _look = Look::take();
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        1852.0,
+    );
+    pick(&mut app, PlayerStyle::Bar);
+    let line = app.settings.saved_layouts[1].clone();
+    let narrow = SavedLayouts::read(&line).expect("a saved layout");
+    let _ = app.pick_pane_layout(&narrow.layout);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(app.settings.saved_layouts, OWN_SAVED.map(String::from));
+    let narrow = SavedLayouts::read(OWN_SAVED[1]).expect("a saved layout");
+    assert_eq!(spec(&app), narrow.layout.to_spec());
+}
+
+/// The card Over the Cover draws for a player that is a bar (a v0.37 setup)
+/// has the Player Style in its menu too: Card is lit, since a card is what is
+/// there, and a bar picked is a bar there.
+#[test]
+fn a_bars_card_on_a_cover_has_the_player_style_in_its_menu() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    use crate::{
+        app_message::LayoutMessage,
+        update::{
+            bar_over_cover::{BarPlace, CardSite},
+            pane_settings::{
+                PaneSetting,
+                PaneSettingValue::{Choice, Toggle},
+            },
+        },
+    };
+    let _look = Look::take();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
+    let _entered = runtime.enter();
+    app.start_view_applied = true;
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let set = |app: &mut Nokkvi, setting, value| {
+        let _ = app.update(Message::Layout(LayoutMessage::SetPaneSetting(
+            setting, value,
+        )));
+        settle(app);
+    };
+    let layout = PaneLayout::parse("row(50, main, now-playing)").expect("a spec");
+    let _ = app.apply_pane_layout(&layout);
+    settle(&mut app);
+    for (label, style) in [
+        ("Bar", PlayerStyle::Bar),
+        ("Mini Player", PlayerStyle::MiniPlayer),
+        ("Card", PlayerStyle::Card),
+    ] {
+        // A bar at the dock, the card over a cover.
+        set(&mut app, PaneSetting::BarOverCover, Toggle(false));
+        set(&mut app, PaneSetting::BarStyle, Choice("Bar"));
+        set(&mut app, PaneSetting::BarOverCoverStyle, Choice("Card"));
+        assert_eq!(app.pane_setting_now(PaneSetting::BarStyle), Choice("Bar"));
+        set(&mut app, PaneSetting::BarOverCover, Toggle(true));
+        assert!(matches!(app.card_site(), Some(CardSite::Cover(_))));
+        assert_eq!(app.player_style(), PlayerStyle::Bar);
+
+        let listed = app.cover_card_menu_settings();
+        assert_eq!(
+            listed[..3],
+            [
+                PaneSetting::BarStyle,
+                PaneSetting::BarOverCover,
+                PaneSetting::CardSurface
+            ],
+            "one group says which player it is"
+        );
+        assert_eq!(app.pane_setting_now(PaneSetting::BarStyle), Choice("Card"));
+
+        set(&mut app, PaneSetting::BarStyle, Choice(label));
+        assert_eq!(app.player_style(), style, "{label}");
+        assert_eq!(app.settings.player_style(), style, "{label}");
+        assert!(matches!(app.bar_place(), BarPlace::OverCover(_)), "{label}");
+        let card = style == PlayerStyle::Card;
+        assert_eq!(
+            app.cover_card_place().is_some(),
+            card,
+            "{label} is what is there now"
+        );
+        let over = if card {
+            OverCoverStyle::Card
+        } else {
+            OverCoverStyle::Bar
+        };
+        assert_eq!(app.settings.player_bar_over_cover_style, over, "{label}");
+        assert_eq!(app.pane_setting_now(PaneSetting::BarStyle), Choice(label));
     }
     // The test config as a fresh install has it, for the tests after this.
     set(&mut app, PaneSetting::BarStyle, Choice("Card"));
@@ -866,7 +1445,7 @@ fn a_window_made_lower_between_two_picks_leaves_no_tall_bar() {
             let _ = app.handle_window_resized(1000.0, height);
             settle(&mut app);
             if !known {
-                app.layout.picked_panes.clear();
+                app.layout.player_texts.clear();
             }
             pick(&mut app, then);
             // The text that was there, or else the height the bar has now.
