@@ -1037,7 +1037,8 @@ impl Default for VisualizerConfig {
 
 impl VisualizerConfig {
     /// What a new install starts with, and what Reset to Default gives: a few
-    /// wide bars, which read as bars on a cover and still fit the card.
+    /// wide bars with a 3D edge, drifting colors and thick falling peaks, which
+    /// read as bars on a cover and still fit the card.
     /// [`Self::default`] is what a key missing from `[visualizer]` means, and
     /// that never changes (`an_absent_key_never_changes_its_meaning`).
     pub fn shipped() -> Self {
@@ -1046,6 +1047,12 @@ impl VisualizerConfig {
                 max_bars: 24,
                 bar_width_min: 6.0,
                 bar_spacing: 5.0,
+                bar_depth_3d: 2.0,
+                gradient_mode: BarsGradientMode::Drift,
+                peak_mode: BarsPeakMode::Fall,
+                peak_hold_time: 1000,
+                peak_height_ratio: 40,
+                peak_gradient_mode: BarsPeakGradientMode::Height,
                 ..BarsConfig::default()
             },
             ..Self::default()
@@ -1169,11 +1176,17 @@ mod tests {
     /// Those settings alone differ for a new install, and a load leaves them
     /// as they are.
     #[test]
-    fn a_new_install_differs_from_an_empty_section_only_in_its_bar_sizes() {
+    fn a_new_install_differs_from_an_empty_section_only_in_its_bars() {
         let mut expected = VisualizerConfig::default();
         expected.bars.max_bars = 24;
         expected.bars.bar_width_min = 6.0;
         expected.bars.bar_spacing = 5.0;
+        expected.bars.bar_depth_3d = 2.0;
+        expected.bars.gradient_mode = BarsGradientMode::Drift;
+        expected.bars.peak_mode = BarsPeakMode::Fall;
+        expected.bars.peak_hold_time = 1000;
+        expected.bars.peak_height_ratio = 40;
+        expected.bars.peak_gradient_mode = BarsPeakGradientMode::Height;
         assert_eq!(VisualizerConfig::shipped(), expected);
         let mut loaded = VisualizerConfig::shipped();
         loaded.validate();
