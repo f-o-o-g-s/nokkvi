@@ -1008,6 +1008,20 @@ impl Nokkvi {
         player_bar_data
     }
 
+    /// The width a player on its dock lays out in, `None` for the window's
+    /// (Theater Mode's crosses the window, whatever is behind it): the slot
+    /// list's while the bars are lowered beside the artwork column, or its
+    /// pane's, less the scale it is drawn at there.
+    pub(crate) fn docked_player_width(&self) -> Option<f32> {
+        if self.theater.active {
+            return None;
+        }
+        self.lowered_player_bar_width().or_else(|| {
+            self.chrome_pane_width(Chrome::PlayerBar)
+                .map(|width| width / self.player_bar_scale())
+        })
+    }
+
     /// Home screen layout (nav bar + content + player bar)
     fn home_view(&self) -> Element<'_, Message> {
         // Resolve the lowered player bar once per frame; the result threads
@@ -1028,11 +1042,7 @@ impl Nokkvi {
         let lifted_box = self.lifted_bar_box();
         let player_bar_width = match lifted_box {
             Some((host, _)) => Some(host.width),
-            None if self.theater_card().is_some() => None,
-            None => lowered_bar_width.or_else(|| {
-                self.chrome_pane_width(Chrome::PlayerBar)
-                    .map(|width| width / player_bar_scale)
-            }),
+            None => self.docked_player_width(),
         };
 
         let player_bar_data = self.player_bar_data(player_bar_width);
