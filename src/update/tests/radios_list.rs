@@ -211,9 +211,15 @@ fn center_on(app: &mut Nokkvi, station: &str) {
 #[test]
 fn center_on_playing_centres_a_station_on_show() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    for row in [21, 100] {
+    for on_show_already in [true, false] {
         let mut app = many(true);
-        assert_eq!(on_show(&app).contains(&row), row == 21);
+        // One of the last rows on show, however many the look leaves room for.
+        let row = if on_show_already {
+            on_show(&app).end - 2
+        } else {
+            100
+        };
+        assert_eq!(on_show(&app).contains(&row), on_show_already);
         center_on(&mut app, &format!("r{row}"));
         let shown = on_show(&app);
         let (above, below) = (row - shown.start, shown.end - 1 - row);
