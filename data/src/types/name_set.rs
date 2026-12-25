@@ -32,6 +32,11 @@ impl NameSet {
         Self(on.map(|each| each.key().to_string()).collect())
     }
 
+    /// Every name there is.
+    pub fn all<N: Named>() -> Self {
+        Self::of(N::ALL.iter().copied())
+    }
+
     /// Whether `name` is on.
     pub fn has<N: Named>(&self, name: N) -> bool {
         self.0.iter().any(|each| each == name.key())

@@ -7,7 +7,7 @@ paths:
   - "data/src/types/list_columns.rs"
 ---
 
-# Queue Layouts (Slots, List, Albums)
+# Queue Layouts (List, Albums, Slots)
 
 `general.queue_layout` (`QueueLayout`; the toolbar button cycles it): Slots is the slot list (widgets-slot-list.md); List and Albums are one pixel-scrolled list, Albums with a header over each run of an album's songs. The list itself is shared with every other view: ui-list.md has its layout, its sync and how a row opens, ui-library-lists.md the library views' columns, menu and rows; here is what the Queue adds.
 

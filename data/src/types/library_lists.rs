@@ -1,5 +1,5 @@
 //! Which views draw a scrolling list instead of slots (`library_lists`): their
-//! names, none by default. The Queue has a layout of its own (`QueueLayout`).
+//! names (every one on a new install). The Queue has a layout of its own (`QueueLayout`).
 
 use crate::types::name_set::Named;
 

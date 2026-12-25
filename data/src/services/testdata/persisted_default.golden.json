@@ -27,13 +27,21 @@
   "slot_text_links": false,
   "scrollbar_visibility": "always",
   "queue_layout": "albums",
-  "list_row_height": "two_lines",
-  "list_spacing": "tight",
-  "library_lists": [],
+  "list_row_height": "one_line",
+  "list_spacing": "medium",
+  "library_lists": [
+    "albums",
+    "artists",
+    "songs",
+    "genres",
+    "playlists",
+    "similar",
+    "radios",
+    "playlist_editor"
+  ],
   "queue_list_columns": "same_as_slots",
   "songs_list_columns": [
     "thumbnail",
-    "stars",
     "artist",
     "duration",
     "love",
@@ -41,19 +49,18 @@
   ],
   "albums_list_columns": [
     "thumbnail",
-    "stars",
     "artist",
-    "duration",
+    "year",
     "love"
   ],
   "artists_list_columns": [
     "thumbnail",
-    "stars",
     "albumcount",
     "songcount",
     "love"
   ],
   "genres_list_columns": [
+    "thumbnail",
     "albumcount",
     "songcount"
   ],

@@ -3191,8 +3191,8 @@ mod tests {
         assert_eq!(row_height, 40.0); // Should clamp to minimum
     }
 
-    /// The shipped default target row height (`SlotRowHeight::Default`)
-    /// the slot-count math tests pin, so a settings test writing the live
+    /// The 70 px target row height (`SlotRowHeight::Default`, Medium in
+    /// Settings) the slot-count math tests pin, so a settings test writing the live
     /// setting in parallel can't move their expected counts.
     fn default_target() -> f32 {
         f32::from(nokkvi_data::types::player_settings::SlotRowHeight::Default.to_pixels())

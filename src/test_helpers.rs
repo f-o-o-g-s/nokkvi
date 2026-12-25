@@ -57,10 +57,14 @@ pub(crate) fn test_db_path(prefix: &str) -> std::path::PathBuf {
 /// Create a default `Nokkvi` for testing.
 /// No network calls are made; `app_service` is `None`. Its player is the bar,
 /// which every page's room is written down for here: a test of the card picks
-/// it, or puts it in a pane.
+/// it, or puts it in a pane. Its views are slots, with Two Lines and Tight for
+/// the ones a test turns into a list; the queue is Albums, as shipped.
 pub(crate) fn test_app() -> Nokkvi {
     let mut app = Nokkvi::default();
     app.settings.player_bar_card = false;
+    app.settings.library_lists = Default::default();
+    app.settings.list_row_height = Default::default();
+    app.settings.list_spacing = Default::default();
     app
 }
 

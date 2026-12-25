@@ -7631,6 +7631,9 @@ fn a_navigation_panes_names_hang_towards_the_middle() {
 #[test]
 fn a_launch_starts_on_the_look_config_toml_names() {
     use nokkvi_data::types::{
+        library_lists::LibraryList,
+        list_columns::{AlbumsListColumn, LibraryListColumn as _},
+        name_set::Named as _,
         pane_layout::SHIPPED_LAYOUT,
         player_settings::{CoverCardCorners, CoverCardSurface, QueueLayout},
     };
@@ -7667,6 +7670,12 @@ fn a_launch_starts_on_the_look_config_toml_names() {
     let mut fresh = test_app();
     fresh.start_on_saved_look(&nokkvi_data::services::settings_tables::shipped_live_settings());
     assert_eq!(fresh.layout.layout().to_spec(), SHIPPED_LAYOUT);
+    // Every view of a new install is a list from its first frame, on the
+    // columns it ships with.
+    for &view in LibraryList::ALL {
+        assert!(fresh.list_shape(view, false).is_some(), "{view:?}");
+    }
+    assert_eq!(fresh.albums_page.list_columns, AlbumsListColumn::shipped());
 }
 
 /// Every navigation and player bar setting is on the first frame: copied by

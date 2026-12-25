@@ -179,11 +179,11 @@ impl AlbumsPage {
             return widgets::base_slot_list_empty_state(header, "Loading...", &layout_config);
         }
 
-        // If no albums match search, show message but keep the header
+        // Nothing to show: say why, but keep the header
         if data.albums.is_empty() {
             return widgets::base_slot_list_empty_state(
                 header,
-                "No albums match your search.",
+                self.common.empty_message(Noun::ALBUM),
                 &layout_config,
             );
         }

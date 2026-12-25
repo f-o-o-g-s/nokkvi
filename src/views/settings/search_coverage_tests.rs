@@ -262,6 +262,12 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
         ("songs list", "Show as a List"),
         ("larger covers", "List Spacing"),
         ("queue row height", "List Row Height"),
+        // Names that were on the page before, and the look they stood for.
+        ("default", "Row Density"),
+        ("slot list", "Row Density"),
+        ("slot text links", "Clickable Text Links"),
+        ("big covers", "Show as a List"),
+        ("slots", "Queue Layout"),
     ] {
         let hits = search(query);
         assert!(

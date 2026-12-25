@@ -713,7 +713,7 @@ pub(crate) fn set_opacity_gradient(enabled: bool) {
 }
 
 // ============================================================================
-// Slot Text Links Control
+// Clickable Text Links Control
 // ============================================================================
 
 /// Returns true if clickable text links in slot list items are enabled
