@@ -323,7 +323,8 @@ impl Nokkvi {
             T::PAGED_VIEW
         );
         let insert_at = match act {
-            RowAct::Ticked => self.cross_pane_drag.pending_queue_insert_position.take(),
+            RowAct::Ticked => (self.cross_pane_drag.pending_queue_insert_position.take())
+                .map(|row| self.drop_place(row)),
             _ => None,
         };
         let common = T::page_common(self);
@@ -394,8 +395,8 @@ impl Nokkvi {
             let act = with_paged_target!(view, T => self.next_arrived::<T>(&mut waits), None);
             let ran = act.is_some();
             if let Some(act) = act {
-                if act.insert_at.is_some() {
-                    self.cross_pane_drag.pending_queue_insert_position = act.insert_at;
+                if let Some(place) = &act.insert_at {
+                    self.cross_pane_drag.pending_queue_insert_position = Some(self.drop_row(place));
                 }
                 tasks.push(self.update(act.message));
                 waits.settles = true;
@@ -442,6 +443,10 @@ impl Nokkvi {
         let same_list = waits.view == T::PAGED_VIEW
             && library.page_slot(0) == waits.list
             && !library.shows_loading();
+        let same_target = (waits.acts.iter()).all(|act| {
+            (act.insert_at.as_ref())
+                .is_none_or(|place| place.in_editor == self.playlist_editor.is_some())
+        });
         // A key acts on the view the keyboard is on when it runs.
         let keys = (waits.acts.iter()).any(|act| matches!(act.message, Message::Hotkey(_)));
         let same_place = self.list_on_screen(Some(T::PAGED_VIEW))
@@ -461,7 +466,12 @@ impl Nokkvi {
         // A list that ended sooner than it said.
         let reach = slots.reach(T::flattened_len(self));
         let there = (waits.acts.iter()).all(|act| item_at(layout, act.needs) < reach);
-        same_list && same_place && same_rows && there && !self.failed_since_a_scroll::<T>()
+        same_list
+            && same_place
+            && same_target
+            && same_rows
+            && there
+            && !self.failed_since_a_scroll::<T>()
     }
 
     /// Whether the rows on show failed to load since the last scroll.

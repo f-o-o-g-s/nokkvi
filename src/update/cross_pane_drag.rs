@@ -17,6 +17,8 @@
 //! state directly — no chrome reconstruction, no `cursor_y → slot` math,
 //! no stored-vs-inline `slot_count` divergence.
 
+use std::collections::HashMap;
+
 use iced::{Task, Widget as _};
 use nokkvi_data::{backend::queue::QueueSongUIViewData, types::song::SongCover, utils::noun::Noun};
 use tracing::debug;
@@ -24,7 +26,7 @@ use tracing::debug;
 use crate::{
     Nokkvi,
     app_message::{CrossPaneDragMessage, Message},
-    state::CrossPaneDragState,
+    state::{CrossPaneDragState, DropPlace},
     views,
     widgets::{HoveredSlot, SlotListPageState, list_layout::ListLayout},
 };
@@ -154,6 +156,27 @@ impl Nokkvi {
             views::BrowsingView::Artists => &self.artists_page.common,
             views::BrowsingView::Genres => &self.genres_page.common,
             views::BrowsingView::Similar => &self.similar_page.common,
+        }
+    }
+
+    /// The rows a drag can take from `source`: its loaded ones, an open row's
+    /// own included.
+    fn drag_source_len(&self, source: views::BrowsingView) -> usize {
+        let library = &self.library;
+        match source {
+            views::BrowsingView::Albums => {
+                self.albums_page.expansion.flattened_len(&library.albums)
+            }
+            views::BrowsingView::Songs => library.songs.len(),
+            views::BrowsingView::Artists => {
+                self.artists_page.expansion.flattened_len(&library.artists)
+            }
+            views::BrowsingView::Genres => {
+                self.genres_page.expansion.flattened_len(&library.genres)
+            }
+            views::BrowsingView::Similar => {
+                self.similar_songs.as_ref().map_or(0, |s| s.songs.len())
+            }
         }
     }
 
@@ -320,19 +343,25 @@ impl Nokkvi {
                     // header) is already in the multi-selection, the whole
                     // batch is dragged. Otherwise, clear and select only what
                     // was pressed (matching evaluate_context_menu semantics).
+                    // A row a list shows but the app has not loaded is never
+                    // ticked: the drop puts the cursor on it, and the add
+                    // waits for it (`await_missing_row`).
                     let selection_count = if let (Some(source), Some(pressed_index)) =
                         (self.drag_source(), self.cross_pane_drag.pressed_item)
                     {
                         let pressed =
                             pressed_index..pressed_index + self.cross_pane_drag.pressed_rows;
+                        let loaded = pressed.end <= self.drag_source_len(source);
                         let common = self.drag_source_common_mut(source);
                         let selected = &common.slot_list.selected_indices;
                         if !pressed.clone().all(|row| selected.contains(&row)) {
                             common.clear_multi_selection();
-                            common.slot_list.selected_indices.extend(pressed);
-                            common.slot_list.anchor_index = Some(pressed_index);
+                            if loaded {
+                                common.slot_list.selected_indices.extend(pressed);
+                                common.slot_list.anchor_index = Some(pressed_index);
+                            }
                         }
-                        common.slot_list.selected_indices.len()
+                        common.slot_list.selected_indices.len().max(1)
                     } else {
                         1
                     };
@@ -424,52 +453,10 @@ impl Nokkvi {
         if drag.selection_count <= 1
             && let (Some(center_idx), Some(source)) = (drag.center_index, self.drag_source())
         {
-            match source {
-                views::BrowsingView::Albums => {
-                    let total = self
-                        .albums_page
-                        .expansion
-                        .flattened_len(&self.library.albums);
-                    self.albums_page
-                        .common
-                        .slot_list
-                        .set_selected(center_idx, total);
-                }
-                views::BrowsingView::Songs => {
-                    let total = self.library.songs.len();
-                    self.songs_page
-                        .common
-                        .slot_list
-                        .set_selected(center_idx, total);
-                }
-                views::BrowsingView::Artists => {
-                    let total = self
-                        .artists_page
-                        .expansion
-                        .flattened_len(&self.library.artists);
-                    self.artists_page
-                        .common
-                        .slot_list
-                        .set_selected(center_idx, total);
-                }
-                views::BrowsingView::Genres => {
-                    let total = self
-                        .genres_page
-                        .expansion
-                        .flattened_len(&self.library.genres);
-                    self.genres_page
-                        .common
-                        .slot_list
-                        .set_selected(center_idx, total);
-                }
-                views::BrowsingView::Similar => {
-                    let total = self.similar_songs.as_ref().map_or(0, |s| s.songs.len());
-                    self.similar_page
-                        .common
-                        .slot_list
-                        .set_selected(center_idx, total);
-                }
-            }
+            let total = self.drag_source_len(source);
+            self.drag_source_common_mut(source)
+                .slot_list
+                .set_selected(center_idx, total);
         }
 
         // Dispatch the existing AddCenterToQueue message for the browsing panel's active view.
@@ -979,6 +966,36 @@ impl Nokkvi {
             .queue_songs
             .iter()
             .position(|s| s.entry_id == entry_id)
+    }
+
+    /// The rows a drop goes among: the playlist's being edited, else the
+    /// queue's.
+    fn drop_rows(&self) -> &[QueueSongUIViewData] {
+        match &self.playlist_editor {
+            Some(editor) => &editor.songs,
+            None => &self.library.queue_songs,
+        }
+    }
+
+    /// Keep a drop above `row` for rows that are still to come.
+    pub(super) fn drop_place(&self, row: usize) -> DropPlace {
+        let under = self.drop_rows().iter().skip(row);
+        DropPlace {
+            under: under.map(|song| song.entry_id).collect(),
+            in_editor: self.playlist_editor.is_some(),
+        }
+    }
+
+    /// The row `place` is above now: the first one from under its line that is
+    /// still there. With none left it is the end.
+    pub(super) fn drop_row(&self, place: &DropPlace) -> usize {
+        let rows = self.drop_rows();
+        let at: HashMap<u64, usize> = (rows.iter().enumerate())
+            .map(|(row, song)| (song.entry_id, row))
+            .collect();
+        (place.under.iter())
+            .find_map(|entry| at.get(entry).copied())
+            .unwrap_or(rows.len())
     }
 
     /// Resolve the queue insertion index for the current cross-pane drag.

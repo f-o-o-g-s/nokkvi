@@ -61,7 +61,8 @@ pub struct CrossPaneDragUi {
     /// Pending queue insertion position for cross-pane drag drop.
     /// Set by `handle_cross_pane_drag_released` before dispatching the
     /// `AddCenterToQueue` message; consumed by the update handler to
-    /// insert at position instead of appending.
+    /// insert at position instead of appending. An add that found no row
+    /// leaves it, so the root `update` drops what is left after that message.
     pub pending_queue_insert_position: Option<usize>,
 }
 
