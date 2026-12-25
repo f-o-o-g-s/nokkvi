@@ -29,7 +29,7 @@ use crate::{
     state::{EditorLoadState, PlaylistEditorState},
     test_helpers::*,
     widgets::{
-        HoveredSlot, SlotListPageMessage,
+        SlotListPageMessage,
         drag_column::{DragEvent, EdgeZone},
         slot_list_view::ListMode,
     },
@@ -197,6 +197,19 @@ fn switching_keeps_the_cursors_row() {
     }
 }
 
+/// A step key with the caret in `field` (`None`: in no field), as the app hears
+/// it: it asks for the caret first, and `false` is a key that asked nothing.
+fn step_key(app: &mut Nokkvi, key: SlotListMessage, field: Option<&'static str>) -> bool {
+    let down = matches!(key, SlotListMessage::NavigateDown);
+    // One task is the scroll bar's fade, as after every step key.
+    let asked = app.handle_slot_list_message(key).units() > 1;
+    if asked {
+        let field = field.map(iced::widget::Id::new);
+        send(app, EditorMessage::StepKey { down, field });
+    }
+    asked
+}
+
 /// The keys step the list's cursor and bring it back from wherever the wheel
 /// left it. The slots never heard them, and still don't.
 #[test]
@@ -212,7 +225,7 @@ fn the_keys_step_the_cursor_of_the_list() {
         (SlotListMessage::NavigateDown, 7),
         (SlotListMessage::NavigateUp, 6),
     ] {
-        let _ = app.update(Message::SlotList(key));
+        assert!(step_key(&mut app, key, None));
         assert_eq!(cursor(&app), Some(row));
         assert!(shows(&app, row));
     }
@@ -224,8 +237,27 @@ fn the_keys_step_the_cursor_of_the_list() {
 
     let mut slots = app_of(TOTAL, false);
     click(&mut slots, 5);
-    let _ = slots.update(Message::SlotList(SlotListMessage::NavigateDown));
+    assert!(!step_key(&mut slots, SlotListMessage::NavigateDown, None));
     assert_eq!(cursor(&slots), Some(5));
+}
+
+/// Tab and Down reach the app from a text field too: while a name is typed the
+/// list stays where it is.
+#[test]
+fn a_step_key_in_the_name_field_leaves_the_list() {
+    use crate::views::playlist_editor::view::{EDITOR_COMMENT_INPUT_ID, EDITOR_NAME_INPUT_ID};
+
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app();
+    click(&mut app, 5);
+    page(&mut app, SlotListPageMessage::ScrollListBy(2000.0));
+    let before = scroll(&app);
+    for field in [EDITOR_NAME_INPUT_ID, EDITOR_COMMENT_INPUT_ID] {
+        for key in [SlotListMessage::NavigateDown, SlotListMessage::NavigateUp] {
+            step_key(&mut app, key, Some(field));
+            assert_eq!((scroll(&app), cursor(&app)), (before, Some(5)), "{field}");
+        }
+    }
 }
 
 /// Holding a dragged row at an edge scrolls the list and leaves the cursor;
@@ -318,10 +350,10 @@ fn dropped_songs_show_wherever_they_land() {
     }
 }
 
-/// Songs dropped from the browsing panel land above the row under the pointer,
-/// where the line is, and show. The cursor stays on its own song.
+/// Songs dropped from the browsing panel show, and the cursor stays on its own
+/// song.
 #[test]
-fn songs_from_the_browsing_panel_land_on_the_line() {
+fn songs_from_the_browsing_panel_show_and_leave_the_cursor() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app();
     click(&mut app, 60);
@@ -330,20 +362,6 @@ fn songs_from_the_browsing_panel_land_on_the_line() {
         page(&mut app, SlotListPageMessage::ScrollListBy(scrolled));
         let total = editor(&app).songs.len();
         let visible = list(&app).viewport().visible_rows();
-        // The rows cut by the list's edges and one between them.
-        for slot_index in [0, 5, visible.len() - 1] {
-            let hovered = HoveredSlot::Item {
-                slot_index,
-                item_index: visible.start + slot_index,
-                items_len: total,
-            };
-            page(&mut app, SlotListPageMessage::HoverEnterSlot(hovered));
-            assert_eq!(
-                app.compute_editor_drop_slot(),
-                Some(visible.start + slot_index)
-            );
-        }
-
         let above = order(&app)[visible.start];
         let last = order(&app).last().copied();
         let new = |ids: [&str; 3]| ids.map(|id| make_queue_song(id, id, "New", "New")).to_vec();
@@ -443,6 +461,24 @@ fn removing_the_cursors_duplicate_leaves_a_cursor() {
     click(&mut app, TOTAL - 1);
     send(&mut app, EditorMessage::RemoveDuplicates);
     assert_eq!(under_cursor(&app), Some(TOTAL as u64 - 2));
+
+    // Another copy goes far above it: the cursor stays where it was, on the
+    // song that moved up into its place.
+    for (copy, of) in [(3, 0), (60, 1)] {
+        let id = editor(&app).songs[of].id.clone();
+        editor_mut(&mut app).songs[copy].id = id;
+    }
+    click(&mut app, 60);
+    page(&mut app, SlotListPageMessage::ScrollListTo(1.0));
+    let before = scroll(&app);
+    send(&mut app, EditorMessage::RemoveDuplicates);
+    assert_eq!(under_cursor(&app), Some(61));
+    let row = f64::from(list(&app).viewport().layout().metrics().song);
+    assert_eq!(
+        before - scroll(&app),
+        2.0 * row,
+        "the end, two rows shorter"
+    );
 }
 
 /// Shift+Up and Shift+Down carry the cursor's song and scroll no more than it
@@ -498,6 +534,78 @@ fn renaming_saving_and_a_reload_keep_the_place() {
     assert_eq!(cursor(&app), Some(3));
 }
 
+/// What the server answers for the songs `ids`: rows numbered anew.
+fn from_server(ids: Vec<String>) -> EditorMessage {
+    let rows = ids.into_iter().enumerate().map(|(i, id)| {
+        let mut song = make_queue_song(&id, &id, "Artist", "Album");
+        song.entry_id = i as u64;
+        song
+    });
+    EditorMessage::SongsLoaded(rows.collect())
+}
+
+/// A reload numbers the rows anew, so after songs were removed and saved a
+/// number names another song. The list goes by the songs: what shows stays put
+/// and the cursor stays on its own, the second copy of a song included.
+#[test]
+fn a_reload_goes_by_the_songs_and_not_by_their_numbers() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app();
+    let twice = editor(&app).songs[30].id.clone();
+    editor_mut(&mut app).songs[70].id = twice.clone();
+    editor_mut(&mut app).common.slot_list.selected_indices = (2..22).collect();
+    send(&mut app, EditorMessage::RemoveAt(2));
+    assert_eq!(order(&app).len(), TOTAL - 20);
+    click(&mut app, 50);
+    page(&mut app, SlotListPageMessage::ScrollListTo(0.0));
+    page(&mut app, SlotListPageMessage::ScrollListBy(1503.0));
+    let cursors = |app: &Nokkvi| {
+        let row = cursor(app).expect("a cursor");
+        (row, editor(app).songs[row].id.clone())
+    };
+    assert_eq!(cursors(&app), (50, twice.clone()));
+    let _ = app.update(Message::SplitView(SplitViewMessage::PlaylistEditsSaved(
+        "later".into(),
+    )));
+    let before = scroll(&app);
+
+    // One more at the end, added from the browsing panel.
+    let mut ids = app.editor_song_ids();
+    ids.push("new".into());
+    send(&mut app, from_server(ids.clone()));
+    assert_eq!(scroll(&app), before);
+    assert_eq!(cursors(&app), (50, twice.clone()));
+
+    // Two above are gone, by another client: the rows move up by themselves.
+    ids.drain(3..5);
+    send(&mut app, from_server(ids.clone()));
+    let row = f64::from(list(&app).viewport().layout().metrics().song);
+    assert_eq!(scroll(&app), before - 2.0 * row);
+    assert_eq!(cursors(&app), (48, twice));
+
+    // Its own song is gone: the next one has its place.
+    ids.remove(48);
+    let next = ids[48].clone();
+    send(&mut app, from_server(ids));
+    assert_eq!(cursors(&app), (48, next));
+}
+
+/// In slots a reload leaves the cursor and the scroll alone, as it always did.
+#[test]
+fn a_reload_in_slots_changes_no_position() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_of(TOTAL, false);
+    editor_mut(&mut app).common.slot_list.set_offset(10, TOTAL);
+    editor_mut(&mut app)
+        .common
+        .slot_list
+        .set_selected(14, TOTAL);
+    send(&mut app, EditorMessage::SongsLoaded(rows(13)));
+    let slot_list = &editor(&app).common.slot_list;
+    assert_eq!(slot_list.viewport_offset, 10);
+    assert_eq!(slot_list.selected_offset, Some(14));
+}
+
 /// A window made smaller keeps the cursor's row in view, as the slots do. A
 /// list scrolled away from its cursor stays where the user put it.
 #[test]
@@ -519,8 +627,8 @@ fn a_smaller_window_keeps_the_cursor_in_view() {
     assert_eq!(scroll(&app), before);
 }
 
-/// A long playlist reaches its end, and only what shows is walked for a drop
-/// there.
+/// A long playlist reaches its end, and a song picked up there lands at the
+/// start.
 #[test]
 fn a_playlist_of_thousands_reaches_its_end() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
@@ -687,6 +795,32 @@ async fn a_row_dragged_by_the_pointer_lands_on_the_line() {
     }
 }
 
+/// A drag from the browsing panel goes by the row under the pointer, wherever
+/// the list is scrolled to: its line and its drop are both at that row's top.
+#[tokio::test]
+async fn a_drag_from_the_browsing_panel_goes_by_the_row_under_the_pointer() {
+    for height in ListRowHeight::ALL {
+        let mut ui = Ui::new(true, height).await;
+        let top = ui.top();
+        for scrolled in [0.0, 1517.0, 99999.0] {
+            page(&mut ui.app, SlotListPageMessage::ScrollListTo(0.0));
+            page(&mut ui.app, SlotListPageMessage::ScrollListBy(scrolled));
+            let foot = list(&ui.app).viewport().height();
+            // The first and the last row on screen are cut by the edges.
+            for y in [1.0, foot * 0.4, foot - 1.0] {
+                ui.move_to(top + y);
+                let at = ui.app.compute_editor_drop_slot().expect("a place");
+                let hovered = editor(&ui.app).common.slot_list.hovered_slot;
+                let line = hovered.expect("a row").slot_index();
+                let view = list(&ui.app).viewport();
+                assert_eq!(view.visible_rows().start + line, at, "{height:?} {y}");
+                let row = view.row_y(at)..view.row_y(at + 1);
+                assert!(row.contains(&y), "{height:?}: {y} in {row:?}");
+            }
+        }
+    }
+}
+
 /// A click selects, one with Ctrl or Shift adds, and a second one on the same
 /// row plays nothing.
 #[tokio::test]
@@ -698,7 +832,11 @@ async fn a_click_selects_and_never_plays() {
     let row = cursor(&ui.app);
     let songs = order(&ui.app);
     ui.press(y);
-    ui.release(y);
+    let sent = ui.release(y).join(" ");
+    // It asks for what Enter does, which the editor has no use for.
+    assert!(sent.contains("ActivateCenter"), "{sent}");
+    let enter = EditorMessage::SlotList(SlotListPageMessage::ActivateCenter(false));
+    assert_eq!(ui.app.handle_editor_message(enter).units(), 0);
     assert_eq!((cursor(&ui.app), order(&ui.app)), (row, songs));
     for (row, keys, ticked) in [
         (9, Modifiers::CTRL, vec![3, 9]),
@@ -740,14 +878,19 @@ fn random_edits_never_leave_the_list_broken() {
         for _ in 0..120 {
             let total = order(&app).len();
             let row = dice.below(total);
-            let step = dice.below(15);
+            let step = dice.below(16);
             trail.push_str(&format!(" | {step}:{row}"));
             let mut before = order(&app);
             before.sort_unstable();
             let mut moves_only = true;
             match step {
-                0 => page(&mut app, SlotListPageMessage::NavigateUp),
-                1 => page(&mut app, SlotListPageMessage::NavigateDown),
+                0 | 1 => {
+                    let key = EditorMessage::StepKey {
+                        down: step == 1,
+                        field: None,
+                    };
+                    send(&mut app, key);
+                }
                 2 => {
                     let pixels = dice.below(6000) as f32 - 3000.0;
                     page(&mut app, SlotListPageMessage::ScrollListBy(pixels));
@@ -839,6 +982,24 @@ fn random_edits_never_leave_the_list_broken() {
                     assert_eq!(order(&app).len(), total + count, "{trail}");
                     if is_list && cursor_song.is_some() {
                         assert_eq!(under_cursor(&app), cursor_song, "{trail}");
+                    }
+                }
+                14 if editor(&app).common.slot_list.list().is_some() => {
+                    // The server's rows, some gone and some new.
+                    moves_only = false;
+                    let mut ids = app.editor_song_ids();
+                    ids.drain(row..(row + dice.below(4)).min(total));
+                    ids.extend((0..dice.below(3)).map(|i| format!("new{i}")));
+                    let count = |ids: &[String], id: &str| ids.iter().filter(|i| *i == id).count();
+                    let song =
+                        |app: &Nokkvi| cursor(app).map(|row| editor(app).songs[row].id.clone());
+                    let was = song(&app).filter(|id| {
+                        let all = count(&app.editor_song_ids(), id);
+                        all == count(&ids, id)
+                    });
+                    send(&mut app, from_server(ids));
+                    if was.is_some() {
+                        assert_eq!(song(&app), was, "{trail}");
                     }
                 }
                 13 => {

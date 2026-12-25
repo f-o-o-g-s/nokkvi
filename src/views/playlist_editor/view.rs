@@ -53,6 +53,10 @@ const EDIT_BAR_H: f32 = 60.0;
 /// drop-into-editor create flow mounts, so the user types the name at once.
 pub(crate) const EDITOR_NAME_INPUT_ID: &str = "editor_edit_bar_name";
 
+/// The comment field's: a step key asks which field has the caret
+/// (`EditorMessage::StepKey`).
+pub(crate) const EDITOR_COMMENT_INPUT_ID: &str = "editor_edit_bar_comment";
+
 /// Total slot-list chrome for the editor view.
 ///
 /// The editor renders its [edit bar](PlaylistEditorState::edit_bar) **in place
@@ -375,6 +379,7 @@ impl PlaylistEditorState {
             crate::theme::ui_font(),
             |input| {
                 input
+                    .id(EDITOR_COMMENT_INPUT_ID)
                     .on_input(EditorMessage::CommentChanged)
                     .size(11)
                     .width(Length::Fill)

@@ -18,14 +18,14 @@ use nokkvi_data::{
 
 use super::{
     components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks},
-    list_target::ListTarget,
+    list_target::{ListTarget, RowKeys},
 };
 use crate::{
     Nokkvi, View,
     app_message::{EditorMessage, Message},
     views::queue::QueueContextEntry,
     widgets::{
-        SlotListPageState,
+        SlotListPageMessage, SlotListPageState,
         drag_column::DragEvent,
         list_layout::{ListItem, ListShape},
     },
@@ -62,11 +62,13 @@ impl ListTarget for EditorTarget {
     }
 
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        // By the song: a reload gives the rows other `entry_id`s.
+        let mut keys = RowKeys::default();
         app.playlist_editor
             .iter()
             .flat_map(|editor| &editor.songs)
             .map(|song| ListItem {
-                key: song.entry_id,
+                key: keys.of("", &song.id),
                 album_id: &song.album_id,
                 disc: song.disc,
                 seconds: song.duration_seconds,
@@ -112,6 +114,13 @@ impl Nokkvi {
                 self.handle_editor_songs_inserted(rows, at)
             }
             EditorMessage::SlotList(m) => self.handle_editor_slot_list(m),
+            // Typing in the edit bar, or in the browsing panel's search.
+            EditorMessage::StepKey { field: Some(_), .. } => Task::none(),
+            EditorMessage::StepKey { down, field: None } => self.handle_editor_slot_list(if down {
+                SlotListPageMessage::NavigateDown
+            } else {
+                SlotListPageMessage::NavigateUp
+            }),
             EditorMessage::NameChanged(name) => {
                 if let Some(editor) = self.playlist_editor.as_mut() {
                     editor.edit.set_name(name);
@@ -465,7 +474,6 @@ impl Nokkvi {
             .into_iter()
             .collect();
             if !dropped.is_empty() {
-                let before = editor.songs.len();
                 let rows = editor.songs.iter().enumerate();
                 let gone = rows
                     .filter(|(_, song)| dropped.contains(&song.entry_id))
@@ -474,7 +482,7 @@ impl Nokkvi {
                 editor.songs.retain(|s| !dropped.contains(&s.entry_id));
                 // A picked row may be gone; a later drop must not replay it.
                 editor.clear_drag();
-                editor.settle_slot_list_after_shrink(&gone, before);
+                editor.settle_slot_list_after_shrink(&gone);
             }
             dropped.len()
         };
@@ -730,6 +738,7 @@ impl Nokkvi {
         rows: Vec<QueueSongUIViewData>,
     ) -> Task<Message> {
         if let Some(editor) = self.playlist_editor.as_mut() {
+            let cursor = editor.cursor_after_reload(&rows);
             editor.songs = rows.into();
             // The resolve succeeded — mark Loaded so save + track mutations are
             // allowed (the buffer now reflects the server playlist). The
@@ -744,11 +753,8 @@ impl Nokkvi {
             // with whatever was selected in a prior session.
             let slot_list = &mut editor.common.slot_list;
             slot_list.clear_multi_selection();
-            // A reload after songs were added elsewhere keeps the row and the
-            // scroll; one that came back shorter has no such row.
-            let last = editor.songs.len().saturating_sub(1);
-            if slot_list.cursor() > last {
-                slot_list.renumber_cursor(last);
+            if let Some(row) = cursor {
+                slot_list.renumber_cursor(row);
             }
         }
         // Prefetch mini artwork for the freshly-loaded buffer so the rows show

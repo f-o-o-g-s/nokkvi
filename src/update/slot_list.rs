@@ -307,20 +307,27 @@ impl Nokkvi {
     /// A step key for the list the keyboard steers: the focused browser tab's
     /// (Similar's too), else the view's. The playlist editor has no page and
     /// its slots never took these keys, since the wheel moves their cursor; it
-    /// leaves a list's where it is, so there the keys do.
-    fn step_steered_list(&mut self, step: crate::widgets::SlotListPageMessage) -> Task<Message> {
+    /// leaves a list's where it is, so there the keys do, unless a name is
+    /// being typed: Tab and the arrows come out of a text field, and only the
+    /// widgets know which has the caret.
+    fn step_steered_list(&self, down: bool) -> Task<Message> {
         if self.current_target_view() == Some(View::PlaylistEditor) {
-            return if EditorTarget::common(self).is_some_and(|c| c.slot_list.list().is_some()) {
-                self.handle_editor_message(EditorMessage::SlotList(step))
-            } else {
-                Task::none()
-            };
+            let list = EditorTarget::common(self).and_then(|common| common.slot_list.list());
+            return list.map_or_else(Task::none, |_| {
+                crate::widgets::focused_widget_id()
+                    .map(move |field| Message::Editor(EditorMessage::StepKey { down, field }))
+            });
         }
+        let step = if down {
+            crate::widgets::SlotListPageMessage::NavigateDown
+        } else {
+            crate::widgets::SlotListPageMessage::NavigateUp
+        };
         self.current_view_page()
             .map_or_else(Task::none, |p| Task::done(p.slot_list_message(step)))
     }
 
-    fn handle_slot_list_navigate_up(&mut self) -> Task<Message> {
+    fn handle_slot_list_navigate_up(&self) -> Task<Message> {
         debug!(
             " [SLOT_LIST] SlotListNavigateUp triggered on {:?}",
             self.current_target_view()
@@ -332,7 +339,7 @@ impl Nokkvi {
         if self.current_target_view() == Some(View::Settings) {
             return Task::done(Message::Settings(views::SettingsMessage::SlotListUp));
         }
-        self.step_steered_list(crate::widgets::SlotListPageMessage::NavigateUp)
+        self.step_steered_list(false)
     }
 
     pub(crate) fn handle_slot_list_navigate_down(&mut self) -> Task<Message> {
@@ -368,7 +375,7 @@ impl Nokkvi {
         let nav_task = if target_view == Some(View::Settings) {
             Task::done(Message::Settings(views::SettingsMessage::SlotListDown))
         } else {
-            self.step_steered_list(crate::widgets::SlotListPageMessage::NavigateDown)
+            self.step_steered_list(true)
         };
         Task::batch([unfocus_task, nav_task])
     }

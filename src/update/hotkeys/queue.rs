@@ -111,7 +111,7 @@ impl Nokkvi {
 
     /// Whether `row`, of the `total` shown, was out of sight in `T`'s list,
     /// where Ctrl+D would remove it unseen: then it is shown instead, for the
-    /// next press. Ticked rows name themselves, and go at once.
+    /// next press. Several ticked rows name themselves, and go at once.
     pub(crate) fn shows_before_removing<T: ListTarget>(
         &mut self,
         row: usize,
