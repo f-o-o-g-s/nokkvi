@@ -9,7 +9,7 @@ use nokkvi_data::types::{
 use super::list_texts::{Shown, at, texts_of};
 use crate::{
     Nokkvi, View,
-    app_message::Message,
+    app_message::{Message, SongsLoaderMessage},
     test_helpers::*,
     views::{RowAction, SongsAction, SongsMessage},
     widgets::{
@@ -230,6 +230,74 @@ fn a_headers_menu_takes_the_album() {
         .iter()
         .filter(|entry| !matches!(entry, LibraryContextEntry::Separator));
     assert!(acts.into_iter().all(|entry| entry.takes_selection()));
+}
+
+/// The loaded rows can end inside an album. Its header's menu waits for the
+/// rest, once more where that is still not all, and takes the whole album.
+#[test]
+fn a_headers_menu_waits_for_the_rest_of_its_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    // Albums of ten, 100 songs on the server.
+    let rows = |rows: std::ops::Range<usize>| -> Vec<_> {
+        let songs = songs_indexed(rows.end).into_iter().enumerate();
+        songs
+            .skip(rows.start)
+            .map(|(at, mut song)| {
+                song.album = format!("Album {}", at / 10);
+                song.album_id = Some(format!("a{}", at / 10));
+                song
+            })
+            .collect()
+    };
+    let lands = |app: &mut Nokkvi, to: usize| {
+        let library = &app.library.songs;
+        assert!(library.is_loading(), "the rest is asked for");
+        let slot = library.page_slot(library.len());
+        let page = SongsLoaderMessage::PageLoaded {
+            slot,
+            result: Ok(rows(library.len()..to)),
+            total_count: 100,
+        };
+        let _ = app.update(Message::SongsLoader(page));
+    };
+    let cut = |loaded: usize| {
+        let mut app = app(ListRowHeight::OneLine);
+        app.library.songs.set_first_page(rows(0..loaded), 100);
+        app.resync_slot_counts();
+        app
+    };
+    let menu = |app: &mut Nokkvi| {
+        let items = layout(app).groups().last().expect("a header").items.clone();
+        let entry = LibraryContextEntry::AddToMix;
+        let _ = app.update(Message::Songs(SongsMessage::AlbumMenuAction(items, entry)));
+    };
+    let mixed = |app: &Nokkvi| app.trawl.mix.len();
+
+    let mut app = cut(44);
+    menu(&mut app);
+    assert_eq!(mixed(&app), 0);
+    lands(&mut app, 47);
+    assert_eq!(mixed(&app), 0, "three more, and still not all");
+    lands(&mut app, 100);
+    assert_eq!(mixed(&app), 10);
+
+    // Whole albums run at once: one with the next one's first song loaded, and
+    // the last of the library.
+    for loaded in [42, 100] {
+        let mut app = cut(loaded);
+        let items = layout(&app).groups()[if loaded == 42 { 3 } else { 9 }]
+            .items
+            .clone();
+        let entry = LibraryContextEntry::AddToMix;
+        let _ = app.update(Message::Songs(SongsMessage::AlbumMenuAction(items, entry)));
+        assert_eq!(mixed(&app), 10, "{loaded} loaded");
+    }
+
+    // Ticked whole among others, it acts on the ticks, which are all here.
+    let mut app = cut(44);
+    app.songs_page.common.slot_list.selected_indices = [2, 40, 41, 42, 43].into();
+    menu(&mut app);
+    assert_eq!(mixed(&app), 5);
 }
 
 /// A click on a header ticks the album; Enter then plays those, and not the
