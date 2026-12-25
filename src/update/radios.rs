@@ -4,10 +4,54 @@ use iced::Task;
 use tracing::{debug, error, info};
 
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::Message,
+    update::list_target::{ListTarget, RowKeys},
     views::{self, RadiosAction, RadiosMessage},
+    widgets::{
+        SlotListPageState,
+        list_layout::{ListItem, ListShape},
+    },
 };
+
+/// The Radios view's side of the shared list.
+pub(crate) struct RadiosTarget;
+
+impl ListTarget for RadiosTarget {
+    const VIEW: Option<View> = Some(View::Radios);
+    const SEARCHES_HERE: bool = true;
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.radios_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.radios_page.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        (app.library.radio_stations.revision(), 0)
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        let mut keys = RowKeys::default();
+        app.filter_radio_stations()
+            .iter()
+            .map(|station| ListItem {
+                key: keys.of("", &station.id),
+                ..ListItem::default()
+            })
+            .collect()
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        app.prefetch_radio_logo_tasks()
+    }
+}
 
 impl Nokkvi {
     pub(crate) fn handle_load_radio_stations(&self) -> Task<Message> {
@@ -42,7 +86,7 @@ impl Nokkvi {
         match result {
             Ok(new_stations) => {
                 info!(" Loaded {} internet radio stations", new_stations.len());
-                self.library.radio_stations = new_stations;
+                self.library.radio_stations = new_stations.into();
                 // Invalidate the sort short-circuit: its `(ascending, len)`
                 // signature can't see that the LIST was replaced, so a reload
                 // with an unchanged count would silently keep the server's

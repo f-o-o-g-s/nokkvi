@@ -21,7 +21,7 @@ fn radio_app_with_cover(cover_art: Option<&str>) -> crate::Nokkvi {
         home_page_url: None,
         cover_art: cover_art.map(str::to_string),
     };
-    app.library.radio_stations = vec![station.clone()];
+    app.library.radio_stations = vec![station.clone()].into();
     app.active_playback = state::ActivePlayback::Radio(state::RadioPlaybackState {
         station,
         icy_artist: None,
@@ -541,7 +541,7 @@ fn station_list_reload_resets_sort_signature_and_resorts() {
 #[test]
 fn failed_station_reload_keeps_the_list_and_toasts() {
     let mut app = test_app();
-    app.library.radio_stations = vec![station("s1", "One", None)];
+    app.library.radio_stations = vec![station("s1", "One", None)].into();
 
     let _ = app.handle_radio_stations_loaded(Err("radio stations: data not found".into()));
 
@@ -578,7 +578,7 @@ fn rejected_token_on_station_load_routes_to_login() {
 #[tokio::test]
 async fn radio_large_logo_in_flight_is_not_requested_again() {
     let (mut app, db_path) = super::library::test_app_with_shell().await;
-    app.library.radio_stations = vec![station("s1", "Test", Some("ra-s1"))];
+    app.library.radio_stations = vec![station("s1", "Test", Some("ra-s1"))].into();
 
     assert!(
         app.handle_load_radio_large("s1".into()).units() >= 1,
@@ -606,7 +606,7 @@ async fn radio_large_logo_in_flight_is_not_requested_again() {
 #[tokio::test]
 async fn clearing_station_art_releases_the_large_logo_claim() {
     let (mut app, db_path) = super::library::test_app_with_shell().await;
-    app.library.radio_stations = vec![station("s1", "Test", Some("ra-s1"))];
+    app.library.radio_stations = vec![station("s1", "Test", Some("ra-s1"))].into();
 
     let _ = app.handle_load_radio_large("s1".into());
     let _ = app.clear_radio_station_artwork_caches("s1");
@@ -628,7 +628,8 @@ async fn radio_logos_in_flight_are_not_requested_again() {
     app.library.radio_stations = vec![
         station("s1", "One", Some("ra-s1")),
         station("s2", "Two", Some("ra-s2")),
-    ];
+    ]
+    .into();
 
     assert_eq!(app.prefetch_radio_logo_tasks().units(), 2);
     assert_eq!(

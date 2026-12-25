@@ -2589,7 +2589,8 @@ fn editor_remove_duplicates_is_inert_in_a_rules_session() {
     editor.songs = vec![
         make_queue_song("a", "Song a", "Artist", "Album"),
         make_queue_song("a", "Song a", "Artist", "Album"),
-    ];
+    ]
+    .into();
 
     let _ = app.update(Message::Editor(EditorMessage::RemoveDuplicates));
 
@@ -2683,7 +2684,7 @@ async fn a_return_to_the_tracks_editor_warms_its_rows() {
         false,
         Vec::new(),
     ));
-    editor.songs = make_queue_songs_with_art(3);
+    editor.songs = make_queue_songs_with_art(3).into();
     app.playlist_editor = Some(editor);
     app.current_view = crate::View::Settings;
 

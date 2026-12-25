@@ -111,7 +111,7 @@ fn songs_menu_instant_mix_asks_for_the_song() {
 fn similar_menu_instant_mix_asks_for_the_song() {
     let mut app = test_app();
     app.similar_songs = Some(crate::state::SimilarSongsState {
-        songs: vec![make_song("s1", "Archangel", "Burial").into()],
+        songs: vec![make_song("s1", "Archangel", "Burial").into()].into(),
         source: crate::state::SimilarSource::SimilarTo("Seed".into()),
         loading: false,
     });
@@ -526,7 +526,7 @@ fn the_key_mixes_an_expanded_row() {
         .playlists
         .set_from_vec(vec![playlist("p1", "Night Drive")]);
     app.playlists_page.expansion.expanded_id = Some("p1".into());
-    app.playlists_page.expansion.children = vec![make_song("s1", "Archangel", "Burial")];
+    app.playlists_page.expansion.children = vec![make_song("s1", "Archangel", "Burial")].into();
     app.playlists_page.common.slot_list.set_selected(1, 2);
 
     press_key(&mut app);
@@ -549,7 +549,8 @@ fn the_key_mixes_an_albums_track_row() {
     app.albums_page.expansion.children = vec![
         make_song("s1", "Only Shallow", "MBV"),
         make_song("s2", "Loomer", "MBV"),
-    ];
+    ]
+    .into();
     // Flattened: al1, s1, s2, al2. The second track is row 2.
     app.albums_page.common.slot_list.set_selected(2, 4);
 

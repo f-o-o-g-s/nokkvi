@@ -16,13 +16,69 @@ use nokkvi_data::{
     utils::{dedupe::duplicate_entry_ids, reorder::move_block_before},
 };
 
-use super::components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks};
+use super::{
+    components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks},
+    list_target::ListTarget,
+};
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::{EditorMessage, Message},
     views::queue::QueueContextEntry,
-    widgets::drag_column::DragEvent,
+    widgets::{
+        SlotListPageState,
+        drag_column::DragEvent,
+        list_layout::{ListItem, ListShape},
+    },
 };
+
+/// The playlist editor's side of the shared list: the songs of a playlist
+/// edited by hand. A smart playlist's rules preview is not one.
+pub(crate) struct EditorTarget;
+
+impl ListTarget for EditorTarget {
+    const VIEW: Option<View> = Some(View::PlaylistEditor);
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        let editor = app.playlist_editor.as_ref()?;
+        editor.rules_session().is_none().then_some(&editor.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        let editor = app.playlist_editor.as_mut()?;
+        editor
+            .rules_session()
+            .is_none()
+            .then_some(&mut editor.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        let editor = app.playlist_editor.as_ref();
+        (editor.map_or(0, |editor| editor.songs.revision()), 0)
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        app.playlist_editor
+            .iter()
+            .flat_map(|editor| &editor.songs)
+            .map(|song| ListItem {
+                key: song.entry_id,
+                album_id: &song.album_id,
+                disc: song.disc,
+                seconds: song.duration_seconds,
+                plays: song.play_count.unwrap_or(0),
+                ..ListItem::default()
+            })
+            .collect()
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        app.editor_artwork_prefetch_tasks()
+    }
+}
 
 impl Nokkvi {
     /// The `(id, name)` of the editor's playlist when it has a real server row
@@ -543,6 +599,9 @@ impl Nokkvi {
         // for the centered row. ScrollSeek keeps it: the editor arms no
         // seek-settled timer, so this pass loads a dragged-to viewport's art.
         let hover_or_reveal = msg.is_hover_or_reveal();
+        if let Some(task) = self.scroll_list::<EditorTarget>(&msg) {
+            return task;
+        }
         if let Some(editor) = self.playlist_editor.as_mut() {
             let total = editor.songs.len();
             // The editor has no sort/play side effects to act on — the returned
@@ -659,7 +718,7 @@ impl Nokkvi {
         rows: Vec<QueueSongUIViewData>,
     ) -> Task<Message> {
         if let Some(editor) = self.playlist_editor.as_mut() {
-            editor.songs = rows;
+            editor.songs = rows.into();
             // The resolve succeeded — mark Loaded so save + track mutations are
             // allowed (the buffer now reflects the server playlist). The
             // create-and-edit-empty flow resolves to an empty Ok(vec) → Loaded,

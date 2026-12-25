@@ -46,7 +46,7 @@ use super::{
     song_list_pane::{SONG_ROW_COLUMN_SPACING, two_line_cover},
 };
 use crate::widgets::{
-    list_layout::ListMetrics,
+    list_layout::{ListLayout, ListMetrics},
     slot_list::{
         self, RowChrome, SecondName, SlotListRowContext, SlotTextColumn, SubtitleMark, TitleTag,
     },
@@ -301,6 +301,22 @@ pub(crate) struct Longest {
     pub albums: u32,
     pub songs: u32,
     pub plays: u32,
+}
+
+impl Longest {
+    /// What `layout` counted, in a list of `rows` in all. A list of playlists
+    /// has its rows' longest as [`Self::spoken`] and its open one's songs' as
+    /// [`Self::clock`].
+    pub(crate) fn of(layout: &ListLayout, rows: usize) -> Self {
+        Self {
+            rows,
+            clock: layout.longest(),
+            spoken: None,
+            albums: layout.most_albums(),
+            songs: layout.most_songs(),
+            plays: layout.most_plays(),
+        }
+    }
 }
 
 /// An album's and a song's time in a list, written alike: "3:19", "57:06",

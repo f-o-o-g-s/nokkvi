@@ -711,7 +711,7 @@ fn radios_play_filtered_station_plays_correct_station() {
         cover_art: None,
     };
 
-    app.library.radio_stations = vec![s1, s2];
+    app.library.radio_stations = vec![s1, s2].into();
 
     let _ = app.handle_radios(RadiosMessage::SlotList(
         crate::widgets::SlotListPageMessage::SearchQueryChanged("soma".to_string()),
@@ -935,7 +935,7 @@ fn seed_session_bound_state(app: &mut crate::Nokkvi) {
 
     // View-page state that points into the library buffers.
     app.albums_page.expansion.expanded_id = Some("a1".into());
-    app.albums_page.expansion.children = vec![make_song("s1", "Song", "Artist")];
+    app.albums_page.expansion.children = vec![make_song("s1", "Song", "Artist")].into();
     app.artists_page.expansion.expanded_id = Some("ar1".into());
     app.albums_page.common.slot_list.selected_indices = [0, 2].into_iter().collect();
     app.albums_page.common.slot_list.anchor_index = Some(0);

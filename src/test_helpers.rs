@@ -327,7 +327,7 @@ pub(crate) fn similar_focused_over_a_queue() -> Nokkvi {
         serde_json::from_value(serde_json::json!({ "id": "sim1", "title": "Similar One" }))
             .expect("minimal Song JSON should deserialize");
     app.similar_songs = Some(crate::state::SimilarSongsState {
-        songs: vec![song],
+        songs: vec![song].into(),
         source: crate::state::SimilarSource::SimilarTo("Seed".into()),
         loading: false,
     });
@@ -457,7 +457,7 @@ pub(crate) fn songs_indexed(n: usize) -> Vec<SongUIViewData> {
 pub(crate) fn expand_albums_with(app: &mut Nokkvi, id: &str, children: Vec<SongUIViewData>) {
     app.albums_page.expansion.expanded_id = Some(id.into());
     app.albums_page.expansion.parent_offset = 0;
-    app.albums_page.expansion.children = children;
+    app.albums_page.expansion.children = children.into();
 }
 
 /// Set up an Artists expansion with the given id and child albums.
@@ -471,14 +471,14 @@ pub(crate) fn expand_artists_with(app: &mut Nokkvi, id: &str, children: Vec<Albu
 pub(crate) fn expand_genres_with(app: &mut Nokkvi, id: &str, children: Vec<AlbumUIViewData>) {
     app.genres_page.expansion.expanded_id = Some(id.into());
     app.genres_page.expansion.parent_offset = 0;
-    app.genres_page.expansion.children = children;
+    app.genres_page.expansion.children = children.into();
 }
 
 /// Set up a Playlists expansion with the given id and child tracks.
 pub(crate) fn expand_playlists_with(app: &mut Nokkvi, id: &str, children: Vec<SongUIViewData>) {
     app.playlists_page.expansion.expanded_id = Some(id.into());
     app.playlists_page.expansion.parent_offset = 0;
-    app.playlists_page.expansion.children = children;
+    app.playlists_page.expansion.children = children.into();
 }
 
 // ============================================================================

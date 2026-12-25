@@ -19,9 +19,15 @@
 /// in a `dispatch_<view>` method would just indirect through this macro
 /// one extra layer with no co-location win — strictly more files for
 /// strictly less leverage.
+///
+/// A view that can be a list names its `ListTarget` too: the list's own scroll
+/// ends in `scroll_list` and never reaches the handler.
 macro_rules! dispatch_view_with_seek {
-    ($self:ident, $msg:ident, $handler:ident, $seek_pat:pat, $view:expr) => {{
-        let is_seek = matches!($msg, $seek_pat);
+    ($self:ident, $msg:ident, $handler:ident, $slot_list:path, $view:expr) => {{
+        let is_seek = matches!(
+            $msg,
+            $slot_list(crate::widgets::SlotListPageMessage::ScrollSeek(_))
+        );
         let task = $self.$handler($msg);
         if is_seek {
             let view = $view;
@@ -32,6 +38,17 @@ macro_rules! dispatch_view_with_seek {
             ])
         } else {
             task
+        }
+    }};
+    ($self:ident, $msg:ident, $handler:ident, $slot_list:path, $view:expr, $list:ty) => {{
+        let scrolled = if let $slot_list(message) = &$msg {
+            $self.scroll_list::<$list>(message)
+        } else {
+            None
+        };
+        match scrolled {
+            Some(task) => task,
+            None => dispatch_view_with_seek!($self, $msg, $handler, $slot_list, $view),
         }
     }};
 }
@@ -124,7 +141,6 @@ pub(crate) use ipc::{
     CLI_ARGS as IPC_CLI_ARGS, CLI_HELP as IPC_CLI_HELP, KNOWN_COMMANDS as IPC_KNOWN_COMMANDS,
     switchable_view_names as ipc_switchable_view_names,
 };
-use list_target::QueueTarget;
 pub(crate) use loader_target::{
     AlbumsTarget, ArtistsTarget, GenresTarget, PagedLoad, PlaylistsTarget, Reload, SongsTarget,
 };
@@ -180,8 +196,9 @@ impl Nokkvi {
             self.settle_open_menu();
             self.resync_slot_counts();
         }
-        if let Some(covers) = self.list_shows_more::<QueueTarget>() {
-            task = Task::batch([task, covers]);
+        let shown = self.lists_show_more();
+        if !shown.is_empty() {
+            task = Task::batch(std::iter::once(task).chain(shown));
         }
         self.sync_harbour_feed();
         task
@@ -650,10 +667,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_albums,
-                    crate::views::AlbumsMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_),
-                    ),
-                    View::Albums
+                    crate::views::AlbumsMessage::SlotList,
+                    View::Albums,
+                    AlbumsTarget
                 )
             }
             Message::Queue(msg) => self.handle_queue(msg),
@@ -662,10 +678,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_artists,
-                    crate::views::ArtistsMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
-                    View::Artists
+                    crate::views::ArtistsMessage::SlotList,
+                    View::Artists,
+                    ArtistsTarget
                 )
             }
             Message::Songs(msg) => {
@@ -673,10 +688,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_songs,
-                    crate::views::SongsMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
-                    View::Songs
+                    crate::views::SongsMessage::SlotList,
+                    View::Songs,
+                    SongsTarget
                 )
             }
             Message::Genres(msg) => {
@@ -684,10 +698,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_genres,
-                    crate::views::GenresMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
-                    View::Genres
+                    crate::views::GenresMessage::SlotList,
+                    View::Genres,
+                    GenresTarget
                 )
             }
             Message::Playlists(msg) => {
@@ -695,10 +708,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_playlists,
-                    crate::views::PlaylistsMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
-                    View::Playlists
+                    crate::views::PlaylistsMessage::SlotList,
+                    View::Playlists,
+                    PlaylistsTarget
                 )
             }
             Message::Radios(msg) => {
@@ -706,10 +718,9 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_radios,
-                    crate::views::RadiosMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
-                    View::Radios
+                    crate::views::RadiosMessage::SlotList,
+                    View::Radios,
+                    radios::RadiosTarget
                 )
             }
             Message::Settings(msg) => self.handle_settings(msg),
@@ -718,9 +729,7 @@ impl Nokkvi {
                     self,
                     msg,
                     handle_harbour,
-                    crate::views::HarbourMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::ScrollSeek(_)
-                    ),
+                    crate::views::HarbourMessage::SlotList,
                     View::Harbour
                 )
             }

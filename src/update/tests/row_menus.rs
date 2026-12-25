@@ -45,7 +45,7 @@ fn every_albums_row_menu_entry_has_an_action() {
         for entry in clickable(offered) {
             let mut page = AlbumsPage::new();
             page.expansion.expanded_id = Some("a1".into());
-            page.expansion.children = vec![make_song("s1", "Track", "Band")];
+            page.expansion.children = vec![make_song("s1", "Track", "Band")].into();
 
             let (_, action) = page.update(
                 AlbumsMessage::ContextMenuAction(row, entry),
@@ -111,7 +111,7 @@ fn every_genres_row_menu_entry_has_an_action() {
         for entry in clickable(offered) {
             let mut page = GenresPage::new();
             page.expansion.expanded_id = Some("g1".into());
-            page.expansion.children = vec![make_album("a1", "Record", "Band")];
+            page.expansion.children = vec![make_album("a1", "Record", "Band")].into();
 
             let (_, action) = page.update(
                 GenresMessage::ContextMenuAction(row, entry),
@@ -132,7 +132,7 @@ fn every_playlists_row_menu_entry_has_an_action() {
     let fresh_page = || {
         let mut page = PlaylistsPage::new();
         page.expansion.expanded_id = Some("p1".into());
-        page.expansion.children = vec![make_song("s1", "Track", "Band")];
+        page.expansion.children = vec![make_song("s1", "Track", "Band")].into();
         page
     };
 
@@ -230,7 +230,8 @@ fn albums_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Cli
     page.expansion.children = vec![
         make_song("s1", "One", "Band"),
         make_song("s2", "Two", "Band"),
-    ];
+    ]
+    .into();
     tick(&mut page.common, ticked, 3);
     let (_, action) = page.update(AlbumsMessage::ContextMenuAction(row, entry), 1, &albums);
     Click {
@@ -251,7 +252,8 @@ fn artists_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Cl
     page.expansion.children = vec![
         DiscographyRow::Album(make_album("a1", "One", "Band")),
         DiscographyRow::Album(make_album("a2", "Two", "Band")),
-    ];
+    ]
+    .into();
     tick(&mut page.common, ticked, 3);
     let (_, action) = page.update(ArtistsMessage::ContextMenuAction(row, entry), 1, &artists);
     Click {
@@ -271,7 +273,8 @@ fn genres_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Cli
     page.expansion.children = vec![
         make_album("a1", "One", "Band"),
         make_album("a2", "Two", "Band"),
-    ];
+    ]
+    .into();
     tick(&mut page.common, ticked, 3);
     let (_, action) = page.update(GenresMessage::ContextMenuAction(row, entry), 1, &genres);
     Click {
@@ -291,7 +294,8 @@ fn playlists_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> 
     page.expansion.children = vec![
         make_song("s1", "One", "Band"),
         make_song("s2", "Two", "Band"),
-    ];
+    ]
+    .into();
     tick(&mut page.common, ticked, 3);
     // A playlist row's menu carries the shared entries as `Library(..)`.
     let message = if row == PARENT_ROW {

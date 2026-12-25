@@ -11,8 +11,16 @@ use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message, MiniArt, NavigationMessage},
     state::CENTRE_SETTLE,
-    update::{AlbumsTarget, PagedLoad, Reload, components::RowItems},
+    update::{
+        AlbumsTarget, PagedLoad, Reload,
+        components::RowItems,
+        list_target::{ListTarget, tree_items},
+    },
     views::{self, AlbumsAction, AlbumsMessage},
+    widgets::{
+        SlotListPageState,
+        list_layout::{ListItem, ListShape, RowKind},
+    },
 };
 
 /// Whether each ask about a centred row is wanted
@@ -24,6 +32,57 @@ pub(crate) struct CentredAsks {
     /// The Artists view's biography and similar artists
     /// ([`Nokkvi::artist_info_wanted`]).
     artist_info: bool,
+}
+
+impl ListTarget for AlbumsTarget {
+    const VIEW: Option<View> = Some(View::Albums);
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.albums_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.albums_page.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        (
+            app.library.albums.generation(),
+            app.albums_page.expansion.children.revision(),
+        )
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        tree_items(
+            &app.library.albums,
+            &app.albums_page.expansion,
+            |album| &album.id,
+            |album| ListItem {
+                seconds: album.duration.unwrap_or(0.0) as u32,
+                plays: album.play_count.unwrap_or(0),
+                songs: album.song_count,
+                ..ListItem::default()
+            },
+            |song| {
+                let row = ListItem {
+                    kind: RowKind::Nested,
+                    disc: song.disc,
+                    seconds: song.duration,
+                    plays: song.play_count.unwrap_or(0),
+                    ..ListItem::default()
+                };
+                (&song.id, row)
+            },
+        )
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        Task::batch(app.prefetch_and_maybe_load_next_page::<Self>(Nokkvi::handle_albums_load_page))
+    }
 }
 
 impl Nokkvi {
@@ -327,7 +386,19 @@ impl Nokkvi {
         anchor_id: Option<String>,
         replace: Option<nokkvi_data::types::paged_buffer::ReplaceTicket>,
     ) -> Task<Message> {
-        self.handle_loaded_with::<AlbumsTarget>(result, total_count, background, anchor_id, replace)
+        let task = self.handle_loaded_with::<AlbumsTarget>(
+            result,
+            total_count,
+            background,
+            anchor_id,
+            replace,
+        );
+        self.albums_page.expansion.close_if_gone(
+            &self.library.albums,
+            |a| &a.id,
+            &mut self.albums_page.common,
+        );
+        task
     }
 
     pub(crate) fn handle_artwork_loaded(

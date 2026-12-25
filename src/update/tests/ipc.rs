@@ -380,7 +380,8 @@ fn add_to_queue_on_a_list_that_adds_nothing_reports_null() {
         stream_url: "http://example.invalid/stream".into(),
         home_page_url: None,
         cover_art: None,
-    }];
+    }]
+    .into();
 
     let resp = drive_on(&mut app, "add-to-queue");
 

@@ -1,22 +1,36 @@
-//! Geometry of the queue's list layouts (List and Albums): rows of differing
-//! heights scrolled by the pixel, in place of the slot list's equal, stretched
-//! slots.
+//! Geometry of a view shown as a list: rows of differing heights scrolled by
+//! the pixel, in place of the slot list's equal, stretched slots.
 //!
 //! Item indices stay what they are everywhere else in the app (positions in
-//! the rows the view shows). Only this module knows that an album header or a
-//! disc divider sits between two of them: [`ListLayout`] places the rows and
-//! [`ListViewport`] is a window scrolled over them. Pure arithmetic, no iced.
+//! the rows the view shows, an open parent's own rows included). Only this
+//! module knows that an album header or a disc divider sits between two of
+//! them: [`ListLayout`] places the rows and [`ListViewport`] is a window
+//! scrolled over them. Pure arithmetic, no iced.
+//!
+//! Rows that belong together are a [`ListGroup`] under a header, which stays at
+//! the window's top while they scroll beneath it. The header is a row of its
+//! own over neighbours from one album, or it is an item: the open parent whose
+//! songs or albums follow it.
 
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-/// Heights of the four kinds of row, in logical pixels, and how songs are drawn.
+/// How a view draws its rows as a list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ListShape {
+    pub metrics: ListMetrics,
+    /// Neighbours from one album go under a header.
+    pub albums: bool,
+}
+
+/// Heights of the kinds of row, in logical pixels, and how songs are drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListMetrics {
-    /// A song on its own: never stretched.
+    /// A row of the view on its own, a song or a closed parent: never
+    /// stretched.
     pub song: f32,
-    /// A song under an album header.
+    /// A song under an album header, and any row of an open parent.
     pub grouped_song: f32,
-    /// An album header.
+    /// An album header, and an open parent where rows are one line.
     pub header: f32,
     /// The "Disc 2" line inside an album.
     pub disc: f32,
@@ -31,15 +45,53 @@ pub struct ListMetrics {
     pub one_line: bool,
 }
 
+impl ListMetrics {
+    /// The height of a row of this kind, a parent's while it is closed.
+    fn height_of(&self, kind: RowKind) -> f32 {
+        match kind {
+            RowKind::Row => self.song,
+            RowKind::Nested | RowKind::Section => self.grouped_song,
+        }
+    }
+
+    /// The height of a parent while its rows show under it: a one-line row
+    /// grows into a header, a two-line one is as tall as that already.
+    pub fn open(&self) -> f32 {
+        if self.one_line {
+            self.header
+        } else {
+            self.song
+        }
+    }
+}
+
+/// What an item is to its neighbours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowKind {
+    /// A row of the view itself. One followed by the other kinds is open:
+    /// they are its own rows, up to the next `Row`.
+    #[default]
+    Row,
+    /// A row of the open parent above: its song, its album.
+    Nested,
+    /// A heading among an open parent's rows ("Appears On").
+    Section,
+}
+
 /// What the layout needs to know of one item.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ListItem<'a> {
-    /// Identity that survives a reorder (the queue's `entry_id`).
+    /// Identity that survives a reorder (the queue's `entry_id`), told apart
+    /// from every other row's: the picture is held still by it.
     pub key: u64,
+    pub kind: RowKind,
     pub album_id: &'a str,
     pub disc: Option<u32>,
     pub seconds: u32,
     pub plays: u32,
+    /// How many songs and albums the row says it holds.
+    pub songs: u32,
+    pub albums: u32,
 }
 
 /// One row of the list.
@@ -49,18 +101,38 @@ pub enum ListRow {
     Header(usize),
     /// First row of disc `disc`; `item` is the song right under it.
     Disc { disc: u32, item: usize },
-    /// The song at this item index.
+    /// The item at this index: a song, a parent open or closed, a row of the
+    /// open one.
     Song(usize),
 }
 
-/// A run of neighbouring songs from one album.
+/// A run of neighbouring songs from one album, or an open parent's own rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListGroup {
+    /// The open parent, whose row is the header. `None` over an album's songs,
+    /// where the header is no item.
+    pub lead: Option<usize>,
+    /// The rows under the header, an open parent not among them.
     pub items: Range<usize>,
     /// Running time of its songs together.
     pub seconds: u64,
     pub header_row: usize,
     end_row: usize,
+}
+
+impl ListGroup {
+    /// The item its header answers for under the pointer: the open parent, or
+    /// the first of the songs it announces.
+    pub fn head_item(&self) -> usize {
+        self.lead.unwrap_or(self.items.start)
+    }
+
+    /// The items a drag on its header picks up: an open parent alone, or the
+    /// whole album.
+    pub fn picked(&self) -> Range<usize> {
+        self.lead
+            .map_or_else(|| self.items.clone(), |lead| lead..lead + 1)
+    }
 }
 
 /// Where every row sits. Rebuilt when the rows, the heights or the mode
@@ -79,14 +151,18 @@ pub struct ListLayout {
     groups: Vec<ListGroup>,
     longest: u32,
     most_plays: u32,
+    most_songs: u32,
+    most_albums: u32,
 }
 
 impl ListLayout {
     /// Place `items`. With `grouped`, two or more neighbours sharing an album
-    /// go under a header (and under disc lines when they span discs); the
-    /// order is never changed, so an album queued in two places gets two
-    /// headers. A song with no album id never groups.
+    /// go under a header; the order is never changed, so an album queued in two
+    /// places gets two headers. A song with no album id never groups. An open
+    /// parent leads its own rows either way ([`RowKind`]). Songs that span
+    /// discs get a line over each, under a header or an open album.
     pub fn new(items: &[ListItem<'_>], metrics: ListMetrics, grouped: bool) -> Self {
+        let most = |of: fn(&ListItem<'_>) -> u32| items.iter().map(of).max().unwrap_or(0);
         let mut layout = Self {
             metrics,
             grouped,
@@ -96,24 +172,38 @@ impl ListLayout {
             item_groups: Vec::with_capacity(items.len()),
             keys: items.iter().map(|item| item.key).collect(),
             groups: Vec::new(),
-            longest: items.iter().map(|item| item.seconds).max().unwrap_or(0),
-            most_plays: items.iter().map(|item| item.plays).max().unwrap_or(0),
+            longest: most(|item| item.seconds),
+            most_plays: most(|item| item.plays),
+            most_songs: most(|item| item.songs),
+            most_albums: most(|item| item.albums),
         };
         let mut bottom = 0.0;
         let mut start = 0;
         while start < items.len() {
+            let own_rows = items[start + 1..]
+                .iter()
+                .take_while(|item| item.kind != RowKind::Row)
+                .count();
+            if own_rows > 0 && items[start].kind == RowKind::Row {
+                let end = start + 1 + own_rows;
+                layout.push_open(start, &items[start + 1..end], &mut bottom);
+                start = end;
+                continue;
+            }
             let album = items[start].album_id;
             let run = if grouped && !album.is_empty() {
                 items[start..]
                     .iter()
-                    .take_while(|item| item.album_id == album)
+                    .take_while(|item| item.album_id == album && item.kind == RowKind::Row)
                     .count()
+                    .max(1)
             } else {
                 1
             };
             let end = start + run;
             if run == 1 {
-                layout.push_song(start, None, metrics.song, &mut bottom);
+                let height = metrics.height_of(items[start].kind);
+                layout.push_song(start, None, height, &mut bottom);
                 start = end;
                 continue;
             }
@@ -121,18 +211,9 @@ impl ListLayout {
             let header_row = layout.rows.len();
             layout.push_row(ListRow::Header(group), metrics.header, &mut bottom);
             let run_items = &items[start..end];
-            let several_discs = run_items.iter().any(|item| item.disc != run_items[0].disc);
-            let mut disc = None;
-            for (item, song) in (start..end).zip(run_items) {
-                if several_discs && song.disc != disc {
-                    disc = song.disc;
-                    if let Some(disc) = disc {
-                        layout.push_row(ListRow::Disc { disc, item }, metrics.disc, &mut bottom);
-                    }
-                }
-                layout.push_song(item, Some(group), metrics.grouped_song, &mut bottom);
-            }
+            layout.push_group(start, run_items, group, &mut bottom);
             layout.groups.push(ListGroup {
+                lead: None,
                 items: start..end,
                 seconds: run_items.iter().map(|item| u64::from(item.seconds)).sum(),
                 header_row,
@@ -142,6 +223,36 @@ impl ListLayout {
         }
         layout.tops.push(bottom);
         layout
+    }
+
+    /// The open parent `lead` and its own rows, `rows`, right under it.
+    fn push_open(&mut self, lead: usize, rows: &[ListItem<'_>], bottom: &mut f64) {
+        let group = self.groups.len();
+        let header_row = self.rows.len();
+        self.push_song(lead, None, self.metrics.open(), bottom);
+        self.push_group(lead + 1, rows, group, bottom);
+        self.groups.push(ListGroup {
+            lead: Some(lead),
+            items: lead + 1..lead + 1 + rows.len(),
+            seconds: rows.iter().map(|row| u64::from(row.seconds)).sum(),
+            header_row,
+            end_row: self.rows.len(),
+        });
+    }
+
+    /// The rows of `group`, the first of them item `first`.
+    fn push_group(&mut self, first: usize, rows: &[ListItem<'_>], group: usize, bottom: &mut f64) {
+        let several_discs = rows.iter().any(|row| row.disc != rows[0].disc);
+        let mut disc = None;
+        for (item, row) in (first..).zip(rows) {
+            if several_discs && row.disc != disc {
+                disc = row.disc;
+                if let Some(disc) = disc {
+                    self.push_row(ListRow::Disc { disc, item }, self.metrics.disc, bottom);
+                }
+            }
+            self.push_song(item, Some(group), self.metrics.grouped_song, bottom);
+        }
     }
 
     fn push_row(&mut self, row: ListRow, height: f32, bottom: &mut f64) {
@@ -181,11 +292,11 @@ impl ListLayout {
     /// the held header it is at that header's top, and past the list's edge it
     /// stays at the edge.)
     pub fn drop_reach(&self) -> f32 {
-        let tallest = if self.groups.is_empty() {
-            self.metrics.song
-        } else {
-            self.metrics.header.max(self.metrics.song)
-        };
+        let tallest = self
+            .groups
+            .iter()
+            .map(|group| self.header_height(group))
+            .fold(self.metrics.song, f32::max);
         tallest / 2.0
     }
 
@@ -199,9 +310,45 @@ impl ListLayout {
         self.most_plays
     }
 
-    /// The group an item sits in, `None` for a song on its own.
+    /// Songs in the row that holds the most: what a song count column has to
+    /// have room for.
+    pub fn most_songs(&self) -> u32 {
+        self.most_songs
+    }
+
+    /// Albums in the row that holds the most: the same for an album count.
+    pub fn most_albums(&self) -> u32 {
+        self.most_albums
+    }
+
+    /// The group an item sits in, `None` for a song on its own and for a
+    /// parent, open or closed.
     pub fn group_of(&self, item: usize) -> Option<usize> {
         self.item_groups.get(item).copied().flatten()
+    }
+
+    /// The group whose header is `row`.
+    fn group_headed_by(&self, row: usize) -> Option<usize> {
+        self.groups
+            .binary_search_by_key(&row, |group| group.header_row)
+            .ok()
+    }
+
+    fn header_height(&self, group: &ListGroup) -> f32 {
+        self.row_height(group.header_row)
+    }
+
+    /// Where the row `item` is, or is part of, sits among the view's own rows,
+    /// an open parent's not counted: its place in the loaded library. For the
+    /// Queue, which has no parents, the same number.
+    pub fn own_row(&self, item: usize) -> usize {
+        let above: usize = self
+            .groups
+            .iter()
+            .filter(|group| group.lead.is_some_and(|lead| lead < item))
+            .map(|group| group.items.end.min(item + 1) - group.items.start)
+            .sum();
+        item - above
     }
 
     pub fn total_height(&self) -> f64 {
@@ -243,14 +390,19 @@ impl ListLayout {
         if first > 0 && matches!(self.rows[first - 1], ListRow::Disc { .. }) {
             first -= 1;
         }
-        if first > 0 && self.rows[first - 1] == ListRow::Header(group) {
+        let group = &self.groups[group];
+        if first > 0 && first - 1 == group.header_row {
             return Some((self.tops[first - 1], bottom));
         }
-        Some((self.tops[first] - f64::from(self.metrics.header), bottom))
+        Some((
+            self.tops[first] - f64::from(self.header_height(group)),
+            bottom,
+        ))
     }
 }
 
-/// The album header held at the top while its songs scroll under it.
+/// The header held at the top while its rows scroll under it: an album's, or
+/// the open parent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StickyHeader {
     pub group: usize,
@@ -405,14 +557,18 @@ impl ListViewport {
     /// The room a held header takes above `item`.
     fn held_over(&self, item: usize) -> f64 {
         match self.layout.group_of(item) {
-            Some(_) if self.holds_headers() => f64::from(self.layout.metrics.header),
+            Some(group) if self.holds_header(group) => {
+                f64::from(self.layout.header_height(&self.layout.groups[group]))
+            }
             Some(_) | None => 0.0,
         }
     }
 
-    /// A window with no room for a song under a held header holds none.
-    fn holds_headers(&self) -> bool {
-        self.height >= self.layout.metrics.header + self.layout.metrics.grouped_song
+    /// A window with no room for a row under a held header holds none.
+    fn holds_header(&self, group: usize) -> bool {
+        let group = &self.layout.groups[group];
+        let first = self.layout.item_rows[group.items.start];
+        self.height >= self.layout.header_height(group) + self.layout.row_height(first)
     }
 
     /// Put `item` in the middle, or right under the header held over it where
@@ -476,13 +632,19 @@ impl ListViewport {
         let Some(&row) = self.layout.item_rows.get(item) else {
             return false;
         };
-        let held = self
-            .sticky_header()
-            .map_or(0.0, |held| held.y + self.layout.metrics.header);
-        let top = self.row_y(row);
         // A row that ends right at an edge can reach past it by a rounding
         // remainder, which is nothing to see.
         let least = self.layout.metrics.pixel / 2.0;
+        let mut held = 0.0;
+        if let Some(sticky) = self.sticky_header() {
+            let group = &self.layout.groups[sticky.group];
+            held = sticky.y + self.layout.header_height(group);
+            // The open parent shows as the copy of itself held there.
+            if group.lead == Some(item) {
+                return held > least;
+            }
+        }
+        let top = self.row_y(row);
         top < self.height - least && top + self.layout.row_height(row) > held + least
     }
 
@@ -492,19 +654,22 @@ impl ListViewport {
     }
 
     pub fn sticky_header(&self) -> Option<StickyHeader> {
-        if !self.holds_headers() {
-            return None;
-        }
         let row = self.visible_rows().start;
         let group = match self.layout.rows.get(row)? {
             ListRow::Header(group) => *group,
-            ListRow::Disc { item, .. } | ListRow::Song(item) => self.layout.group_of(*item)?,
+            ListRow::Disc { item, .. } | ListRow::Song(item) => self
+                .layout
+                .group_of(*item)
+                .or_else(|| self.layout.group_headed_by(row))?,
         };
+        if !self.holds_header(group) {
+            return None;
+        }
         let bounds = &self.layout.groups[group];
         if self.layout.tops[bounds.header_row] >= self.scroll {
             return None;
         }
-        let room = self.row_y(bounds.end_row) - self.layout.metrics.header;
+        let room = self.row_y(bounds.end_row) - self.layout.header_height(bounds);
         Some(StickyHeader {
             group,
             y: room.min(0.0),
@@ -580,6 +745,15 @@ mod tests {
         one_line: false,
     };
 
+    /// One-line rows, where an open parent grows into a header.
+    const ONE_LINE: ListMetrics = ListMetrics {
+        song: 30.0,
+        grouped_song: 30.0,
+        header: 70.0,
+        one_line: true,
+        ..METRICS
+    };
+
     fn items<'a>(spec: &[(u64, &'a str, Option<u32>)]) -> Vec<ListItem<'a>> {
         spec.iter()
             .map(|&(key, album_id, disc)| ListItem {
@@ -587,9 +761,181 @@ mod tests {
                 album_id,
                 disc,
                 seconds: 60,
-                plays: 0,
+                ..ListItem::default()
             })
             .collect()
+    }
+
+    /// `parents` rows, the one at `open` with `children` rows of its own: a
+    /// section heading, then its nested rows.
+    fn tree(parents: usize, open: usize, children: usize) -> Arc<ListLayout> {
+        let mut rows = Vec::new();
+        for parent in 0..parents {
+            let row = |key, kind| ListItem {
+                key,
+                kind,
+                seconds: 60,
+                ..ListItem::default()
+            };
+            rows.push(row(parent as u64, RowKind::Row));
+            if parent == open && children > 0 {
+                rows.push(row(1000, RowKind::Section));
+                rows.extend((1..children as u64).map(|n| row(1000 + n, RowKind::Nested)));
+            }
+        }
+        Arc::new(ListLayout::new(&rows, ONE_LINE, false))
+    }
+
+    /// An open parent is a row like the others, taller, with its own rows in a
+    /// group under it; closed ones and the rows after it are on their own.
+    #[test]
+    fn an_open_parent_leads_its_own_rows() {
+        let layout = tree(5, 2, 4);
+        assert_eq!(layout.item_count(), 9);
+        assert_eq!(layout.rows().len(), 9, "no row that is not an item");
+        let group = &layout.groups()[0];
+        assert_eq!((group.lead, group.items.clone()), (Some(2), 3..7));
+        assert_eq!((group.head_item(), group.picked()), (2, 2..3));
+        assert_eq!(group.seconds, 240);
+        assert_eq!(
+            layout.group_of(2),
+            None,
+            "the parent is not one of its rows"
+        );
+        assert_eq!(layout.group_of(3), Some(0));
+        assert_eq!(layout.group_of(7), None);
+        let heights: Vec<_> = (0..9).map(|row| layout.row_height(row)).collect();
+        assert_eq!(
+            heights,
+            [30.0, 30.0, 70.0, 30.0, 30.0, 30.0, 30.0, 30.0, 30.0]
+        );
+        // The place in the library: a row of its own counts as its parent.
+        let own: Vec<_> = (0..9).map(|item| layout.own_row(item)).collect();
+        assert_eq!(own, [0, 1, 2, 2, 2, 2, 2, 3, 4]);
+        // Closed, or still waiting for its rows: a row like any other.
+        assert!(tree(5, 2, 0).groups().is_empty());
+        assert!(!layout.grouped(), "opening a row is no change of layout");
+        assert_eq!(METRICS.open(), METRICS.song, "a tall row keeps its height");
+    }
+
+    /// An open album of several discs has a line over each disc, as under an
+    /// album header; the lines are no items. The widest counts are on record
+    /// for the columns that show them.
+    #[test]
+    fn an_open_album_has_its_disc_lines() {
+        let song = |key, disc| ListItem {
+            key,
+            kind: RowKind::Nested,
+            disc: Some(disc),
+            ..ListItem::default()
+        };
+        let album = |key, songs, albums| ListItem {
+            key,
+            songs,
+            albums,
+            ..ListItem::default()
+        };
+        let rows = [
+            album(1, 4, 0),
+            song(11, 1),
+            song(12, 1),
+            song(13, 2),
+            album(2, 12, 7),
+        ];
+        let layout = ListLayout::new(&rows, ONE_LINE, false);
+        assert_eq!(
+            layout.rows(),
+            [
+                ListRow::Song(0),
+                ListRow::Disc { disc: 1, item: 1 },
+                ListRow::Song(1),
+                ListRow::Song(2),
+                ListRow::Disc { disc: 2, item: 3 },
+                ListRow::Song(3),
+                ListRow::Song(4),
+            ]
+        );
+        assert_eq!(layout.groups()[0].items, 1..4);
+        assert_eq!(layout.own_row(4), 1);
+        assert_eq!((layout.most_songs(), layout.most_albums()), (12, 7));
+        // All of one disc, or of none: nothing to tell apart.
+        let one = ListLayout::new(&rows[..3], ONE_LINE, false);
+        assert_eq!(one.rows().len(), 3);
+    }
+
+    /// The open parent stays at the top while its rows scroll, is the row that
+    /// shows there, and is pushed out by the parent after it.
+    #[test]
+    fn an_open_parent_is_held_over_its_rows() {
+        let mut view = ListViewport::new(tree(20, 2, 20), 200.0);
+        assert!(view.sticky_header().is_none());
+        // Its top is at 60. A pixel past it, it is held.
+        view.scroll_by(61.0);
+        assert_eq!(
+            view.sticky_header(),
+            Some(StickyHeader { group: 0, y: 0.0 })
+        );
+        assert!(view.shows_song(2) && !view.shows_song(1));
+        // The heading (130..160) is behind it now, the row after it is not.
+        view.scroll_by(29.0);
+        assert!(!view.shows_song(3) && view.shows_song(4));
+        assert!(view.shows_song(2), "held, though its own row is gone");
+        // The parent after it pushes it out: its rows end at 130 + 600.
+        view.seek(0.0);
+        view.scroll_by(730.0 - 30.0);
+        let held = view.sticky_header().expect("held");
+        assert_eq!(held.y, -40.0);
+        assert!(view.shows_song(2));
+        view.scroll_by(30.0);
+        assert!(view.sticky_header().is_none());
+        assert!(!view.shows_song(2) && view.shows_song(23));
+        // A window with no room for it and a row holds none.
+        view.scroll_by(-300.0);
+        assert!(view.sticky_header().is_some());
+        view.set_height(ONE_LINE.header + ONE_LINE.grouped_song - 1.0);
+        assert!(view.sticky_header().is_none());
+    }
+
+    /// Stepping up to a row half behind the held parent brings it out, and the
+    /// first one brings the parent's own row back with it.
+    #[test]
+    fn a_row_steps_out_from_behind_the_held_parent() {
+        let mut view = ListViewport::new(tree(9, 2, 20), 200.0);
+        view.scroll_by(310.0);
+        let behind = (3..23)
+            .rfind(|item| !view.shows_song(*item) && view.row_y(*item) < 70.0)
+            .expect("a row behind it");
+        assert!(view.reveal(behind));
+        assert_eq!(
+            view.row_y(behind),
+            ONE_LINE.header,
+            "right under the parent"
+        );
+        assert!(view.reveal(3));
+        assert_eq!(view.row_y(2), 0.0, "the parent's own row is back");
+        assert!(view.sticky_header().is_none());
+    }
+
+    /// Rows with no parent above them (rows that broke off mid-change) still
+    /// get a place each.
+    #[test]
+    fn rows_without_a_parent_are_rows_of_their_own() {
+        let row = |key, kind| ListItem {
+            key,
+            kind,
+            ..ListItem::default()
+        };
+        let rows = [
+            row(1, RowKind::Nested),
+            row(2, RowKind::Section),
+            row(3, RowKind::Row),
+        ];
+        for grouped in [false, true] {
+            let layout = ListLayout::new(&rows, METRICS, grouped);
+            assert_eq!(layout.rows().len(), 3);
+            assert!(layout.groups().is_empty());
+            assert_eq!(layout.total_height(), 40.0 + 40.0 + 50.0);
+        }
     }
 
     fn singles(keys: impl IntoIterator<Item = u64>) -> Arc<ListLayout> {

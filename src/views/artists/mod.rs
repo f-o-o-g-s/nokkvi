@@ -282,7 +282,7 @@ impl ArtistsPage {
         };
         albums.sort_by_key(place);
         self.expansion.children =
-            discography::build_rows(albums, &artist_id, grouped, &self.collapsed_sections);
+            discography::build_rows(albums, &artist_id, grouped, &self.collapsed_sections).into();
         // Every child row moved: positions held by the selection, the focus
         // marker and (past the new end) the viewport no longer name them.
         self.common

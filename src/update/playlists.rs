@@ -6,7 +6,10 @@ use iced::Task;
 use nokkvi_data::{backend::playlists::PlaylistUIViewData, types::batch::BatchItem};
 use tracing::{debug, error, info};
 
-use super::components::{RowItems, session_expired_message};
+use super::{
+    components::{RowItems, session_expired_message},
+    list_target::{ListTarget, tree_items},
+};
 use crate::{
     Nokkvi, View,
     app_message::{
@@ -16,6 +19,10 @@ use crate::{
     state::{AppendPlan, DuplicatePolicy, PendingAppend, plan_append},
     update::PlaylistsTarget,
     views::{self, PlaylistsAction, PlaylistsMessage},
+    widgets::{
+        SlotListPageState,
+        list_layout::{ListItem, ListShape, RowKind},
+    },
 };
 
 /// What an add to a playlist did.
@@ -29,6 +36,66 @@ enum AppendOutcome {
         song_ids: Vec<String>,
         present: Vec<String>,
     },
+}
+
+impl ListTarget for PlaylistsTarget {
+    const VIEW: Option<View> = Some(View::Playlists);
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.playlists_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.playlists_page.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        (
+            app.library.playlists.generation(),
+            app.playlists_page.expansion.children.revision(),
+        )
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        tree_items(
+            &app.library.playlists,
+            &app.playlists_page.expansion,
+            |playlist| &playlist.id,
+            |playlist| ListItem {
+                seconds: playlist.duration as u32,
+                songs: playlist.song_count,
+                ..ListItem::default()
+            },
+            |song| {
+                let row = ListItem {
+                    kind: RowKind::Nested,
+                    seconds: song.duration,
+                    plays: song.play_count.unwrap_or(0),
+                    ..ListItem::default()
+                };
+                (&song.id, row)
+            },
+        )
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        let playlists = &app.library.playlists;
+        let page = &app.playlists_page;
+        let cursor = page
+            .common
+            .get_center_item_index(page.expansion.flattened_len(playlists))
+            .and_then(|row| {
+                page.expansion
+                    .owning_parent_index(row, playlists, |p| &p.id)
+            });
+        cursor.map_or_else(Task::none, |playlist| {
+            app.load_playlist_viewport_artwork(playlist)
+        })
+    }
 }
 
 impl Nokkvi {
@@ -262,6 +329,11 @@ impl Nokkvi {
             background,
             None,
             replace,
+        );
+        self.playlists_page.expansion.close_if_gone(
+            &self.library.playlists,
+            |p| &p.id,
+            &mut self.playlists_page.common,
         );
         // The restored banner context can be stale (persisted at last play);
         // re-sync it against the freshly loaded metadata so count / duration /

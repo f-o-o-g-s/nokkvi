@@ -1537,7 +1537,7 @@ macro_rules! enter_with_selection_plays_it {
             for force in [false, true] {
                 let mut page = <$page>::new();
                 page.expansion.expanded_id = Some($expanded.into());
-                page.expansion.children = $children;
+                page.expansion.children = $children.into();
                 // Flattened: [parent 0, its child, parent 1].
                 page.common.slot_list.selected_offset = Some(0);
                 page.common.slot_list.selected_indices = [1usize, 2].into_iter().collect();
@@ -1563,7 +1563,7 @@ macro_rules! enter_with_selection_plays_it {
             // Behavior, headers), not as a one-item batch.
             let mut page = <$page>::new();
             page.expansion.expanded_id = Some($expanded.into());
-            page.expansion.children = $children;
+            page.expansion.children = $children.into();
             let _ = page.update(
                 $msg(SlotListPageMessage::SetOffset(2, Default::default())),
                 parents.len(),
@@ -1652,7 +1652,8 @@ fn playlists_artwork_follows_the_centered_playlist_past_an_expansion() {
     ];
     let mut page = PlaylistsPage::new();
     page.expansion.expanded_id = Some("p1".into());
-    page.expansion.children = vec![make_song("s1", "A", "Band"), make_song("s2", "B", "Band")];
+    page.expansion.children =
+        vec![make_song("s1", "A", "Band"), make_song("s2", "B", "Band")].into();
 
     // Flattened: [p1, s1, s2, p2].
     for (row, expected) in [(3, "1"), (2, "0"), (0, "0")] {
@@ -2460,7 +2461,7 @@ fn albums_track_row_top_songs_carries_the_artist_id() {
     page.expansion.expanded_id = Some("a1".into());
     let mut track = make_song("s1", "Track", "Mono");
     track.artist_id = Some("ar-m".into());
-    page.expansion.children = vec![track];
+    page.expansion.children = vec![track].into();
     // Row 0 is the album, row 1 its first track.
     let (_, action) = page.update(
         AlbumsMessage::ContextMenuAction(

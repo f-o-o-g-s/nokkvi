@@ -431,7 +431,8 @@ fn seed_expanded_playlist(app: &mut crate::Nokkvi, smart: bool) {
         make_song("s1", "Song One", "Artist"),
         make_song("s2", "Song Two", "Artist"),
         make_song("s3", "Song Three", "Artist"),
-    ];
+    ]
+    .into();
 }
 
 /// Child AddToPlaylist resolves the batch and returns the add-to-playlist

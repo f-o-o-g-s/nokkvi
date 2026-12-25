@@ -66,7 +66,7 @@ fn play_count_increment_propagates_to_similar_songs() {
     let mut song: nokkvi_data::types::song::Song = make_song("s1", "Song A", "Artist").into();
     song.play_count = Some(2);
     app.similar_songs = Some(crate::state::SimilarSongsState {
-        songs: vec![song],
+        songs: vec![song].into(),
         source: crate::state::SimilarSource::SimilarTo("Song A".into()),
         loading: false,
     });

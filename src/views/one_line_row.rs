@@ -585,6 +585,7 @@ mod tests {
                             disc: None,
                             seconds: 7_300,
                             plays: 1_234,
+                            ..ListItem::default()
                         })
                         .collect();
                     let layout = ListLayout::new(&items, metrics, grouped);

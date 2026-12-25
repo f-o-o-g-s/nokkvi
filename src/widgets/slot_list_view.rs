@@ -32,7 +32,7 @@ pub enum HoveredSlot {
     /// or zero items). Drop targets treat this as "insert at end".
     /// `items_len` carries the same staleness-detection role as on `Item`.
     Empty { slot_index: usize, items_len: usize },
-    /// Cursor is over the album header held at a list's top ([`HELD_SLOT`]),
+    /// Cursor is over the header held at a list's top ([`HELD_SLOT`]),
     /// which drops above its album, as that header does in its own place.
     Held {
         slot_index: usize,
@@ -55,8 +55,8 @@ impl HoveredSlot {
 /// What a list layout was built from: it is current while these are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListSource {
-    /// The rows' revision (`QueueRows::revision`).
-    pub revision: u64,
+    /// The rows' revision and the open parent's rows' (`ListTarget::revision`).
+    pub revision: (u64, u64),
     /// The search that picked the rows shown.
     pub search: String,
     pub metrics: ListMetrics,
@@ -89,7 +89,7 @@ pub struct ListMode {
     source: ListSource,
     reveal: Option<ListReveal>,
     /// The rows, search and items [`SlotListView::list_rows_changed`] last saw.
-    covered: Option<(u64, String, Range<usize>)>,
+    covered: Option<((u64, u64), String, Range<usize>)>,
     /// The `scroll_generation_id` of a scrollbar drag whose covers wait for it
     /// to come to rest ([`SlotListView::covers_wait_for_the_seek`]).
     seeking: Option<u64>,
@@ -177,6 +177,10 @@ pub struct SlotListView {
     /// keys the other. A "slot index" is then the position among the rows on
     /// screen, headers included.
     list: Option<ListMode>,
+    /// Shows the view as this list whatever its setting says, so the shared
+    /// list is tested on every view, the ones that ship as slots included.
+    #[cfg(test)]
+    pub(crate) list_for_test: Option<super::list_layout::ListShape>,
 }
 
 /// The transient scrollbar's opacity at `now`, from the last scroll
@@ -213,6 +217,8 @@ impl SlotListView {
             anchor_index: None,
             hovered_slot: None,
             list: None,
+            #[cfg(test)]
+            list_for_test: None,
         }
     }
 
@@ -333,7 +339,8 @@ impl SlotListView {
     }
 
     /// The items a drag that starts on `slot_index` picks up: a row's own, or
-    /// its whole album's on a header, the one held at the top included.
+    /// its whole album's on a header, the one held at the top included. An open
+    /// parent is a row, held or not: itself alone.
     pub fn items_at_slot(&self, slot_index: usize, total_items: usize) -> Option<Range<usize>> {
         let Some(list) = &self.list else {
             let item = self.slot_to_item_index(slot_index, total_items)?;
@@ -342,7 +349,7 @@ impl SlotListView {
         let layout = list.viewport.layout();
         if slot_index == HELD_SLOT {
             let held = list.viewport.sticky_header()?;
-            let items = layout.groups()[held.group].items.clone();
+            let items = layout.groups()[held.group].picked();
             return (items.end <= total_items).then_some(items);
         }
         let items = match layout.rows().get(Self::list_row(list, slot_index))? {
@@ -817,12 +824,21 @@ impl SlotListView {
     /// callers should not duplicate this logic.
     ///
     /// A list keeps its own scroll position: the window is what shows there,
-    /// and as much again on either side.
+    /// and as much again on either side. `total_items` and the indices are
+    /// then the view's own rows, as its library holds them: an open parent's
+    /// rows stand for the parent.
     pub fn prefetch_indices(&self, total_items: usize) -> Range<usize> {
         if let Some(list) = &self.list {
+            let layout = list.viewport.layout();
             let shown = list.viewport.visible_items();
             let buffer = shown.len();
-            return shown.start.saturating_sub(buffer)..(shown.end + buffer).min(total_items);
+            let first = shown.start.saturating_sub(buffer);
+            let end = (shown.end + buffer).min(layout.item_count());
+            if first >= end {
+                return 0..0;
+            }
+            let end = (layout.own_row(end - 1) + 1).min(total_items);
+            return layout.own_row(first).min(end)..end;
         }
         let radius = (self.slot_count as i32) + Self::MIN_PREFETCH_BUFFER;
         self.indices_to_prefetch(total_items, radius)
@@ -837,7 +853,8 @@ impl SlotListView {
             .as_ref()
             .and_then(|list| {
                 let held = list.viewport.sticky_header()?;
-                Some(list.viewport.layout().groups()[held.group].items.start)
+                let layout = list.viewport.layout();
+                Some(layout.own_row(layout.groups()[held.group].head_item()))
             })
             .filter(|item| *item < total_items && !window.contains(item));
         held.into_iter().chain(window)
