@@ -2496,6 +2496,33 @@ impl Nokkvi {
         }
     }
 
+    /// Build `SimilarViewData` from current app state, for the browsing
+    /// panel's tab.
+    pub(crate) fn build_similar_view_data(&self) -> views::SimilarViewData<'_> {
+        let (songs, source, loading) = match self.similar_songs.as_ref() {
+            Some(s) => (s.songs.as_slice(), Some(&s.source), s.loading),
+            None => (&[][..], None, false),
+        };
+        let chrome = self.library_page_chrome(LibraryPage::Similar);
+        views::SimilarViewData {
+            columns: self.list_ticks(LibraryList::Similar),
+            songs,
+            album_art: &self.artwork.album_art.snapshot,
+            placeholders: &self.artwork.placeholders.snapshot,
+            large_artwork: &self.artwork.large_artwork.snapshot,
+            window_width: chrome.pane_width,
+            window_height: chrome.pane_height,
+            chrome,
+            modifiers: self.window.keyboard_modifiers,
+            source,
+            loading,
+            bleed: ArtworkBleed::NONE,
+            columns_at: similar_columns_menu_at(&self.open_menu),
+            list: self.list_toolbar(LibraryList::Similar),
+            open_menu: self.open_menu.as_ref(),
+        }
+    }
+
     /// Build `GenresViewData` from current app state. Shared by the main pane
     /// and the browsing-panel split-view branch.
     pub(crate) fn build_genres_view_data(
@@ -3706,34 +3733,11 @@ impl Nokkvi {
                             .map(Message::Genres)
                             .boxed()
                     }
-                    views::BrowsingView::Similar => {
-                        let (songs, source, loading) = match self.similar_songs.as_ref() {
-                            Some(s) => (s.songs.as_slice(), Some(&s.source), s.loading),
-                            None => (&[][..], None, false),
-                        };
-                        let chrome = self.library_page_chrome(LibraryPage::Similar);
-                        let view_data = views::SimilarViewData {
-                            columns: self.list_ticks(LibraryList::Similar),
-                            songs,
-                            album_art: &self.artwork.album_art.snapshot,
-                            placeholders: &self.artwork.placeholders.snapshot,
-                            large_artwork,
-                            window_width: chrome.pane_width,
-                            window_height: chrome.pane_height,
-                            chrome,
-                            modifiers: self.window.keyboard_modifiers,
-                            source,
-                            loading,
-                            bleed: ArtworkBleed::NONE,
-                            columns_at: similar_columns_menu_at(&self.open_menu),
-                            list: self.list_toolbar(LibraryList::Similar),
-                            open_menu: self.open_menu.as_ref(),
-                        };
-                        self.similar_page
-                            .view(view_data)
-                            .map(Message::Similar)
-                            .boxed()
-                    }
+                    views::BrowsingView::Similar => self
+                        .similar_page
+                        .view(self.build_similar_view_data())
+                        .map(Message::Similar)
+                        .boxed(),
                 };
 
                 col![tab_bar, view_content].boxed()

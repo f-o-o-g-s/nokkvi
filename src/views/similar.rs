@@ -52,9 +52,8 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only borrows from app state).
 pub struct SimilarViewData<'a> {
-    /// The columns its rows show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
     pub songs: &'a [Song],
     pub album_art: &'a HashMap<String, image::Handle>,
@@ -364,9 +363,8 @@ impl SimilarPage {
             header,
         );
 
-        use crate::widgets::slot_list::{SlotListConfig, slot_list_view_with_scroll};
+        use crate::widgets::slot_list::SlotListConfig;
 
-        let select_header_visible = data.chrome.select_visible;
         let slot_list_chrome = data.chrome.height();
 
         // Layout config
@@ -406,9 +404,58 @@ impl SimilarPage {
                 .with_modifiers(data.modifiers);
 
         let songs = data.songs;
+        let center_index = self.common.get_center_item_index(songs.len());
+        let slot_list_content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
+
+        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_menu;
+
+        let centered_song = center_index.and_then(|idx| songs.get(idx));
+        let artwork_handle = centered_song
+            .and_then(crate::views::song_cover_key)
+            .and_then(|key| {
+                crate::views::panel_cover(
+                    data.large_artwork,
+                    data.album_art,
+                    data.placeholders,
+                    key,
+                )
+            });
+        // No menu entries wired up for Similar artwork — pass inert
+        // controlled-component arguments. The helper returns the bare panel
+        // for an empty entries list.
+        let artwork_content = Some(single_artwork_panel_with_menu::<SimilarMessage>(
+            artwork_handle,
+            crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            Vec::new(),
+            false,
+            None,
+            |_| SimilarMessage::SetOpenMenu(None),
+        ));
+
+        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
+            &layout_config,
+            header,
+            slot_list_content,
+            artwork_content,
+            Some(SimilarMessage::ArtworkColumnDrag),
+            Some(SimilarMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+    /// The tab's rows as slots.
+    fn slots<'a>(
+        &'a self,
+        data: &SimilarViewData<'a>,
+        config: &crate::widgets::slot_list::SlotListConfig,
+    ) -> Element<'a, SimilarMessage> {
+        use crate::widgets::slot_list::slot_list_view_with_scroll;
+
+        let select_header_visible = data.chrome.select_visible;
+        let songs = data.songs;
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
-        let center_index = self.common.get_center_item_index(songs.len());
         let open_menu_for_rows = data.open_menu;
         let column_visibility = self.column_visibility;
 
@@ -416,7 +463,7 @@ impl SimilarPage {
         let slot_list_content = slot_list_view_with_scroll(
             &self.common.slot_list,
             songs,
-            &config,
+            config,
             SimilarMessage::SlotList(SlotListPageMessage::NavigateUp),
             SimilarMessage::SlotList(SlotListPageMessage::NavigateDown),
             crate::views::scroll_seek_msg(songs.len(), SimilarMessage::SlotList),
@@ -588,42 +635,7 @@ impl SimilarPage {
             },
         );
 
-        use crate::widgets::slot_list::slot_list_background_container;
-        let slot_list_content = slot_list_background_container(slot_list_content);
-
-        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_menu;
-
-        let centered_song = center_index.and_then(|idx| songs.get(idx));
-        let artwork_handle = centered_song
-            .and_then(crate::views::song_cover_key)
-            .and_then(|key| {
-                crate::views::panel_cover(
-                    data.large_artwork,
-                    data.album_art,
-                    data.placeholders,
-                    key,
-                )
-            });
-        // No menu entries wired up for Similar artwork — pass inert
-        // controlled-component arguments. The helper returns the bare panel
-        // for an empty entries list.
-        let artwork_content = Some(single_artwork_panel_with_menu::<SimilarMessage>(
-            artwork_handle,
-            crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
-            Vec::new(),
-            false,
-            None,
-            |_| SimilarMessage::SetOpenMenu(None),
-        ));
-
-        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
-            &layout_config,
-            header,
-            slot_list_content,
-            artwork_content,
-            Some(SimilarMessage::ArtworkColumnDrag),
-            Some(SimilarMessage::ArtworkColumnVerticalDrag),
-        )
+        crate::widgets::slot_list::slot_list_background_container(slot_list_content)
     }
 }
 
