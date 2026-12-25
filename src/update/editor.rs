@@ -622,8 +622,9 @@ impl Nokkvi {
         if let Some(task) = self.scroll_list::<EditorTarget>(&msg) {
             return task;
         }
+        // The rows are the matches while a search is on.
+        let total = self.filter_editor_songs().len();
         if let Some(editor) = self.playlist_editor.as_mut() {
-            let total = editor.songs.len();
             // The editor has no sort/play side effects to act on — the returned
             // action is intentionally discarded (search/sort/activate variants
             // are not surfaced by the editor's row vocabulary).

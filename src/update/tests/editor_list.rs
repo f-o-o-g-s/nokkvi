@@ -241,6 +241,34 @@ fn the_keys_step_the_cursor_of_the_list() {
     assert_eq!(cursor(&slots), Some(5));
 }
 
+/// Under a search the rows are its matches: the keys of the list and the wheel
+/// of the slots stop at the last one, and Select All ticks no row past it.
+#[test]
+fn the_cursor_stops_at_a_searchs_last_match() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for shown in [true, false] {
+        let mut app = app_of(TOTAL, shown);
+        let search = SlotListPageMessage::SearchQueryChanged("Song 4".into());
+        page(&mut app, search);
+        // 4, and 40 to 49.
+        assert_eq!(app.filter_editor_songs().len(), 11);
+        let at = |app: &Nokkvi| editor(app).common.slot_list.cursor();
+        for _ in 0..14 {
+            if shown {
+                assert!(step_key(&mut app, SlotListMessage::NavigateDown, None));
+            } else {
+                page(&mut app, SlotListPageMessage::NavigateDown);
+            }
+        }
+        assert_eq!(at(&app), 10, "list: {shown}");
+        page(&mut app, SlotListPageMessage::NavigateUp);
+        assert_eq!(at(&app), 9, "list: {shown}");
+        page(&mut app, SlotListPageMessage::SelectAllToggle);
+        let ticked = &editor(&app).common.slot_list.selected_indices;
+        assert_eq!(ticked.len(), 11, "list: {shown}");
+    }
+}
+
 /// Tab and Down reach the app from a text field too: while a name is typed the
 /// list stays where it is.
 #[test]
