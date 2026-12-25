@@ -491,7 +491,7 @@ impl Nokkvi {
                 EdgeZone::None => return Task::none(),
             };
             // The end of the update fetches the covers of the rows this brings
-            // on screen (`cover_new_queue_rows`).
+            // on screen (`list_shows_more`).
             self.queue_page.common.slot_list.scroll_list_by(pixels);
             return Task::none();
         }

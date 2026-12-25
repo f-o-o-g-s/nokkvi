@@ -13,7 +13,10 @@ use nokkvi_data::{
 };
 use tracing::{debug, error, trace};
 
-use super::components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks};
+use super::{
+    components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks},
+    list_target::QueueTarget,
+};
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message, NavigationMessage, PlaybackMessage, SplitViewMessage},
@@ -370,21 +373,10 @@ impl Nokkvi {
         }
 
         // ── The list layouts' scroll ──
-        // Moves no cursor and changes no row, and a touchpad sends a burst of
-        // these, so it returns here too. The end of the update fetches the
-        // covers of the rows it brought on screen (`cover_new_queue_rows`).
-        if let QueueMessage::SlotList(
-            message @ (SlotListPageMessage::ScrollListBy(_) | SlotListPageMessage::ScrollListTo(_)),
-        ) = &msg
+        if let QueueMessage::SlotList(message) = &msg
+            && let Some(task) = self.scroll_list::<QueueTarget>(message)
         {
-            let total = self.library.queue_songs.len();
-            self.queue_page.common.handle(message.clone(), total);
-            let mut tasks = vec![self.scrollbar_fade_timer(View::Queue)];
-            if matches!(message, SlotListPageMessage::ScrollListTo(_)) {
-                self.queue_page.common.slot_list.covers_wait_for_the_seek();
-                tasks.push(self.seek_settled_timer(View::Queue));
-            }
-            return Task::batch(tasks);
+            return task;
         }
 
         // Keep slot_count in sync with the rendered slot list so drag index
@@ -1242,21 +1234,10 @@ impl Nokkvi {
         (queued_ids, tasks)
     }
 
-    /// Fetch the covers of the rows a list layout now shows, if the update just
-    /// run changed them. The handlers plan their own fetches before the layout
-    /// and the scroll they caused are in place ([`Self::sync_queue_list`]).
-    /// A roulette spin moves the rows every frame and paces its own fetches;
-    /// the rows it stops on are fetched here once it is over.
+    /// [`Self::list_shows_more`] for the queue.
+    #[cfg(test)]
     pub(crate) fn cover_new_queue_rows(&mut self) -> Option<Task<Message>> {
-        if self
-            .roulette
-            .as_ref()
-            .is_some_and(|spin| spin.view == View::Queue)
-        {
-            return None;
-        }
-        (self.view_on_screen(View::Queue) && self.queue_page.common.slot_list.list_rows_changed())
-            .then(|| self.load_queue_viewport_artwork())
+        self.list_shows_more::<QueueTarget>()
     }
 
     /// Load artwork for the current queue viewport. Called by `SeekSettled`
