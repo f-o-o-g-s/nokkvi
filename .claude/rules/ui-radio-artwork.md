@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/views/radios.rs"
+  - "src/views/{radios,radios_list}.rs"
   - "src/update/{radios,radio_artwork,playlist_artwork,artwork}.rs"
   - "src/update/components/custom_artwork.rs"
   - "src/state/artwork.rs"
