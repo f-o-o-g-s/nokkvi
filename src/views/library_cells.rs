@@ -217,6 +217,7 @@ pub(crate) fn list_child_album_row<'a, M: Clone + 'static, F: Fn(usize) -> M + C
     ctx: &SlotListRowContext,
 ) -> Element<'a, M> {
     let album = child.cells.album;
+    let guest = matches!(child.beside, BesideAlbum::Guest(_));
     let beside = match child.beside {
         BesideAlbum::Artist(page) => ticks
             .artist
@@ -231,6 +232,7 @@ pub(crate) fn list_child_album_row<'a, M: Clone + 'static, F: Fn(usize) -> M + C
         beside,
     );
     names.tags = child.tags;
+    names.second_first = guest;
     let row = LibraryRow {
         form: RowForm::Child,
         index: child.index,
@@ -465,5 +467,49 @@ mod tests {
         assert_eq!(says(false, BesideAlbum::Year), (1, false));
         assert_eq!(says(true, BesideAlbum::Year), (1, false));
         assert_eq!(says(false, BesideAlbum::Artist(None)), (0, true));
+    }
+
+    /// In a row that gets narrower a tag leaves before the artist of an album
+    /// on Appears On, whom nothing else names, and after the year of an
+    /// artist's own.
+    #[tokio::test]
+    async fn a_tag_leaves_before_the_artist_of_a_guest_album() {
+        let renderer = software_renderer().await;
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let (album, list) = (thief(), list(ListRowHeight::OneLine));
+        let ticks = started::<AlbumsListColumn>();
+        let left_first = |beside: fn() -> BesideAlbum<()>, said: &str| {
+            let mut left = Vec::new();
+            for width in (220..900).rev().step_by(4) {
+                let width = width as f32;
+                let parent = list.rows.columns(width, &RowTicks::default());
+                let columns = list.rows.child_columns(width, &parent, &ticks, false);
+                let tag = |text: &str| TitleTag {
+                    text: text.to_string(),
+                    accent: false,
+                };
+                let child = ListChildAlbum {
+                    index: String::new(),
+                    cover: None,
+                    beside: beside(),
+                    on_name_click: None,
+                    tags: vec![tag("Compilation"), tag("DJ Mix")],
+                    cells: album_cells(&album),
+                };
+                let row = list_child_album_row(&list.rows, &columns, &ticks, child, &list.ctx);
+                let shown = texts(row, width, list.child, &renderer);
+                assert!(at(&shown, "Hail To The Thief").is_some(), "{width}");
+                for text in ["DJ Mix", "Compilation", said] {
+                    if at(&shown, text).is_none() && !left.contains(&text.to_string()) {
+                        left.push(text.to_string());
+                    }
+                }
+            }
+            left
+        };
+        let guest = left_first(|| BesideAlbum::Guest(None), "Radiohead");
+        assert_eq!(guest, ["DJ Mix", "Compilation", "Radiohead"]);
+        let own = left_first(|| BesideAlbum::Year, "2003");
+        assert_eq!(own[0], "2003");
     }
 }

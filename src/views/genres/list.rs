@@ -103,7 +103,8 @@ impl GenresPage {
     }
 
     /// A genre's row, the `number`th of the view. Its counts are its second
-    /// line, open or in Two Lines, and a click on them opens and closes it.
+    /// line, open or in Two Lines. Wherever they stand, a click on the albums
+    /// opens and closes it, and one on the songs goes to Songs.
     fn list_genre_row<'a>(
         &self,
         genre: &GenreUIViewData,
@@ -117,11 +118,14 @@ impl GenresPage {
         let albums = Noun::ALBUM.count(genre.album_count);
         let songs = Noun::SONG.count(genre.song_count);
         let unfold = GenresMessage::FocusAndExpand(ctx.item_index);
+        let page = GenresMessage::NavigateAndFilter(View::Songs, genre.songs_filter());
+        let albums = NameLink::to(albums, Some(unfold));
+        let songs = NameLink::to(songs, Some(page));
         let counts = [
-            (LibraryCell::AlbumCount, albums.as_str()),
-            (LibraryCell::SongCount, songs.as_str()),
+            (LibraryCell::AlbumCount, albums.clone()),
+            (LibraryCell::SongCount, songs.clone()),
         ];
-        let counts = (under.line(open, counts)).map(|it| NameLink::to(it, Some(unfold.clone())));
+        let counts = under.said(open, counts);
         let row = LibraryRow {
             form: if open { RowForm::Open } else { RowForm::Closed },
             index: number.to_string(),
@@ -131,13 +135,8 @@ impl GenresPage {
         };
         let cell = |cell| {
             Some(match cell {
-                LibraryCell::AlbumCount if !open => {
-                    LineCell::Count(NameLink::to(albums.clone(), Some(unfold.clone())))
-                }
-                LibraryCell::SongCount if !open => {
-                    let page = GenresMessage::NavigateAndFilter(View::Songs, genre.songs_filter());
-                    LineCell::Count(NameLink::to(songs.clone(), Some(page)))
-                }
+                LibraryCell::AlbumCount if !open => LineCell::Count(albums.clone()),
+                LibraryCell::SongCount if !open => LineCell::Count(songs.clone()),
                 // The counts of an open row stand under its name, and no genre
                 // has the rest.
                 LibraryCell::AlbumCount

@@ -108,7 +108,8 @@ impl ArtistsPage {
     }
 
     /// An artist's row, the `number`th of the view. Its counts are its second
-    /// line, open or in Two Lines, and a click on them opens and closes it.
+    /// line, open or in Two Lines. Wherever they stand, a click on the albums
+    /// opens and closes it, and one on the songs goes to Songs.
     fn list_artist_row<'a>(
         &self,
         artist: &ArtistUIViewData,
@@ -123,11 +124,20 @@ impl ArtistsPage {
         let albums = Noun::ALBUM.count(artist.album_count);
         let songs = Noun::SONG.count(artist.song_count);
         let unfold = ArtistsMessage::FocusAndExpand(item);
+        let page = ArtistsMessage::NavigateAndFilter(
+            View::Songs,
+            LibraryFilter::ArtistId {
+                id: artist.id.clone(),
+                name: artist.name.clone(),
+            },
+        );
+        let albums = NameLink::to(albums, Some(unfold));
+        let songs = NameLink::to(songs, Some(page));
         let counts = [
-            (LibraryCell::AlbumCount, albums.as_str()),
-            (LibraryCell::SongCount, songs.as_str()),
+            (LibraryCell::AlbumCount, albums.clone()),
+            (LibraryCell::SongCount, songs.clone()),
         ];
-        let counts = (under.line(open, counts)).map(|it| NameLink::to(it, Some(unfold.clone())));
+        let counts = under.said(open, counts);
         let row = LibraryRow {
             form: if open { RowForm::Open } else { RowForm::Closed },
             index: number.to_string(),
@@ -149,19 +159,8 @@ impl ArtistsPage {
         };
         let cell = |cell| {
             Some(match cell {
-                LibraryCell::AlbumCount if !open => {
-                    LineCell::Count(NameLink::to(albums.clone(), Some(unfold.clone())))
-                }
-                LibraryCell::SongCount if !open => LineCell::Count(NameLink::to(
-                    songs.clone(),
-                    Some(ArtistsMessage::NavigateAndFilter(
-                        View::Songs,
-                        LibraryFilter::ArtistId {
-                            id: artist.id.clone(),
-                            name: artist.name.clone(),
-                        },
-                    )),
-                )),
+                LibraryCell::AlbumCount if !open => LineCell::Count(albums.clone()),
+                LibraryCell::SongCount if !open => LineCell::Count(songs.clone()),
                 LibraryCell::Plays => {
                     LineCell::Figures(Noun::PLAY.count(artist.play_count.unwrap_or(0)))
                 }

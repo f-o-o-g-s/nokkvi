@@ -38,6 +38,9 @@ struct Rest {
     least: f32,
     /// The gap before it.
     gap: f32,
+    /// It outstays the children that show while they fit
+    /// ([`FitRow::rest_first`]).
+    first: bool,
 }
 
 impl<W> FitRow<W> {
@@ -71,7 +74,20 @@ impl<W> FitRow<W> {
     /// `least` px, and left out where even that is not to be had.
     pub(crate) fn rest(mut self, child: W, least: f32, gap: f32) -> Self {
         self.children.push(child);
-        self.rest = Some(Rest { least, gap });
+        self.rest = Some(Rest {
+            least,
+            gap,
+            first: false,
+        });
+        self
+    }
+
+    /// Let the pushed children leave before the [`Self::rest`] does: they show
+    /// only where it still gets its least room after them.
+    pub(crate) fn rest_first(mut self) -> Self {
+        if let Some(rest) = &mut self.rest {
+            rest.first = true;
+        }
         self
     }
 
@@ -88,7 +104,7 @@ const MEASURE_WIDTH: f32 = 100_000.0;
 
 /// Where each child goes: `Some(x)` for a child that shows, `None` for one
 /// that is hidden. `widths[0]` is the lead's laid-out width (already capped
-/// at `available`); the rest are natural widths.
+/// at the row's); the rest are natural widths, to end within `available`.
 fn placements(widths: &[f32], spacing: f32, available: f32) -> Vec<Option<f32>> {
     let mut next_x = 0.0;
     let mut hidden = false;
@@ -180,7 +196,16 @@ where
             .iter()
             .map(|child| child.size.width)
             .collect();
-        let mut places = placements(&widths, self.spacing, max.width);
+        // What a rest that comes first needs is held back from the others.
+        let held = match self.rest {
+            Some(rest) if rest.first => {
+                let (child, tree) = (&mut self.children[measured], &mut tree.children[measured]);
+                child.layout(tree, renderer, &natural_limits);
+                rest.gap + tree.size.width.min(rest.least)
+            }
+            _ => 0.0,
+        };
+        let mut places = placements(&widths, self.spacing, max.width - held);
         if let Some(rest) = self.rest {
             let used = places
                 .iter()
@@ -363,6 +388,7 @@ mod tests {
         let rest = Rest {
             least: 56.0,
             gap: 6.0,
+            first: false,
         };
         assert_eq!(rest.room(100.0, 200.0), Some((94.0, true)));
         assert_eq!(rest.room(138.0, 200.0), Some((56.0, true)));
@@ -398,6 +424,31 @@ mod tests {
                 laid,
                 "{rest} after {lead}"
             );
+        }
+    }
+
+    /// A rest that comes first keeps its least room, or its own width where
+    /// that is less, and the tags show in what is left.
+    #[tokio::test]
+    async fn a_rest_that_comes_first_outstays_the_tags() {
+        use iced::{Length, Size, Widget as _, widget::Space};
+        let renderer = crate::test_helpers::software_renderer().await;
+        for (first, lead, rest, tag, laid) in [
+            (false, 60.0, 400.0, 30.0, 0.0),
+            (true, 60.0, 400.0, 0.0, 87.0),
+            (true, 40.0, 400.0, 30.0, 71.0),
+            (true, 60.0, 20.0, 30.0, 20.0),
+        ] {
+            let cell = |width: f32| Space::new().width(Length::Fixed(width)).height(10.0);
+            let row = super::FitRow::new(cell(lead))
+                .push(cell(30.0))
+                .rest(cell(rest), 56.0, 3.0)
+                .spacing(6.0);
+            let row = if first { row.rest_first() } else { row };
+            let mut row: iced::Element<'_, ()> = row.boxed();
+            let tree = crate::test_helpers::mount(&renderer, &mut row, Size::new(150.0, 20.0));
+            let widths = [1, 2].map(|child: usize| tree.children[child].size.width);
+            assert_eq!(widths, [tag, laid], "{first}: {rest} after {lead}");
         }
     }
 

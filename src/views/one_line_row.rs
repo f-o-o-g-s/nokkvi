@@ -375,6 +375,7 @@ pub(crate) enum RowLead<'a> {
 }
 
 /// A name with the page it opens, `None` for plain text.
+#[derive(Clone)]
 pub(crate) struct NameLink<M> {
     pub name: String,
     pub open: Option<M>,

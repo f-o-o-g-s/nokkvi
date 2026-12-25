@@ -44,7 +44,8 @@ use super::{
 use crate::widgets::{
     list_layout::{ListLayout, ListMetrics},
     slot_list::{
-        self, RowChrome, SecondName, SlotListRowContext, SlotTextColumn, SubtitleMark, TitleTag,
+        self, NAME_PARTS, RowChrome, SecondName, SlotListName, SlotListRowContext, SubtitleMark,
+        TitleTag,
     },
 };
 
@@ -318,17 +319,16 @@ impl RowTicks {
 pub(crate) struct FactsUnder(RowTicks);
 
 impl FactsUnder {
-    /// The second line of a row, "9 albums · 100 songs", if it has one.
-    pub(crate) fn line<const N: usize>(
+    /// Those of `facts` a row says in its second line, "9 albums · 100 songs".
+    pub(crate) fn said<T, const N: usize>(
         self,
         open: bool,
-        facts: [(LibraryCell, &str); N],
-    ) -> Option<String> {
+        facts: [(LibraryCell, T); N],
+    ) -> Vec<T> {
         let said = facts
             .into_iter()
             .filter(|(cell, _)| open || self.0.shows(*cell));
-        let said: Vec<&str> = said.map(|(_, text)| text).collect();
-        (!said.is_empty()).then(|| said.join(" · "))
+        said.map(|(_, fact)| fact).collect()
     }
 }
 
@@ -491,42 +491,50 @@ pub(crate) enum RowForm {
 /// A row's names.
 pub(crate) struct RowNames<M> {
     pub name: NameLink<M>,
-    /// The dimmer one: beside the name on one line, under it on two. Empty for
-    /// none.
-    pub second: NameLink<M>,
+    /// The dimmer one: beside the name on one line, under it on two. In parts,
+    /// a link each: a genre's albums and its songs. Empty for none.
+    pub second: Vec<NameLink<M>>,
     /// Glyphs after the name that always show (a playlist's smart mark, lock).
     pub marks: Vec<SubtitleMark>,
     /// Small tags after it that show where they fit (a release type).
     pub tags: Vec<TitleTag>,
+    /// The tags leave a narrow row before the second name, which nothing else
+    /// in the list says.
+    pub second_first: bool,
 }
 
 impl<M> RowNames<M> {
-    /// `name`, and `second` after it.
-    pub(crate) fn new(name: NameLink<M>, second: Option<NameLink<M>>) -> Self {
+    /// `name`, and `second` after it: one name, some or none.
+    pub(crate) fn new(name: NameLink<M>, second: impl IntoIterator<Item = NameLink<M>>) -> Self {
         Self {
             name,
-            second: second.unwrap_or_else(|| NameLink::plain(String::new())),
+            second: second.into_iter().collect(),
             marks: Vec::new(),
             tags: Vec::new(),
+            second_first: false,
         }
     }
 
-    /// As the text it is drawn as, with its marks and tags.
-    pub(crate) fn into_text(
-        self,
-        sizes: &RowSizes,
-        is_bold: bool,
-    ) -> (SlotTextColumn<M>, Vec<SubtitleMark>, Vec<TitleTag>) {
-        let text = SlotTextColumn {
+    /// The second name as it reads.
+    pub(crate) fn second_text(&self) -> String {
+        let parts: Vec<_> = (self.second.iter()).map(|it| it.name.as_str()).collect();
+        parts.join(NAME_PARTS)
+    }
+
+    /// As the row's text is drawn.
+    pub(crate) fn into_text(self, sizes: &RowSizes, is_bold: bool) -> SlotListName<M> {
+        let second = self.second.into_iter().map(|it| (it.name, it.open));
+        SlotListName {
             title: self.name.name,
             title_on_press: self.name.open,
             title_size: sizes.title,
-            subtitle: self.second.name,
-            subtitle_on_press: self.second.open,
-            subtitle_size: sizes.artist,
+            second: second.collect(),
+            second_size: sizes.artist,
+            second_first: self.second_first,
             is_bold,
-        };
-        (text, self.marks, self.tags)
+            marks: self.marks,
+            tags: self.tags,
+        }
     }
 }
 
@@ -754,8 +762,8 @@ impl LibraryRows {
             .map(|width| index_cell(index, width, sizes, beside, style));
         let lead = lead_cell(lead, columns, sizes, style);
         let indent = if lead.is_some() { 0.0 } else { columns.indent };
-        let (text, marks, tags) = names.into_text(sizes, ctx.is_center);
-        let name = container(slot_list::slot_list_name(text, marks, tags, second, style))
+        let names = names.into_text(sizes, ctx.is_center);
+        let name = container(slot_list::slot_list_name(names, second, style))
             .padding(iced::Padding {
                 left: indent,
                 ..iced::Padding::ZERO

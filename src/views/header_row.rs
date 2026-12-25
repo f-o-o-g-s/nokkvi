@@ -59,7 +59,7 @@ fn names_least<M>(names: &RowNames<M>, sizes: &RowSizes) -> f32 {
     let bold = crate::theme::weighted_ui_font(iced::font::Weight::Bold);
     let name = text_width(&names.name.name, TextFace::new(sizes.title, bold));
     let second = TextFace::new(sizes.artist, crate::theme::ui_font());
-    name.max(text_width(&names.second.name, second))
+    name.max(text_width(&names.second_text(), second))
         .min(RowSizes::title_least(sizes.title))
 }
 
@@ -89,8 +89,7 @@ pub(crate) fn header_row<'a, C: Copy + PartialEq, M: Clone + 'static>(
             .boxed(),
         _ => nothing(),
     };
-    let (text, marks, tags) = row.names.into_text(sizes, true);
-    let names = slot_list_name(text, marks, tags, SecondName::Under, style);
+    let names = slot_list_name(row.names.into_text(sizes, true), SecondName::Under, style);
     let note = |note: NameLink<M>| {
         let text = match note.open {
             None => slot_list_text(note.name, sizes.small, style.subtext_color).boxed(),

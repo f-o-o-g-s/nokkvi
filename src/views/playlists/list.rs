@@ -27,7 +27,7 @@ use crate::{
     widgets::{
         context_menu::{LibraryContextEntry, playlist_child_entries, wrap_library_row},
         list_layout::ListViewport,
-        slot_list::{SlotListConfig, SlotListRowContext, SubtitleMark},
+        slot_list::{NAME_PARTS, SlotListConfig, SlotListRowContext, SubtitleMark},
     },
 };
 
@@ -147,7 +147,9 @@ impl PlaylistsPage {
             (LibraryCell::SongCount, songs.as_str()),
             (LibraryCell::Time, time.as_str()),
         ];
-        let facts = (under.line(open, facts)).map(|it| NameLink::to(it, Some(unfold.clone())));
+        // One link, as in slots: neither has a page of its own.
+        let facts = under.said(open, facts).join(NAME_PARTS);
+        let facts = (!facts.is_empty()).then(|| NameLink::to(facts, Some(unfold.clone())));
         let mut names = RowNames::new(
             NameLink::to(
                 playlist.name.clone(),

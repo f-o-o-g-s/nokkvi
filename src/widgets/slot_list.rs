@@ -2300,26 +2300,46 @@ pub(crate) enum SecondName {
     Under,
 }
 
-/// A list row's name, any number of `marks` after it that always show, the
-/// `tags` that fit whole after those, and the second name.
+/// What a list row's name says ([`slot_list_name`]).
+pub(crate) struct SlotListName<Message> {
+    pub(crate) title: String,
+    pub(crate) title_on_press: Option<Message>,
+    pub(crate) title_size: f32,
+    /// The second name, in parts with a page each ("9 albums · 100 songs").
+    /// Empty for none.
+    pub(crate) second: Vec<(String, Option<Message>)>,
+    pub(crate) second_size: f32,
+    /// The tags leave a narrow row before the second name does.
+    pub(crate) second_first: bool,
+    pub(crate) is_bold: bool,
+    /// Glyphs after the title that always show.
+    pub(crate) marks: Vec<SubtitleMark>,
+    /// Tags after those that show where they fit whole.
+    pub(crate) tags: Vec<TitleTag>,
+}
+
+/// Between the parts of a second name.
+pub(crate) const NAME_PARTS: &str = " · ";
+
+/// A list row's name with its marks and tags, and the second name.
 pub(crate) fn slot_list_name<'a, Message: Clone + 'a + 'static>(
-    text: SlotTextColumn<Message>,
-    marks: Vec<SubtitleMark>,
-    tags: Vec<TitleTag>,
+    name: SlotListName<Message>,
     second: SecondName,
     style: SlotListSlotStyle,
 ) -> Element<'a, Message> {
     use iced::Alignment;
 
-    let SlotTextColumn {
+    let SlotListName {
         title,
         title_on_press,
         title_size,
-        subtitle,
-        subtitle_on_press,
-        subtitle_size,
+        second: parts,
+        second_size: subtitle_size,
+        second_first,
         is_bold,
-    } = text;
+        marks,
+        tags,
+    } = name;
     let gap = (title_size * 0.75).round();
     let close = (title_size * 0.5).round();
     let name = title_line(title, title_on_press, title_size, is_bold, style);
@@ -2337,15 +2357,19 @@ pub(crate) fn slot_list_name<'a, Message: Clone + 'a + 'static>(
     for tag in tags {
         line = line.push(title_tag_chip(tag, tag_size, style, style.text_color.a));
     }
-    let on_press = subtitle_on_press.filter(|_| crate::theme::is_slot_text_links());
-    let content: Element<'a, Message> = if subtitle.is_empty() {
+    let content: Element<'a, Message> = if parts.iter().all(|(text, _)| text.is_empty()) {
         line.boxed()
     } else {
-        let subtitle = subtitle_line(subtitle, on_press, subtitle_size, None, style);
+        let subtitle = second_line(parts, subtitle_size, style);
         match second {
             SecondName::Beside { least } => {
                 let subtitle = on_baseline(subtitle, subtitle_size, title_size);
-                line.rest(subtitle, least, gap).boxed()
+                let line = line.rest(subtitle, least, gap);
+                if second_first {
+                    line.rest_first().boxed()
+                } else {
+                    line.boxed()
+                }
             }
             SecondName::Under => column![line, subtitle]
                 .spacing(SLOT_LIST_COL_SPACING)
@@ -2358,6 +2382,30 @@ pub(crate) fn slot_list_name<'a, Message: Clone + 'a + 'static>(
         .clip(true)
         .align_y(Alignment::Center)
         .boxed()
+}
+
+/// The `parts` of a second name as one line, each a link of its own while slot
+/// text links are on. Without them it is one text, cut by one ellipsis.
+fn second_line<'a, Message: Clone + 'a + 'static>(
+    mut parts: Vec<(String, Option<Message>)>,
+    size: f32,
+    style: SlotListSlotStyle,
+) -> Element<'a, Message> {
+    let links = crate::theme::is_slot_text_links();
+    if !links || parts.len() < 2 {
+        let on_press = parts.first_mut().and_then(|(_, open)| open.take());
+        let texts: Vec<_> = parts.into_iter().map(|(text, _)| text).collect();
+        let on_press = on_press.filter(|_| links);
+        return subtitle_line(texts.join(NAME_PARTS), on_press, size, None, style);
+    }
+    let mut line = iced::widget::Row::new();
+    for (i, (text, open)) in parts.into_iter().enumerate() {
+        if i > 0 {
+            line = line.push(slot_list_text(NAME_PARTS, size, style.subtext_color).boxed());
+        }
+        line = line.push(subtitle_line(text, open, size, None, style));
+    }
+    line.boxed()
 }
 
 /// [`slot_list_text_column_marked`] on one line: the subtitle right after the

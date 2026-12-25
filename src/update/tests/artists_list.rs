@@ -9,7 +9,7 @@ use nokkvi_data::types::{
 
 use super::{
     discography::typed,
-    list_texts::{Shown, at, texts_of},
+    list_texts::{Shown, at, click_at, texts_of},
 };
 use crate::{
     Nokkvi, View,
@@ -146,6 +146,51 @@ async fn an_open_artist_says_its_counts_under_its_name() {
             let name = at(shown, "Radiohead").expect("its name");
             assert_eq!(counts.x, name.x, "{height:?}");
             assert!(counts.y > name.y);
+        }
+    }
+}
+
+/// A count says the same wherever it stands: a click on the albums opens the
+/// row or closes it, one on the songs goes to Songs. So in the columns of One
+/// Line, and in the line under the name of Two Lines and of an open row.
+#[tokio::test]
+async fn an_artist_s_counts_are_two_links() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for height in [ListRowHeight::OneLine, ListRowHeight::TwoLines] {
+        for opened in [false, true] {
+            let mut app = app(height);
+            if opened {
+                open(&mut app);
+            }
+            crate::theme::set_slot_text_links(true);
+            let shown = shown(&app, &renderer);
+            let click = |text: &str| {
+                let data = app.build_artists_view_data(true, ArtworkBleed::NONE);
+                let bounds = at(&shown, text)?;
+                Some(click_at(
+                    app.artists_page.view(data, None),
+                    bounds,
+                    &renderer,
+                ))
+            };
+            let (albums, songs) = (click("9 albums"), click("100 songs"));
+            crate::theme::set_slot_text_links(false);
+            let case = format!("{height:?}, open: {opened}: {albums:?} {songs:?}");
+            assert!(
+                matches!(
+                    albums.as_deref(),
+                    Some([ArtistsMessage::FocusAndExpand(2), ..])
+                ),
+                "{case}"
+            );
+            assert!(
+                matches!(
+                    songs.as_deref(),
+                    Some([ArtistsMessage::NavigateAndFilter(View::Songs, _), ..])
+                ),
+                "{case}"
+            );
         }
     }
 }
