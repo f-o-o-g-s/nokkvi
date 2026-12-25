@@ -595,11 +595,7 @@ impl Nokkvi {
         // By the form the window has: a pane is fitted to it only later.
         let grows = self.card_hold.seat.is_some_and(|(_, was)| was.is_low())
             && matches!(self.player_form(), PlayerForm::Tall);
-        // Behind Theater Mode's card the pages have the docked one's band off
-        // them already (`player_dock`).
-        let docks =
-            docked && !self.card_hold.at(CardSpot::Dock) && !self.card_hold.at(CardSpot::Theater);
-        docks || grows
+        (docked && !self.card_hold.at(CardSpot::Dock)) || grows
     }
 
     /// Where the Now Playing card is drawn right now: in Theater Mode, which

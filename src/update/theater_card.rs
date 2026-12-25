@@ -77,9 +77,8 @@ impl TheaterCard {
     /// The exit icon with the chrome `offset` of the way out of sight, in
     /// window coordinates: in the window's corner, above the card's right end
     /// where the card at rest covers that corner (a narrow window), and out
-    /// through the
-    /// bottom edge as the card goes. `None` where a low window leaves no room
-    /// above the card.
+    /// through the bottom edge as the card goes. `None` where a low window
+    /// leaves no room above the card.
     pub(crate) fn corner(&self, offset: f32) -> Option<Rectangle> {
         let window = self.area * self.scale;
         let icon = Rectangle::new(
@@ -109,12 +108,17 @@ impl TheaterCard {
     /// `offset` of the way out of sight: on the edge, in the gap under the
     /// card, and on the card where that gap is too low for it.
     pub(crate) fn toast_reserve(&self, offset: f32) -> f32 {
-        let window = self.area.height * self.scale;
-        let card = self.rest();
-        if window - (card.y + card.height) >= TOAST_HEIGHT {
+        if self.toast_goes_under() {
             return 0.0;
         }
-        (1.0 - offset) * (window - card.y)
+        (1.0 - offset) * (self.area.height * self.scale - self.rest().y)
+    }
+
+    /// Whether the gap under the card is high enough for a toast. It has room
+    /// for one line there: a second one would run up over the card.
+    pub(crate) fn toast_goes_under(&self) -> bool {
+        let card = self.rest();
+        self.area.height * self.scale - (card.y + card.height) >= TOAST_HEIGHT
     }
 }
 
@@ -134,25 +138,27 @@ impl Nokkvi {
     /// answer its step (`theater::tick`) and its frame demand read.
     pub(crate) fn theater_chrome_target(&self, now: Instant) -> bool {
         let held = self.open_menu.is_some()
-            || if self.theater_card().is_some() {
-                self.theater_card_held(now)
-            } else {
-                self.theater.bar_hovered || self.theater.corner_hovered
+            || match self.theater_card() {
+                Some(card) => self.theater_card_held(card, now),
+                None => self.theater.bar_hovered || self.theater.corner_hovered,
             };
         super::theater::chrome_target(&self.theater, now, held, self.theater_controls())
     }
 
     /// Whether something holds the card up besides the pointer's last move: a
     /// press that began on it (a seek or volume drag that left it), the
-    /// pointer resting on it or on the exit icon, or a new song, a play or pause, a mode or the
-    /// volume, which it shows for a moment by whatever route it came
-    /// ([`Nokkvi::note_bar_changes`]) with the cursor left hidden.
+    /// pointer resting on it or on the exit icon, or a new song, a play or
+    /// pause, a mode or the volume, which it shows for a moment by whatever
+    /// route it came ([`Nokkvi::note_bar_changes`]) with the cursor left
+    /// hidden.
     ///
     /// A pointer parked long ago is no aim at a card or an icon that slid in
-    /// under it: it would keep every new song's card up for good.
-    fn theater_card_held(&self, now: Instant) -> bool {
+    /// under it: it would keep every new song's card up for good. So would an
+    /// icon a lower window has no room for: it went without a leave.
+    fn theater_card_held(&self, card: TheaterCard, now: Instant) -> bool {
+        let on_icon = self.theater.corner_hovered && card.corner(0.0).is_some();
         self.card_hold.pressed
-            || ((self.card_hold.over || self.theater.corner_hovered) && self.theater.pointer_aims)
+            || ((self.card_hold.over || on_icon) && self.theater.pointer_aims)
             || self
                 .lifted_bar
                 .activity_until

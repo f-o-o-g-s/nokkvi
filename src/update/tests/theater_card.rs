@@ -228,6 +228,7 @@ fn a_toast_goes_under_the_card() {
     let app = tv();
     assert_eq!(card(&app).toast_reserve(0.0), 0.0);
     assert_eq!(card(&app).toast_reserve(1.0), 0.0);
+    assert!(card(&app).toast_goes_under(), "on one line");
     // As wide as the card: across the window it cut the exit icon in half.
     let (left, right) = app.toast_insets();
     let rest = card(&app).rest();
@@ -241,6 +242,7 @@ fn a_toast_goes_under_the_card() {
         .find(|app| app.theater_card().is_some())
         .expect("a height it fits");
     let at = card(&low);
+    assert!(!at.toast_goes_under());
     assert!(close(
         at.toast_reserve(0.0),
         low.window.height - at.rest().y
@@ -255,14 +257,15 @@ fn the_pages_behind_it_keep_the_docked_cards_band() {
     let _guard = BarGuard::take();
     let mut app = card_app(View::Settings, SHIPPED_LAYOUT, false);
     assert_eq!(theme::player_dock(), PlayerDock::Card);
+    let rows = |app: &Nokkvi| app.albums_page.common.slot_list.slot_count;
+    let before = rows(&app);
     send(&mut app, TheaterMessage::Toggle);
     assert!(app.theater_card().is_some());
     assert_eq!(theme::player_dock(), PlayerDock::Card);
-    app.theater.active = false;
-    assert!(
-        !app.card_takes_more_room(),
-        "nothing changes on the way back"
-    );
+    assert_eq!(rows(&app), before);
+    send(&mut app, TheaterMessage::Toggle);
+    assert!(!app.theater.active);
+    assert_eq!(rows(&app), before, "nothing changes on the way back");
 }
 
 // ── What holds it up ───────────────────────────────────────────────────
@@ -355,6 +358,34 @@ fn a_move_over_an_unfocused_window_is_no_aim() {
     let _ = app.update(Message::WindowUnfocused);
     send(&mut app, TheaterMessage::Activity);
     assert!(!app.theater.pointer_aims);
+    // One that aimed at the card before the focus went aims no more either.
+    let mut app = tv();
+    hover(&mut app, true);
+    send(&mut app, TheaterMessage::Activity);
+    assert!(app.theater.pointer_aims);
+    let _ = app.update(Message::WindowUnfocused);
+    assert!(!app.theater.pointer_aims);
+}
+
+/// A window made so low that the exit icon has no room takes the icon from
+/// under the pointer, and it sends no leave: it holds the card no more.
+#[test]
+fn an_exit_icon_that_is_gone_holds_nothing() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    send(&mut app, TheaterMessage::CornerHover(true));
+    send(&mut app, TheaterMessage::Activity);
+    assert!(app.theater_chrome_target(later()));
+    app.window.width = 700.0;
+    app.window.height = (100..400)
+        .map(|height| height as f32)
+        .find(|height| {
+            app.window.height = *height;
+            app.theater_card().is_some()
+        })
+        .expect("a height it fits");
+    assert_eq!(card(&app).corner(0.0), None);
+    assert!(!app.theater_chrome_target(later()));
 }
 
 /// A player that turns into the card in Theater Mode (a layout picked from

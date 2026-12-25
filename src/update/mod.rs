@@ -619,6 +619,7 @@ impl Nokkvi {
                 self.window.focused = false;
                 self.theater.bar_hovered = false;
                 self.theater.corner_hovered = false;
+                self.theater.pointer_aims = false;
                 self.theater.last_activity = None;
                 self.close_theater_bar_menus();
                 // The lifted bar hides too, and a menu from it closes.

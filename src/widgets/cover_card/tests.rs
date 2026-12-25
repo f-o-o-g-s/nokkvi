@@ -1013,8 +1013,18 @@ fn the_slide_takes_the_card_out_past_its_edge() {
         card_gutter(cover.size()),
         1.0,
     );
-    assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
+    assert!((gone.y - card_halo() - (cover.y + cover.height)).abs() < 0.01);
     assert_eq!(gone.size(), rest.size());
+    // At any size: the f32 sums of a card stopped on the edge can end a hair
+    // inside it, and its shadow stayed drawn along the bottom for as long as
+    // it was hidden (Theater Mode in a window 1059 px high).
+    for height in 300..2200 {
+        let height = height as f32;
+        let cover = Rectangle::new(Point::ORIGIN, Size::new(height * 16.0 / 9.0, height));
+        let gutter = card_gutter(cover.size());
+        let gone = card_slid_rect(cover, CoverCardPosition::Bottom, gutter, 1.0);
+        assert!(gone.intersection(&cover).is_none(), "{gone:?} on {cover:?}");
+    }
     // Top goes until its shadow, which falls down into the cover, has
     // left it too: stopped on the edge, it left the shadow drawn along
     // the cover's top (iced draws a container whose bounds overlap its

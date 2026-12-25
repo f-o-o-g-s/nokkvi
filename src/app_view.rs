@@ -2352,13 +2352,24 @@ impl Nokkvi {
 
         // Add toast status bar overlay (if any active toast)
         if let Some(toast) = self.toast.current() {
+            use iced::widget::text::{Ellipsis, Wrapping};
             // Toast icon prefix based on level
             let h_align = if toast.right_aligned {
                 iced::alignment::Horizontal::Right
             } else {
                 iced::alignment::Horizontal::Left
             };
+            let under_theaters_card = self
+                .theater_card()
+                .is_some_and(|card| card.toast_goes_under());
+            let (wrapping, ellipsis) = if under_theaters_card {
+                (Wrapping::None, Ellipsis::End)
+            } else {
+                (Wrapping::default(), Ellipsis::default())
+            };
             let toast_text = iced::widget::text(&toast.message)
+                .wrapping(wrapping)
+                .ellipsis(ellipsis)
                 .color(crate::theme::toast_level_color(toast.level))
                 .font(crate::theme::ui_font())
                 .size(TOAST_TEXT_SIZE)

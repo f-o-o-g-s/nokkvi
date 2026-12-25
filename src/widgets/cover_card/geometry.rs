@@ -1038,10 +1038,10 @@ pub(crate) fn card_rect(cover: Rectangle, position: CoverCardPosition) -> Rectan
 
 /// [`card_rect`], `gutter` off its edge ([`card_gutter`] on a cover), moved
 /// `offset` of the way out of sight (0 at rest, 1 gone),
-/// not cut to anything: Bottom down past the cover's bottom edge by its
-/// height and its gutter; Top up past its top edge by those and its
-/// shadow's reach, since the shadow falls down into the cover (stopped on
-/// the edge, a gone card left it drawn there); Middle down out of its slot
+/// not cut to anything: Bottom down past the cover's bottom edge and Top up
+/// past its top edge, by its height, its gutter and its shadow's reach
+/// (stopped on the edge, a gone card left its shadow drawn there at some
+/// sizes); Middle down out of its slot
 /// ([`card_clip`]), by its height and its shadow's reach twice, so the
 /// shadow leaves the slot with it. The one place the slide moves the card:
 /// the drawing and the pointer's tests both read it.
@@ -1060,7 +1060,8 @@ pub(crate) fn card_slid_rect(
                 + offset * (size.height + 2.0 * card_halo())
         }
         CoverCardPosition::Bottom => {
-            cover.y + cover.height - gutter - size.height + offset * (size.height + gutter)
+            cover.y + cover.height - gutter - size.height
+                + offset * (size.height + gutter + card_halo())
         }
     };
     Rectangle {
