@@ -110,7 +110,7 @@ crate::player_settings_schema! {
     /// Track info display mode (off / player bar / top bar)
     #[serde(default)]
     same track_info_display: TrackInfoDisplay = TrackInfoDisplay::PlayerBarAbove,
-    /// Slot list row density (default: Compact = 50px)
+    /// Row density of lists and slots (Compact on a new install)
     #[serde(default)]
     same slot_row_height: SlotRowHeight = SlotRowHeight::Compact,
     /// Whether the opacity gradient on non-center slots is enabled (default: false)

@@ -177,11 +177,11 @@ impl GenresPage {
             return widgets::base_slot_list_empty_state(header, "Loading...", &layout_config);
         }
 
-        // If no genres match search, show message but keep the header
+        // Nothing to show: say why, but keep the header
         if data.genres.is_empty() {
             return widgets::base_slot_list_empty_state(
                 header,
-                "No genres match your search.",
+                self.common.empty_message(Noun::GENRE),
                 &layout_config,
             );
         }

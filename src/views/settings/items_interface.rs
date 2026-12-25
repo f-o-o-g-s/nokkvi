@@ -87,7 +87,7 @@ fn mode_badges(modes: &[ModeId], in_menu: MenuModes) -> Vec<(String, String, boo
 /// Build settings entries for the Interface tab.
 pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<SettingsEntry> {
     const NAVIGATION: &str = "assets/icons/compass.svg";
-    const SLOT_LIST: &str = "assets/icons/list-filter.svg";
+    const LISTS: &str = "assets/icons/list.svg";
     const FONT: &str = "assets/icons/type.svg";
     const STRIP: &str = "assets/icons/radio-tower.svg";
     const ARTWORK_OVERLAYS: &str = "assets/icons/layout-grid.svg";
@@ -169,7 +169,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         // --- Lists: what a view is, the three that size its rows, the rest ---
         SettingsEntry::Header {
             label: "Lists",
-            icon: SLOT_LIST,
+            icon: LISTS,
         },
         macro_rows.take("general.queue_layout"),
         // One badge per view, lit where it is a list.

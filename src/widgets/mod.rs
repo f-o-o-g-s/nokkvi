@@ -191,7 +191,9 @@ pub(crate) fn format_count_with_commas(n: u32) -> String {
 
 /// Build the centered empty-state message element that occupies the slot-list
 /// slot area. Shared by the plain and hover-capable empty-state helpers.
-fn base_slot_list_empty_content<'a, M: 'a>(message: &'a str) -> iced::Element<'a, M> {
+fn base_slot_list_empty_content<'a, M: 'a>(
+    message: impl iced::widget::text::IntoFragment<'a>,
+) -> iced::Element<'a, M> {
     use iced::{
         Alignment, Length,
         widget::{container, text},
@@ -218,7 +220,7 @@ fn base_slot_list_empty_content<'a, M: 'a>(message: &'a str) -> iced::Element<'a
 /// Use this instead of empty_state_message for views that use base_slot_list_layout.
 pub(crate) fn base_slot_list_empty_state<'a, M: 'a>(
     header: iced::Element<'a, M>,
-    message: &'a str,
+    message: impl iced::widget::text::IntoFragment<'a>,
     layout_config: &crate::widgets::base_slot_list_layout::BaseSlotListLayoutConfig,
 ) -> iced::Element<'a, M> {
     use crate::widgets::base_slot_list_layout::{

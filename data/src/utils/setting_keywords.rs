@@ -267,7 +267,7 @@ keyword_table! {
         "general.username" => &["login", "account", "user", "credentials"],
         "__action_logout" => &["log out", "sign off", "switch account", "disconnect"],
 
-        // ── Interface · Navigation / Slot List / Player Bar / Font ───────────
+        // ── Interface · Navigation / Lists / Player / Font ─────────────────
         "general.nav_layout" => &["sidebar", "menu position", "tabs"],
         "general.nav_display_mode" => &["labels", "glyphs", "tab style"],
         "general.number_keys_follow_tab_order" => {
