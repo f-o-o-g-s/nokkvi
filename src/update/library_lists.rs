@@ -84,7 +84,10 @@ impl Nokkvi {
             }
             ListMenuMessage::RowHeight(height) => self.pick_list_row_height(height),
             ListMenuMessage::Spacing(spacing) => self.pick_list_spacing(spacing),
-            ListMenuMessage::Column(column) => column.flip(self),
+            ListMenuMessage::Column(column) => {
+                self.lists_want_covers_again();
+                column.flip(self)
+            }
         }
     }
 

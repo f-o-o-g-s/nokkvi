@@ -302,6 +302,17 @@ impl Nokkvi {
             .then(|| T::on_show(self))
     }
 
+    /// Every list on screen fetches its covers again after this update: a tick
+    /// in one view's menu changes the rows under an open one of another.
+    pub(crate) fn lists_want_covers_again(&mut self) {
+        for view in LISTS {
+            if let Some(common) = with_list_target!(view, Target => Target::common_mut(self), None)
+            {
+                common.slot_list.list_wants_covers_again();
+            }
+        }
+    }
+
     /// [`Self::list_shows_more`] for every view.
     pub(crate) fn lists_show_more(&mut self) -> Vec<Task<Message>> {
         LISTS

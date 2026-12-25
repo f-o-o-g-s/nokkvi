@@ -12,7 +12,7 @@ use crate::{
     Nokkvi, View,
     app_message::Message,
     test_helpers::*,
-    views::{GenresAction, GenresMessage, GenresPage},
+    views::{GenresAction, GenresMessage, GenresPage, list_menu::ListMenuMessage},
     widgets::{
         SlotListPageMessage,
         base_slot_list_layout::ArtworkBleed,
@@ -246,6 +246,20 @@ fn the_menu_opens_and_closes_a_genre() {
     assert!(app.genres_page.expansion.is_expanded());
     genres(&mut app, GenresMessage::ContextMenuAction(2, entry(true)));
     assert!(!app.genres_page.expansion.is_expanded());
+}
+
+/// A tick in Albums' menu changes the rows under an open genre too, which can
+/// stand in the pane beside it: their covers are asked for again.
+#[test]
+fn a_tick_in_albums_asks_for_the_covers_again() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    open(&mut app, 3);
+    let asks = |app: &mut Nokkvi| app.genres_page.common.slot_list.list_rows_changed();
+    asks(&mut app);
+    assert!(!asks(&mut app));
+    let _ = app.handle_list_menu(ListMenuMessage::Column(AlbumsListColumn::Thumbnail));
+    assert!(asks(&mut app));
 }
 
 /// A genre of 690 albums asks for the covers of the rows on show, not for all.
