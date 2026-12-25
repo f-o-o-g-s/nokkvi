@@ -15,7 +15,9 @@ use nokkvi_data::{
 
 use crate::{
     Nokkvi, View,
-    app_message::{HotkeyMessage, Message, SlotListMessage, SongsLoaderMessage},
+    app_message::{
+        GenresLoaderMessage, HotkeyMessage, Message, SlotListMessage, SongsLoaderMessage,
+    },
     state::{CrossPaneDragState, PendingExpand},
     test_helpers::*,
     update::{
@@ -996,6 +998,66 @@ fn a_request_that_timed_out_is_not_sent_again_at_once() {
     lands(&mut app, 0, PAGE);
     assert_eq!(app.library.songs.len(), 2 * PAGE);
     assert!(app.library.songs.is_loading(), "goes on once rows come");
+}
+
+/// A whole list may be older than what is looked for: the server is asked once
+/// more, and that answer is the last word.
+#[test]
+fn a_find_in_a_whole_list_asks_the_server_once() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let genres = || {
+        let mut app = home_app();
+        app.window.width = 1000.0;
+        app.window.height = 800.0;
+        app.library.genres.set_from_vec(genres_indexed(40));
+        app.genres_page.common.slot_list.list_for_test = Some(shape());
+        app.resync_slot_counts();
+        app
+    };
+    let answer = |app: &mut Nokkvi, rows: usize| {
+        let ticket = app.library.genres.begin_replace();
+        let _ = app.update(Message::GenresLoader(GenresLoaderMessage::Loaded(
+            Ok(genres_indexed(rows)),
+            rows,
+            Some(ticket),
+            true,
+        )));
+    };
+    // One that is there is found with no request.
+    let mut app = genres();
+    let _ = app.handle_navigate_and_expand_genre("Genre 30".into());
+    assert!(app.pending_expand.target.is_none(), "found");
+    assert!(!app.library.genres.is_loading());
+
+    // One that came to the server since.
+    let mut app = genres();
+    let _ = app.handle_navigate_and_expand_genre("Genre 41".into());
+    assert!(app.toast.toasts.is_empty(), "not given up yet");
+    assert!(app.library.genres.is_loading() && !app.library.genres.shows_loading());
+    answer(&mut app, 42);
+    assert!(app.pending_expand.target.is_none());
+    assert_eq!(app.genres_page.common.slot_list.cursor(), 41);
+    assert!(app.toast.toasts.is_empty());
+
+    // One the server does not have either.
+    let mut app = genres();
+    let _ = app.handle_browser_pane_navigate_and_expand_genre("Nowhere".into());
+    assert!(app.library.genres.is_loading());
+    answer(&mut app, 40);
+    assert!(app.pending_expand.target.is_none());
+    assert!(!app.library.genres.is_loading(), "once");
+    assert_eq!(app.toast.toasts.len(), 1);
+
+    // A paged list with all its rows is no other.
+    let mut app = songs_list(40);
+    app.library
+        .albums
+        .set_from_vec(vec![make_album("a1", "Album", "Band")]);
+    app.albums_page.common.slot_list.list_for_test = Some(shape());
+    app.resync_slot_counts();
+    let _ = app.handle_navigate_and_expand_album("a2".into());
+    assert!(app.toast.toasts.is_empty());
+    assert!(app.library.albums.is_loading());
 }
 
 /// The answer to a sort: none.

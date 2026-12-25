@@ -92,7 +92,7 @@ impl Nokkvi {
         self.load_genres(list)
     }
 
-    fn load_genres(&mut self, background: bool) -> Task<Message> {
+    pub(super) fn load_genres(&mut self, background: bool) -> Task<Message> {
         debug!(" Loading genres (background: {background})...");
         let view_str =
             views::GenresPage::sort_mode_to_api_string(self.genres_page.common.current_sort_mode);

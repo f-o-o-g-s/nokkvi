@@ -12,7 +12,10 @@ use crate::{
         LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu, PlaybackMessage,
     },
     services,
-    update::{AlbumsTarget, ArtistsTarget, GenresTarget, SongsTarget},
+    update::{
+        AlbumSpec, AlbumsTarget, ArtistSpec, ArtistsTarget, GenreSpec, GenresTarget, SongSpec,
+        SongsTarget, list_loading::PagedTarget, pending_expand_resolve::ResolveSpec,
+    },
     views,
     widgets::{
         self,
@@ -1564,8 +1567,8 @@ impl Nokkvi {
     }
 
     /// Look for the primed target among the rows a list kept, or load on after
-    /// them; a load on its way looks when it lands. With no rows kept,
-    /// `fresh` loads them.
+    /// them ([`Self::find_in_kept`]); a load on its way looks when it lands.
+    /// With no rows kept, `fresh` loads them.
     fn go_on_finding(&mut self, kept: bool, fresh: Task<Message>) -> Task<Message> {
         if !kept {
             return fresh;
@@ -1575,16 +1578,16 @@ impl Nokkvi {
         };
         let found = match target {
             crate::state::PendingExpand::Album { .. } if !self.library.albums.is_loading() => {
-                self.try_resolve_pending_expand_album()
+                self.find_in_kept::<AlbumSpec>(Self::reload_for_find::<AlbumsTarget>)
             }
             crate::state::PendingExpand::Artist { .. } if !self.library.artists.is_loading() => {
-                self.try_resolve_pending_expand_artist()
+                self.find_in_kept::<ArtistSpec>(Self::reload_for_find::<ArtistsTarget>)
             }
             crate::state::PendingExpand::Genre { .. } if !self.library.genres.is_loading() => {
-                self.try_resolve_pending_expand_genre()
+                self.find_in_kept::<GenreSpec>(|app| app.load_genres(true))
             }
             crate::state::PendingExpand::Song { .. } if !self.library.songs.is_loading() => {
-                self.try_resolve_pending_expand_song()
+                self.find_in_kept::<SongSpec>(Self::reload_for_find::<SongsTarget>)
             }
             crate::state::PendingExpand::Album { .. }
             | crate::state::PendingExpand::Artist { .. }
@@ -1592,6 +1595,29 @@ impl Nokkvi {
             | crate::state::PendingExpand::Song { .. } => None,
         };
         found.unwrap_or_else(Task::none)
+    }
+
+    /// Look among the rows a list kept. When those are all the server had and
+    /// the target is none of them, it may be newer than they are: `reload`
+    /// asks once more, and the answer is looked through as it lands.
+    fn find_in_kept<S: ResolveSpec>(
+        &mut self,
+        reload: fn(&mut Self) -> Task<Message>,
+    ) -> Option<Task<Message>> {
+        let library = S::library(&self.library);
+        let target = S::target_id(self.pending_expand.target.as_ref()?)?;
+        let is_here = |item| S::match_target(item, &target).is_some();
+        if library.fully_loaded() && !library.iter().any(is_here) {
+            return Some(reload(self));
+        }
+        self.try_resolve_pending_expand_with::<S>()
+    }
+
+    /// The rows of a paged list again, on show until the answer; from the top
+    /// where the list is too long for that.
+    fn reload_for_find<T: PagedTarget>(&mut self) -> Task<Message> {
+        let reload = self.background_reload::<T>();
+        T::load_list(self, reload)
     }
 
     /// Drop the in-flight find-and-expand chain (whichever kind) plus any
