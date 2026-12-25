@@ -433,6 +433,10 @@ fn sorted_column(sort: SortMode, width: f32, sizes: &RowSizes) -> LineColumn<Lib
 pub(crate) enum RowForm {
     /// One line, or two by List Row Height.
     Closed,
+    /// A song under its album's header ([`LibraryRows::under_headers`]): always
+    /// one line, on a lone row's ground, its track number where that has its
+    /// cover.
+    Grouped,
     /// A parent whose rows show under it: an album's header in One Line, its
     /// own two lines on a header's ground in Two Lines.
     Open,
@@ -502,6 +506,8 @@ pub(crate) struct LibraryRows {
     child: RowSizes,
     open: HeaderSizes,
     two_lines: bool,
+    /// Some of them stand under album headers, and lead with a track number.
+    numbered: bool,
     figures: RowFigures,
 }
 
@@ -529,7 +535,17 @@ impl LibraryRows {
             child: RowSizes::new(metrics.grouped_song, letters, cards),
             open,
             two_lines: !metrics.one_line,
+            numbered: false,
             figures: RowFigures::of(longest, &row),
+        }
+    }
+
+    /// The same for a list with album headers: without the covers a song under
+    /// one keeps room for its track number.
+    pub(crate) fn under_headers(self) -> Self {
+        Self {
+            numbered: true,
+            ..self
         }
     }
 
@@ -541,7 +557,7 @@ impl LibraryRows {
             indent: 0.0,
             index: ticks.index.then_some(self.figures.index),
             cover: ticks.cover.then_some(self.row.cover),
-            number: None,
+            number: self.numbered.then_some(self.figures.number),
         };
         self.fit(width, &self.row, lead, ticks)
     }
@@ -635,6 +651,7 @@ impl LibraryRows {
         } = row;
         let (sizes, depth, two_lines) = match form {
             RowForm::Closed => (&self.row, 0, self.two_lines),
+            RowForm::Grouped => (&self.child, 0, false),
             RowForm::Open => {
                 let header = HeaderRow {
                     index,
@@ -776,6 +793,23 @@ mod tests {
             .map_or(0.0, |width| width + SONG_ROW_COLUMN_SPACING);
         let cover = f32::from(columns.cover) * (rows.open.cover + rows.open.gap);
         SLOT_LIST_SLOT_PADDING + index + cover
+    }
+
+    /// A song under a header leads with its number in a lone row's cover's
+    /// place, so the names line up. Without covers the number has room of its
+    /// own, and a list without headers keeps none.
+    #[test]
+    fn a_song_under_a_header_keeps_room_for_its_number() {
+        for rows in every_list() {
+            let mut ticks = every_tick();
+            let grouped = rows.under_headers();
+            assert_eq!(grouped.columns(900.0, &ticks), rows.columns(900.0, &ticks));
+            ticks.cover = false;
+            assert_eq!(rows.columns(900.0, &ticks).lead, None);
+            let columns = grouped.columns(900.0, &ticks);
+            assert_eq!(columns.lead, Some(rows.figures.number));
+            assert!(!columns.cover);
+        }
     }
 
     /// One order in every row, whatever the ticks were set in.

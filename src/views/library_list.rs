@@ -16,12 +16,21 @@ use super::{
 use crate::widgets::{
     SlotListPageMessage, SlotListView,
     list_layout::ListViewport,
-    list_view::list_view,
+    list_view::{HeaderBuilder, list_view},
     slot_list::{
         RowChrome, SLOT_LIST_SELECT_WIDTH, SlotHoverCallback, SlotListConfig, SlotListRowContext,
-        primary_slot_button, slot_list_background_container, wrap_with_select_column_for,
+        SlotRows, highlight_only_slot_button, primary_slot_button, slot_list_background_container,
+        wrap_with_select_column_for,
     },
 };
+
+/// What a click on a row that is the cursor's already does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowPress {
+    Plays,
+    /// Nothing more than any other click: the Similar tab's.
+    Marks,
+}
 
 /// The rows under an open one, as their columns are worked out.
 #[derive(Debug, Clone, Copy)]
@@ -70,7 +79,20 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
     /// row says ([`LibraryRows::row`]), `menu` its button with its menu on it.
     pub(crate) fn view<T: 'a>(
         self,
-        items: Vec<T>,
+        items: impl SlotRows<T> + 'a,
+        content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
+        menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
+    ) -> Element<'a, M> {
+        self.view_with(items, RowPress::Plays, None, content, menu)
+    }
+
+    /// The same, where a click may do less (`press`) and album headers may
+    /// stand over the rows (`headers`, asked for in `ListShape::albums`).
+    pub(crate) fn view_with<T: 'a>(
+        self,
+        items: impl SlotRows<T> + 'a,
+        press: RowPress,
+        headers: Option<Box<HeaderBuilder<'a, 'a, M>>>,
         content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
         menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
     ) -> Element<'a, M> {
@@ -78,6 +100,11 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
         let metrics = layout.metrics();
         let chrome = RowChrome::new(&self.config, metrics.letters);
         let rows = LibraryRows::new(&metrics, &chrome, &self.longest);
+        let rows = if layout.grouped() {
+            rows.under_headers()
+        } else {
+            rows
+        };
         let select = if self.ticks.select {
             SLOT_LIST_SELECT_WIDTH
         } else {
@@ -93,10 +120,15 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
                 &self.config,
                 self.on_list,
                 SlotHoverCallback::for_slot_list(self.on_list),
-                None,
+                headers.as_deref(),
                 |item, ctx| {
                     let row = content(item, &lines, &ctx);
-                    let button = primary_slot_button(row, &ctx, self.stable_viewport, self.on_list);
+                    let button = match press {
+                        RowPress::Plays => {
+                            primary_slot_button(row, &ctx, self.stable_viewport, self.on_list)
+                        }
+                        RowPress::Marks => highlight_only_slot_button(row, &ctx, self.on_list),
+                    };
                     wrap_with_select_column_for(
                         self.ticks.select,
                         &ctx,
