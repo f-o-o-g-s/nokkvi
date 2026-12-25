@@ -1203,6 +1203,8 @@ impl Nokkvi {
     /// comes back on the next real activity, not on focus alone.
     pub(crate) fn lifted_bar_unfocused(&mut self) {
         self.lifted_bar.release();
+        // Another window gets the release of a press still down.
+        self.card_hold.pressed = false;
         if self.layout.bar_lifted && self.bar_menu_open() {
             self.open_menu = None;
         }

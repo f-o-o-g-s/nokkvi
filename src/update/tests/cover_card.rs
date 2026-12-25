@@ -3423,8 +3423,9 @@ mod held_keys {
     }
 
     /// The pointer leaves the card for a menu of its own, which hangs from a
-    /// button the keys would move: they hold until it closes. A mode turned
-    /// on in it takes the next free seat meanwhile.
+    /// button the keys would move: they hold until it closes. A mode the
+    /// keyboard turns on meanwhile takes the next free seat; one picked in
+    /// the menu closes it first, so its key goes straight to its own place.
     #[test]
     fn a_menu_of_the_cards_holds_the_keys_it_hangs_beside() {
         use crate::app_message::OpenMenu;
@@ -3449,5 +3450,32 @@ mod held_keys {
             let _ = app.settle_pane_layout();
             assert_eq!(keys(&app)[0], ["Autoplay: On", "UI Sounds: On"], "{spec}");
         }
+    }
+    /// A press whose release goes to another window (a workspace switch by
+    /// keyboard mid-press) ends as this one loses the focus.
+    #[test]
+    fn a_press_ends_with_the_windows_focus() {
+        use crate::app_message::CrossPaneDragMessage as Drag;
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = one_off(spec);
+            let _ = app.update(Message::CrossPaneDrag(Drag::Pressed));
+            hover(&mut app, false);
+            assert_eq!(keys(&app)[0].len(), 3, "{spec}: dragging");
+            let _ = app.update(Message::WindowUnfocused);
+            assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{spec}");
+        }
+    }
+
+    /// The card on a cover is drawn over the panes and stays mounted through
+    /// a layout change beside it: no second enter follows, so it holds on.
+    #[test]
+    fn a_layout_change_beside_a_card_on_a_cover_keeps_its_keys() {
+        let _guard = BarGuard::take();
+        let mut app = one_off(SPECS[0]);
+        let _ = app.pane_layout_changed();
+        let _ = app.settle_pane_layout();
+        assert!(app.card_hold.over);
+        assert_eq!(keys(&app)[0].len(), 3);
     }
 }
