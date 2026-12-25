@@ -113,6 +113,9 @@ const SIDE_CLEAR: f32 = 12.0;
 const COVER_ROW_GAP: f32 = 15.0;
 /// Between the rows' text and the small cover.
 const TILE_GAP: f32 = 18.0;
+/// The three dots where the card has the room for more than [`SMALL_ICON`]:
+/// each dot is two pixels square there, on whole ones and six apart.
+const DOTS_ICON: f32 = 22.6;
 /// The kebab's button width on the tall card (see `modes_menu`).
 const KEBAB_WIDTH: f32 = 18.0;
 /// The short card's inset over, under and right of what it holds: its small
@@ -141,7 +144,9 @@ const STARS_LEAD: f32 = 4.0;
 /// in flat mode, 498 round), so they never blink off and on as a cover
 /// widens (`the_stars_never_blink_as_a_cover_widens`).
 const STARS_TITLE_FLOOR: f32 = 116.0;
-/// ... and the least beside the short card's columns, whose title has no
+/// The room the short card's second line has before it names the album.
+const ALBUM_FLOOR: f32 = 165.0;
+/// The least title the short card's stars leave in its columns, where it has no
 /// line to itself: a long album still reads whole.
 const SHORT_STARS_TITLE_FLOOR: f32 = 280.0;
 /// The keys in one column beside the small cover.
@@ -441,7 +446,7 @@ fn controls(
         data.room.card(body),
         [
             (song_text_box(data, body, seats.song), song_press()),
-            (seats.song, song(data, m, small_fit, ink)),
+            (seats.song, song(data, m, seats.song, small_fit, ink)),
             (seats.stars, stars),
             (seats.heart, heart),
             (seats.app_menu, app_menu),

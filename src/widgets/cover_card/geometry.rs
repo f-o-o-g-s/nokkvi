@@ -1099,6 +1099,17 @@ pub(super) fn song_text_width(body: &Body, extras: Extras, keys: f32) -> f32 {
     body.rows() - keys - BUTTON_INSET - corner_width(false, true, extras)
 }
 
+/// Whether the line under the title names the album after the artist, given the
+/// song's box. A short card starts to with its small cover there, once a usual
+/// pair fits: cut after the artist's name it read as a fault. By the box alone,
+/// which no song changes there.
+pub(super) fn names_album(room: CardRoom, song: Rectangle) -> bool {
+    match room.short() {
+        Some(line) => line >= ShortLine::Cover && song.width - BUTTON_INSET >= ALBUM_FLOOR,
+        None => !room.compact(),
+    }
+}
+
 /// Whether the card in `body` has the width for the song's stars in its song
 /// row, left of the heart, with `keys` px given to the mode keys: the title
 /// keeps at least [`STARS_TITLE_FLOOR`]. The card never grows for them, and

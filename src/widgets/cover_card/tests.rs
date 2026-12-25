@@ -716,6 +716,34 @@ fn the_short_card_grows_a_part_at_a_time() {
     assert_eq!(line(1236.0, true), None);
 }
 
+/// The short card names the album once its line holds a usual one after the
+/// artist, and from there on at every width.
+#[test]
+fn the_short_card_names_the_album_once_it_fits() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for app_menu in [false, true] {
+        let names = |width: f32| {
+            let room = short_room(width, app_menu);
+            let body = card_body(room);
+            let holds = Holds {
+                stars: false,
+                song: true,
+                extras: Extras {
+                    keys: false,
+                    dots: true,
+                    app_menu,
+                },
+                small_keys: false,
+            };
+            let seats = Seats::new(&body, room.group_top(&body), holds, 0.0);
+            names_album(room, seats.song)
+        };
+        let first = (228..2600_u16).find(|width| names(f32::from(*width)));
+        assert_eq!(first, Some(if app_menu { 478 } else { 446 }));
+        assert!((first.unwrap()..2600).all(|width| names(f32::from(width))));
+    }
+}
+
 /// Everything on the short card is inside it and touches nothing else, at
 /// every width, the app menu there or not.
 #[test]

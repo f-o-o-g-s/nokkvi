@@ -113,7 +113,7 @@ fn play_button(bar: &PlayerBarViewData, side: f32) -> Element<'static, PlayerBar
 
 /// The title and, under it, the artist and album (a station: its name and
 /// the stream's title).
-fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
+fn song_lines(bar: &PlayerBarViewData, names_album: bool) -> (String, String) {
     let join = |parts: &[&str]| {
         parts
             .iter()
@@ -128,10 +128,10 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
             join(&[bar.track_artist.as_str(), bar.track_title.as_str()]),
         ),
         None => {
-            let album = if compact {
-                ""
-            } else {
+            let album = if names_album {
                 bar.track_album.as_str()
+            } else {
+                ""
             };
             (
                 bar.track_title.clone(),
@@ -213,7 +213,7 @@ pub(super) fn modes_menu(
     // skips of the wide card, which has the room for larger ones, as has the
     // short one, whose only way to the modes this is.
     let larger = data.room.wide() || data.room.short().is_some();
-    let dots = if larger { 20.0 } else { SMALL_ICON };
+    let dots = if larger { DOTS_ICON } else { SMALL_ICON };
     let trigger = PlayerModesMenu::new(
         card_mode_rows(bar, data.mode_keys, narrow),
         |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
@@ -295,11 +295,12 @@ pub(super) fn song_stars(
 pub(super) fn song(
     data: &CoverCardData<'_>,
     m: Metrics,
+    at: Rectangle,
     small_keys: Option<SmallKeys>,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
-    let (title, subtitle) = song_lines(bar, data.room.compact());
+    let (title, subtitle) = song_lines(bar, names_album(data.room, at));
     // Alone where nothing plays, the title stands on the middle of the wide
     // card, and of the short one's line beside the transport.
     let no_second_line = subtitle.is_empty() && (data.room.wide() || data.room.short().is_some());
@@ -347,7 +348,7 @@ pub(super) fn song(
 /// click on the song presses, so the empty stretch after a short title is
 /// not a button.
 pub(super) fn song_text_box(data: &CoverCardData<'_>, body: &Body, song: Rectangle) -> Rectangle {
-    let (title, subtitle) = song_lines(data.bar, data.room.compact());
+    let (title, subtitle) = song_lines(data.bar, names_album(data.room, song));
     let title = text_width(
         &title,
         TextFace::new(body.m.title, theme::weighted_ui_font(Weight::Semibold)),
