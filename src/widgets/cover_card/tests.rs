@@ -707,11 +707,15 @@ fn the_short_card_grows_a_part_at_a_time() {
         assert_eq!(line(width, false), Some(holds), "{width}");
     }
     assert_eq!(line(1140.0, false), None, "three columns");
-    // The app menu takes its own width of every step, and none goes back.
+    // The app menu takes its own width of the steps before the transport is in
+    // the middle, and none goes back.
     let mut last = ShortLine::Least;
     for width in 228..1236_u16 {
         let holds = line(f32::from(width), true).expect("no columns yet");
         assert!(holds >= last, "{width}: {last:?} to {holds:?}");
+        // The title at its left decides these, so the menu costs them nothing.
+        assert_eq!(holds >= ShortLine::Centred, width >= 690, "{width}");
+        assert_eq!(holds >= ShortLine::Modes, width >= 770, "{width}");
         last = holds;
     }
     assert_eq!(last, ShortLine::Modes);
@@ -884,8 +888,8 @@ fn no_song_moves_a_control_on_the_short_card() {
 
 /// From the wide card's step the short one stands in the same columns: the
 /// transport and the seek bar on the same x, keys of the same size, so a
-/// window dragged lower moves them up and never aside. Its stars come only
-/// beside a long title.
+/// window dragged lower moves them up and never aside. The song keeps one room
+/// however wide the card, and a station has the whole column.
 #[test]
 fn the_short_wide_card_keeps_the_wide_ones_columns() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -905,10 +909,14 @@ fn the_short_wide_card_keeps_the_wide_ones_columns() {
                     extras,
                     small_keys: false,
                 };
-                (
-                    Seats::new(&body, room.group_top(&body), holds, 0.0),
-                    holds.stars,
-                )
+                let station = Holds {
+                    song: false,
+                    ..holds
+                };
+                let of = |holds| Seats::new(&body, room.group_top(&body), holds, 0.0);
+                let side = body.columns.expect("columns").side;
+                assert_eq!(of(station).song.width, side + BUTTON_INSET, "{width}");
+                (of(holds), holds.stars)
             };
             let ((tall, _), (short, stars)) = (seats(132.0), seats(SHORT_CARD));
             assert_eq!(
@@ -920,7 +928,7 @@ fn the_short_wide_card_keeps_the_wide_ones_columns() {
             assert_eq!(tall.key_row.size(), short.key_row.size(), "{width}");
             assert_eq!(short.song.center_y(), SHORT_CARD / 2.0);
             assert_eq!(short.heart.center_y(), short.transport.center_y());
-            // The heart, and the stars from where they fit before it, stay
+            // The heart, and the stars from where they fit after it, stay
             // with the song: at one place however wide the card.
             assert_eq!(short.song.x + short.song.width, 324.0, "{width}");
             assert_eq!(short.heart.x, 328.0, "{width}");

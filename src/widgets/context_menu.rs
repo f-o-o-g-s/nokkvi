@@ -1559,7 +1559,9 @@ fn tight_air<Message>(
     let limits = layout::Limits::new(Size::ZERO, Size::new(window.width, f32::INFINITY));
     menu.layout(&mut tree, renderer, &limits);
     let over = tree.size.height - (window.height - 2.0 * WINDOW_INSET);
-    (over > 0.0).then(|| (ROW_AIR - over / (2.0 * rows as f32)).max(LEAST_ROW_AIR))
+    // A hair to spare: rows that fill the room to the last bit can round over
+    // it, and iced draws a scrollbar for that.
+    (over > 0.0).then(|| (ROW_AIR - (over + 0.05) / (2.0 * rows as f32)).max(LEAST_ROW_AIR))
 }
 
 /// The scrollbar of a menu taller than the window: thin, over the rows'
@@ -2423,7 +2425,7 @@ mod tests {
             };
             let (tall, least) = (whole(ROW_AIR), whole(LEAST_ROW_AIR));
             assert!(tall - least >= 99.0, "{tall} to {least}");
-            for height in (200..800_u16).step_by(7).map(f32::from) {
+            for height in (200..800_u16).map(f32::from) {
                 let mut state = State::new();
                 let mut menu = None;
                 let window = Size::new(400.0, height);
@@ -2444,7 +2446,11 @@ mod tests {
                 let room = height - 2.0 * WINDOW_INSET;
                 assert!((drawn - tall.min(room)).abs() < 0.1, "{height}: {drawn}");
                 // What the rows need beside what they are shown in.
-                let content = state.menu_tree.children[0].children[0].size.height + 8.0;
+                let scrolling = &state.menu_tree.children[0];
+                let content = scrolling.children[0].size.height;
+                // iced draws the scrollbar over the least hair too many.
+                assert_eq!(content > scrolling.size.height, room < least, "{height}");
+                let content = content + 8.0;
                 assert!(
                     (content - tall.min(room.max(least))).abs() < 0.1,
                     "{height}: {content}"

@@ -1149,9 +1149,10 @@ pub(super) fn names_album(room: CardRoom, song: Rectangle) -> bool {
     }
 }
 
-/// Whether the card in `body` has the width for the song's stars in its song
-/// row, left of the heart, with `keys` px given to the mode keys: the title
-/// keeps at least [`STARS_TITLE_FLOOR`]. The card never grows for them, and
+/// Whether the card in `body` has the width for the song's stars. In a tall
+/// card's song row, left of the heart, with `keys` px given to the mode keys:
+/// the title keeps at least [`STARS_TITLE_FLOOR`]. In the short card's columns,
+/// after the heart: the title keeps the room it has at the step. The card never grows for them, and
 /// the small cover, the transport and the volume never give way to them:
 /// they give way first. One answer for the drawing and its tests.
 pub(super) fn stars_fit(body: &Body, extras: Extras, keys: f32) -> bool {
