@@ -569,7 +569,7 @@ impl Nokkvi {
                 return Task::none();
             };
             self.similar_page.common.clear_multi_selection();
-            self.similar_page.common.handle_set_offset(i, total);
+            self.similar_page.common.handle_centre_offset(i, total);
             return center_dispatch(&self.similar_page, i);
         };
 
@@ -628,51 +628,35 @@ impl Nokkvi {
             if let Some(page) = self.view_page_mut(view) {
                 page.common_mut().clear_multi_selection();
             }
-            // Pre-mutation phase: each view computes its own total / runs
-            // its expansion-aware offset adjustment. This stays per-view —
-            // not addressed by `slot_list_message`.
-            match view {
-                View::Queue => {
-                    let total = self.filter_queue_songs().len();
-                    self.queue_page.common.handle_centre_offset(i, total);
-                }
-                View::Albums => {
-                    self.albums_page.expansion.handle_set_offset(
-                        i,
-                        &self.library.albums,
-                        &mut self.albums_page.common,
-                    );
-                }
-                View::Artists => {
-                    self.artists_page.expansion.handle_set_offset(
-                        i,
-                        &self.library.artists,
-                        &mut self.artists_page.common,
-                    );
-                }
-                View::Songs => {
-                    let total = self.library.songs.len();
-                    self.songs_page.common.handle_set_offset(i, total);
-                }
+            // The row's number as drawn: Genres keeps an open genre, whose
+            // albums count above the ones after it (Albums and Artists closed
+            // theirs above).
+            let (row, total) = match view {
+                View::Queue => (i, self.filter_queue_songs().len()),
+                View::Albums => (i, self.library.albums.len()),
+                View::Artists => (i, self.library.artists.len()),
+                View::Songs => (i, self.library.songs.len()),
                 View::Genres => {
-                    self.genres_page.expansion.handle_set_offset(
-                        i,
-                        &self.library.genres,
-                        &mut self.genres_page.common,
-                    );
+                    let genres = &self.library.genres;
+                    let open = &self.genres_page.expansion;
+                    (
+                        open.flat_index_of_parent(i, genres, |g| &g.id),
+                        open.flattened_len(genres),
+                    )
                 }
-                View::Radios => {
-                    let total = self.library.radio_stations.len();
-                    self.radios_page.common.handle_set_offset(i, total);
-                }
-                View::Playlists | View::Harbour | View::Settings | View::PlaylistEditor => {
-                    return Task::none();
-                }
+                View::Radios
+                | View::Playlists
+                | View::Harbour
+                | View::Settings
+                | View::PlaylistEditor => return Task::none(),
+            };
+            if let Some(page) = self.view_page_mut(view) {
+                page.common_mut().handle_centre_offset(row, total);
             }
             // Dispatch phase: uniform via `slot_list_message` so the
             // per-view handler's artwork-loading code still runs.
             self.view_page(view)
-                .map_or_else(Task::none, |page| center_dispatch(page, i))
+                .map_or_else(Task::none, |page| center_dispatch(page, row))
         } else {
             // Item not in loaded buffer — start a center-only find chain that
             // clears the active search, restarts pagination from offset 0,

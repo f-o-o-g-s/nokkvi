@@ -4,11 +4,13 @@ use iced::Task;
 use nokkvi_data::{audio, types::song::SongCover};
 
 use super::{
+    GenresTarget, PlaylistsTarget,
     components::{
         ArtworkGate, prefetch_album_artwork_tasks, prefetch_song_artwork_tasks,
         queue_row_artwork_tasks, song_cover_entry,
     },
     editor::EditorTarget,
+    list_target::ListTarget,
     queue::QueueTarget,
 };
 use crate::{
@@ -229,6 +231,13 @@ impl Nokkvi {
                     tasks.push(task);
                 }
                 Task::batch(tasks)
+            }
+            // A list asks for its covers without a click, which would select.
+            View::Genres if self.genres_page.common.slot_list.list().is_some() => {
+                GenresTarget::on_show(self)
+            }
+            View::Playlists if self.playlists_page.common.slot_list.list().is_some() => {
+                PlaylistsTarget::on_show(self)
             }
             View::Genres if !self.library.genres.is_empty() => {
                 // Re-dispatch a SetOffset to trigger collage artwork loading

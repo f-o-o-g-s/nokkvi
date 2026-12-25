@@ -363,7 +363,13 @@ macro_rules! impl_expansion_update {
             }
             $children_msg($loaded_id, $loaded) => {
                 let children = $children;
-                $self.expansion.set_children($loaded_id, children, $items, &mut $self.common);
+                $self.expansion.land_children(
+                    $loaded_id,
+                    children,
+                    $items,
+                    $id_fn,
+                    &mut $self.common,
+                );
                 Ok((Task::none(), $action_none))
             }
 

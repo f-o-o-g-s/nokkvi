@@ -36,9 +36,10 @@ pub(crate) const LARGE_ARTWORK_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 /// — at ~3-6KB per 80px handle the cap stays a few MB.
 const MINI_ARTWORK_CACHE_CAPACITY: NonZeroUsize =
     NonZeroUsize::new(1024).expect("capacity must be > 0");
-/// Capacity for the per-target collage mini LRU (genre or playlist).
+/// Capacity for the per-target collage mini LRU (genre or playlist): a list
+/// fetches for about 117 rows at once, and those must not push each other out.
 const COLLAGE_MINI_CACHE_CAPACITY: NonZeroUsize =
-    NonZeroUsize::new(100).expect("capacity must be > 0");
+    NonZeroUsize::new(256).expect("capacity must be > 0");
 /// Capacity for the per-target collage tile LRU (genre or playlist).
 const COLLAGE_ARTWORK_CACHE_CAPACITY: NonZeroUsize =
     NonZeroUsize::new(100).expect("capacity must be > 0");
@@ -49,10 +50,9 @@ const RADIO_ART_CACHE_CAPACITY: NonZeroUsize =
     NonZeroUsize::new(256).expect("capacity must be > 0");
 /// Capacity for the mini custom playlist artwork LRU (`playlist_id -> Handle`).
 /// Mirrors the collage-mini cap: custom covers are one image per playlist and
-/// only playlists whose `uploaded_image` is set ever fetch, so 100 covers a
-/// full viewport plus generous scrollback.
+/// only playlists whose `uploaded_image` is set ever fetch.
 const PLAYLIST_CUSTOM_ART_CACHE_CAPACITY: NonZeroUsize =
-    NonZeroUsize::new(100).expect("capacity must be > 0");
+    NonZeroUsize::new(256).expect("capacity must be > 0");
 /// Capacity for the large custom playlist artwork LRU (`playlist_id -> Handle`).
 /// The panel shows one at a time; a small cap keeps back-navigation instant
 /// without holding many resolution-sized images.

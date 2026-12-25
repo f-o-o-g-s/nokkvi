@@ -410,6 +410,9 @@ pub struct StickyHeader {
     pub y: f32,
 }
 
+/// Rows of a parent that must show once it is opened.
+const ROWS_OPENED: usize = 3;
+
 /// How many rows a followed song keeps in view below it.
 const ROWS_BELOW: usize = 2;
 
@@ -552,6 +555,47 @@ impl ListViewport {
         let top = self.layout.tops[group.header_row];
         let end = self.layout.tops[group.end_row] - f64::from(self.height);
         self.set_scroll(top.min(end.max(self.scroll)))
+    }
+
+    /// Bring in the rows of `parent`, just opened, moving as little as that
+    /// takes: nothing while [`ROWS_OPENED`] of them show, or all it has; else
+    /// just enough for those, the parent never pushed out over the top. One
+    /// the user scrolled away from stays away.
+    pub fn reveal_opened(&mut self, parent: usize) -> bool {
+        let layout = &self.layout;
+        let opened = layout
+            .groups
+            .iter()
+            .find(|group| group.lead == Some(parent));
+        let (Some(group), true) = (opened, self.shows_song(parent)) else {
+            return false;
+        };
+        let last = group.items.end.min(group.items.start + ROWS_OPENED) - 1;
+        let end = layout.tops[layout.item_rows[last] + 1] - f64::from(self.height);
+        let top = layout.tops[group.header_row];
+        end > self.scroll && self.set_scroll(end.min(top))
+    }
+
+    /// Where in the window `item`'s row starts, as the user sees it: at the
+    /// top for an open parent held there. `None` while it is out of sight.
+    pub fn shown_at(&self, item: usize) -> Option<f32> {
+        self.shows_song(item)
+            .then(|| self.row_y(self.layout.item_rows[item]).max(0.0))
+    }
+
+    /// Scroll `item` to `y` in the window, or as near as shows it whole.
+    pub fn hold_at(&mut self, item: usize, y: f32) {
+        if let Some(&row) = self.layout.item_rows.get(item) {
+            self.set_scroll(self.layout.tops[row] - f64::from(y));
+            self.reveal(item);
+        }
+    }
+
+    /// Scroll back to where the list was, `item` in sight whatever has become
+    /// of that place.
+    pub fn go_back(&mut self, scroll: f64, item: usize) {
+        self.set_scroll(scroll);
+        self.reveal(item);
     }
 
     /// The room a held header takes above `item`.

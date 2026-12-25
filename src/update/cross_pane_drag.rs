@@ -233,18 +233,36 @@ impl Nokkvi {
         // Every press names its own list afresh: the last drag's must not
         // outlive it.
         self.cross_pane_drag.source = None;
-        let (source, pressed_index) = match self.hovered_drag_source() {
+        let (source, pressed) = match self.hovered_drag_source() {
             // The row a list holds at its top is that row still.
             Some((
                 source,
-                HoveredSlot::Item { item_index, .. } | HoveredSlot::Held { item_index, .. },
-            )) => (source, item_index),
+                slot @ (HoveredSlot::Item {
+                    item_index,
+                    items_len,
+                    ..
+                }
+                | HoveredSlot::Held {
+                    item_index,
+                    items_len,
+                    ..
+                }),
+            )) => {
+                let list = &self.drag_source_common(source).slot_list;
+                // An album's header stands for all its songs.
+                let rows = list
+                    .list()
+                    .and_then(|_| list.items_at_slot(slot.slot_index(), items_len))
+                    .unwrap_or(item_index..item_index + 1);
+                (source, rows)
+            }
             Some((_, HoveredSlot::Empty { .. })) | None => return Task::none(),
         };
 
         self.cross_pane_drag.source = Some(source);
         self.cross_pane_drag.press_origin = Some(self.cross_pane_drag.last_cursor_position);
-        self.cross_pane_drag.pressed_item = Some(pressed_index);
+        self.cross_pane_drag.pressed_item = Some(pressed.start);
+        self.cross_pane_drag.pressed_rows = pressed.len();
 
         // Selection mutation is deferred to `handle_cross_pane_drag_moved`
         // once the drag threshold is exceeded. Mutating on press would
@@ -258,7 +276,7 @@ impl Nokkvi {
         // `SlotListPageMessage::SelectionToggle` retain full ownership of the
         // click-to-select behaviour.
 
-        debug!(" [DRAG] Press on browser pane: item_index={pressed_index}");
+        debug!(" [DRAG] Press on browser pane: rows {pressed:?}");
 
         Task::none()
     }
@@ -291,22 +309,23 @@ impl Nokkvi {
                     // press. Press-time mutation conflicted with the
                     // checkbox toggle.
                     //
-                    // If the pressed item is already in the multi-
-                    // selection, the whole batch is dragged. Otherwise,
-                    // clear and select only the pressed item (matching
-                    // evaluate_context_menu semantics).
+                    // If the pressed item (every song of a pressed album
+                    // header) is already in the multi-selection, the whole
+                    // batch is dragged. Otherwise, clear and select only what
+                    // was pressed (matching evaluate_context_menu semantics).
                     let selection_count = if let (Some(source), Some(pressed_index)) =
                         (self.drag_source(), self.cross_pane_drag.pressed_item)
                     {
+                        let pressed =
+                            pressed_index..pressed_index + self.cross_pane_drag.pressed_rows;
                         let common = self.drag_source_common_mut(source);
-                        if common.slot_list.selected_indices.contains(&pressed_index) {
-                            common.slot_list.selected_indices.len()
-                        } else {
+                        let selected = &common.slot_list.selected_indices;
+                        if !pressed.clone().all(|row| selected.contains(&row)) {
                             common.clear_multi_selection();
-                            common.slot_list.selected_indices.insert(pressed_index);
+                            common.slot_list.selected_indices.extend(pressed);
                             common.slot_list.anchor_index = Some(pressed_index);
-                            1
                         }
+                        common.slot_list.selected_indices.len()
                     } else {
                         1
                     };
