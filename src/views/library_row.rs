@@ -242,6 +242,16 @@ pub(crate) struct RowTicks {
 }
 
 impl RowTicks {
+    /// A cover and both names, and nothing after them: Radios, whose columns
+    /// are fixed.
+    pub(crate) fn names_alone() -> Self {
+        Self {
+            cover: true,
+            artist: true,
+            ..Self::default()
+        }
+    }
+
     /// The ticks of a view's list, and what its `sort` brings in: a value the
     /// list is sorted by shows whether its column is ticked or not, and
     /// without a column in this view it gets [`LibraryCell::Sorted`]. `None`
@@ -626,6 +636,29 @@ impl LibraryRows {
         cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
         ctx: &SlotListRowContext,
     ) -> Element<'a, M> {
+        self.lit_row(row, columns, cell, ctx, false)
+    }
+
+    /// [`Self::row`] of what is playing now, filled like the Queue's playing
+    /// row. The view lays the glow over its button (`glow_overlay`).
+    pub(crate) fn playing_row<'a, M: Clone + 'static>(
+        &self,
+        row: LibraryRow<'a, M>,
+        columns: &LineColumns<LibraryCell>,
+        cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, M> {
+        self.lit_row(row, columns, cell, ctx, true)
+    }
+
+    fn lit_row<'a, M: Clone + 'static>(
+        &self,
+        row: LibraryRow<'a, M>,
+        columns: &LineColumns<LibraryCell>,
+        cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
+        ctx: &SlotListRowContext,
+        playing: bool,
+    ) -> Element<'a, M> {
         let LibraryRow {
             form,
             index,
@@ -648,12 +681,12 @@ impl LibraryRows {
                     note: note.filter(|_| columns.whole),
                     short_note: None,
                 };
-                let style = ctx.slot_style(false, false, 1);
+                let style = ctx.slot_style(playing, playing, 1);
                 return header_row(header, columns, cell, &self.row, self.open, style);
             }
             RowForm::Child => (&self.child, 1, false),
         };
-        let style = ctx.slot_style(false, false, depth);
+        let style = ctx.slot_style(playing, playing, depth);
         // On one line the figures stand on the name's baseline.
         let (beside, second) = if two_lines {
             (sizes.small, SecondName::Under)

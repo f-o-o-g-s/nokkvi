@@ -22,6 +22,7 @@ pub(crate) mod playlist_editor;
 pub(crate) mod playlists;
 pub(crate) mod queue;
 pub(crate) mod radios;
+mod radios_list;
 pub(crate) mod row_menu;
 pub(crate) mod settings;
 pub(crate) mod similar;

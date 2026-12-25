@@ -327,6 +327,8 @@ pub(crate) enum RowCover<'a> {
     /// The four covers a playlist or a genre is known by. A small cover shows
     /// the first alone.
     Tiles(Vec<&'a Handle>),
+    /// A glyph in this ink where there is no picture: a station without a logo.
+    Glyph(&'static str, iced::Color),
 }
 
 impl<'a> RowCover<'a> {
@@ -338,6 +340,17 @@ impl<'a> RowCover<'a> {
             }
             Self::Tiles(tiles) => {
                 slot_list::slot_list_artwork_quad_column(&tiles, size, true, false, 1.0)
+            }
+            Self::Glyph(icon, ink) => {
+                let side = Length::Fixed((size * 0.55).round());
+                let glyph = crate::embedded_svg::svg_widget(icon)
+                    .width(side)
+                    .height(side)
+                    .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
+                container(glyph)
+                    .center_x(Length::Fixed(size))
+                    .center_y(Length::Fixed(size))
+                    .boxed()
             }
         }
     }
