@@ -2048,14 +2048,13 @@ pub trait ColumnPersist: Copy + Send + 'static {
     fn apply_to_settings(self, sm: &mut SettingsManager, value: bool) -> Result<()>;
 }
 
-/// A tick in the Queue's List and Albums. The set it changes is the store's,
-/// so the first one copies what the store says Slots shows.
-impl ColumnPersist for crate::types::queue_list_columns::QueueListColumn {
+/// A tick in a view's list. The set it changes is the store's, so the first one
+/// copies what the store says Slots shows.
+impl<C: crate::types::list_columns::ListColumn> ColumnPersist for C {
     fn apply_to_settings(self, sm: &mut SettingsManager, value: bool) -> Result<()> {
         let player = &mut sm.settings.player;
-        player
-            .queue_list_columns
-            .set(self, value, |column| column.in_slots(&player.view_columns));
+        let slots = player.view_columns.clone();
+        C::stored_in(player).set(self, value, |column| column.in_slots(&slots));
         sm.save()
     }
 }
@@ -2101,6 +2100,13 @@ mod sentinel_roundtrip_tests {
         let path = tmp.path().join("test_settings.redb");
         let storage = StateStorage::new(path).expect("StateStorage::new");
         (SettingsManager::for_test_with_player(storage, player), tmp)
+    }
+
+    /// A list's set of columns that no longer follows Slots.
+    fn own_columns(names: &[&str]) -> crate::types::list_columns::ListColumns {
+        crate::types::list_columns::ListColumns::Own(
+            names.iter().map(ToString::to_string).collect(),
+        )
     }
 
     /// The sentinel's Parametric band list.
@@ -2170,10 +2176,13 @@ mod sentinel_roundtrip_tests {
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
             queue_layout: crate::types::player_settings::QueueLayout::Albums, // default Slots
             queue_row_height: crate::types::player_settings::QueueRowHeight::OneLine, // default Two Lines
-            queue_list_columns: crate::types::queue_list_columns::QueueListColumns::Own(vec![
-                "stars".to_string(),
-                "artist".to_string(),
-            ]), // default Same as Slots
+            queue_list_columns: own_columns(&["stars", "artist"]), // default Same as Slots
+            songs_list_columns: own_columns(&["artist", "plays"]),
+            albums_list_columns: own_columns(&["songcount"]),
+            artists_list_columns: own_columns(&["stars", "albumcount"]),
+            genres_list_columns: own_columns(&["index"]),
+            playlists_list_columns: own_columns(&["updatedat"]),
+            similar_list_columns: own_columns(&["artist"]),
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
@@ -3825,6 +3834,12 @@ q = 2
             "interface.nav_tab_order",
             "interface.nav_hidden_items",
             "interface.queue_list_columns",
+            "interface.songs_list_columns",
+            "interface.albums_list_columns",
+            "interface.artists_list_columns",
+            "interface.genres_list_columns",
+            "interface.playlists_list_columns",
+            "interface.similar_list_columns",
             "interface.player_bar_menu_modes",
             "interface.pane_layout",
             "interface.saved_layouts",
@@ -3912,10 +3927,34 @@ q = 2
             out.nav_hidden_items, src.nav_hidden_items,
             "nav_hidden_items residual"
         );
-        // queue_list_columns (QueueListColumns, Interface).
+        // The *_list_columns (ListColumns, Interface).
         assert_eq!(
             out.queue_list_columns, src.queue_list_columns,
             "queue_list_columns residual"
+        );
+        assert_eq!(
+            out.songs_list_columns, src.songs_list_columns,
+            "songs_list_columns residual"
+        );
+        assert_eq!(
+            out.albums_list_columns, src.albums_list_columns,
+            "albums_list_columns residual"
+        );
+        assert_eq!(
+            out.artists_list_columns, src.artists_list_columns,
+            "artists_list_columns residual"
+        );
+        assert_eq!(
+            out.genres_list_columns, src.genres_list_columns,
+            "genres_list_columns residual"
+        );
+        assert_eq!(
+            out.playlists_list_columns, src.playlists_list_columns,
+            "playlists_list_columns residual"
+        );
+        assert_eq!(
+            out.similar_list_columns, src.similar_list_columns,
+            "similar_list_columns residual"
         );
         // player_bar_menu_modes (Vec<String>, Interface).
         assert_eq!(
@@ -4819,7 +4858,7 @@ mod reload_tests {
     #[test]
     fn the_queues_list_columns_hold_through_a_restart() {
         use super::ColumnPersist as _;
-        use crate::types::queue_list_columns::{QueueListColumn, QueueListColumns};
+        use crate::types::list_columns::{ListColumn, ListColumns, QueueListColumn};
 
         let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -4828,7 +4867,8 @@ mod reload_tests {
         let shown = |mgr: &SettingsManager| {
             let live = mgr.get_player_settings();
             QueueListColumn::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&column| {
                     live.queue_list_columns
                         .shows(column, |each| each.in_slots(&live.view_columns))
@@ -4872,7 +4912,7 @@ mod reload_tests {
         assert!(mgr.get_player_settings().view_columns.queue_show_plays);
 
         // Every tick off is a choice of its own, never "nothing chosen yet".
-        for column in QueueListColumn::ALL {
+        for &column in QueueListColumn::ALL {
             column.apply_to_settings(&mut mgr, false).expect("save");
         }
         drop(mgr);
@@ -4881,7 +4921,7 @@ mod reload_tests {
         assert!(shown(&mgr).is_empty());
 
         // Verbose writes a set left alone by its word, and reads it back so.
-        mgr.settings.player.queue_list_columns = QueueListColumns::SameAsSlots;
+        mgr.settings.player.queue_list_columns = ListColumns::SameAsSlots;
         mgr.set_verbose_config(crate::types::player_settings::VerboseConfig::On)
             .expect("save");
         mgr.write_all_toml_public().expect("write");
@@ -4894,22 +4934,93 @@ mod reload_tests {
             opened(&redb, &path)
                 .get_player_settings()
                 .queue_list_columns,
-            QueueListColumns::SameAsSlots
+            ListColumns::SameAsSlots
         );
+    }
+
+    /// Each view's list has a set of its own: a tick made there is stored under
+    /// the view's own key, holds through a restart, and changes neither what its
+    /// Slots shows nor any other list.
+    #[test]
+    fn a_tick_in_one_views_list_is_that_lists_alone() {
+        use super::ColumnPersist as _;
+        use crate::types::list_columns::{
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, ListColumn, ListColumns,
+            PlaylistsListColumn, QueueListColumn, SimilarListColumn, SongsListColumn,
+        };
+
+        /// Every list's set, by its key.
+        fn sets(mgr: &SettingsManager) -> std::collections::BTreeMap<String, serde_json::Value> {
+            let player = serde_json::to_value(&mgr.settings.player).expect("serialize");
+            let player = player.as_object().expect("a map").clone();
+            player
+                .into_iter()
+                .filter(|(key, _)| key.ends_with("_list_columns"))
+                .collect()
+        }
+
+        fn tick_first<C: ListColumn>() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+            std::fs::write(&path, "[settings]\nqueue_show_plays = true\n").expect("seed");
+            let mut mgr = opened(&redb, &path);
+            let (before, slots) = (sets(&mgr), mgr.settings.player.view_columns.clone());
+            assert_eq!(before.len(), 7);
+            assert_eq!(
+                *C::set_in(&mgr.get_player_settings()),
+                ListColumns::SameAsSlots
+            );
+
+            // Thumbnail is a column of every view, on in a store that never
+            // named it.
+            let column = *C::ALL
+                .iter()
+                .find(|column| column.key() == "thumbnail")
+                .expect("a thumbnail column");
+            let left: Vec<_> = C::ALL
+                .iter()
+                .filter(|each| **each != column && each.in_slots(&slots))
+                .map(|each| each.key().to_string())
+                .collect();
+            column.apply_to_settings(&mut mgr, false).expect("save");
+            drop(mgr);
+
+            let mgr = opened(&redb, &path);
+            assert_eq!(
+                *C::set_in(&mgr.get_player_settings()),
+                ListColumns::Own(left)
+            );
+            assert_eq!(mgr.settings.player.view_columns, slots, "{}", C::SETTING);
+            let changed: Vec<_> = sets(&mgr)
+                .into_iter()
+                .filter(|(key, set)| before[key] != *set)
+                .map(|(key, _)| key)
+                .collect();
+            assert_eq!(changed, [C::SETTING]);
+        }
+
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        tick_first::<QueueListColumn>();
+        tick_first::<SongsListColumn>();
+        tick_first::<AlbumsListColumn>();
+        tick_first::<ArtistsListColumn>();
+        tick_first::<GenresListColumn>();
+        tick_first::<PlaylistsListColumn>();
+        tick_first::<SimilarListColumn>();
     }
 
     /// Both of the Queue's list settings from an app.redb or a config.toml that
     /// is older than they are, and One Line through a restart and back.
     #[test]
     fn an_older_store_opens_the_queue_as_it_was() {
-        use crate::types::{player_settings::QueueRowHeight, queue_list_columns::QueueListColumns};
+        use crate::types::{list_columns::ListColumns, player_settings::QueueRowHeight};
 
         let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
         let look = |mgr: &SettingsManager| {
             let live = mgr.get_player_settings();
             (live.queue_row_height, live.queue_list_columns)
         };
-        let as_before = (QueueRowHeight::TwoLines, QueueListColumns::SameAsSlots);
+        let as_before = (QueueRowHeight::TwoLines, ListColumns::SameAsSlots);
         for (redb_too, config) in [
             (true, None),
             (false, Some("[settings]\nqueue_layout = \"albums\"\n")),
@@ -4951,7 +5062,7 @@ mod reload_tests {
     /// the reload names it.
     #[test]
     fn a_mistyped_list_of_columns_keeps_the_ones_in_effect() {
-        use crate::types::queue_list_columns::QueueListColumns;
+        use crate::types::list_columns::ListColumns;
 
         let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -4965,7 +5076,7 @@ mod reload_tests {
         };
         write("[\"stars\", \"bpm\"]");
         let mut mgr = opened(&redb, &path);
-        let own = QueueListColumns::Own(vec!["stars".to_string(), "bpm".to_string()]);
+        let own = ListColumns::Own(vec!["stars".to_string(), "bpm".to_string()]);
         assert_eq!(mgr.get_player_settings().queue_list_columns, own);
 
         write("\"stars, artist\"");

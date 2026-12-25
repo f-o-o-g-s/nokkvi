@@ -12,8 +12,8 @@ use iced::{
 };
 use nokkvi_data::{
     types::{
+        list_columns::{ListColumn, QueueListColumn},
         player_settings::{QueueLayout, QueueRowHeight},
-        queue_list_columns::QueueListColumn,
     },
     utils::noun::Noun,
 };
@@ -1087,8 +1087,8 @@ impl QueuePage {
             QueueLayout::List | QueueLayout::Albums => HeaderMenu::view_columns(
                 crate::View::Queue,
                 QueueListColumn::ALL
-                    .into_iter()
-                    .map(|column| (column, column.label(), self.list_column_shows(column)))
+                    .iter()
+                    .map(|&column| (column, column.label(), self.list_column_shows(column)))
                     .collect(),
                 QueueMessage::ToggleListColumn,
                 QueueMessage::SetOpenMenu,

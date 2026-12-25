@@ -32,6 +32,26 @@
     "stars",
     "artist"
   ],
+  "songs_list_columns": [
+    "artist",
+    "plays"
+  ],
+  "albums_list_columns": [
+    "songcount"
+  ],
+  "artists_list_columns": [
+    "stars",
+    "albumcount"
+  ],
+  "genres_list_columns": [
+    "index"
+  ],
+  "playlists_list_columns": [
+    "updatedat"
+  ],
+  "similar_list_columns": [
+    "artist"
+  ],
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",

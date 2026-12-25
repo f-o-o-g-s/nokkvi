@@ -16,8 +16,8 @@ use iced::{
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
+        list_columns::{ListColumn, QueueListColumn},
         player_settings::{QueueLayout, QueueRowHeight},
-        queue_list_columns::QueueListColumn,
         queue_sort_mode::QueueSortMode,
     },
 };
@@ -2184,7 +2184,7 @@ fn random_moves_never_leave_the_list_broken() {
                 // The columns menu in List and Albums. No store takes the
                 // height here, so it is set as its load would.
                 26 => {
-                    let column = dice.pick(&QueueListColumn::ALL);
+                    let column = dice.pick(QueueListColumn::ALL);
                     let ticks = ticked(&app);
                     let _ = app.update(Message::Queue(QueueMessage::ToggleListColumn(column)));
                     let height = dice.pick(&QueueRowHeight::ALL);

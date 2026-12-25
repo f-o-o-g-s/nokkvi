@@ -23,8 +23,8 @@ pub(crate) use nokkvi_data::types::queue_sort_mode::QueueSortMode;
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
+        list_columns::{ListColumn, ListColumns, QueueListColumn},
         player_settings::{QueueLayout, QueueRowHeight},
-        queue_list_columns::{QueueListColumn, QueueListColumns},
     },
 };
 
@@ -61,7 +61,7 @@ pub struct QueuePage {
     /// The columns of List and Albums, which follow `column_visibility` until
     /// the first tick made there ([`Self::columns_in`]). Persisted to
     /// config.toml.
-    pub list_columns: QueueListColumns,
+    pub list_columns: ListColumns,
     /// Cache of the last `(mode, ascending, queue_len)` that was applied. The
     /// queue sort short-circuits when this matches — covers the common
     /// "user toggles same sort mode again" case and most "queue length
@@ -121,7 +121,7 @@ pub struct QueuePage {
 
 // The columns Slots can hide, in columns-dropdown order (declaration order ==
 // dropdown order via `dropdown_entries`). The title and the artist always show
-// there; List and Albums have a set of their own (`QueueListColumns`).
+// there; List and Albums have a set of their own (`QueueListColumn`).
 super::define_view_columns! {
     QueueColumn => QueueColumnVisibility {
         Select("Select"): select = false => set_queue_show_select @ queue_show_select,
@@ -171,7 +171,7 @@ impl QueuePage {
                 artist: true,
             },
             QueueLayout::List | QueueLayout::Albums => {
-                for column in QueueListColumn::ALL {
+                for &column in QueueListColumn::ALL {
                     if let Some(slots) = slots_column(column) {
                         columns.set(slots, self.list_column_shows(column));
                     }
@@ -628,7 +628,7 @@ impl Default for QueuePage {
             queue_sort_mode: QueueSortMode::Album,
             queue_sorted: false,
             column_visibility: QueueColumnVisibility::default(),
-            list_columns: QueueListColumns::default(),
+            list_columns: ListColumns::default(),
             last_sort_signature: None,
             order_before_sort: None,
             told_scattered: false,

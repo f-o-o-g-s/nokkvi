@@ -4,8 +4,8 @@
 
 use iced::Size;
 use nokkvi_data::types::{
+    list_columns::{ListColumn, ListColumns, QueueListColumn},
     player_settings::{QueueLayout, QueueRowHeight},
-    queue_list_columns::{QueueListColumn, QueueListColumns},
 };
 
 use crate::{
@@ -155,7 +155,7 @@ fn list_and_albums_share_columns_that_leave_slots_alone() {
 /// else.
 #[test]
 fn each_list_tick_flips_its_own_column() {
-    for column in QueueListColumn::ALL {
+    for &column in QueueListColumn::ALL {
         let mut app = app_with(QueueLayout::Albums);
         let on = |app: &Nokkvi| {
             let (_, _, ticks) = menu(app);
@@ -258,7 +258,7 @@ fn the_select_all_bar_follows_the_layouts_own_columns() {
 #[test]
 fn a_settings_load_brings_the_lists_columns() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let own = QueueListColumns::Own(vec!["stars".to_string()]);
+    let own = ListColumns::Own(vec!["stars".to_string()]);
     let settings = nokkvi_data::types::player_settings::LivePlayerSettings {
         queue_list_columns: own.clone(),
         queue_row_height: QueueRowHeight::OneLine,

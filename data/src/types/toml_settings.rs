@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::{
     audio::eq::{CustomEqPreset, EQ_BAND_COUNT, EqBand, EqMode, EqProfile},
     types::{
+        list_columns::ListColumns,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
@@ -22,7 +23,6 @@ use crate::{
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
-        queue_list_columns::QueueListColumns,
         view_columns::ViewColumns,
     },
 };
@@ -152,7 +152,14 @@ pub struct TomlSettings {
     pub queue_row_height: QueueRowHeight,
     /// The columns of the Queue's List and Albums layouts: a list of names, or
     /// `"same_as_slots"` (as a missing key).
-    pub queue_list_columns: QueueListColumns,
+    pub queue_list_columns: ListColumns,
+    /// The columns of each library view's list, written as the Queue's.
+    pub songs_list_columns: ListColumns,
+    pub albums_list_columns: ListColumns,
+    pub artists_list_columns: ListColumns,
+    pub genres_list_columns: ListColumns,
+    pub playlists_list_columns: ListColumns,
+    pub similar_list_columns: ListColumns,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -536,7 +543,13 @@ impl Default for TomlSettings {
             scrollbar_visibility: ScrollbarVisibility::default(),
             queue_layout: QueueLayout::default(),
             queue_row_height: QueueRowHeight::default(),
-            queue_list_columns: QueueListColumns::default(),
+            queue_list_columns: ListColumns::default(),
+            songs_list_columns: ListColumns::default(),
+            albums_list_columns: ListColumns::default(),
+            artists_list_columns: ListColumns::default(),
+            genres_list_columns: ListColumns::default(),
+            playlists_list_columns: ListColumns::default(),
+            similar_list_columns: ListColumns::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),

@@ -4,6 +4,7 @@ use crate::{
     audio::eq::{EQ_BAND_COUNT, EqBand, EqMode},
     types::{
         hotkey_config::HotkeyConfig,
+        list_columns::ListColumns,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
@@ -19,7 +20,6 @@ use crate::{
             deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
-        queue_list_columns::QueueListColumns,
         queue_sort_mode::QueueSortMode,
         sort_mode::SortMode,
         view_columns::ViewColumns,
@@ -140,7 +140,22 @@ crate::player_settings_schema! {
     /// artist (the default) until the first tick made there, then a list of
     /// their own.
     #[serde(default)]
-    same queue_list_columns: QueueListColumns = QueueListColumns::default(),
+    same queue_list_columns: ListColumns = ListColumns::default(),
+    /// The columns of each library view's list: Slots' plus the artist where the
+    /// view names one (the default) until the first tick made in the list, then
+    /// a list of their own.
+    #[serde(default)]
+    same songs_list_columns: ListColumns = ListColumns::default(),
+    #[serde(default)]
+    same albums_list_columns: ListColumns = ListColumns::default(),
+    #[serde(default)]
+    same artists_list_columns: ListColumns = ListColumns::default(),
+    #[serde(default)]
+    same genres_list_columns: ListColumns = ListColumns::default(),
+    #[serde(default)]
+    same playlists_list_columns: ListColumns = ListColumns::default(),
+    #[serde(default)]
+    same similar_list_columns: ListColumns = ListColumns::default(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

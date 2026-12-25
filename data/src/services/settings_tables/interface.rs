@@ -1018,13 +1018,50 @@ define_settings! {
             read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
             write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
         },
-        // `queue_list_columns` persists from the Queue's columns menu in List
-        // and Albums (`QueueListColumn`'s `ColumnPersist`): no Settings row.
+        // The `*_list_columns` persist from the columns menu of a view's list,
+        // the Queue's List and Albums among them (`ColumnPersist` of the
+        // `ListColumn` enums): no Settings row.
         QueueListColumns {
             key: "interface.queue_list_columns",
             toml_apply: |ts, p| p.queue_list_columns = ts.queue_list_columns.clone(),
             read: |src, out| out.queue_list_columns = src.queue_list_columns.clone(),
             write: |ps, ts| ts.queue_list_columns = ps.queue_list_columns.clone(),
+        },
+        SongsListColumns {
+            key: "interface.songs_list_columns",
+            toml_apply: |ts, p| p.songs_list_columns = ts.songs_list_columns.clone(),
+            read: |src, out| out.songs_list_columns = src.songs_list_columns.clone(),
+            write: |ps, ts| ts.songs_list_columns = ps.songs_list_columns.clone(),
+        },
+        AlbumsListColumns {
+            key: "interface.albums_list_columns",
+            toml_apply: |ts, p| p.albums_list_columns = ts.albums_list_columns.clone(),
+            read: |src, out| out.albums_list_columns = src.albums_list_columns.clone(),
+            write: |ps, ts| ts.albums_list_columns = ps.albums_list_columns.clone(),
+        },
+        ArtistsListColumns {
+            key: "interface.artists_list_columns",
+            toml_apply: |ts, p| p.artists_list_columns = ts.artists_list_columns.clone(),
+            read: |src, out| out.artists_list_columns = src.artists_list_columns.clone(),
+            write: |ps, ts| ts.artists_list_columns = ps.artists_list_columns.clone(),
+        },
+        GenresListColumns {
+            key: "interface.genres_list_columns",
+            toml_apply: |ts, p| p.genres_list_columns = ts.genres_list_columns.clone(),
+            read: |src, out| out.genres_list_columns = src.genres_list_columns.clone(),
+            write: |ps, ts| ts.genres_list_columns = ps.genres_list_columns.clone(),
+        },
+        PlaylistsListColumns {
+            key: "interface.playlists_list_columns",
+            toml_apply: |ts, p| p.playlists_list_columns = ts.playlists_list_columns.clone(),
+            read: |src, out| out.playlists_list_columns = src.playlists_list_columns.clone(),
+            write: |ps, ts| ts.playlists_list_columns = ps.playlists_list_columns.clone(),
+        },
+        SimilarListColumns {
+            key: "interface.similar_list_columns",
+            toml_apply: |ts, p| p.similar_list_columns = ts.similar_list_columns.clone(),
+            read: |src, out| out.similar_list_columns = src.similar_list_columns.clone(),
+            write: |ps, ts| ts.similar_list_columns = ps.similar_list_columns.clone(),
         },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
