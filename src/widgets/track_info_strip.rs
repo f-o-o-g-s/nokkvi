@@ -61,17 +61,32 @@ pub(crate) fn bit_perfect_badge(
     }
 }
 
-/// Whether the Now Playing card draws the playing song's codec, bitrate and
-/// bit-perfect badge: the strip's own Format Info setting, while no metadata
-/// strip on screen shows them already (in a pane, under or over the page, or
-/// in the top bar). The player bar's own strip is not one of those: the card
-/// is drawn in that bar's place.
-pub(crate) fn card_shows_format_info() -> bool {
-    let shown_by_a_strip = theme::strip_in_pane()
-        || theme::show_top_bar_strip()
-        || theme::show_top_bar_under_strip()
-        || (theme::is_top_nav() && super::nav_bar::song_in_bar());
-    theme::strip_show_format_info() && !shown_by_a_strip
+/// Where the playing song's codec, bitrate and bit-perfect badge are while the
+/// Now Playing card is the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FormatPlace {
+    /// On the card, where it has the room.
+    Card,
+    /// On a metadata strip on screen: in a pane, under or over the page, or in
+    /// the top bar. The player bar's own strip is not one of those: the card
+    /// is drawn in that bar's place.
+    Strip,
+    /// The strip's Format Info setting is off.
+    Nowhere,
+}
+
+impl FormatPlace {
+    pub(crate) fn now() -> Self {
+        let strip = theme::strip_in_pane()
+            || theme::show_top_bar_strip()
+            || theme::show_top_bar_under_strip()
+            || (theme::is_top_nav() && super::nav_bar::song_in_bar());
+        match (theme::strip_show_format_info(), strip) {
+            (false, _) => Self::Nowhere,
+            (true, true) => Self::Strip,
+            (true, false) => Self::Card,
+        }
+    }
 }
 
 /// The kHz NUMBER for a sample rate as a string — "96", "44.1", "176.4" (one
@@ -780,23 +795,23 @@ mod tests {
         theme::set_strip_in_pane(false);
         for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
             theme::set_nav_layout(nav);
-            for (strip, card) in [
-                (Strip::Off, true),
-                (Strip::PlayerBar, true),
-                (Strip::PlayerBarAbove, true),
-                (Strip::MiniPlayer, true),
-                (Strip::TopBar, false),
-                (Strip::TopBarUnder, false),
+            for (strip, place) in [
+                (Strip::Off, FormatPlace::Card),
+                (Strip::PlayerBar, FormatPlace::Card),
+                (Strip::PlayerBarAbove, FormatPlace::Card),
+                (Strip::MiniPlayer, FormatPlace::Card),
+                (Strip::TopBar, FormatPlace::Strip),
+                (Strip::TopBarUnder, FormatPlace::Strip),
             ] {
                 theme::set_track_info_display(strip);
-                assert_eq!(card_shows_format_info(), card, "{nav:?}, {strip:?}");
+                assert_eq!(FormatPlace::now(), place, "{nav:?}, {strip:?}");
             }
             theme::set_track_info_display(Strip::Off);
             theme::set_strip_in_pane(true);
-            assert!(!card_shows_format_info(), "{nav:?}: a strip in a pane");
+            assert_eq!(FormatPlace::now(), FormatPlace::Strip, "{nav:?}: a pane");
             theme::set_strip_in_pane(false);
             theme::set_strip_show_format_info(false);
-            assert!(!card_shows_format_info(), "{nav:?}: the setting off");
+            assert_eq!(FormatPlace::now(), FormatPlace::Nowhere, "{nav:?}: off");
             theme::set_strip_show_format_info(true);
         }
         theme::set_nav_layout(was.0);

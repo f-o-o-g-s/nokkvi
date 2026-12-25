@@ -699,7 +699,9 @@ fn the_short_card_grows_a_part_at_a_time() {
         (589.0, ShortLine::Cover),
         (590.0, ShortLine::Volume),
         (689.0, ShortLine::Volume),
-        (690.0, ShortLine::Modes),
+        (690.0, ShortLine::Centred),
+        (769.0, ShortLine::Centred),
+        (770.0, ShortLine::Modes),
         (1139.0, ShortLine::Modes),
     ] {
         assert_eq!(line(width, false), Some(holds), "{width}");
@@ -717,7 +719,7 @@ fn the_short_card_grows_a_part_at_a_time() {
 }
 
 /// A pane a little taller than the short card takes no part off its line: the
-/// card is drawn larger only with all of it (`short_full_width`).
+/// card is drawn larger only with all of it ([`SHORT_FULL_WIDTH`]).
 #[test]
 fn a_taller_pane_takes_nothing_off_the_short_card() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -725,7 +727,7 @@ fn a_taller_pane_takes_nothing_off_the_short_card() {
         let full = (228..1140_u16)
             .find(|width| short_room(f32::from(*width), app_menu).short() == Some(ShortLine::Modes))
             .map(f32::from);
-        assert_eq!(full, Some(short_full_width(app_menu)), "{app_menu}");
+        assert_eq!(full, Some(SHORT_FULL_WIDTH), "{app_menu}");
         for width in (228..1140_u16).step_by(3) {
             let width = f32::from(width);
             let least = short_room(width, app_menu).short();
@@ -918,8 +920,14 @@ fn the_short_wide_card_keeps_the_wide_ones_columns() {
             assert_eq!(tall.key_row.size(), short.key_row.size(), "{width}");
             assert_eq!(short.song.center_y(), SHORT_CARD / 2.0);
             assert_eq!(short.heart.center_y(), short.transport.center_y());
-            // The app menu stands in the right column.
-            assert_eq!(stars, width >= 1348, "{width}");
+            // The heart, and the stars from where they fit before it, stay
+            // with the song: at one place however wide the card.
+            assert_eq!(short.song.x + short.song.width, 324.0, "{width}");
+            assert_eq!(short.heart.x, 328.0, "{width}");
+            assert_eq!(stars, width >= 1444, "{width}");
+            if stars {
+                assert_eq!(short.stars.x, 360.0, "{width}");
+            }
         }
     }
 }
@@ -935,10 +943,10 @@ fn the_short_cards_dots_list_every_mode() {
         CoverCardKeys::OnlyActive,
         CoverCardKeys::None,
     ] {
-        for width in [228.0, 558.0, 690.0, 1100.0] {
+        for width in [228.0, 558.0, 690.0, 770.0, 1100.0] {
             let room = short_room(width, false);
             assert_eq!(room.mode_keys(keys), CoverCardKeys::None, "{width}");
-            assert_eq!(room.narrow(), width < 690.0, "{width}");
+            assert_eq!(room.narrow(), width < 770.0, "{width}");
             for station in [false, true] {
                 assert!(has_modes_menu(room, keys, station), "{width} {keys:?}");
             }
@@ -1407,7 +1415,7 @@ mod on_screen {
             rating_stars,
             mode_keys: NO_KEYS,
             keys: CardKeys::default(),
-            format_info: true,
+            format_info: FormatPlace::Card,
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -1666,7 +1674,7 @@ mod on_screen {
                 rating_stars: true,
                 mode_keys,
                 keys: card_mode_keys(&bar, mode_keys, None),
-                format_info: true,
+                format_info: FormatPlace::Card,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -2004,7 +2012,7 @@ mod on_screen {
             rating_stars: true,
             mode_keys,
             keys: card_mode_keys(bar, mode_keys, None),
-            format_info: true,
+            format_info: FormatPlace::Card,
             song_menu: (false, None),
             has_local_path: false,
             ground: CardGround::Theme,
@@ -2107,7 +2115,12 @@ mod on_screen {
             (pane(558.0), false),
             (CardRoom::Cover(Size::new(712.0, 712.0)), false),
         ] {
-            assert_eq!(drawn(room, true) != drawn(room, false), has_it, "{room:?}");
+            let on_card = drawn(room, FormatPlace::Card);
+            assert_eq!(
+                on_card != drawn(room, FormatPlace::Strip),
+                has_it,
+                "{room:?}"
+            );
         }
     }
 
@@ -2119,7 +2132,7 @@ mod on_screen {
         use quality::Shows;
         let bar = resampled_bar();
         let line = "FLAC 44.1kHz · 1411kbps";
-        let tip = |shown, status| quality::elapsed_tip(&bar, shown, status);
+        let tip = |shown, status| quality::elapsed_tip(&bar, FormatPlace::Card, shown, status);
         assert_eq!(tip(None, false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::Codec), false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::CodecAndRate), false), None);
@@ -2134,7 +2147,16 @@ mod on_screen {
             Some("Length: 3:20")
         );
         let empty = sample_data();
-        assert_eq!(quality::elapsed_tip(&empty, None, true), None);
+        assert_eq!(
+            quality::elapsed_tip(&empty, FormatPlace::Card, None, true),
+            None
+        );
+        // A strip on screen says all of it, its badge's own tooltip why. With
+        // Format Info off nothing on screen does, so the tooltip still can.
+        let beside_a_strip = quality::elapsed_tip(&bar, FormatPlace::Strip, None, true);
+        assert_eq!(beside_a_strip, None);
+        let off = quality::elapsed_tip(&bar, FormatPlace::Nowhere, None, false);
+        assert_eq!(off.as_deref(), Some(line));
         assert_eq!(quality::remaining_tip(&empty), None);
     }
 
@@ -2150,7 +2172,7 @@ mod on_screen {
                 ..resampled_bar()
             };
             let data = CoverCardData {
-                format_info: false,
+                format_info: FormatPlace::Strip,
                 ..keyed(&bar, room, CoverCardKeys::All)
             };
             let size = data.room.card(&card_body(room));

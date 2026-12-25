@@ -4,7 +4,7 @@
 //!
 //! The words are the metadata strip's (`format_info`, `track_info_strip`), and
 //! so is the setting (Format Info). A strip that shows them already keeps them
-//! off the card (`track_info_strip::card_shows_format_info`).
+//! off the card and out of its tooltips (`track_info_strip::FormatPlace`).
 
 use iced::widget::text::{Ellipsis, Wrapping};
 
@@ -107,14 +107,19 @@ pub(super) fn line(
     )
 }
 
-/// The elapsed time's tooltip, what the card does not already say: the whole
+/// The elapsed time's tooltip, what the window does not already say: the whole
 /// line unless `shown` has it, and with `status` what the output device makes
-/// of Bit-Perfect, in the strip's words. `None` with nothing to say.
+/// of Bit-Perfect, in the strip's words. `None` with nothing to say, and while
+/// a strip on screen says both.
 pub(super) fn elapsed_tip(
     bar: &PlayerBarViewData,
+    place: FormatPlace,
     shown: Option<Shows>,
     status: bool,
 ) -> Option<String> {
+    if place == FormatPlace::Strip {
+        return None;
+    }
     let whole = shown >= Some(Shows::CodecAndRate);
     let line = format_of(bar)
         .filter(|_| !whole)

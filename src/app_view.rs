@@ -23,7 +23,7 @@ use crate::{
         nav_line::NavLine,
     },
     views, widgets,
-    widgets::base_slot_list_layout::ArtworkBleed,
+    widgets::{base_slot_list_layout::ArtworkBleed, context_menu::PanelMenuEntry},
 };
 
 /// Layers [`Nokkvi::bottom_band_layers`] always pushes: the bottom-band
@@ -1511,7 +1511,7 @@ impl Nokkvi {
             rating_stars: self.settings.player_bar_card_rating,
             mode_keys: self.settings.player_bar_card_keys,
             keys: self.standing_card_keys(bar),
-            format_info: widgets::track_info_strip::card_shows_format_info(),
+            format_info: widgets::track_info_strip::FormatPlace::now(),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,
@@ -1598,6 +1598,7 @@ impl Nokkvi {
             crate::app_message::ContextMenuId::PlayerBar,
             self.pane_setting_menu(PanelKind::PlayerBar),
         )
+        .boxed()
     }
 
     /// The Now Playing card under its own right-click menu
@@ -1610,6 +1611,8 @@ impl Nokkvi {
             crate::app_message::ContextMenuId::CoverCard,
             self.cover_card_menu(),
         )
+        .tightening(PanelMenuEntry::view_with_air)
+        .boxed()
     }
 
     /// The Now Playing card in a pane of its own, or docked in the bar's
@@ -1622,6 +1625,8 @@ impl Nokkvi {
             crate::app_message::ContextMenuId::PlayerBar,
             self.pane_setting_menu(PanelKind::NowPlayingCard),
         )
+        .tightening(PanelMenuEntry::view_with_air)
+        .boxed()
     }
 
     /// `settings`, one of the card's menus, under the preset controls while
@@ -1629,8 +1634,8 @@ impl Nokkvi {
     /// and its settings are a long list to reach past.
     pub(crate) fn with_card_presets(
         &self,
-        mut settings: Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>>,
-    ) -> Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>> {
+        mut settings: Vec<Vec<PanelMenuEntry<Message>>>,
+    ) -> Vec<Vec<PanelMenuEntry<Message>>> {
         let on_card = self.visualizer_slots(&self.visualizer_config.read()).card
             == Some(widgets::visualizer::VisualizationMode::Milkdrop);
         if on_card {
@@ -1641,7 +1646,7 @@ impl Nokkvi {
 
     /// The MilkDrop preset controls of a panel's menu (Next, Previous,
     /// Choose, Lock, Favorite, Hide).
-    fn milkdrop_preset_rows(&self) -> Vec<widgets::context_menu::PanelMenuEntry<Message>> {
+    fn milkdrop_preset_rows(&self) -> Vec<PanelMenuEntry<Message>> {
         widgets::context_menu::milkdrop_panel_entries(
             self.milkdrop.locked,
             self.milkdrop
@@ -1658,8 +1663,8 @@ impl Nokkvi {
         &'a self,
         base: Element<'a, Message>,
         id: crate::app_message::ContextMenuId,
-        groups: Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>>,
-    ) -> Element<'a, Message> {
+        groups: Vec<Vec<PanelMenuEntry<Message>>>,
+    ) -> widgets::context_menu::ContextMenu<'a, PanelMenuEntry<Message>, Message> {
         use crate::widgets::context_menu;
         let entries = context_menu::join_panel_groups(groups);
         let (is_open, position, on_change) =
@@ -1673,7 +1678,6 @@ impl Nokkvi {
             on_change,
         )
         .inner_menus_first()
-        .boxed()
     }
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
@@ -1863,7 +1867,7 @@ impl Nokkvi {
         &self,
         surface: PlayingSurface,
         draws_visualizer: bool,
-    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+    ) -> Vec<PanelMenuEntry<Message>> {
         use crate::widgets::context_menu::PanelMenuEntry;
         let mut panel_group = vec![match surface {
             PlayingSurface::Theater => PanelMenuEntry::exit_theater(Message::Theater(
@@ -1969,7 +1973,7 @@ impl Nokkvi {
     pub(crate) fn cover_fit_rows(
         setting: crate::update::pane_settings::PaneSetting,
         current: nokkvi_data::types::player_settings::CoverPaneFit,
-    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+    ) -> Vec<PanelMenuEntry<Message>> {
         use nokkvi_data::types::player_settings::CoverPaneFit;
 
         use crate::{
