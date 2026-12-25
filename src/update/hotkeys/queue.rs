@@ -3,7 +3,11 @@
 use iced::Task;
 use tracing::{debug, info};
 
-use crate::{Nokkvi, View, app_message::Message};
+use crate::{
+    Nokkvi, View,
+    app_message::Message,
+    update::{list_target::ListTarget, queue::QueueTarget},
+};
 
 /// The name the IPC `add-to-queue` reply gives a Trawl mix added from the
 /// modal: a mix has no title of its own.
@@ -96,18 +100,33 @@ impl Nokkvi {
             self.toast_warn(REMOVE_KEY_ELSEWHERE);
             return Task::none();
         }
-        let list = &self.queue_page.common.slot_list;
         if self.current_view == View::Queue
-            && list.list().is_some()
-            && list.selected_indices.len() <= 1
             && let Some(row) = self.queue_removal_row()
-            && !list.shows_item(row, self.filter_queue_songs().len())
+            && self.shows_before_removing::<QueueTarget>(row, self.filter_queue_songs().len())
         {
-            self.queue_page.common.slot_list.show_item(row);
-            self.toast_info("The selected song was out of sight. Press again to remove it.");
             return Task::none();
         }
         self.handle_remove_from_queue()
+    }
+
+    /// Whether `row`, of the `total` shown, was out of sight in `T`'s list,
+    /// where Ctrl+D would remove it unseen: then it is shown instead, for the
+    /// next press. Several ticked rows name themselves, and go at once.
+    pub(crate) fn shows_before_removing<T: ListTarget>(
+        &mut self,
+        row: usize,
+        total: usize,
+    ) -> bool {
+        let Some(common) = T::common_mut(self) else {
+            return false;
+        };
+        let list = &mut common.slot_list;
+        if list.list().is_none() || list.selected_indices.len() > 1 || list.shows_item(row, total) {
+            return false;
+        }
+        list.show_item(row);
+        self.toast_info("The selected song was out of sight. Press again to remove it.");
+        true
     }
 
     pub(crate) fn handle_remove_from_queue(&mut self) -> Task<Message> {

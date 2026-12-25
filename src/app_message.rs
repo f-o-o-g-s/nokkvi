@@ -1561,6 +1561,12 @@ pub enum EditorMessage {
     },
     /// Shared slot-list navigation/activation/selection/search carrier.
     SlotList(widgets::SlotListPageMessage),
+    /// A step key for the songs shown as a list, and the text field that has
+    /// the caret (`None`: none has).
+    StepKey {
+        down: bool,
+        field: Option<iced::widget::Id>,
+    },
     /// Drag-and-drop reorder within the editor buffer.
     DragReorder(widgets::drag_column::DragEvent),
     /// Remove a single row at the given buffer index.

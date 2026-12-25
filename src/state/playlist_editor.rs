@@ -8,7 +8,9 @@
 //! `View::PlaylistEditor`, and routes all mutations and Save through this
 //! buffer — the live play queue is never read or written during a session.
 
-use nokkvi_data::types::playlist_edit::PlaylistEditState;
+use std::collections::BTreeSet;
+
+use nokkvi_data::{backend::queue::QueueSongUIViewData, types::playlist_edit::PlaylistEditState};
 
 use crate::{views::queue::QueueColumnVisibility, widgets::SlotListPageState};
 
@@ -199,10 +201,34 @@ impl PlaylistEditorState {
         self.kind.rules_mut()
     }
 
-    /// Settle the slot list after rows left the buffer (the editor view
-    /// renders the whole buffer).
-    pub fn settle_slot_list_after_shrink(&mut self) {
-        self.common.settle_after_shrink(self.songs.len());
+    /// Settle the slot list after Remove Duplicates took the rows `gone` (the
+    /// editor view renders the whole buffer). A list's cursor stays on its
+    /// song, or on the one that moved up into its place.
+    pub fn settle_slot_list_after_shrink(&mut self, gone: &BTreeSet<usize>) {
+        let total = self.songs.len();
+        let list = self.common.slot_list.list().is_some();
+        let cursor = self.common.slot_list.cursor();
+        self.common.settle_after_shrink(total);
+        if list {
+            let row = cursor - gone.range(..cursor).count();
+            let slot_list = &mut self.common.slot_list;
+            slot_list.renumber_cursor(row.min(total.saturating_sub(1)));
+        }
+    }
+
+    /// Where a list's cursor goes when `rows` replace the songs: on its own
+    /// song, whichever copy of it that is, else on its row. `None` in slots,
+    /// whose place a reload leaves alone.
+    pub fn cursor_after_reload(&self, rows: &[QueueSongUIViewData]) -> Option<usize> {
+        self.common.slot_list.list()?;
+        let cursor = self.common.slot_list.cursor();
+        let song = self.songs.get(cursor).and_then(|song| {
+            let copies = self.songs[..cursor].iter().filter(|s| s.id == song.id);
+            let same = |(_, row): &(usize, &QueueSongUIViewData)| row.id == song.id;
+            rows.iter().enumerate().filter(same).nth(copies.count())
+        });
+        let row = song.map_or(cursor, |(row, _)| row);
+        Some(row.min(rows.len().saturating_sub(1)))
     }
 
     /// Reset all in-progress within-list drag state. Called on drop; the editor's

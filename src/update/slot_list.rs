@@ -6,8 +6,8 @@ use tracing::debug;
 
 use crate::{
     Nokkvi, View,
-    app_message::{Message, RouletteMessage, SlotListMessage},
-    update::modals::ActiveModal,
+    app_message::{EditorMessage, Message, RouletteMessage, SlotListMessage},
+    update::{editor::EditorTarget, list_target::ListTarget, modals::ActiveModal},
     views,
 };
 
@@ -304,6 +304,29 @@ impl Nokkvi {
         }
     }
 
+    /// A step key for the list the keyboard steers: the focused browser tab's
+    /// (Similar's too), else the view's. The playlist editor has no page and
+    /// its slots never took these keys, since the wheel moves their cursor; it
+    /// leaves a list's where it is, so there the keys do, unless a name is
+    /// being typed: Tab and the arrows come out of a text field, and only the
+    /// widgets know which has the caret.
+    fn step_steered_list(&self, down: bool) -> Task<Message> {
+        if self.current_target_view() == Some(View::PlaylistEditor) {
+            let list = EditorTarget::common(self).and_then(|common| common.slot_list.list());
+            return list.map_or_else(Task::none, |_| {
+                crate::widgets::focused_widget_id()
+                    .map(move |field| Message::Editor(EditorMessage::StepKey { down, field }))
+            });
+        }
+        let step = if down {
+            crate::widgets::SlotListPageMessage::NavigateDown
+        } else {
+            crate::widgets::SlotListPageMessage::NavigateUp
+        };
+        self.current_view_page()
+            .map_or_else(Task::none, |p| Task::done(p.slot_list_message(step)))
+    }
+
     fn handle_slot_list_navigate_up(&self) -> Task<Message> {
         debug!(
             " [SLOT_LIST] SlotListNavigateUp triggered on {:?}",
@@ -316,11 +339,7 @@ impl Nokkvi {
         if self.current_target_view() == Some(View::Settings) {
             return Task::done(Message::Settings(views::SettingsMessage::SlotListUp));
         }
-        // Dispatch through the pane-aware accessor so the focused browser tab
-        // (incl. Similar) receives the nav, not the host pane.
-        self.current_view_page().map_or_else(Task::none, |p| {
-            Task::done(p.slot_list_message(crate::widgets::SlotListPageMessage::NavigateUp))
-        })
+        self.step_steered_list(false)
     }
 
     pub(crate) fn handle_slot_list_navigate_down(&mut self) -> Task<Message> {
@@ -356,9 +375,7 @@ impl Nokkvi {
         let nav_task = if target_view == Some(View::Settings) {
             Task::done(Message::Settings(views::SettingsMessage::SlotListDown))
         } else {
-            self.current_view_page().map_or_else(Task::none, |p| {
-                Task::done(p.slot_list_message(crate::widgets::SlotListPageMessage::NavigateDown))
-            })
+            self.step_steered_list(true)
         };
         Task::batch([unfocus_task, nav_task])
     }

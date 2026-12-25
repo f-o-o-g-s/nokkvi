@@ -48,12 +48,17 @@ impl Nokkvi {
         let cursors = self
             .all_slot_list_commons_mut()
             .map(|common| common.slot_list.cursor_on_show());
+        let editor = self.playlist_editor.as_ref();
+        let edited = editor.and_then(|editor| editor.common.slot_list.cursor_on_show());
         self.resync_slot_counts();
-        if cursors.iter().any(Option::is_some) {
+        if cursors.iter().any(Option::is_some) || edited.is_some() {
             for (common, cursor) in self.all_slot_list_commons_mut().into_iter().zip(cursors) {
                 if let Some(cursor) = cursor {
                     common.slot_list.show_item(cursor);
                 }
+            }
+            if let (Some(editor), Some(cursor)) = (self.playlist_editor.as_mut(), edited) {
+                editor.common.slot_list.show_item(cursor);
             }
             self.resync_slot_counts();
         }
