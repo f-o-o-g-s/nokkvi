@@ -46,7 +46,7 @@ pub(crate) use sub_lists::ThemePreviewColors;
 pub(crate) use sub_lists::{FontRow, FontSubListState, SubListState, ThemeRow, ThemeSubListState};
 pub(crate) use view::LEAST_PAGE_HEIGHT;
 #[cfg(test)]
-pub(crate) use view::{chip_text_size, takes_narrow_form};
+pub(crate) use view::{chip_text_size, chrome_around_detail, takes_narrow_form};
 
 /// The Interface and Playback tabs' rows as the Settings view builds them,
 /// for a surface outside Settings that lists a setting under the row's own

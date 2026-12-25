@@ -217,11 +217,19 @@ pub(crate) fn nav_bar_height() -> f32 {
     }
 }
 
+/// Height of the top bar in rounded mode, the tallest it has: the pills with
+/// 6 px of padding above and below them.
+pub(crate) const TALLEST_NAV_BAR: f32 = 44.0;
+
 /// Height of the top bar on a strip of its own: 32 px in flat mode, 44 px in
-/// rounded mode (rounded mode adds 6 px padding above and below the pills).
+/// rounded mode.
 #[inline]
 pub(crate) fn nav_strip_height() -> f32 {
-    if is_rounded_mode() { 44.0 } else { 32.0 }
+    if is_rounded_mode() {
+        TALLEST_NAV_BAR
+    } else {
+        32.0
+    }
 }
 
 /// Height of the line the top bar shares with a list's toolbar, its hairline
@@ -229,7 +237,11 @@ pub(crate) fn nav_strip_height() -> f32 {
 /// need in rounded mode.
 #[inline]
 pub(crate) fn nav_line_height() -> f32 {
-    if is_rounded_mode() { 44.0 } else { 38.0 }
+    if is_rounded_mode() {
+        TALLEST_NAV_BAR
+    } else {
+        38.0
+    }
 }
 
 /// Fixed height of the 24 px status strip rendered below the player bar.

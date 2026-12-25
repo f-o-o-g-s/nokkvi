@@ -3396,14 +3396,16 @@ mod held_keys {
         }
     }
 
-    /// A card on a cover and one in a pane are two widgets, and a new layout
-    /// builds its panes anew: neither says the pointer left the old one.
+    /// A card on a cover and one in a pane are two widgets: neither says the
+    /// pointer left the other. The one in a pane stays through a new layout
+    /// and says itself when it went from under the pointer; its keys are
+    /// seated anew in its new room.
     #[test]
     fn a_card_that_goes_somewhere_else_lets_its_keys_go() {
         let _guard = BarGuard::take();
-        for (from, to) in [
-            (SPECS[1], SPECS[0]),
-            (SPECS[1], "row(40, now-playing-card, main)"),
+        for (from, to, stays) in [
+            (SPECS[1], SPECS[0], false),
+            (SPECS[1], "row(40, now-playing-card, main)", true),
         ] {
             let mut app = one_off(from);
             let _ = app.apply_pane_layout(
@@ -3411,7 +3413,7 @@ mod held_keys {
             );
             let _ = app.settle_pane_layout();
             assert!(app.card_site().is_some(), "{to}");
-            assert!(!app.card_hold.over, "{to}");
+            assert_eq!(app.card_hold.over, stays, "{to}");
             assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{to}");
         }
         // The layout unchanged: the window too small for its panes, where the

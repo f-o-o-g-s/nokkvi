@@ -8,7 +8,7 @@ use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeDock, ChromeEdge, PaneLayout, PanelKind, SHIPPED_LAYOUT},
     player_settings::{
         CoverCardSurface, NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout, RoundedMode,
-        TrackInfoDisplay,
+        SeekbarStyle, TrackInfoDisplay,
     },
     playlist_edit::PlaylistEditState,
 };
@@ -19,7 +19,10 @@ use super::{
 };
 use crate::{
     Nokkvi, View,
-    app_message::{ContextMenuId, LayoutMessage, Message, NavigationMessage, OpenMenu},
+    app_message::{
+        ContextMenuId, LayoutMessage, Message, NavigationMessage, OpenMenu, SplitViewMessage,
+        TheaterMessage,
+    },
     state::PlaylistEditorState,
     test_helpers::*,
     theme::{self, PlayerDock, PlayerFace},
@@ -39,6 +42,7 @@ use crate::{
 struct Look {
     nav: NavLayout,
     rounded: RoundedMode,
+    seek: SeekbarStyle,
     _bar: BarGuard,
 }
 
@@ -48,6 +52,7 @@ impl Look {
         let look = Self {
             nav: theme::nav_layout(),
             rounded: theme::rounded_mode(),
+            seek: theme::seekbar_style(),
             _bar: bar,
         };
         theme::set_nav_layout(NavLayout::Top);
@@ -62,6 +67,7 @@ impl Drop for Look {
     fn drop(&mut self) {
         theme::set_nav_layout(self.nav);
         theme::set_rounded_mode(self.rounded);
+        theme::set_seekbar_style(self.seek);
     }
 }
 
@@ -662,10 +668,10 @@ fn nothing_jumps_while_a_card_panes_divider_is_dragged() {
     assert!(spread.iter().all(|pane| *pane > 160), "steps at {spread:?}");
 }
 
-/// The card in its pane and the docked one are two widgets, at one size too:
-/// the pointer resting on the first says nothing about the second.
+/// The card in its pane and the docked one are one widget, which says no
+/// second time that the pointer is on it: what it holds goes with it.
 #[test]
-fn the_hold_starts_over_as_the_card_goes_to_the_dock() {
+fn the_hold_goes_with_the_card_to_the_dock() {
     let _guard = Look::shipped();
     let mut app = card_app(View::Queue, "col(-24px, main, now-playing-card)", false);
     sized(&mut app, 564.0, 1406.0);
@@ -676,7 +682,7 @@ fn the_hold_starts_over_as_the_card_goes_to_the_dock() {
     assert!(app.card_hold.over);
     go(&mut app, View::Settings);
     assert_eq!(app.card_site().map(CardSite::room), room, "one size");
-    assert!(!app.card_hold.over && !app.card_hold.pressed);
+    assert!(app.card_hold.over && app.card_hold.pressed);
 }
 
 /// The docked card's ground is made as a pane's is, on every surface.
@@ -797,6 +803,122 @@ fn the_cursors_row_stays_in_view_as_a_tab_covers_the_card() {
     assert_eq!(list.cursor_on_show(), Some(row));
 }
 
+/// The Queue as a list of 200 songs, `per_album` to a header.
+fn long_queue(app: &mut Nokkvi, layout: QueueLayout, per_album: usize) {
+    app.settings.queue_layout = layout;
+    app.library.queue_songs = (0..200)
+        .map(|n| {
+            let album = format!("Album {}", n / per_album);
+            let mut song = make_queue_song(&format!("s{n}"), "Song", "Artist", &album);
+            song.album_id = album;
+            song
+        })
+        .collect::<Vec<_>>()
+        .into();
+}
+
+/// Every route that docks the card keeps the cursor's row in view, whichever
+/// part of the message counts the rows first: a view switch that brings up
+/// the tab over it, and the split view opening over the panes.
+#[test]
+fn the_cursors_row_stays_in_view_whatever_docks_the_card() {
+    let _guard = Look::shipped();
+    let to_albums = || Message::Navigation(NavigationMessage::SwitchView(View::Albums));
+    let split = || Message::SplitView(SplitViewMessage::ToggleBrowsingPanel);
+    let routes: [(&str, &dyn Fn() -> Message); 2] = [
+        ("row(60, main, tabs(*now-playing-card, albums))", &to_albums),
+        ("row(60, main, now-playing-card)", &split),
+    ];
+    for (spec, message) in routes {
+        let mut app = at_home(View::Queue, spec);
+        long_queue(&mut app, QueueLayout::List, 200);
+        sized(&mut app, 1000.0, 900.0);
+        assert!(matches!(app.card_site(), Some(CardSite::Pane(_))));
+        let row = lowest_row_on_show(&mut app);
+        let _ = app.update(message());
+        assert_docked(&app, spec);
+        let list = &app.queue_page.common.slot_list;
+        assert_eq!(list.cursor_on_show(), Some(row), "{spec}");
+    }
+}
+
+/// A list that fills the window reads the docked player's height, which is
+/// settled after the message's first count: Theater Mode left over a window
+/// too small for the panes keeps the row in view all the same.
+#[test]
+fn the_cursors_row_stays_in_view_as_theater_gives_the_card_back() {
+    let _guard = Look::shipped();
+    let mut app = at_home(
+        View::Queue,
+        "row(33, col(-24px, main, now-playing-card), row(50, queue, songs))",
+    );
+    long_queue(&mut app, QueueLayout::List, 200);
+    sized(&mut app, 500.0, 900.0);
+    assert_docked(&app, "too narrow for the panes");
+    let toggle = || Message::Theater(TheaterMessage::Toggle);
+    let _ = app.update(toggle());
+    assert_bar(&app, "Theater Mode");
+    let row = lowest_row_on_show(&mut app);
+    let _ = app.update(toggle());
+    assert_docked(&app, "back from it");
+    let list = &app.queue_page.common.slot_list;
+    assert_eq!(list.cursor_on_show(), Some(row));
+}
+
+/// A list that loses no height is left where it was scrolled to, its cursor's
+/// row half behind the top edge or not: Settings opened and closed, and
+/// another tab picked in the pane of a card that was docked all along.
+#[test]
+fn a_list_that_loses_no_height_holds_still_as_the_card_docks() {
+    let _guard = Look::shipped();
+    let scroll = |app: &Nokkvi| {
+        let list = app.queue_page.common.slot_list.list();
+        list.map(|list| list.viewport().scroll()).expect("a list")
+    };
+    let half_hidden = |app: &mut Nokkvi| {
+        let list = &mut app.queue_page.common.slot_list;
+        list.selected_offset = Some(50);
+        list.show_item(50);
+        app.resync_slot_counts();
+        let list = &mut app.queue_page.common.slot_list;
+        while list.cursor_on_show().is_some() {
+            list.scroll_list_by(1.0);
+        }
+        list.scroll_list_by(-12.0);
+        assert_eq!(list.cursor_on_show(), Some(50), "a part of it shows");
+        let _ = app.update(Message::CursorLeftWindow);
+    };
+
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = at_home(View::Queue, SHIPPED_LAYOUT);
+        long_queue(&mut app, layout, 5);
+        sized(&mut app, 1280.0, 900.0);
+        half_hidden(&mut app);
+        let before = scroll(&app);
+        for view in [View::Settings, View::Queue] {
+            let _ = app.update(Message::Navigation(NavigationMessage::SwitchView(view)));
+        }
+        assert_eq!(scroll(&app), before, "{layout:?}: Settings and back");
+    }
+
+    let mut app = at_home(
+        View::Queue,
+        "row(60, main, tabs(*lyrics, now-playing-card, visualizer))",
+    );
+    long_queue(&mut app, QueueLayout::List, 200);
+    sized(&mut app, 1280.0, 900.0);
+    half_hidden(&mut app);
+    assert_docked(&app, "behind the lyrics");
+    let before = scroll(&app);
+    let pane = super::cover_card::card::card_pane(&app);
+    let _ = app.update(Message::Layout(LayoutMessage::ShowTab(
+        pane,
+        PanelKind::Visualizer,
+    )));
+    assert_docked(&app, "behind the visualizer");
+    assert_eq!(scroll(&app), before, "docked all along");
+}
+
 /// A resize fits the panes before anything reads them: a cover pane kept at
 /// its width reads as too small for the lifted card beside the new window's
 /// width, and the card came up on every halved tile.
@@ -829,6 +951,46 @@ fn a_card_pane_along_the_top_leaves_the_toasts_the_bottom() {
         assert_eq!(app.bottom_chrome_reserve(), 0.0, "{nav:?}");
         assert!(app.bottom_band_height(0.4) > 100.0, "{nav:?}");
     }
+}
+
+/// They stand there however tall the pane is, and with a bar or its tabs on
+/// top of it: a divider dragged never carries them across the window.
+#[test]
+fn a_card_pane_along_the_top_leaves_them_the_bottom_at_any_height() {
+    let _guard = Look::shipped();
+    let mut specs: Vec<String> = [140, 250, 420, 600]
+        .iter()
+        .map(|px| format!("col({px}px, now-playing-card, main)"))
+        .collect();
+    specs.extend(
+        [
+            "col(190px, over(now-playing-card, nav), main)",
+            "col(180px, tabs(*now-playing-card, lyrics), main)",
+            "row(40, col(420px, now-playing-card, lyrics), main)",
+        ]
+        .map(str::to_string),
+    );
+    for (width, height) in [(1280.0, 900.0), (564.0, 1406.0), (1920.0, 1007.0)] {
+        for spec in &specs {
+            let mut app = at_home(View::Albums, spec);
+            sized(&mut app, width, height);
+            if app.card_pane_rect().is_none() {
+                continue;
+            }
+            assert_eq!(
+                app.bottom_chrome_reserve(),
+                0.0,
+                "{spec} at {width} x {height}"
+            );
+        }
+    }
+    // A pane that reaches the page's bottom has its rows down there, and they
+    // stand on those.
+    let mut app = at_home(View::Albums, "row(60, main, now-playing-card)");
+    sized(&mut app, 1280.0, 900.0);
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(app.bottom_chrome_reserve(), 900.0 - bar.y);
+    assert!(app.bottom_chrome_reserve() > 100.0);
 }
 
 /// Put the Queue's cursor on the lowest row its list shows.
@@ -885,35 +1047,47 @@ mod settings_page {
 
     use super::*;
     use crate::{
-        views::settings::{SubListState, takes_narrow_form},
+        views::settings::{SubListState, chrome_around_detail, takes_narrow_form},
         widgets::slot_list::top_chrome_height,
     };
 
-    /// The size and the place of everything under `tree` that draws.
-    fn boxes(tree: &Tree, origin: Point, out: &mut Vec<iced::Rectangle>) {
+    /// The size and the place of everything under `tree`, of what draws alone
+    /// where `leaves`.
+    fn boxes(tree: &Tree, origin: Point, leaves: bool, out: &mut Vec<iced::Rectangle>) {
         let here = origin + tree.translation;
-        if tree.children.is_empty() {
+        if !leaves || tree.children.is_empty() {
             out.push(iced::Rectangle::new(here, tree.size));
         }
         for child in &tree.children {
-            boxes(child, here, out);
+            boxes(child, here, leaves, out);
         }
     }
 
     /// The page as the window draws it, mounted in the room the bars leave.
-    fn page_boxes(app: &Nokkvi, renderer: &iced::Renderer) -> (Vec<iced::Rectangle>, Size) {
+    fn page_tree(app: &Nokkvi, renderer: &iced::Renderer) -> (Tree, Size) {
         let (width, height) = (app.window.width, app.window.height);
         let room = Size::new(width, height - top_chrome_height() - player_bar_reserve());
         let mut page = app.settings_page.view(width, width, height);
-        let tree = mount(renderer, &mut page, room);
+        (mount(renderer, &mut page, room), room)
+    }
+
+    fn page_boxes(app: &Nokkvi, renderer: &iced::Renderer) -> (Vec<iced::Rectangle>, Size) {
+        let (tree, room) = page_tree(app, renderer);
         let mut out = Vec::new();
-        boxes(&tree, Point::ORIGIN, &mut out);
+        boxes(&tree, Point::ORIGIN, true, &mut out);
         (out, room)
     }
 
-    /// The page's form follows the window alone: a pick of another player
-    /// while Settings is open never turns it, which would drop the search
-    /// field's focus and start the rows over.
+    /// Every box of the page, the ones that hold others too.
+    fn nodes(app: &Nokkvi, renderer: &iced::Renderer) -> Vec<iced::Rectangle> {
+        let mut out = Vec::new();
+        boxes(&page_tree(app, renderer).0, Point::ORIGIN, false, &mut out);
+        out
+    }
+
+    /// The page's form follows the window alone: a pick of another player,
+    /// navigation or corner while Settings is open never turns it, which
+    /// would drop the search field's focus.
     #[test]
     fn its_form_follows_the_window_and_never_the_player() {
         let _guard = Look::shipped();
@@ -921,19 +1095,27 @@ mod settings_page {
             for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
                 theme::set_player_bar_style(style);
                 for (width, height, narrow) in [
-                    (1400.0, 683.0, false),
-                    (1400.0, 682.0, true),
+                    (1400.0, 714.0, false),
+                    (1400.0, 713.0, true),
                     (2560.0, 600.0, true),
                     (1399.0, 1400.0, true),
                     (1920.0, 1007.0, false),
                 ] {
                     let mut app = at_home(View::Settings, spec);
                     sized(&mut app, width, height);
-                    assert_eq!(
-                        takes_narrow_form(app.window.width, app.window.height),
-                        narrow,
-                        "{style:?} {spec} at {width} x {height}"
-                    );
+                    for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
+                        for rounded in [RoundedMode::Off, RoundedMode::On] {
+                            theme::set_nav_layout(nav);
+                            theme::set_rounded_mode(rounded);
+                            assert_eq!(
+                                takes_narrow_form(app.window.width, app.window.height),
+                                narrow,
+                                "{style:?} {nav:?} {rounded:?} {spec} at {width} x {height}"
+                            );
+                        }
+                    }
+                    theme::set_nav_layout(NavLayout::Top);
+                    theme::set_rounded_mode(RoundedMode::Off);
                 }
             }
         }
@@ -946,7 +1128,7 @@ mod settings_page {
         let renderer = software_renderer().await;
         let _guard = Look::shipped();
         let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
-        sized(&mut app, 1400.0, 683.0);
+        sized(&mut app, 1400.0, 714.0);
         assert_eq!(app.layout.player_dock, PlayerDock::Card);
         let (boxes, room) = page_boxes(&app, &renderer);
         let icons: Vec<_> = boxes
@@ -991,7 +1173,301 @@ mod settings_page {
                     "{spec} at {width} x {height}: {lowest} of {}",
                     room.height
                 );
+                // The height its rows are counted for is the one it is given (a
+                // text field is a fraction over its rounded height).
+                let narrow = takes_narrow_form(width, height);
+                let counted = height - chrome_around_detail(narrow);
+                let given = nodes(&app, &renderer).iter().any(|b| {
+                    (b.height - counted).abs() <= 1.0 && (b.y + b.height - room.height).abs() <= 1.0
+                });
+                assert!(given, "{spec} at {width} x {height}: {counted} high");
             }
         }
+    }
+}
+
+// ============================================================================
+// One card, wherever it stands
+// ============================================================================
+
+mod one_card {
+    use iced::{Event, Point, mouse};
+
+    use super::*;
+    use crate::widgets::marquee_text::loops_started;
+
+    /// The owner's tall tile: the Queue over the card, no main pane.
+    const TILE: &str = "col(95.2, queue, now-playing-card, line)";
+
+    /// `spec` in a `width` x `height` window on the Queue, a song playing
+    /// whose title no card has room for.
+    fn playing(spec: &str, width: f32, height: f32) -> Nokkvi {
+        let mut app = at_home(View::Queue, spec);
+        app.playback.title = "A Dream Sails out to Sea Scene 1 ".repeat(12);
+        app.playback.artist = "Takashi Kokubo".into();
+        app.playback.duration = 400;
+        app.playback.position = 20;
+        app.playback.playing = true;
+        sized(&mut app, width, height);
+        app
+    }
+
+    fn with_rules_open(app: &mut Nokkvi) {
+        app.playlist_editor = Some(PlaylistEditorState::new(PlaylistEditState::new(
+            "p".into(),
+            "P".into(),
+            String::new(),
+            false,
+            Vec::new(),
+        )));
+    }
+
+    /// The card's title scrolls on as the card goes from its pane to the dock
+    /// and back, and from page to page there: it is one card, so its widgets
+    /// are never built anew. They were on every open and close of Settings,
+    /// and the title jumped to its start each time.
+    #[tokio::test]
+    async fn the_title_scrolls_on_as_the_card_changes_place() {
+        const CASES: [(&str, f32, f32); 6] = [
+            (TILE, 564.0, 1406.0),
+            (SHIPPED_LAYOUT, 1280.0, 760.0),
+            (SHIPPED_LAYOUT, 1920.0, 1007.0),
+            // A pane tall enough for the full rows, and one with the cover
+            // over them.
+            (
+                "row(60, col(70, main, now-playing-card), lyrics)",
+                1400.0,
+                1000.0,
+            ),
+            ("row(70, main, now-playing-card)", 1400.0, 1000.0),
+            (COVERED, 1280.0, 760.0),
+        ];
+        let mut renderers = Vec::new();
+        for _ in CASES {
+            renderers.push(software_renderer().await);
+        }
+        let _guard = Look::shipped();
+        for ((spec, width, height), renderer) in CASES.into_iter().zip(renderers) {
+            let mut app = playing(spec, width, height);
+            with_rules_open(&mut app);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            ui.redraw(5.0);
+            let scrolling = loops_started(ui.tree());
+            assert!(!scrolling.is_empty(), "{spec}: a title scrolls");
+            for view in [
+                View::Settings,
+                View::PlaylistEditor,
+                View::Settings,
+                View::Queue,
+                View::PlaylistEditor,
+                View::Queue,
+            ] {
+                go(&mut ui.app, view);
+                ui.redraw(5.0);
+                let now = loops_started(ui.tree());
+                assert!(
+                    scrolling.iter().all(|started| now.contains(started)),
+                    "{spec} at {width}x{height}: anew in {view:?}"
+                );
+            }
+        }
+    }
+
+    /// A seek held while Settings opens (or closes) goes on under the hand
+    /// and lands where it is let go. The view switch threw it away: the song
+    /// played on from the press.
+    #[tokio::test]
+    async fn a_seek_held_across_a_view_switch_lands_where_it_is_let_go() {
+        let renderers = [
+            software_renderer().await,
+            software_renderer().await,
+            software_renderer().await,
+        ];
+        let _guard = Look::shipped();
+        // One that drags from anywhere along the bar.
+        theme::set_seekbar_style(SeekbarStyle::Line);
+        let switches = [
+            // No switch: the drag itself.
+            (View::Queue, View::Queue),
+            (View::Queue, View::Settings),
+            (View::Settings, View::Queue),
+        ];
+        let mut plain = None;
+        for ((from, to), renderer) in switches.into_iter().zip(renderers) {
+            let mut app = playing(TILE, 564.0, 1406.0);
+            go(&mut app, from);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let at = |x: f32| Point::new(x, 1336.0);
+            let moved = |x: f32| Event::Mouse(mouse::Event::CursorMoved { position: at(x) });
+            let left = mouse::Button::Left;
+            ui.send(moved(80.0), at(80.0));
+            ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at(80.0));
+            ui.send(moved(250.0), at(250.0));
+            go(&mut ui.app, to);
+            ui.send(moved(251.0), at(251.0));
+            let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at(251.0));
+            let landed = sent.iter().find(|message| message.contains("Seek("));
+            assert!(landed.is_some(), "{from:?} to {to:?}: {sent:?}");
+            assert_eq!(
+                plain.get_or_insert_with(|| landed.cloned()).as_ref(),
+                landed,
+                "{from:?} to {to:?}: where a plain drag lands"
+            );
+        }
+    }
+
+    /// The pointer rests on the card as Settings opens: the card still knows
+    /// it (its keys stand still), until the pointer leaves it, or the card
+    /// goes from under the pointer.
+    #[tokio::test]
+    async fn the_pointer_on_the_card_is_on_it_after_a_view_switch() {
+        let renderer = software_renderer().await;
+        let _guard = Look::shipped();
+        let mut ui = Ui::under_held_lock(playing(SHIPPED_LAYOUT, 1280.0, 760.0), renderer);
+        let moved = |ui: &mut Ui, x: f32, y: f32| {
+            let position = Point::new(x, y);
+            ui.send(
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                position,
+            );
+        };
+        moved(&mut ui, 200.0, 700.0);
+        assert!(ui.app.card_hold.over, "on the card in its pane");
+        go(&mut ui.app, View::Settings);
+        assert!(ui.app.card_hold.over, "Settings opened under it");
+        moved(&mut ui, 201.0, 700.0);
+        assert!(ui.app.card_hold.over);
+        // The docked card is wider than its pane, and goes back to it.
+        moved(&mut ui, 1000.0, 700.0);
+        assert!(ui.app.card_hold.over, "still on the docked card");
+        go(&mut ui.app, View::Queue);
+        moved(&mut ui, 1001.0, 700.0);
+        assert!(!ui.app.card_hold.over, "the card went from under it");
+    }
+
+    /// A press on the card in its pane takes the keyboard off a search field,
+    /// as a press on any pane does: Space after it is Play / Pause.
+    #[tokio::test]
+    async fn a_press_on_the_card_in_its_pane_is_a_press_on_that_pane() {
+        let renderer = software_renderer().await;
+        let _guard = Look::shipped();
+        let app = playing(TILE, 564.0, 1406.0);
+        let pane = app
+            .layout
+            .pane_of(PanelKind::NowPlayingCard)
+            .expect("its pane");
+        let mut ui = Ui::under_held_lock(app, renderer);
+        let at = Point::new(200.0, 1371.0);
+        ui.sent_by(
+            &Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            at,
+        );
+        let sent = ui.sent_by(
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            at,
+        );
+        let clicked = |message: &Message| matches!(message, Message::Layout(LayoutMessage::PaneClicked(on)) if *on == pane);
+        assert_eq!(
+            sent.iter().filter(|message| clicked(message)).count(),
+            1,
+            "{sent:?}"
+        );
+    }
+
+    /// The card is drawn inside its own place, wherever it stands: its shadow
+    /// ends past the gap beside its pane, and at the dock on the same lines,
+    /// so it falls on no list and changes nothing as Settings opens.
+    #[test]
+    fn the_cards_shadow_ends_at_its_own_place() {
+        let _guard = Look::shipped();
+        let mut app = playing(TILE, 564.0, 1406.0);
+        let pane = app.standing_card().expect("in its pane");
+        assert_eq!(
+            (pane.clip.x, pane.clip.width),
+            (0.0, 564.0),
+            "no gap at the window's sides"
+        );
+        assert_eq!(
+            (pane.clip.y, pane.clip.height),
+            (1406.0 - DOCK_BAND, DOCK_BAND),
+            "with the gap to the list"
+        );
+        go(&mut app, View::Settings);
+        assert!(matches!(app.card_site(), Some(CardSite::Dock(_))));
+        assert_eq!(app.standing_card(), Some(pane));
+
+        // Beside another pane, under the top bar: the gap on that side only.
+        let app = playing("row(70, main, now-playing-card)", 1400.0, 1000.0);
+        let clip = app.standing_card().expect("in its pane").clip;
+        let body = app.card_pane_body().expect("its body");
+        assert_eq!((clip.x, clip.y), (body.x - 4.0, body.y));
+        assert_eq!((clip.width, clip.height), (body.width + 4.0, body.height));
+    }
+
+    /// While a pane is carried in the layout editor, or the card's pane picks
+    /// another panel, the grid has the card back: it lights the place a drop
+    /// would take over it, and draws the picker in its stead.
+    #[test]
+    fn the_editor_takes_the_card_back_while_a_pane_moves() {
+        let _guard = Look::shipped();
+        let mut app = playing(SHIPPED_LAYOUT, 1280.0, 760.0);
+        let card = app.card_site().and_then(|site| match site {
+            CardSite::Pane(card) => Some(card),
+            CardSite::Dock(_) | CardSite::Cover(_) => None,
+        });
+        let own = app.layout.pane_of(PanelKind::NowPlayingCard);
+        let other = app.layout.pane_of(PanelKind::Main);
+        assert!(card.is_some() && other.is_some());
+        app.layout.editing = true;
+        let _ = app.settle_pane_layout();
+        assert!(app.standing_card().is_some(), "the editor open");
+        for pane in [own, other] {
+            app.layout.dragging = pane;
+            assert_eq!(app.standing_card(), None, "{pane:?} carried");
+        }
+        app.layout.dragging = None;
+        app.layout.choosing_panel = other;
+        assert!(app.standing_card().is_some(), "another pane's picker");
+        app.layout.choosing_panel = own;
+        assert_eq!(app.standing_card(), None, "its picker");
+        app.layout.choosing_panel = None;
+        app.layout.adding_tab = own;
+        assert_eq!(app.standing_card(), None, "its tab picker");
+        app.layout.adding_tab = None;
+        app.layout.editing = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(
+            app.standing_card().map(|standing| standing.card),
+            card,
+            "the editor closed"
+        );
+    }
+
+    /// The editor's dots stand over the gap beside the card, half on the
+    /// card's pane: a press there is the dot's, and none of it is hidden.
+    #[tokio::test]
+    async fn the_editors_dots_are_over_the_card() {
+        let renderer = software_renderer().await;
+        let _guard = Look::shipped();
+        let mut app = playing("row(70, main, now-playing-card)", 1400.0, 1000.0);
+        app.layout.editing = true;
+        let _ = app.settle_pane_layout();
+        let (_, _, gap) = app.pane_gaps(app.layout_grid_size())[0];
+        let origin = app.layout_grid_origin();
+        let on_the_card = Point::new(origin.x + gap.center().x + 5.0, origin.y + gap.center().y);
+        let Some(CardSite::Pane(card)) = app.card_site() else {
+            panic!("{:?}", app.card_site());
+        };
+        assert!(card.contains(on_the_card), "{card:?} {on_the_card:?}");
+        let mut ui = Ui::under_held_lock(app, renderer);
+        let sent = ui.sent_by(
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            on_the_card,
+        );
+        assert!(
+            sent.iter()
+                .any(|m| matches!(m, Message::Layout(LayoutMessage::ToggleLine(_)))),
+            "{sent:?}"
+        );
     }
 }

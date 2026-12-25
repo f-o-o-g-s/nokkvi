@@ -366,6 +366,25 @@ impl SlotListView {
         list.viewport.shows_song(cursor).then_some(cursor)
     }
 
+    /// The cursor's row where a list shows it, and the height the list has
+    /// for it: what [`Self::keep_on_show`] reads once the height has changed.
+    pub fn cursor_and_height(&self) -> Option<(usize, f32)> {
+        let list = self.list.as_ref()?;
+        Some((self.cursor_on_show()?, list.viewport.height()))
+    }
+
+    /// Show `row` again where the list has got shorter than `height`. One that
+    /// kept its height or grew hid nothing, and is left where it was scrolled.
+    pub fn keep_on_show(&mut self, (row, height): (usize, f32)) {
+        if self
+            .list
+            .as_ref()
+            .is_some_and(|list| list.viewport.height() < height)
+        {
+            self.show_item(row);
+        }
+    }
+
     /// Scroll a list just enough to show `item`, the cursor staying where it
     /// is. The slots always show theirs.
     pub fn show_item(&mut self, item: usize) {

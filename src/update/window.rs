@@ -57,24 +57,24 @@ impl Nokkvi {
         Task::batch([self.prefetch_on_screen_artwork(), ruled])
     }
 
-    /// [`Self::resync_slot_counts`] where the lists may have got shorter: a
-    /// list keeps its cursor's row in view, as the slots do; one scrolled
-    /// away from it stays where it is.
+    /// [`Self::resync_slot_counts`] where the lists may have got shorter: one
+    /// that did keeps its cursor's row in view, as the slots do. One scrolled
+    /// away from it, or that lost no height, stays where it is.
     pub(crate) fn resync_slot_counts_on_the_cursors(&mut self) {
         let cursors = self
             .all_slot_list_commons_mut()
-            .map(|common| common.slot_list.cursor_on_show());
+            .map(|common| common.slot_list.cursor_and_height());
         let editor = self.playlist_editor.as_ref();
-        let edited = editor.and_then(|editor| editor.common.slot_list.cursor_on_show());
+        let edited = editor.and_then(|editor| editor.common.slot_list.cursor_and_height());
         self.resync_slot_counts();
         if cursors.iter().any(Option::is_some) || edited.is_some() {
             for (common, cursor) in self.all_slot_list_commons_mut().into_iter().zip(cursors) {
                 if let Some(cursor) = cursor {
-                    common.slot_list.show_item(cursor);
+                    common.slot_list.keep_on_show(cursor);
                 }
             }
             if let (Some(editor), Some(cursor)) = (self.playlist_editor.as_mut(), edited) {
-                editor.common.slot_list.show_item(cursor);
+                editor.common.slot_list.keep_on_show(cursor);
             }
             self.resync_slot_counts();
         }

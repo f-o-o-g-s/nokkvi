@@ -680,18 +680,8 @@ impl Nokkvi {
         let grid_size = self.layout_grid_size();
         let lines =
             crate::widgets::pane_lines::pane_lines(self.pane_lines(grid_size), theme::border());
-        // The editor's dot on each gap, over the grid. Always a layer, so
-        // opening the editor moves no layer of the stack.
-        let dots = if editing {
-            self.gap_dots(grid_size)
-        } else {
-            Space::new()
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .boxed()
-        };
         // The gaps between the panes show this background.
-        let grid = container(stack![lines.boxed(), grid.boxed(), dots])
+        let grid = container(stack![lines.boxed(), grid.boxed()])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_theme| container::Style {
@@ -701,6 +691,23 @@ impl Nokkvi {
         column![banner, grid]
             .width(Length::Fill)
             .height(Length::Fill)
+            .boxed()
+    }
+
+    /// The editor's dots over the pane grid, or a placeholder: always a layer
+    /// of the home stack, over the Now Playing card's (a dot is wider than
+    /// its gap and stands on the panes beside it), so opening the editor
+    /// moves none of them.
+    pub(crate) fn gap_dots_layer(&self) -> Element<'_, Message> {
+        if !self.chrome_handles_shown() {
+            return Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed();
+        }
+        let origin = self.layout_grid_origin();
+        container(self.gap_dots(self.layout_grid_size()))
+            .padding(iced::Padding::default().top(origin.y).left(origin.x))
             .boxed()
     }
 

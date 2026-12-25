@@ -150,6 +150,17 @@ pub(crate) enum CardSite {
     Dock(Rectangle),
 }
 
+/// The Now Playing card in its pane or at a dock, in window coordinates
+/// ([`Nokkvi::standing_card`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StandingCard {
+    pub card: Rectangle,
+    /// What it is drawn in: its pane's body and the gaps beside it, or its
+    /// band. The card's shadow darkens the gap and ends there: it falls on no
+    /// pane or bar beside it.
+    pub clip: Rectangle,
+}
+
 impl CardSite {
     /// What the card there is fitted to: the cover it sits on, or its pane
     /// ([`in_pane`](crate::widgets::cover_card::in_pane)). A docked card is
@@ -194,7 +205,7 @@ enum PlayerForm {
 /// The tallest top chrome the settings give a view, whatever is drawn right
 /// now: the top bar on a strip of its own or on a list's line, and the strip
 /// row where the strip mode puts one there.
-pub(crate) fn tallest_top_chrome() -> f32 {
+fn tallest_top_chrome() -> f32 {
     let top_nav = theme::nav_layout() == NavLayout::Top;
     let nav = if top_nav {
         theme::nav_strip_height().max(theme::nav_line_height())
@@ -578,6 +589,49 @@ impl Nokkvi {
             .or_else(|| self.docked_card_rect().map(CardSite::Dock))
     }
 
+    /// Where the card stands in the page's own layer (`standing_card_layer`):
+    /// in its pane or at a dock. `None` while it is lifted, where the bar is
+    /// drawn, and in the layout editor while a pane is held (the grid lights
+    /// where it would drop, over the card) or the card's pane picks a panel
+    /// in its place: the grid draws the card itself then, or leaves it out.
+    pub(crate) fn standing_card(&self) -> Option<StandingCard> {
+        let standing = match self.card_site()? {
+            CardSite::Pane(card) => {
+                let body = self.card_pane_body()?;
+                let margin = self.card_margin_now()?;
+                // A side on a gap keeps no margin of its own.
+                let gap = |margin: f32| {
+                    if margin > 0.0 {
+                        0.0
+                    } else {
+                        crate::widgets::cover_card::DOCK_GAP
+                    }
+                };
+                let (left, top) = (gap(margin.left), gap(margin.top));
+                StandingCard {
+                    card,
+                    clip: Rectangle {
+                        x: body.x - left,
+                        y: body.y - top,
+                        width: left + body.width + gap(margin.right),
+                        height: top + body.height + gap(margin.bottom),
+                    },
+                }
+            }
+            CardSite::Dock(card) => StandingCard {
+                card,
+                clip: self.chrome_rect(Chrome::PlayerBar),
+            },
+            CardSite::Cover(_) => return None,
+        };
+        let own = self.layout.pane_of(PanelKind::NowPlayingCard);
+        let picks = |pane: Option<Pane>| pane.is_some() && pane == own;
+        let grids = self.lifted_pane().is_some()
+            || picks(self.layout.choosing_panel)
+            || picks(self.layout.adding_tab);
+        (!grids).then_some(standing)
+    }
+
     /// Where the Now Playing card is drawn while it is docked along an edge,
     /// the window's or a pane's, in window coordinates: inside the band the
     /// dock takes there. `None` while the player there is the bar, is
@@ -826,15 +880,18 @@ impl Nokkvi {
     pub(crate) fn hold_the_cards_keys(&mut self) {
         use nokkvi_data::types::player_settings::CoverCardKeys;
         let seat = self.card_site().map(|site| (site.spot(), site.room()));
-        if seat != self.card_hold.seat {
-            // The card in another of its places is another widget: neither
-            // says the pointer left the other.
-            if seat.map(|(spot, _)| spot) != self.card_hold.seat.map(|(spot, _)| spot) {
-                self.card_hold = crate::state::CardHold::default();
-            }
-            self.card_hold.seat = seat;
+        let was = self.card_hold.seat;
+        // The lifted card and the one that stands in the page are two
+        // widgets: neither says the pointer left the other. In its pane and
+        // at a dock it is one (`standing_card_layer`), which says no second
+        // time that the pointer is on it.
+        let lifted = |seat: Option<(CardSpot, _)>| seat.map(|(spot, _)| spot == CardSpot::Cover);
+        if lifted(seat) != lifted(was) {
+            self.card_hold = crate::state::CardHold::default();
+        } else if seat.map(|(_, room)| room) != was.map(|(_, room)| room) {
             self.card_hold.keys = None;
         }
+        self.card_hold.seat = seat;
         let holds = self.card_hold.over
             || self.card_hold.pressed
             || (self.card_hold.keys.is_some() && self.bar_menu_open());
