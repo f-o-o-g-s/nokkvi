@@ -24,7 +24,7 @@ use crate::widgets::{
 pub struct ToolbarData {
     /// Where it is drawn: the page's own header, or its part of a line.
     pub room: ToolbarRoom,
-    /// Rows the list shows, after a search.
+    /// The loaded rows, after a search.
     pub shown: usize,
     /// Rows there are.
     pub total: usize,

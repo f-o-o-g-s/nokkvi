@@ -13,10 +13,6 @@ use crate::{
     Nokkvi, View,
     app_message::{MenuHeader, Message, OpenMenu},
     app_view::LibraryPage,
-    update::{
-        AlbumsTarget, ArtistsTarget, SongsTarget, list_loading::missing_rows,
-        loader_target::LoaderTarget,
-    },
     views::{self, ToolbarData, queue::view::QueueChromeInputs},
     widgets::view_header::{LineTools, ToolbarRoom},
 };
@@ -71,7 +67,9 @@ impl Nokkvi {
     }
 
     /// What every page's toolbar shows, for `shown` of `total` rows: the
-    /// Queue's and every library page's. A page adds its own on top.
+    /// Queue's and every library page's. A page adds its own on top. `shown` is
+    /// the same whether the view is a list or slots, so switching the layout
+    /// doesn't move its button from under the pointer.
     fn page_toolbar_data(
         &self,
         room: ToolbarRoom,
@@ -95,41 +93,27 @@ impl Nokkvi {
 
     pub(crate) fn albums_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         let albums = &self.library.albums;
-        let data = ToolbarData {
+        ToolbarData {
             duration_secs: whole_secs(albums.iter().filter_map(|a| a.duration).sum()),
             ..self.page_toolbar_data(room, View::Albums, albums.len(), self.library.counts.albums)
-        };
-        self.as_long_as_the_list::<AlbumsTarget>(data)
+        }
     }
 
     pub(crate) fn artists_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
-        let data = self.page_toolbar_data(
+        self.page_toolbar_data(
             room,
             View::Artists,
             self.library.artists.len(),
             self.library.counts.artists,
-        );
-        self.as_long_as_the_list::<ArtistsTarget>(data)
+        )
     }
 
     pub(crate) fn songs_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         let songs = &self.library.songs;
-        let data = ToolbarData {
+        ToolbarData {
             duration_secs: Some(songs.iter().map(|s| u64::from(s.duration)).sum()),
             ..self.page_toolbar_data(room, View::Songs, songs.len(), self.library.counts.songs)
-        };
-        self.as_long_as_the_list::<SongsTarget>(data)
-    }
-
-    /// A paged view shown as a list has all its rows from the first page on,
-    /// so it counts them all. How long they play is known once the last is
-    /// loaded.
-    fn as_long_as_the_list<T: LoaderTarget>(&self, mut data: ToolbarData) -> ToolbarData {
-        if self.loads_as_list::<T>() && missing_rows::<T>(self) > 0 {
-            data.shown = data.total;
-            data.duration_secs = None;
         }
-        data
     }
 
     pub(crate) fn genres_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {

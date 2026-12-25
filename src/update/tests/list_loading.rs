@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use iced::keyboard::Modifiers;
 use nokkvi_data::{
-    backend::songs::SongUIViewData,
+    backend::{albums::AlbumUIViewData, songs::SongUIViewData},
     types::{
+        library_lists::LibraryList,
         paged_buffer::PageSlot,
         player_settings::{ListRowHeight, ListSpacing},
         trawl::TrawlSeed,
@@ -1260,21 +1261,51 @@ fn a_find_among_the_loaded_rows_loads_nothing() {
 
 // L8
 
+/// A list's toolbar counts the loaded rows, as the slots' does: with another
+/// count the layout button slid from under the pointer, and a second click hit
+/// the button beside it.
 #[test]
-fn the_toolbar_counts_the_whole_list() {
+fn switching_the_layout_changes_nothing_in_the_toolbars_count() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = songs_list(TOTAL);
-    app.library.counts.songs = TOTAL;
     let room = crate::widgets::view_header::ToolbarRoom::header(900.0, false);
-    let data = app.songs_toolbar_data(room);
-    assert_eq!((data.shown, data.total), (TOTAL, TOTAL));
-    assert_eq!(data.duration_secs, None, "of the loaded rows alone");
-
-    app.songs_page.common.slot_list.list_for_test = None;
-    app.resync_slot_counts();
-    let data = app.songs_toolbar_data(room);
-    assert_eq!((data.shown, data.total), (PAGE, TOTAL));
-    assert!(data.duration_secs.is_some());
+    let total = PAGE + 100;
+    for loaded in [PAGE, total] {
+        let mut app = home_app();
+        app.window.width = 1000.0;
+        app.window.height = 800.0;
+        let albums = (0..loaded).map(|i| AlbumUIViewData {
+            duration: Some(60.0),
+            ..make_album(&format!("al{i}"), &format!("Album {i}"), "Artist")
+        });
+        let artists = (0..loaded).map(|i| make_artist(&format!("ar{i}"), &format!("Artist {i}")));
+        (app.library.albums).set_first_page(albums.collect(), total);
+        (app.library.artists).set_first_page(artists.collect(), total);
+        (app.library.songs).set_first_page(songs(0, 0..loaded), total);
+        app.library.counts.albums = total;
+        app.library.counts.artists = total;
+        app.library.counts.songs = total;
+        for list in [
+            LibraryList::Albums,
+            LibraryList::Artists,
+            LibraryList::Songs,
+        ] {
+            let count = |app: &Nokkvi| {
+                let data = match list {
+                    LibraryList::Albums => app.albums_toolbar_data(room),
+                    LibraryList::Artists => app.artists_toolbar_data(room),
+                    _ => app.songs_toolbar_data(room),
+                };
+                (data.shown, data.total, data.duration_secs)
+            };
+            let slots = count(&app);
+            assert_eq!((slots.0, slots.1), (loaded, total), "{list:?}");
+            assert_eq!(slots.2.is_some(), list != LibraryList::Artists, "{list:?}");
+            app.show_as_list(list, true);
+            let _ = app.update(Message::NoOp);
+            assert!(app.list_shape(list, false).is_some(), "{list:?} is a list");
+            assert_eq!(count(&app), slots, "{list:?}, {loaded} loaded");
+        }
+    }
 }
 
 // L9
