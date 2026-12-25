@@ -10,7 +10,7 @@ use nokkvi_data::types::{
 use super::list_texts::{Shown, at, texts_of};
 use crate::{
     Nokkvi, View,
-    app_message::Message,
+    app_message::{Message, PlaylistMutation, PlaylistsLoaderMessage},
     test_helpers::*,
     views::{
         PlaylistsAction, PlaylistsMessage,
@@ -261,4 +261,52 @@ fn a_huge_playlist_asks_for_the_covers_on_show() {
     app.show_as_list(LibraryList::Playlists, false);
     app.resync_slot_counts();
     assert!(ids(&app).is_empty());
+}
+
+/// An edit loads the playlists again. The list keeps its rows on show and its
+/// cursor; the slots start at the top, as they always did.
+#[test]
+fn an_edit_keeps_the_place_in_the_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let edits = [
+        Message::Playlists(PlaylistsMessage::TrackRemovalSettled {
+            playlist_id: "p2".into(),
+            removed: true,
+        }),
+        Message::PlaylistMutated(PlaylistMutation::Renamed("Purer House".into())),
+    ];
+    for edit in edits {
+        for list in [true, false] {
+            let mut app = app(ListRowHeight::OneLine);
+            app.show_as_list(LibraryList::Playlists, list);
+            app.resync_slot_counts();
+            open(&mut app, 300);
+            for message in [
+                SlotListPageMessage::SetOffset(203, Default::default()),
+                SlotListPageMessage::ScrollListTo(0.6),
+            ] {
+                playlists(&mut app, PlaylistsMessage::SlotList(message));
+            }
+            let place = |app: &Nokkvi| {
+                let page = &app.playlists_page.common;
+                let on_show = page.slot_list.list().map(|l| l.viewport().visible_items());
+                (page.get_center_item_index(340), on_show)
+            };
+            let before = place(&app);
+
+            let _ = app.update(edit.clone());
+            let covers = app.library.playlists.shows_loading();
+            assert_eq!(covers, !list, "{edit:?}, list: {list}");
+            let rows: Vec<_> = app.library.playlists.iter().cloned().collect();
+            let count = rows.len();
+            let loaded = PlaylistsLoaderMessage::Loaded(Ok(rows), count, None, !covers);
+            let _ = app.update(Message::PlaylistsLoader(loaded));
+            if list {
+                assert_eq!(before.0, Some(203));
+                assert_eq!(place(&app), before, "{edit:?}");
+            } else {
+                assert_eq!(app.playlists_page.common.slot_list.viewport_offset, 0);
+            }
+        }
+    }
 }

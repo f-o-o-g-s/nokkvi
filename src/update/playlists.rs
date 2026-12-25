@@ -260,6 +260,12 @@ impl Nokkvi {
         self.load_playlists(true)
     }
 
+    /// Load the list again after an edit of one of its playlists: a list stays
+    /// on its rows, the slots start again at the top.
+    pub(crate) fn reload_playlists_after_edit(&mut self) -> Task<Message> {
+        self.load_playlists(self.loads_as_list::<PlaylistsTarget>())
+    }
+
     fn load_playlists(&mut self, background: bool) -> Task<Message> {
         debug!(" Loading playlists (background: {background})...");
         let view_str = views::PlaylistsPage::sort_mode_to_api_string(
@@ -692,7 +698,7 @@ impl Nokkvi {
                     },
                     "reload playlist tracks",
                 );
-                return Task::batch([Task::done(Message::LoadPlaylists), refetch]);
+                return Task::batch([self.reload_playlists_after_edit(), refetch]);
             }
             PlaylistsAction::EditRules(playlist_id) => {
                 return self.handle_enter_rules_mode(crate::app_message::RulesEntryTarget::Edit {

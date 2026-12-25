@@ -166,6 +166,9 @@ enum RowAct {
     Click(usize, Modifiers),
     /// An album's, clicked on its header.
     Header(Range<usize>, Modifiers),
+    /// An album's, from its header's menu. Only the row after them tells
+    /// whether they are all of it.
+    Album(Range<usize>),
     /// The one clicked, played by the click (Stable Viewport off).
     Play(usize),
     /// The one whose box was clicked. Only a loaded row has a box.
@@ -178,7 +181,9 @@ impl RowAct {
         match self {
             Self::Click(_, modifiers) => modifiers.control(),
             Self::Tick(_) => true,
-            Self::Cursor | Self::Ticked | Self::Header(..) | Self::Play(_) => false,
+            Self::Cursor | Self::Ticked | Self::Header(..) | Self::Album(_) | Self::Play(_) => {
+                false
+            }
         }
     }
 }
@@ -232,6 +237,9 @@ impl Nokkvi {
         let (view, act) = match message {
             Message::Songs(SongsMessage::SlotList(message)) => {
                 (View::Songs, slot_list_act(message)?)
+            }
+            Message::Songs(SongsMessage::AlbumMenuAction(rows, _)) => {
+                (View::Songs, RowAct::Album(rows.clone()))
             }
             Message::Albums(AlbumsMessage::SlotList(message)) => {
                 (View::Albums, slot_list_act(message)?)
@@ -298,6 +306,14 @@ impl Nokkvi {
                 let last = rows.end.checked_sub(1)?;
                 anchor = list.anchor_index.filter(|_| modifiers.shift());
                 anchor.map_or(last, |anchor| anchor.max(last))
+            }
+            RowAct::Album(rows) => {
+                // Ticked whole, its menu acts on the ticks, and those are here.
+                let ticked = &list.selected_indices;
+                if rows.clone().all(|row| ticked.contains(&row)) {
+                    return None;
+                }
+                rows.end
             }
         };
         if row < loaded {
@@ -467,6 +483,12 @@ impl Nokkvi {
         {
             let click = SlotListPageMessage::SetOffset(item_at(layout, place), modifiers);
             act.message = self.view_page(view)?.slot_list_message(click);
+        }
+        // The album goes on in the rows that came.
+        if let Message::Songs(SongsMessage::AlbumMenuAction(rows, _)) = &mut act.message
+            && let Some(album) = (layout.groups().iter()).find(|g| g.items.contains(&rows.start))
+        {
+            *rows = album.items.clone();
         }
         Some(act)
     }

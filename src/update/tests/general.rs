@@ -1550,6 +1550,35 @@ fn similar_songs_failure_toasts_the_error_not_an_empty_result() {
     );
 }
 
+/// A new search brings other songs: rows ticked among the old ones would stand
+/// for songs nobody picked, and Enter or Shift+A would take those.
+#[test]
+fn a_new_similar_search_forgets_the_ticked_rows() {
+    use crate::{
+        app_message::{FindMessage, Message},
+        state::SimilarSource,
+    };
+    let mut app = crate::test_helpers::similar_focused_over_a_queue();
+    let slots = &mut app.similar_page.common.slot_list;
+    slots.selected_indices = [1, 2].into();
+    slots.anchor_index = Some(1);
+    slots.viewport_offset = 2;
+    let _ = app.update(Message::Find(FindMessage::Similar {
+        id: "s1".into(),
+        seed_name: "Seed".into(),
+    }));
+    let songs = crate::test_helpers::songs_indexed(5);
+    let _ = app.update(Message::Find(FindMessage::Loaded(
+        app.similar_songs_generation.current(),
+        Ok(songs.into_iter().map(Into::into).collect()),
+        SimilarSource::SimilarTo("Seed".into()),
+    )));
+    let common = &app.similar_page.common;
+    assert!(common.slot_list.selected_indices.is_empty());
+    assert_eq!(common.slot_list.anchor_index, None);
+    assert_eq!(common.get_center_item_index(5), Some(0));
+}
+
 /// A rejected token on the similar read routes to the login screen.
 #[test]
 fn similar_songs_rejected_token_routes_to_login() {

@@ -702,20 +702,19 @@ impl Nokkvi {
         }
     }
 
-    /// Centre the Radios list on the station `station_id`, when it lists it.
+    /// Centre the Radios list on the station `station_id`, when it is among the
+    /// rows shown (a search's matches), as the Queue does.
     fn center_radios_on(&mut self, station_id: &str) -> Task<Message> {
-        let total = self.library.radio_stations.len();
-        let Some(i) = self
-            .library
-            .radio_stations
-            .iter()
-            .position(|r| r.id == station_id)
-        else {
+        let shown = self.filter_radio_stations();
+        let total = shown.len();
+        let row = shown.iter().position(|r| r.id == station_id);
+        drop(shown);
+        let Some(i) = row else {
             return Task::none();
         };
         debug!(" CenterOnPlaying: Found the station at index {i} in Radios");
         self.radios_page.common.clear_multi_selection();
-        self.radios_page.common.handle_set_offset(i, total);
+        self.radios_page.common.handle_centre_offset(i, total);
         center_dispatch(&self.radios_page, i)
     }
 

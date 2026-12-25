@@ -484,7 +484,7 @@ impl Nokkvi {
                     }
                     _ => Task::none(),
                 };
-                Task::batch([editor_reload, self.handle_load_playlists()])
+                Task::batch([editor_reload, self.reload_playlists_after_edit()])
             }
             Message::PlaylistAppendFinished {
                 playlist_id,

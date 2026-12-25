@@ -214,8 +214,10 @@ impl Nokkvi {
             loading: true,
         });
 
-        // Reset slot list to top
-        self.similar_page.common.slot_list.set_offset(0, 0);
+        // Other songs come: back to the top, and no row ticked among the old
+        // ones may stand for one of them.
+        self.similar_page.common.clear_selection_for_refresh();
+        self.similar_page.common.slot_list.viewport_offset = 0;
 
         let fetch = self.shell_task(fetch, move |result| {
             Message::Find(FindMessage::Loaded(
