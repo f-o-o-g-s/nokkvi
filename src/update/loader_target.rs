@@ -1206,6 +1206,9 @@ impl Nokkvi {
                 if let Some(task) = T::try_resolve_pending_expand(self) {
                     return task;
                 }
+                // Its rows can be on screen already, under a scrollbar that
+                // was dropped at the loaded end.
+                return Task::batch(T::prefetch_artwork_tasks(self));
             }
             Err(e) => {
                 if nokkvi_data::types::error::NokkviError::is_unauthorized_str(&e) {
