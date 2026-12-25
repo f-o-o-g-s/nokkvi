@@ -3417,16 +3417,14 @@ mod held_keys {
             assert_eq!(app.card_hold.over, stays, "{to}");
             assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{to}");
         }
-        // The layout unchanged: the window too small for its panes, where the
-        // Queue fills it and Over the Cover floats the card.
-        let mut app = one_off(SPECS[1]);
-        app.current_view = View::Queue;
-        app.sync_main_view();
-        let _ = app.settle_pane_layout();
+        // The layout unchanged: the Queue zoomed over its panes, where Over
+        // the Cover has the card on the Queue's own cover.
+        let mut app = one_off("col(70, songs, now-playing-card)");
         assert!(app.card_hold.over && app.card_pane_rect().is_some());
-        let _ = app.handle_window_resized(360.0, 500.0);
+        app.layout.main_zoomed = true;
+        app.current_view = View::Queue;
         let _ = app.settle_pane_layout();
-        assert!(app.cover_card_place().is_some(), "floating");
+        assert!(app.cover_card_place().is_some(), "on the cover");
         assert!(!app.card_hold.over);
     }
 

@@ -330,9 +330,8 @@ impl Nokkvi {
     /// Home outside Theater Mode, and the screen state holds a cover host.
     /// With the panes drawn that is [`Self::grid_bar_lifted`]; where one view
     /// fills the content area (the classic layout, a window too small for the
-    /// panes, a view zoomed over them) it is the Queue's artwork column:
-    /// the Queue fills the content area alone (not the Ctrl+E split) and its
-    /// Artwork Column mode is not Never.
+    /// panes, a view zoomed over them) it is the Queue's artwork column,
+    /// with room for the player on it ([`Self::classic_queue_hosts`]).
     ///
     /// The classic Albums column does not host while a Browsing Art pane
     /// following Albums does: a pane is a placement the user chose and it
@@ -351,9 +350,21 @@ impl Nokkvi {
         if self.layout_active() {
             return self.layout_lifts_bar();
         }
+        self.classic_queue_hosts()
+    }
+
+    /// Whether the Queue fills the content area alone (not the Ctrl+E split)
+    /// with an artwork column beside its list that has room for the player.
+    /// Without one the player stays docked: lifted it would only come up from
+    /// the window's bottom edge, with no cover to say so. The column's place
+    /// comes from the settings and the window's size alone
+    /// (`lowered_list_width`), so docking the player never moves it.
+    fn classic_queue_hosts(&self) -> bool {
         self.current_view == View::Queue
             && !self.split_view_active()
             && theme::artwork_column_mode() != ArtworkColumnMode::Never
+            && self.queue_artwork_rect().is_some()
+            && self.host_roomy(BarHost::QueueArtwork)
     }
 
     /// Where the player bar goes right now (module docs).
@@ -368,9 +379,7 @@ impl Nokkvi {
     /// The first cover drawn right now that is roomy enough for the bar.
     fn lifted_bar_host(&self) -> Option<BarHost> {
         if !self.layout_active() {
-            self.queue_artwork_rect()?;
-            let host = BarHost::QueueArtwork;
-            return self.host_roomy(host).then_some(host);
+            return self.classic_queue_hosts().then_some(BarHost::QueueArtwork);
         }
         COVER_HOSTS.into_iter().find_map(|kind| {
             // Shown: its tab is up and it is not a square without room.
@@ -439,13 +448,14 @@ impl Nokkvi {
 
     /// The classic Queue's artwork column, where it is drawn beside the list
     /// (the lowered layout: it runs the window's full height). `None` where
-    /// the column is not drawn (Auto without room, a stacked cover).
+    /// the column is not drawn (Auto without room), or not beside the list (a
+    /// stacked cover).
     fn queue_artwork_rect(&self) -> Option<Rectangle> {
         use crate::widgets::base_slot_list_layout::HORIZONTAL_ARTWORK_STRIPE;
         if self.current_view != View::Queue || !self.queue_has_artwork_panel() {
             return None;
         }
-        let list = self.lowered_player_bar_width()?;
+        let list = self.lowered_list_width()?;
         let x = self.side_nav_inset() + list + HORIZONTAL_ARTWORK_STRIPE;
         let width = (self.content_pane_width() - list - HORIZONTAL_ARTWORK_STRIPE).max(0.0);
         Some(Rectangle {

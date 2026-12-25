@@ -1611,11 +1611,9 @@ impl Nokkvi {
         }
     }
 
-    /// Whether both bars are drawn where they always were.
-    pub(crate) fn chrome_at_home(&self) -> bool {
-        Chrome::ALL
-            .into_iter()
-            .all(|chrome| self.chrome_place(chrome) == chrome_home(chrome))
+    /// Whether `chrome` is drawn where it always was.
+    pub(crate) fn chrome_is_home(&self, chrome: Chrome) -> bool {
+        self.chrome_place(chrome) == chrome_home(chrome)
     }
 
     /// Whether a drag on the gap between two panes resizes them: always,

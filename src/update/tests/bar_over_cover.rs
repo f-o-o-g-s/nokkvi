@@ -301,8 +301,9 @@ fn a_window_too_small_for_the_panes_applies_the_classic_rule_to_its_view() {
     let _ = app.handle_window_resized(500.0, 900.0);
     let _ = app.settle_pane_layout();
     assert!(!app.layout_active());
-    // The Queue fills the window: lifted (its column has no room: floating).
-    assert_eq!(app.bar_place(), BarPlace::Floating);
+    // The Queue fills the window, and its column has no room: docked, as in
+    // every other view.
+    assert_eq!(app.bar_place(), BarPlace::Docked);
 
     app.current_view = View::Albums;
     app.sync_main_view();
@@ -329,16 +330,56 @@ fn the_classic_queue_hosts_the_bar_on_its_artwork_column() {
     assert!((rect.x - list - 1.0).abs() < 0.5);
 }
 
+/// Where the Queue fills the window with no artwork column beside it, or one
+/// with no room for the player, the player stays docked: lifted it would be out
+/// of sight, with no cover to point at. Every width and both styles, and it
+/// never goes back and forth.
 #[test]
-fn the_classic_queue_with_its_column_dropped_by_width_floats_the_bar() {
+fn the_classic_queue_without_a_cover_for_the_player_keeps_it_docked() {
+    use nokkvi_data::types::player_settings::{ArtworkColumnMode, OverCoverStyle};
     let _guard = BarGuard::take();
-    let mut app = app(View::Queue, "main", true);
-    let _ = app.handle_window_resized(900.0, 800.0);
-    let _ = app.settle_pane_layout();
-
-    assert_eq!(app.lowered_player_bar_width(), None);
-    assert_eq!(app.bar_place(), BarPlace::Floating);
-    assert!(bar_lifted());
+    let mode = crate::theme::artwork_column_mode();
+    for (style, card) in [
+        (OverCoverStyle::Bar, false),
+        (OverCoverStyle::Card, false),
+        (OverCoverStyle::Card, true),
+    ] {
+        for column in [
+            ArtworkColumnMode::Auto,
+            ArtworkColumnMode::AlwaysNative,
+            ArtworkColumnMode::AlwaysVerticalNative,
+        ] {
+            crate::theme::set_artwork_column_mode(column);
+            // Each app keeps its own record of what it told the theme.
+            crate::theme::set_player_dock(crate::theme::PlayerDock::Bar);
+            let mut app = app(View::Queue, "main", true);
+            app.settings.player_bar_over_cover_style = style;
+            app.settings.player_bar_card = card;
+            let mut seen = [0; 2];
+            for (width, height) in (300..2000)
+                .step_by(50)
+                .flat_map(|width| [(width, 500), (width, 900)])
+            {
+                let _ = app.handle_window_resized(width as f32, height as f32);
+                let _ = app.settle_pane_layout();
+                let place = app.bar_place();
+                let _ = app.settle_pane_layout();
+                let at = format!("{style:?} {column:?} {width}x{height}");
+                assert_eq!(app.bar_place(), place, "{at}: at rest");
+                assert_ne!(place, BarPlace::Floating, "{at}");
+                let lifted = place != BarPlace::Docked;
+                assert_eq!(bar_lifted(), lifted, "{at}");
+                seen[usize::from(lifted)] += 1;
+            }
+            assert!(seen[0] > 0, "{style:?} {column:?}: docked somewhere");
+            assert_eq!(
+                seen[1] > 0,
+                column != ArtworkColumnMode::AlwaysVerticalNative,
+                "{style:?} {column:?}: lifted somewhere"
+            );
+        }
+    }
+    crate::theme::set_artwork_column_mode(mode);
 }
 
 #[test]

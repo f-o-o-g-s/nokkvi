@@ -2119,6 +2119,12 @@ fn the_top_bar_knows_when_its_content_is_above_it() {
     assert!(!app.nav_bar_view_data(800.0).at_bottom);
 }
 
+fn both_bars_at_home(app: &crate::Nokkvi) -> bool {
+    Chrome::ALL
+        .into_iter()
+        .all(|chrome| app.chrome_is_home(chrome))
+}
+
 #[test]
 fn the_bars_start_where_they_always_were() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -2132,7 +2138,7 @@ fn the_bars_start_where_they_always_were() {
         app.chrome_place(Chrome::PlayerBar),
         ChromePlace::Window(ChromeEdge::Bottom)
     );
-    assert!(app.chrome_at_home());
+    assert!(both_bars_at_home(&app));
     let bar = app.chrome_rect(Chrome::PlayerBar);
     assert_eq!(bar.y + bar.height, app.window.height);
     assert_eq!(bar.width, app.window.width);
@@ -2242,16 +2248,16 @@ fn a_bar_on_a_pane_goes_home_while_the_panes_are_not_drawn() {
 
     let _ = app.handle_switch_view(View::Settings);
     assert!(!app.layout_active());
-    assert!(app.chrome_at_home());
+    assert!(both_bars_at_home(&app));
     assert_eq!(app.chrome_pane_width(Chrome::PlayerBar), None);
     assert_eq!(app.bottom_chrome_reserve(), bar_height(Chrome::PlayerBar));
 
     let _ = app.handle_close_settings();
-    assert!(!app.chrome_at_home());
+    assert!(!both_bars_at_home(&app));
 
     // Theater Mode draws its own bar.
     app.theater.active = true;
-    assert!(app.chrome_at_home());
+    assert!(both_bars_at_home(&app));
 }
 
 #[test]
@@ -2443,7 +2449,7 @@ fn the_handle_button_puts_a_bar_back() {
         ChromeDock::Default,
     )));
 
-    assert!(app.chrome_at_home());
+    assert!(both_bars_at_home(&app));
     assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
 }
 
@@ -2480,7 +2486,7 @@ fn closing_the_pane_a_bar_is_docked_on_sends_the_bar_back() {
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(&app, QUEUE))));
 
     assert_eq!(app.settings.pane_layout, "row(50, main, now-playing)");
-    assert!(app.chrome_at_home());
+    assert!(both_bars_at_home(&app));
 }
 
 #[test]

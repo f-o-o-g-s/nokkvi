@@ -50,6 +50,7 @@ All notable changes to this project will be documented in this file.
 
 - On some light themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
+- With Over the Cover on, the player no longer vanishes in a Queue without a cover beside it; it stays docked.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
