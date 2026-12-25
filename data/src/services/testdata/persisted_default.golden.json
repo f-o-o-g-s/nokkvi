@@ -79,6 +79,7 @@
   "player_bar_card_corners": "square",
   "player_bar_card_position": "bottom",
   "player_bar_card_rating": true,
+  "player_bar_card_mode_keys": true,
   "player_bar_over_cover_auto_hide": true,
   "number_keys_follow_tab_order": false,
   "pane_layout": "row(-square, col(-24px, over(main, nav), now-playing-card, line), browsing-art, line)",

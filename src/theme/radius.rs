@@ -184,6 +184,12 @@ pub(crate) fn ui_radius_pill() -> iced::border::Radius {
 // its controls take these, the card and its small cover its own Card Corners
 // setting (the global set by default).
 
+/// Player-chrome variant of [`ui_radius_xs`].
+#[inline]
+pub(crate) fn ui_radius_xs_player() -> iced::border::Radius {
+    gated_radius(is_rounded_for_player(), R_XS)
+}
+
 /// Player-chrome variant of [`ui_radius_sm`].
 #[inline]
 pub(crate) fn ui_radius_sm_player() -> iced::border::Radius {

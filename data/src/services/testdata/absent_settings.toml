@@ -123,6 +123,7 @@ player_bar_card_surface = "tinted"
 player_bar_card_corners = "match_app"
 player_bar_card_position = "bottom"
 player_bar_card_rating = true
+player_bar_card_mode_keys = true
 player_bar_over_cover_auto_hide = true
 number_keys_follow_tab_order = false
 pane_layout = ""

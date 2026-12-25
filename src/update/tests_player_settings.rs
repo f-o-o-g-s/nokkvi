@@ -293,6 +293,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_card_corners: nokkvi_data::types::player_settings::CoverCardCorners::Round,
         player_bar_card_position: nokkvi_data::types::player_settings::CoverCardPosition::Top,
         player_bar_card_rating: !shipped.player_bar_card_rating,
+        player_bar_card_mode_keys: !shipped.player_bar_card_mode_keys,
         player_bar_over_cover_auto_hide: !shipped.player_bar_over_cover_auto_hide,
         lock_pane_sizes: !shipped.lock_pane_sizes,
         nav_one_strip: !shipped.nav_one_strip,

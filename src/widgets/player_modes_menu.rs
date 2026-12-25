@@ -56,6 +56,9 @@ const TRIGGER_BORDER_WIDTH: f32 = 1.0;
 // `super::badge_pip::draw_badge_pip()` to emit one in the top-right corner
 // of any trigger.
 
+/// The dot's size on a trigger the caller draws ([`PlayerModesMenu::bare`]).
+const BARE_BADGE: f32 = 7.0;
+
 const MENU_ROW_INSET: f32 = 6.0;
 const MENU_CHECK_GAP: f32 = 8.0;
 
@@ -137,6 +140,9 @@ pub(crate) struct PlayerModesMenu<Message> {
     /// Open below the trigger, above only where below has no room
     /// ([`Self::prefer_below`]).
     below: bool,
+    /// Draw the badge dot on a trigger that draws nothing else
+    /// ([`Self::bare_badge`]).
+    bare_badge: bool,
 }
 
 impl<Message: Clone + 'static> PlayerModesMenu<Message> {
@@ -155,6 +161,7 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
             on_open_change: Box::new(on_open_change),
             bare: None,
             below: false,
+            bare_badge: false,
         }
     }
 
@@ -169,12 +176,17 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
     }
 
     /// Draw nothing for the trigger, `size` big: the caller draws its own
-    /// face under it (the Now Playing card's ellipsis, which carries no
-    /// badge: the card shows no mode buttons, so some mode in its menu is
-    /// nearly always on and a dot would say nothing), and this widget is the
-    /// press target and the menu's anchor over it.
+    /// face under it (the Now Playing card's ellipsis), and this widget is
+    /// the press target and the menu's anchor over it.
     pub(crate) fn bare(mut self, size: Size) -> Self {
         self.bare = Some(size);
+        self
+    }
+
+    /// The badge dot on a [`Self::bare`] trigger, while `shown`. The caller
+    /// says when: its menu can list a lit mode that shows elsewhere too.
+    pub(crate) fn bare_badge(mut self, shown: bool) -> Self {
+        self.bare_badge = shown;
         self
     }
 
@@ -260,10 +272,23 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
     ) {
         use iced::advanced::{Renderer, svg::Renderer as SvgRenderer};
 
+        let bounds = layout.bounds();
         if self.bare.is_some() {
+            if self.bare_badge && !self.is_open {
+                // At the glyph's upper right: the trigger is narrower than
+                // the corner pip's insets were made for.
+                super::badge_pip::fill_pip(
+                    renderer,
+                    Rectangle {
+                        x: bounds.x + bounds.width - BARE_BADGE,
+                        y: bounds.center_y() - BARE_BADGE - 3.0,
+                        width: BARE_BADGE,
+                        height: BARE_BADGE,
+                    },
+                );
+            }
             return;
         }
-        let bounds = layout.bounds();
 
         // Flat trigger chrome — inverted accent fill / dark glyph when open,
         // dark fill / light glyph when closed. The 1 px `border()` outline

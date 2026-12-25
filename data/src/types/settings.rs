@@ -222,6 +222,11 @@ crate::player_settings_schema! {
     /// beside its heart, which rate it (default: true).
     #[serde(default = "default_true")]
     same player_bar_card_rating: bool = true,
+    /// Whether the Now Playing card always has a key for each playback mode
+    /// (default: true). Off, it has the player bar's buttons: the rest are in
+    /// its menu.
+    #[serde(default = "default_true")]
+    same player_bar_card_mode_keys: bool = true,
     /// Whether the Over the Cover card (or bar) slides away once the pointer
     /// rests or leaves its cover (default: true). Off, it stays up while it
     /// sits on a cover; floating, it still slides away.

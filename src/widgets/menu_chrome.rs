@@ -29,9 +29,19 @@ pub(crate) fn tooltip_on<'a, Message: 'a>(
     label: impl text::IntoFragment<'a>,
     position: tooltip::Position,
 ) -> Element<'a, Message> {
+    tooltip_apart(button, label, position, 4.0)
+}
+
+/// [`tooltip_on`], `gap` px off the button: past what stands beside it.
+pub(crate) fn tooltip_apart<'a, Message: 'a>(
+    button: Element<'a, Message>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    gap: f32,
+) -> Element<'a, Message> {
     let tip = container(text(label).size(11.0).font(theme::ui_font())).padding(4);
     tooltip(button, tip, position)
-        .gap(4)
+        .gap(gap)
         .style(theme::container_tooltip)
         .boxed()
 }

@@ -602,8 +602,21 @@ pub(crate) fn menu_modes_in_force(
 enum ModeFace {
     /// SVG icon button ([`mode_toggle_button`]).
     Icon(&'static str),
-    /// Short text-label button ([`mode_text_toggle`]): EQ and SFX.
-    Text(&'static str),
+    /// Short text-label button ([`mode_text_toggle`]): EQ and SFX. `icon`
+    /// stands for the word on the Now Playing card's keys, too small for it.
+    Text {
+        label: &'static str,
+        icon: &'static str,
+    },
+}
+
+impl ModeFace {
+    /// The mode's icon: its button's own, or the one that stands for a word.
+    const fn icon(self) -> &'static str {
+        match self {
+            Self::Icon(icon) | Self::Text { icon, .. } => icon,
+        }
+    }
 }
 
 /// Per-render presentation of one mode toggle, the single source for both
@@ -728,7 +741,10 @@ fn mode_descriptor(mode: ModeId, data: &PlayerBarViewData) -> ModeDescriptor {
             shown_inline: true,
         },
         ModeId::Eq => ModeDescriptor {
-            face: ModeFace::Text("EQ"),
+            face: ModeFace::Text {
+                label: "EQ",
+                icon: "assets/icons/sliders-vertical.svg",
+            },
             tooltip: if data.eq_enabled {
                 "Equalizer: Active"
             } else {
@@ -745,7 +761,10 @@ fn mode_descriptor(mode: ModeId, data: &PlayerBarViewData) -> ModeDescriptor {
             shown_inline: true,
         },
         ModeId::Sfx => ModeDescriptor {
-            face: ModeFace::Text("SFX"),
+            face: ModeFace::Text {
+                label: "SFX",
+                icon: "assets/icons/bell.svg",
+            },
             // The inline SFX button only renders when SFX is on, so its
             // tooltip is a static "enabled" string — intentionally asymmetric
             // with the kebab label (which flips On/Off). A test pins this so a
@@ -933,14 +952,174 @@ pub(crate) fn app_menu_message(
     }
 }
 
-/// The Now Playing card's ellipsis menu (Over the Cover, style Card): every
-/// mode the card draws no button for, in [`KEBAB_GROUPS`] order, from the
-/// same [`mode_descriptor`] as the bar's kebab. The card draws shuffle and
+/// Which modes the Now Playing card gives a key of their own, and which it
+/// leaves to its three dots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardModeKeys {
+    /// All Mode Keys on: every one of them, lit or not.
+    All,
+    /// All Mode Keys off: what the docked bar's own two settings give a
+    /// button. Each mode has a key but the ones the user keeps in the menu
+    /// (`menu`), and with Show Active Mode Buttons (`show_active`) one of
+    /// those has a key too while it is on.
+    AsTheBar { menu: MenuModes, show_active: bool },
+}
+
+/// The modes a key of the card can stand for, in the order they take their
+/// seats: the menu's own ([`KEBAB_GROUPS`]) less shuffle and repeat, which
+/// the card has its toggles for.
+fn card_modes() -> impl Iterator<Item = ModeId> {
+    KEBAB_GROUPS
+        .iter()
+        .flat_map(|group| group.iter().copied())
+        .filter(|mode| !matches!(mode, ModeId::Shuffle | ModeId::Repeat))
+}
+
+impl CardModeKeys {
+    /// Whether the mode lives in the card's menu. By the settings alone,
+    /// never by what is on: a row stays under the pointer that ticks it, and
+    /// the dots never come or go with a mode.
+    const fn keeps_in_menu(self, mode: ModeId) -> bool {
+        match self {
+            Self::All => false,
+            Self::AsTheBar { menu, .. } => menu.contains(mode),
+        }
+    }
+
+    /// Whether a key can stand on the card at all, whatever is on right now.
+    pub(crate) fn can_stand(self) -> bool {
+        match self {
+            Self::All => true,
+            Self::AsTheBar { show_active, .. } => {
+                show_active || card_modes().any(|mode| !self.keeps_in_menu(mode))
+            }
+        }
+    }
+
+    /// Whether the card's menu has a mode to list, `with_shuffle_repeat` on a
+    /// card too narrow for their toggles.
+    pub(crate) fn has_menu(self, with_shuffle_repeat: bool) -> bool {
+        with_shuffle_repeat || card_modes().any(|mode| self.keeps_in_menu(mode))
+    }
+
+    /// Whether the card's menu lists `mode`.
+    fn lists(self, mode: ModeId, with_shuffle_repeat: bool) -> bool {
+        match mode {
+            ModeId::Shuffle | ModeId::Repeat => with_shuffle_repeat,
+            ModeId::Lyrics
+            | ModeId::Visualizer
+            | ModeId::Crossfade
+            | ModeId::BitPerfect
+            | ModeId::Sfx
+            | ModeId::Eq
+            | ModeId::Autoplay
+            | ModeId::Consume => self.keeps_in_menu(mode),
+        }
+    }
+
+    /// Whether a mode the menu keeps has a key while it is on.
+    const fn shows_active(self) -> bool {
+        matches!(
+            self,
+            Self::AsTheBar {
+                show_active: true,
+                ..
+            }
+        )
+    }
+}
+
+/// One mode as a key of the Now Playing card draws it, from the same
+/// [`mode_descriptor`] as the bar's button and the menu's row.
+#[derive(Debug, Clone)]
+pub(crate) struct ModeKey {
+    pub icon: &'static str,
+    /// The mode and its state in a few words.
+    pub tip: &'static str,
+    /// The mode is on.
+    pub on: bool,
+    /// A press acts (not on a station, for a mode that needs the queue).
+    pub enabled: bool,
+    pub message: PlayerBarMessage,
+}
+
+/// The keys standing on the card now.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CardKeys {
+    /// The modes that always have one. The card gives them the seats no other
+    /// key's coming or going moves.
+    pub always: Vec<ModeKey>,
+    /// The modes out of the menu while they are on.
+    pub while_on: Vec<ModeKey>,
+    /// The most keys these settings can put on the card, whatever is on now.
+    pub most: usize,
+}
+
+impl CardKeys {
+    pub(crate) fn len(&self) -> usize {
+        self.always.len() + self.while_on.len()
+    }
+}
+
+/// The keys standing on the card now, each list in the menu's order.
+pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> CardKeys {
+    let key = |mode: ModeId| {
+        let d = mode_descriptor(mode, data);
+        ModeKey {
+            icon: d.face.icon(),
+            tip: match (mode, d.active) {
+                // The menu's words are wider than the small cover the key's
+                // are read over.
+                (ModeId::Sfx, true) => "UI Sounds: On",
+                (ModeId::Sfx, false) => "UI Sounds: Off",
+                _ => d.kebab_label,
+            },
+            on: d.active,
+            enabled: d.enabled,
+            message: d.message,
+        }
+    };
+    let (kept, always): (Vec<_>, Vec<_>) = card_modes().partition(|mode| keys.keeps_in_menu(*mode));
+    let kept = if keys.shows_active() {
+        kept
+    } else {
+        Vec::new()
+    };
+    CardKeys {
+        most: always.len() + kept.len(),
+        always: always.into_iter().map(key).collect(),
+        while_on: kept
+            .into_iter()
+            .map(key)
+            .filter(|key| key.on && key.enabled)
+            .collect(),
+    }
+}
+
+/// Whether a mode in the card's menu is on with nothing on the card to say
+/// so: the dot on its button, as the bar's menu button carries.
+pub(crate) fn card_menu_hides_a_lit_mode(
+    data: &PlayerBarViewData,
+    keys: CardModeKeys,
+    with_shuffle_repeat: bool,
+) -> bool {
+    CULL_ORDER.into_iter().any(|mode| {
+        let has_key = keys.keeps_in_menu(mode)
+            && keys.shows_active()
+            && !matches!(mode, ModeId::Shuffle | ModeId::Repeat);
+        let d = mode_descriptor(mode, data);
+        keys.lists(mode, with_shuffle_repeat) && !has_key && d.active && d.enabled
+    })
+}
+
+/// The Now Playing card's ellipsis menu: every mode that lives in it
+/// ([`CardModeKeys`]), in [`KEBAB_GROUPS`] order, from the same
+/// [`mode_descriptor`] as the bar's kebab. The card draws shuffle and
 /// repeat itself unless `with_shuffle_repeat` (a narrow card folds them in
-/// here); every other mode is here at every width, whatever the bar's own
-/// mode buttons are set to show, because the card has no row of them.
+/// here).
 pub(crate) fn card_mode_rows(
     data: &PlayerBarViewData,
+    keys: CardModeKeys,
     with_shuffle_repeat: bool,
 ) -> Vec<crate::widgets::player_modes_menu::ModeMenuRow<PlayerBarMessage>> {
     use crate::widgets::player_modes_menu::{mode_menu_item, mode_menu_separator};
@@ -949,9 +1128,7 @@ pub(crate) fn card_mode_rows(
         let mut items = group
             .iter()
             .copied()
-            .filter(|&mode| {
-                with_shuffle_repeat || !matches!(mode, ModeId::Shuffle | ModeId::Repeat)
-            })
+            .filter(|&mode| keys.lists(mode, with_shuffle_repeat))
             .map(|mode| {
                 let d = mode_descriptor(mode, data);
                 mode_menu_item(d.kebab_label, d.active, d.message, d.enabled)
@@ -977,7 +1154,9 @@ fn inline_mode_button(d: ModeDescriptor) -> Element<'static, PlayerBarMessage> {
         ModeFace::Icon(icon_path) => {
             mode_toggle_button(icon_path, d.message, d.active, d.tooltip, d.enabled)
         }
-        ModeFace::Text(label) => mode_text_toggle(label, d.message, d.active, d.tooltip, d.enabled),
+        ModeFace::Text { label, .. } => {
+            mode_text_toggle(label, d.message, d.active, d.tooltip, d.enabled)
+        }
     }
 }
 
@@ -3547,7 +3726,7 @@ pub(crate) mod mode_descriptor_tests {
     fn text_toggle_modes_have_text_faces_and_distinct_sfx_strings() {
         // EQ off.
         let eq_off = mode_descriptor(ModeId::Eq, &sample_data());
-        assert_eq!(eq_off.face, ModeFace::Text("EQ"));
+        assert!(matches!(eq_off.face, ModeFace::Text { label: "EQ", .. }));
         assert_eq!(eq_off.tooltip, "Equalizer: Disabled");
         assert_eq!(eq_off.kebab_label, "Equalizer: Off");
         // EQ on.
@@ -3559,7 +3738,7 @@ pub(crate) mod mode_descriptor_tests {
 
         // SFX off — tooltip stays the static "enabled" string by design.
         let sfx_off = mode_descriptor(ModeId::Sfx, &sample_data());
-        assert_eq!(sfx_off.face, ModeFace::Text("SFX"));
+        assert!(matches!(sfx_off.face, ModeFace::Text { label: "SFX", .. }));
         assert_eq!(sfx_off.tooltip, "Sound Effects: UI sounds enabled");
         assert_eq!(sfx_off.kebab_label, "UI Sound Effects: Off");
         // SFX on — tooltip unchanged; only the kebab label flips.
@@ -3635,24 +3814,51 @@ pub(crate) mod mode_descriptor_tests {
             .collect()
     }
 
-    /// The Now Playing card's ellipsis lists every mode the card draws no
-    /// button for, at any bar layout (the card has no mode row): all but
-    /// shuffle and repeat, and those too on a narrow card.
-    #[test]
-    fn the_cards_menu_lists_every_mode_it_draws_no_button_for() {
+    /// The card's menu rows as their labels, separators as `None`.
+    fn card_rows(
+        data: &PlayerBarViewData,
+        keys: super::CardModeKeys,
+        narrow: bool,
+    ) -> Vec<Option<String>> {
         use crate::widgets::player_modes_menu::ModeMenuRow;
-        let labels = |rows: Vec<ModeMenuRow<PlayerBarMessage>>| -> Vec<Option<String>> {
-            rows.into_iter()
-                .map(|row| match row {
-                    ModeMenuRow::Item(item) => Some(item.label),
-                    ModeMenuRow::Separator => None,
-                })
-                .collect()
+        super::card_mode_rows(data, keys, narrow)
+            .into_iter()
+            .map(|row| match row {
+                ModeMenuRow::Item(item) => Some(item.label),
+                ModeMenuRow::Separator => None,
+            })
+            .collect()
+    }
+
+    /// The card's keys as their tooltips, the ones that always stand first.
+    fn card_keys(data: &PlayerBarViewData, keys: super::CardModeKeys) -> Vec<&'static str> {
+        let super::CardKeys {
+            always, while_on, ..
+        } = super::card_mode_keys(data, keys);
+        always
+            .into_iter()
+            .chain(while_on)
+            .map(|key| key.tip)
+            .collect()
+    }
+
+    fn all_in_the_menu() -> super::MenuModes {
+        menu_modes(&CULL_ORDER)
+    }
+
+    /// With the card's own setting off and every mode kept in the bar's menu,
+    /// the card's ellipsis lists the eight it has no toggle for, whatever the
+    /// bar's width folds: shuffle and repeat too on a narrow card.
+    #[test]
+    fn the_cards_menu_lists_every_mode_kept_in_the_menu() {
+        let keys = super::CardModeKeys::AsTheBar {
+            menu: all_in_the_menu(),
+            show_active: false,
         };
         // A wide bar with no mode folded into its own kebab.
         let mut data = sample_data();
         data.layout = layout_with_kebab(0);
-        let wide = labels(super::card_mode_rows(&data, false));
+        let wide = card_rows(&data, keys, false);
         assert_eq!(
             wide,
             [
@@ -3667,10 +3873,136 @@ pub(crate) mod mode_descriptor_tests {
                 Some("Lyrics: Off".into()),
             ]
         );
-        let narrow = labels(super::card_mode_rows(&data, true));
+        let narrow = card_rows(&data, keys, true);
         assert_eq!(narrow.len(), wide.len() + 2);
         assert_eq!(narrow[0].as_deref(), Some("Shuffle: Off"));
         assert_eq!(narrow[1].as_deref(), Some("Repeat: Off"));
+        assert!(card_keys(&data, keys).is_empty() && !keys.can_stand());
+    }
+
+    /// All Mode Keys: the eight, in the menu's order, on or off, whatever the
+    /// bar's own two settings and its width say. Nothing is left for the menu
+    /// but a narrow card's shuffle and repeat.
+    #[test]
+    fn all_mode_keys_gives_every_mode_a_key_and_leaves_no_menu() {
+        use super::CardModeKeys::All;
+        let mut data = sample_data();
+        data.layout = layout_with_kebab(10).with_menu_modes(all_in_the_menu());
+        data.is_consume_mode = true;
+        data.sound_effects_enabled = true;
+        assert_eq!(
+            card_keys(&data, All),
+            [
+                "Consume: On",
+                "Autoplay: Off",
+                "Crossfade: Off",
+                "Bit-Perfect: Off",
+                "Equalizer: Off",
+                "Visualizer: Off",
+                "UI Sounds: On",
+                "Lyrics: Off",
+            ]
+        );
+        assert!(!All.has_menu(false) && card_rows(&data, All, false).is_empty());
+        assert!(All.has_menu(true));
+        assert_eq!(
+            card_rows(&data, All, true),
+            [Some("Shuffle: Off".to_string()), Some("Repeat: Off".into())]
+        );
+    }
+
+    /// Off, the card follows Mode Buttons and Show Active: the modes with a
+    /// button first, in seats no other mode moves, then the ones out of the
+    /// menu while they are on. A mode out of the menu keeps its row there.
+    #[test]
+    fn a_key_that_always_stands_keeps_its_seat() {
+        let menu = all_in_the_menu()
+            .with(ModeId::Autoplay, false)
+            .with(ModeId::Lyrics, false);
+        let as_the_bar = |show_active| super::CardModeKeys::AsTheBar { menu, show_active };
+        let mut data = sample_data();
+        assert_eq!(
+            card_keys(&data, as_the_bar(true)),
+            ["Autoplay: Off", "Lyrics: Off"]
+        );
+        let rows = card_rows(&data, as_the_bar(true), false);
+        data.is_consume_mode = true;
+        data.eq_enabled = true;
+        assert_eq!(
+            card_keys(&data, as_the_bar(true)),
+            [
+                "Autoplay: Off",
+                "Lyrics: Off",
+                "Consume: On",
+                "Equalizer: On"
+            ]
+        );
+        assert_eq!(
+            card_rows(&data, as_the_bar(true), false).len(),
+            rows.len(),
+            "no row leaves the menu with its mode"
+        );
+        assert_eq!(
+            card_keys(&data, as_the_bar(false)),
+            ["Autoplay: Off", "Lyrics: Off"],
+            "Show Active off: nothing comes out of the menu"
+        );
+        assert!(as_the_bar(true).has_menu(false) && as_the_bar(true).can_stand());
+        let most = |show_active| super::card_mode_keys(&data, as_the_bar(show_active)).most;
+        assert_eq!((most(true), most(false)), (8, 2), "whatever is on");
+    }
+
+    /// The dot on the card's menu button: a mode in the menu is on and
+    /// nothing on the card says so.
+    #[test]
+    fn the_cards_menu_button_has_a_dot_while_it_hides_a_lit_mode() {
+        use super::CardModeKeys::{All, AsTheBar};
+        let menu = all_in_the_menu();
+        let dot = |data: &PlayerBarViewData, keys, narrow| {
+            super::card_menu_hides_a_lit_mode(data, keys, narrow)
+        };
+        let hidden = AsTheBar {
+            menu,
+            show_active: false,
+        };
+        let shown = AsTheBar {
+            menu,
+            show_active: true,
+        };
+        let mut data = sample_data();
+        assert!(!dot(&data, hidden, false), "nothing is on");
+        data.is_consume_mode = true;
+        assert!(dot(&data, hidden, false));
+        assert!(!dot(&data, shown, false), "its key says so");
+        data.is_radio = true;
+        assert!(!dot(&data, hidden, false), "it does nothing on a station");
+        data = sample_data();
+        data.is_random_mode = true;
+        assert!(!dot(&data, hidden, false), "shuffle has its toggle");
+        assert!(dot(&data, All, true) && dot(&data, shown, true), "narrow");
+    }
+
+    /// On a station the queue's modes and Lyrics have their key, dimmed (a
+    /// press does nothing), and none of them comes out of the menu.
+    #[test]
+    fn a_stations_card_dims_the_modes_that_do_nothing_there() {
+        use super::CardModeKeys::{All, AsTheBar};
+        let mut data = sample_data();
+        data.is_radio = true;
+        data.is_consume_mode = true;
+        data.eq_enabled = true;
+        let inert: Vec<_> = super::card_mode_keys(&data, All)
+            .always
+            .into_iter()
+            .filter(|key| !key.enabled)
+            .map(|key| key.tip)
+            .collect();
+        assert_eq!(inert, ["Consume: On", "Autoplay: Off", "Lyrics: Off"]);
+        let out = AsTheBar {
+            menu: all_in_the_menu(),
+            show_active: true,
+        };
+        assert_eq!(card_keys(&data, out), ["Equalizer: On"]);
     }
 
     /// The kebab's display order is a second hand-kept list beside

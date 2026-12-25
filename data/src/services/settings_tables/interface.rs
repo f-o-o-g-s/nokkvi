@@ -152,7 +152,8 @@ define_settings! {
                     "On: a mode button turned off in the two rows above comes back to the \
                      player bar while its mode is on, and leaves again when the mode is \
                      turned off. Off: it stays in the overflow menu, whose button shows a dot \
-                     while a mode in it is on.",
+                     while a mode in it is on. The Now Playing card does the same with its \
+                     keys while its All Mode Keys is off.",
                 ),
                 read_field: |d| d.player_bar_show_active_modes,
             },
@@ -586,6 +587,26 @@ define_settings! {
                      them leaves them out.",
                 ),
                 read_field: |d| d.player_bar_card_rating,
+            },
+        },
+        PlayerBarCardModeKeys {
+            key: "general.player_bar_card_mode_keys",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_player_bar_card_mode_keys(v),
+            toml_apply: |ts, p| p.player_bar_card_mode_keys = ts.player_bar_card_mode_keys,
+            read: |src, out| out.player_bar_card_mode_keys = src.player_bar_card_mode_keys,
+            write: |ps, ts| ts.player_bar_card_mode_keys = ps.player_bar_card_mode_keys,
+            ui_meta: {
+                label: "All Mode Keys",
+                category: "Player Bar",
+                subtitle: Some(
+                    "On: the card always has a key for Consume, Autoplay, Crossfade, \
+                     Bit-Perfect, EQ, Visualizer, UI Sounds and Lyrics, lit while the mode is \
+                     on. Off: it follows Queue Mode Buttons, Audio Mode Buttons and Show \
+                     Active Mode Buttons, as the player bar does, and the modes without a key \
+                     are in its three-dots menu.",
+                ),
+                read_field: |d| d.player_bar_card_mode_keys,
             },
         },
         PlayerBarOverCoverAutoHide {
@@ -1176,6 +1197,7 @@ mod tests {
             player_bar_card_corners: "Match App".into(),
             player_bar_card_position: "Bottom".into(),
             player_bar_card_rating: true,
+            player_bar_card_mode_keys: true,
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,
@@ -1220,10 +1242,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_six_rows() {
+    fn build_interface_tab_settings_items_emits_forty_seven_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 46);
+        assert_eq!(entries.len(), 47);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1535,11 +1557,12 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_corners"));
         assert!(keys.contains(&"general.player_bar_card_position"));
         assert!(keys.contains(&"general.player_bar_card_rating"));
+        assert!(keys.contains(&"general.player_bar_card_mode_keys"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
         assert!(keys.contains(&"general.list_row_height"));
         assert!(keys.contains(&"general.list_spacing"));
-        assert_eq!(keys.len(), 58);
+        assert_eq!(keys.len(), 59);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1704,8 +1727,8 @@ mod tests {
     }
 
     /// Over the Cover Style, Card Surface, Card Corners, Card Position, Rating
-    /// Stars and Auto-Hide: a row's value persists through its setter, and
-    /// config.toml's values load and write back.
+    /// Stars, All Mode Keys and Auto-Hide: a row's value persists through its
+    /// setter, and config.toml's values load and write back.
     #[test]
     fn the_card_settings_and_auto_hide_persist_and_round_trip() {
         let (mut mgr, _tmp) = make_test_manager();
@@ -1733,9 +1756,11 @@ mod tests {
         }
         assert!(live.player_bar_over_cover_auto_hide, "Auto-Hide ships on");
         assert!(live.player_bar_card_rating, "Rating Stars ship on");
+        assert!(live.player_bar_card_mode_keys, "All Mode Keys ships on");
         for key in [
             "general.player_bar_over_cover_auto_hide",
             "general.player_bar_card_rating",
+            "general.player_bar_card_mode_keys",
         ] {
             let result = dispatch_interface_tab_setting(key, SettingValue::Bool(false), &mut mgr);
             assert!(matches!(result, Some(Ok(_))), "{key}: dispatch claimed it");
@@ -1747,18 +1772,21 @@ mod tests {
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Top);
         assert!(!live.player_bar_over_cover_auto_hide);
         assert!(!live.player_bar_card_rating);
+        assert!(!live.player_bar_card_mode_keys);
 
         let ts: TomlSettings = toml::from_str(
             "player_bar_over_cover_style = \"bar\"\nplayer_bar_card_surface = \"theme\"\n\
              player_bar_card_corners = \"round\"\nplayer_bar_card_position = \"middle\"\nplayer_bar_over_cover_auto_hide = false\n\
-             player_bar_card_rating = false\n",
+             player_bar_card_rating = false\nplayer_bar_card_mode_keys = false\n",
         )
         .expect("parse [settings]");
         let mut p = PersistedPlayerSettings::default();
         assert!(p.player_bar_over_cover_auto_hide, "absent, it is on");
         assert!(p.player_bar_card_rating, "absent, the stars are on");
+        assert!(p.player_bar_card_mode_keys, "absent, every key is there");
         let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
         assert!(absent.player_bar_card_rating, "absent from config.toml, on");
+        assert!(absent.player_bar_card_mode_keys, "absent from config.toml");
         apply_toml_interface_tab(&ts, &mut p);
         assert_eq!(p.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(p.player_bar_card_surface, CoverCardSurface::Theme);
@@ -1766,6 +1794,7 @@ mod tests {
         assert_eq!(p.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!p.player_bar_over_cover_auto_hide);
         assert!(!p.player_bar_card_rating);
+        assert!(!p.player_bar_card_mode_keys);
 
         let mut live = crate::types::player_settings::LivePlayerSettings::default();
         live.player_bar_over_cover_style = p.player_bar_over_cover_style;
@@ -1774,6 +1803,7 @@ mod tests {
         live.player_bar_card_position = p.player_bar_card_position;
         live.player_bar_over_cover_auto_hide = p.player_bar_over_cover_auto_hide;
         live.player_bar_card_rating = p.player_bar_card_rating;
+        live.player_bar_card_mode_keys = p.player_bar_card_mode_keys;
         let mut back = TomlSettings::default();
         write_interface_tab_toml(&live, &mut back);
         assert_eq!(back.player_bar_over_cover_style, OverCoverStyle::Bar);
@@ -1782,6 +1812,7 @@ mod tests {
         assert_eq!(back.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!back.player_bar_over_cover_auto_hide);
         assert!(!back.player_bar_card_rating);
+        assert!(!back.player_bar_card_mode_keys);
 
         // Every surface reads back from its own word.
         for (word, surface) in [

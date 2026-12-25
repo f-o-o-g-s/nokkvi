@@ -604,8 +604,9 @@ impl Nokkvi {
     /// it): nothing draws them then, so nothing could dismiss them, and
     /// `bar_menu_open` held the bar up. So does a song's menu once a station
     /// plays, the card's and, while the bar is lifted, the strip's: neither
-    /// row has one for a station. The bar's own menus stay while the bar
-    /// draws them.
+    /// row has one for a station. The card's modes menu closes with its
+    /// three dots, which go with All Mode Keys. The bar's own menus stay while
+    /// the bar draws them.
     fn close_the_cards_menus_once_it_goes(&mut self) {
         let card_menu = matches!(
             &self.open_menu,
@@ -625,8 +626,17 @@ impl Nokkvi {
             }) => self.layout.bar_lifted,
             _ => false,
         };
-        let card_drawn = self.card_site().is_some();
-        if (card_menu && !card_drawn) || (song_menu && self.active_playback.is_radio()) {
+        let card = self.card_site();
+        let on_station = self.active_playback.is_radio();
+        let modes_menu_went = matches!(self.open_menu, Some(OpenMenu::PlayerModes))
+            && card.is_some_and(|site| {
+                !crate::widgets::cover_card::has_modes_menu(
+                    site.room(),
+                    self.card_mode_keys(),
+                    on_station,
+                )
+            });
+        if (card_menu && card.is_none()) || (song_menu && on_station) || modes_menu_went {
             self.open_menu = None;
         }
     }

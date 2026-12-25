@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 - Row Height and Spacing, in a list's columns menu, set every list at once: one or two lines a row, from tight to roomy.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
+- The Now Playing card shows every mode the player bar has as a small key, lit while the mode is on.
+- All Mode Keys, a card setting, can be turned off so the card follows Queue Mode Buttons, Audio Mode Buttons and Show Active Mode Buttons.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.

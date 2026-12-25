@@ -1110,6 +1110,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_player_bar_card_mode_keys(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.player_bar_card_mode_keys = enabled;
+        self.save()
+    }
+
     pub fn set_player_bar_over_cover_auto_hide(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.player_bar_over_cover_auto_hide = enabled;
         self.save()
@@ -2207,6 +2212,7 @@ mod sentinel_roundtrip_tests {
             player_bar_card_corners: crate::types::player_settings::CoverCardCorners::Square, // default Match App
             player_bar_card_position: crate::types::player_settings::CoverCardPosition::Top, // default Bottom
             player_bar_card_rating: false,          // default true
+            player_bar_card_mode_keys: false,       // default true
             player_bar_over_cover_auto_hide: false, // default true
             number_keys_follow_tab_order: true,     // default false
             pane_layout: "row(62, main, queue)".to_string(), // default empty
@@ -2624,6 +2630,10 @@ mod sentinel_roundtrip_tests {
             ui_ps2.player_bar_card_position
         );
         assert_eq!(ui_ps1.player_bar_card_rating, ui_ps2.player_bar_card_rating);
+        assert_eq!(
+            ui_ps1.player_bar_card_mode_keys,
+            ui_ps2.player_bar_card_mode_keys
+        );
         assert_eq!(
             ui_ps1.player_bar_over_cover_auto_hide,
             ui_ps2.player_bar_over_cover_auto_hide
