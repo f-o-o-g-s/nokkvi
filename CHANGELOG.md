@@ -23,11 +23,11 @@ All notable changes to this project will be documented in this file.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
-- A Now Playing card pane as wide as the window spreads into three columns: the song, the controls, then the mode keys and volume.
-- A card pane with room shows the song's codec, bitrate and bit-perfect badge.
-- Clicking the song's name on the Now Playing card runs your Click Action, as on the strip.
+- Docked or in a pane, a wide Now Playing card has three columns: the song, the controls, then the mode keys and volume.
+- Docked or in a pane, a Now Playing card with the room shows the song's codec, bitrate and bit-perfect badge, unless a Metadata Strip does.
+- Clicking the song's title or artist on the Now Playing card runs your Click Action, as on the strip.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
-- The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
+- The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style, or Bar to go back.
 - With the card as your player, Theater Mode shows it too, larger on a big screen; Up and Down set the volume there.
 
 ### Changed
@@ -38,8 +38,7 @@ All notable changes to this project will be documented in this file.
 - Tabs shown as icons in the sidebar, a Navigation pane or a top bar without One Strip now name themselves when pointed at.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
 - With a Now Playing Card pane in your layout, Settings and other full-window views keep the card along the bottom instead of the player bar.
-- With the Mini Player and a Now Playing Card pane, the card's seek bar follows Seekbar Style instead of the Mini Player's own.
-- In a low window the card is half as tall, with its controls on one line, so the page above it keeps its room.
+- In a low window the Now Playing card is about half as tall, its controls on one line, so the page keeps its room.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
@@ -47,15 +46,21 @@ All notable changes to this project will be documented in this file.
 - New installs start with every view as a list, the Now Playing card, the Gallery layout and wider, 3D visualizer bars; your setup stays.
 - In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
 - The Player Bar section is now Player, its Player Bar Style is Player Style, and the style called Standard is Bar.
+- The Player section lists only the settings your player uses, so the bar's mode buttons are not there while the player is the card.
+- The visualizer settings name their choices in words, such as Bottom Band, instead of the way config.toml spells them.
 - A few results in the Settings search now sit at the top, instead of spread out over the page.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
 
-- On some themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
-- On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
+- On some themes, grey covers and light Frosted cards, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - With Over the Cover on, the player no longer vanishes where no cover on screen has room for it; it stays docked.
-- With a Player Bar pane along the top of a layout, messages show again, at the window's bottom; they were out of sight.
+- With the player in a pane along the top of a layout, messages and the Bottom Band visualizer now show at the window's bottom.
+- A saved layout edited in config.toml while its layout rule shows it is on screen at once; a divider drag wrote over the edit.
+- Saving a layout, or dragging a divider under a layout rule, no longer deletes saved layouts in config.toml that nokkvi can't read.
+- In Theater Mode the player bar no longer folds mode buttons it has the room for into its ⋮ menu.
+- Edit Layout in the player's app menu leaves Theater Mode first; the editor opened behind the cover, out of sight.
+- An empty library view, such as Playlists before your first one, no longer says that nothing matches your search.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
