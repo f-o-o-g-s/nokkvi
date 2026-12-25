@@ -518,6 +518,15 @@ impl SlotListView {
         }
     }
 
+    /// The rows may want other covers than they did (a column ticked, in this
+    /// view or in the one whose columns its open row's take): the next
+    /// [`Self::list_rows_changed`] says so.
+    pub fn list_wants_covers_again(&mut self) {
+        if let Some(list) = &mut self.list {
+            list.covered = None;
+        }
+    }
+
     /// Whether the list shows other rows than when it was last asked: their
     /// covers are to be fetched.
     pub fn list_rows_changed(&mut self) -> bool {

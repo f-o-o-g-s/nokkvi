@@ -142,6 +142,7 @@ fn every_playlists_row_menu_entry_has_an_action() {
             has_custom_art: bits & 1 != 0,
             is_smart: bits & 2 != 0,
             is_owned: bits & 4 != 0,
+            ..Default::default()
         };
         for entry in playlist_context_entries(flags) {
             if matches!(entry, PlaylistContextEntry::Separator) {
@@ -380,6 +381,7 @@ fn playlist_row_entries() -> Vec<LibraryContextEntry> {
         has_custom_art: false,
         is_smart: false,
         is_owned: true,
+        ..Default::default()
     };
     playlist_context_entries(flags)
         .into_iter()

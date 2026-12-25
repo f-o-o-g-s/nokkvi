@@ -115,6 +115,67 @@ fn a_landing_clears_its_mark_and_keeps_only_real_answers() {
     assert!(!app.artwork.genre.album_ids.contains_key("g2"));
 }
 
+/// A row reads its album ids twice at a cold start: for its one tile and for
+/// the prefetch. Where the prefetch came back with none, the tile's own are
+/// kept, or the row stays on that one tile.
+#[test]
+fn the_ids_a_tile_was_loaded_with_reach_its_row() {
+    let mut app = test_app();
+    let rows = vec![make_playlist("p1", "Mix"), make_playlist("p2", "Other")];
+    app.library.playlists.set_first_page(rows, 2);
+    let landing = vec![
+        landed(&app.library.playlists[0], &[]),
+        landed(&app.library.playlists[1], &["b1", "b2"]),
+    ];
+    let _ = app.update(Message::Artwork(ArtworkMessage::CollageAlbumIdsLoaded(
+        CollageTarget::Playlist,
+        landing,
+    )));
+
+    for id in ["p1", "p2"] {
+        let _ = app.update(Message::Artwork(ArtworkMessage::CollageMiniLoaded(
+            CollageTarget::Playlist,
+            id.to_owned(),
+            None,
+            ids(&["a1", "a2"]),
+        )));
+    }
+
+    assert_eq!(
+        app.library.playlists[0].artwork_album_ids,
+        ids(&["a1", "a2"])
+    );
+    // A row that has its ids keeps them.
+    assert_eq!(
+        app.library.playlists[1].artwork_album_ids,
+        ids(&["b1", "b2"])
+    );
+}
+
+/// A cover that failed, landing with the ids its row has, changes no row. A
+/// list takes a changed row for new rows on show and asks for their covers:
+/// it asked for a broken one again and again.
+#[test]
+fn a_failed_cover_changes_no_row() {
+    let mut app = test_app();
+    app.library
+        .genres
+        .set_first_page(vec![make_genre("g1", "Rock")], 1);
+    let land = |app: &mut crate::Nokkvi| {
+        let _ = app.update(Message::Artwork(ArtworkMessage::CollageLoaded(
+            CollageTarget::Genre,
+            "g1".to_owned(),
+            None,
+            Vec::new(),
+            ids(&["a1", "a2"]),
+        )));
+        app.library.genres.generation()
+    };
+    let first = land(&mut app);
+    assert_eq!(app.library.genres[0].artwork_album_ids, ids(&["a1", "a2"]));
+    assert_eq!(land(&mut app), first);
+}
+
 /// The plan asks for the rows nearest the centre first (the ones on
 /// screen), skips rows that have ids or are already asked for, and takes
 /// cached ids for the rows they still fit.

@@ -316,25 +316,52 @@ pub(crate) fn queue_song_columns(
     song_columns(width, sizes, figures, ticks, sorted)
 }
 
+/// The least side of one of four tiles that still says what it shows.
+const TILE_LEAST: f32 = 16.0;
+
 /// A row's picture.
 pub(crate) enum RowCover<'a> {
     /// One picture, or the square it comes to: in the cover's own colour where
     /// the server says it.
     One(Option<&'a Handle>, Option<[u8; 3]>),
-    /// The four covers a playlist or a genre is known by.
+    /// The four covers a playlist or a genre is known by. A small cover shows
+    /// the first alone.
     Tiles(Vec<&'a Handle>),
+    /// A glyph in this ink where there is no picture: a station without a logo.
+    Glyph(&'static str, iced::Color),
 }
 
 impl<'a> RowCover<'a> {
     /// The picture `size` px a side.
     pub(crate) fn draw<M: 'a>(self, size: f32) -> Element<'a, M> {
-        match self {
+        match self.at_size(size) {
             Self::One(handle, fill) => {
                 slot_list::slot_list_artwork_column_filled(handle, size, true, false, 1.0, fill)
             }
             Self::Tiles(tiles) => {
                 slot_list::slot_list_artwork_quad_column(&tiles, size, true, false, 1.0)
             }
+            Self::Glyph(icon, ink) => {
+                let side = Length::Fixed((size * 0.55).round());
+                let glyph = crate::embedded_svg::svg_widget(icon)
+                    .width(side)
+                    .height(side)
+                    .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
+                container(glyph)
+                    .center_x(Length::Fixed(size))
+                    .center_y(Length::Fixed(size))
+                    .boxed()
+            }
+        }
+    }
+
+    /// What of it a picture `size` px a side shows.
+    fn at_size(self, size: f32) -> Self {
+        match self {
+            Self::Tiles(tiles) if size < 2.0 * TILE_LEAST => {
+                Self::One(tiles.first().copied(), None)
+            }
+            whole => whole,
         }
     }
 }
@@ -603,6 +630,23 @@ mod tests {
             }
         }
         all
+    }
+
+    /// Four tiles need a cover they can be told apart in: One Line's small one
+    /// shows the first, and the same row opened, or in Two Lines, all four.
+    #[test]
+    fn four_tiles_need_room() {
+        let handles: Vec<_> = (0..4u8).map(|n| Handle::from_bytes(vec![n])).collect();
+        let at = |size: f32| RowCover::Tiles(handles.iter().collect()).at_size(size);
+        for size in [22.0, 28.0, 31.0] {
+            let RowCover::One(Some(shown), None) = at(size) else {
+                panic!("one picture at {size}");
+            };
+            assert_eq!(shown.id(), handles[0].id());
+        }
+        for size in [32.0, 44.0, 80.0] {
+            assert!(matches!(at(size), RowCover::Tiles(tiles) if tiles.len() == 4));
+        }
     }
 
     fn compact() -> (RowSizes, SongFigures) {

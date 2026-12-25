@@ -339,14 +339,14 @@ impl Nokkvi {
                 } else {
                     let client = match auth_vm.get_client().await {
                         Some(c) => c,
-                        None => return (entity_id, None),
+                        None => return (entity_id, None, Vec::new()),
                     };
                     fetch_album_ids_fn(client, server_url, subsonic_credential, entity_id.clone())
                         .await
                 };
 
                 if album_ids.is_empty() {
-                    return (entity_id, None);
+                    return (entity_id, None, album_ids);
                 }
 
                 let mini_handle = albums_vm
@@ -355,13 +355,14 @@ impl Nokkvi {
                     .ok()
                     .map(image::Handle::from_bytes);
 
-                (entity_id, mini_handle)
+                (entity_id, mini_handle, album_ids)
             },
-            move |(entity_id, mini_handle)| {
+            move |(entity_id, mini_handle, album_ids)| {
                 Message::Artwork(ArtworkMessage::CollageMiniLoaded(
                     target,
                     entity_id,
                     mini_handle,
+                    album_ids,
                 ))
             },
         )
@@ -509,13 +510,30 @@ impl Nokkvi {
         )
     }
 
-    /// Put `album_ids` on the target list's row `item_id`, if it is listed.
+    /// The album ids the target list's row `item_id` has now, if it is listed.
+    fn collage_row_album_ids(&self, target: CollageTarget, item_id: &str) -> Option<&[String]> {
+        match target {
+            CollageTarget::Genre => (self.library.genres.iter())
+                .find(|g| g.id == item_id)
+                .map(|g| g.artwork_album_ids.as_slice()),
+            CollageTarget::Playlist => (self.library.playlists.iter())
+                .find(|p| p.id == item_id)
+                .map(|p| p.artwork_album_ids.as_slice()),
+        }
+    }
+
+    /// Put `album_ids` on the target list's row `item_id`, if it is listed. The
+    /// ones it has already change nothing: a list asks for the covers of
+    /// changed rows, so one that fails would be asked for without end.
     fn set_collage_row_album_ids(
         &mut self,
         target: CollageTarget,
         item_id: &str,
         album_ids: Vec<String>,
     ) {
+        if self.collage_row_album_ids(target, item_id) == Some(album_ids.as_slice()) {
+            return;
+        }
         match target {
             CollageTarget::Genre => {
                 self.library
@@ -558,11 +576,19 @@ impl Nokkvi {
         target: CollageTarget,
         item_id: String,
         handle_opt: Option<image::Handle>,
+        album_ids: Vec<String>,
     ) -> Task<Message> {
         let cache = self.collage_cache_mut(target);
         cache.pending.remove(&item_id);
         if let Some(handle) = handle_opt {
-            cache.mini.put(item_id, handle);
+            cache.mini.put(item_id.clone(), handle);
+        }
+        // The prefetch may have come back without them; a row that has its ids
+        // keeps those.
+        let bare = self.collage_row_album_ids(target, &item_id) == Some(&[]);
+        if bare && !album_ids.is_empty() {
+            self.set_collage_row_album_ids(target, &item_id, album_ids);
+            return Task::batch(self.quad_prefetch_tasks(target));
         }
         Task::none()
     }
@@ -610,7 +636,11 @@ impl Nokkvi {
         target: CollageTarget,
         results: Vec<CollageIds>,
     ) -> Task<Message> {
-        tracing::debug!(" Collage ids landed for {} {target:?} items", results.len());
+        let empty = results.iter().filter(|it| it.album_ids.is_empty()).count();
+        tracing::debug!(
+            " Collage ids landed for {} {target:?} items, {empty} of them without any",
+            results.len()
+        );
         let (mut filled, mut changed) = (false, false);
         for CollageIds {
             id,

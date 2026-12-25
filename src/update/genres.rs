@@ -1,7 +1,10 @@
 //! Genre data loading and component message handlers
 
 use iced::Task;
-use nokkvi_data::{backend::genres::GenreUIViewData, types::batch::BatchItem};
+use nokkvi_data::{
+    backend::genres::GenreUIViewData,
+    types::{batch::BatchItem, library_lists::LibraryList},
+};
 use tracing::debug;
 
 use crate::{
@@ -9,7 +12,10 @@ use crate::{
     app_message::{ArtworkMessage, CollageTarget, Message, NavigationMessage},
     update::{
         GenresTarget,
-        components::RowItems,
+        components::{
+            ArtworkGate, RowItems, album_prefetch_entry, children_on_show,
+            expansion_album_artwork_tasks,
+        },
         list_target::{ListTarget, tree_items},
     },
     views::{self, GenresAction, GenresMessage},
@@ -31,8 +37,8 @@ impl ListTarget for GenresTarget {
         Some(&mut app.genres_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Genres, false)
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {
@@ -77,6 +83,19 @@ impl ListTarget for GenresTarget {
 }
 
 impl Nokkvi {
+    /// The albums under an open genre whose covers its list wants now, as
+    /// their fetches are planned (`album_prefetch_entry`): those on show.
+    pub(crate) fn genre_albums_on_show(&self) -> Vec<(String, Option<String>, String)> {
+        if !self.child_album_ticks().cover {
+            return Vec::new();
+        }
+        let page = &self.genres_page;
+        let genres = &self.library.genres;
+        children_on_show(&page.common.slot_list, &page.expansion, genres, |g| &g.id)
+            .map(album_prefetch_entry)
+            .collect()
+    }
+
     pub(crate) fn handle_load_genres(&mut self) -> Task<Message> {
         self.load_genres(false)
     }
@@ -205,8 +224,9 @@ impl Nokkvi {
         )
     }
 
-    /// Load the collages of the genres the list shows, and the full one of the
-    /// focused genre (`center_index` in the library), for the panel.
+    /// Load the collages of the genres the list shows, the full one of the
+    /// focused genre (`center_index` in the library), for the panel, and the
+    /// covers of the open genre's albums on show ([`Self::genre_albums_on_show`]).
     pub(crate) fn load_genre_viewport_artwork(&mut self, center_index: usize) -> Task<Message> {
         use crate::services::collage_artwork::{self, CollageArtworkContext};
 
@@ -216,6 +236,7 @@ impl Nokkvi {
         if self.library.genres.is_empty() {
             return Task::none();
         }
+        let albums_vm = shell.albums().clone();
 
         // Centered genre gets the full collage fetch (mini + 9
         // tiles for the right-side panel); every other visible
@@ -263,6 +284,14 @@ impl Nokkvi {
         // same pass (dedup-gated, so warm viewports add nothing).
         tasks.extend(self.quad_prefetch_tasks(CollageTarget::Genre));
 
+        let albums = self.genre_albums_on_show();
+        if !albums.is_empty() {
+            let (queued, covers) =
+                expansion_album_artwork_tasks(&ArtworkGate::new(&self.artwork), albums_vm, albums);
+            self.claim_minis(queued);
+            tasks.extend(covers);
+        }
+
         Task::batch(tasks)
     }
 
@@ -296,7 +325,9 @@ impl Nokkvi {
         // warms none either.
         let expansion_album_ids = match &msg {
             GenresMessage::AlbumsLoaded(id, albums)
-                if self.genres_page.expansion.takes_children(id) =>
+                if self.genres_page.expansion.takes_children(id)
+                    // A list asks for the covers on show (`on_show`).
+                    && self.genres_page.common.slot_list.list().is_none() =>
             {
                 super::components::expansion_child_album_ids(albums)
             }
@@ -425,6 +456,15 @@ impl Nokkvi {
             }
             GenresAction::ToggleStar(item_id, kind, star) => {
                 return self.toggle_star_with_revert_task(item_id, kind, star);
+            }
+            GenresAction::SetRating(item_id, kind, new_rating) => {
+                let current = Self::find_current_rating(
+                    &self.genres_page.expansion.children,
+                    &item_id,
+                    |a| &a.id,
+                    |a| a.rating,
+                );
+                return self.set_item_rating_task(item_id, kind, new_rating, current);
             }
             GenresAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);

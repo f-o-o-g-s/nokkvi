@@ -22,6 +22,7 @@ pub(crate) mod playlist_editor;
 pub(crate) mod playlists;
 pub(crate) mod queue;
 pub(crate) mod radios;
+mod radios_list;
 pub(crate) mod row_menu;
 pub(crate) mod settings;
 pub(crate) mod similar;
@@ -520,8 +521,8 @@ macro_rules! impl_expansion_update {
                     (Task::none(), $action_none)
                 }
 
-                // ── Scrolling list (the queue's List and Albums layouts;
-                // the expansion views always draw slots) ────────────────
+                // ── A scrolling list's, answered at the root before the page
+                // (`Nokkvi::scroll_list`, update/list_loading.rs) ────────
                 Slot::ScrollListBy(_) | Slot::ScrollListTo(_) | Slot::SelectRange(..) => {
                     (Task::none(), $action_none)
                 }

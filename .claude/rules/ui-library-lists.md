@@ -5,6 +5,8 @@ paths:
   - "src/update/library_lists.rs"
   - "src/update/tests/{library_lists,list_texts,albums_list,artists_list}.rs"
   - "data/src/types/{library_lists,list_columns,name_set}.rs"
+  - "src/views/{radios_list,genres/list,playlists/list}.rs"
+  - "src/update/tests/{genres_list,playlists_list,radios_list}.rs"
 ---
 # Library views as lists
 
@@ -23,3 +25,7 @@ Every library view, Radios and the playlist editor can be drawn as one pixel-scr
 - **A test reads a whole view with `list_texts::texts_of`** (each text and where it stands) and clicks it with `click_at`. A widget that wraps rows passes `operate` on, or the texts under it go missing.
 - **A header row is `header_row`** (`header_row.rs`): the Queue's and Songs' album headers and every open parent.
 - **Rows draw content on their ground; the view adds the press**: `primary_slot_button` for a row that plays, `highlight_only_slot_button` for one that doesn't. The width to give them is the cell less `card_padding.x()` and the Select column.
+- **Two Lines say a row's counts under its name, closed as open**, so opening one moves nothing: `RowTicks::facts_under_names` takes them out of the columns (a no-op in One Line) and `FactsUnder::line` writes the ticked ones, or all of them on an open row. An open row in One Line keeps an empty cell where a count stood before a column that still shows (Playlists' `Updated`).
+- **The rows under a parent go in by one cover, whether the parent shows one or not** (`child_columns`): a genre has none, and its albums read like rows of the view when they stood at its name.
+- **A cover too small for four tiles shows one** (`RowCover::at_size`, `TILE_LEAST`), so One Line playlists have one picture and four when open. A station without a logo has `RowCover::Glyph`.
+- **Covers are asked for the rows on show** (`children_on_show`: an open playlist can hold 10 000 songs), from `ListTarget::on_show`. A tick in one view's menu can bring covers into another's open rows, so `handle_list_menu` makes every list ask again (`lists_want_covers_again`).

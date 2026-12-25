@@ -90,13 +90,16 @@ pub(crate) struct PlaylistRowFlags {
     /// are case-insensitive). Gates the Edit Rules entry — a session whose
     /// Save always 403s is never offered.
     pub is_owned: bool,
+    /// The row of a list: offers to show its songs, or hide them while they
+    /// show.
+    pub unfold: Option<bool>,
 }
 
 /// Build the full set of context menu entries for a playlist parent item,
 /// grouped like the other row menus: what plays now, what adds, editing,
 /// artwork, about the playlist, and Delete on its own at the end.
 pub(crate) fn playlist_context_entries(flags: PlaylistRowFlags) -> Vec<PlaylistContextEntry> {
-    use crate::widgets::context_menu::{LibraryContextEntry, join_groups};
+    use crate::widgets::context_menu::{LibraryContextEntry, RowHolds, join_groups};
     // Smart rows: no Tracks editor (its saves would 403) — owned smart
     // rows get Edit Rules… in its place; unowned smart rows get neither.
     let edit: &[PlaylistContextEntry] = if !flags.is_smart {
@@ -129,6 +132,12 @@ pub(crate) fn playlist_context_entries(flags: PlaylistRowFlags) -> Vec<PlaylistC
             PlaylistContextEntry::Library(LibraryContextEntry::GetInfo),
         ]
     };
+    let unfold = flags.unfold.map(|open| {
+        PlaylistContextEntry::Library(LibraryContextEntry::Unfold {
+            holds: RowHolds::Songs,
+            open,
+        })
+    });
     join_groups(
         &[
             &[PlaylistContextEntry::Library(
@@ -138,6 +147,7 @@ pub(crate) fn playlist_context_entries(flags: PlaylistRowFlags) -> Vec<PlaylistC
                 PlaylistContextEntry::Library(LibraryContextEntry::AddToQueue),
                 PlaylistContextEntry::Library(LibraryContextEntry::AddToMix),
             ],
+            unfold.as_slice(),
             edit,
             artwork,
             about,
@@ -206,13 +216,23 @@ fn playlist_entry_view<'a, Message: Clone + 'a>(
 /// other two by playlist id, so crossed positional arguments would compile and
 /// show the wrong cover or none.
 #[derive(Clone, Copy)]
-struct PlaylistRowArtwork<'a> {
+pub(super) struct PlaylistRowArtwork<'a> {
     /// First-album mini per playlist id (the fallback single cover).
-    playlist_artwork: &'a HashMap<String, image::Handle>,
+    pub(super) playlist_artwork: &'a HashMap<String, image::Handle>,
     /// 80px album minis by album id, for the 2×2 quad.
-    album_art: &'a HashMap<String, image::Handle>,
+    pub(super) album_art: &'a HashMap<String, image::Handle>,
     /// User-uploaded custom cover minis by playlist id.
-    playlist_custom_art: &'a HashMap<String, image::Handle>,
+    pub(super) playlist_custom_art: &'a HashMap<String, image::Handle>,
+}
+
+impl<'a> PlaylistRowArtwork<'a> {
+    pub(super) fn of(data: &PlaylistsViewData<'a>) -> Self {
+        Self {
+            playlist_artwork: data.playlist_artwork,
+            album_art: data.album_art,
+            playlist_custom_art: data.playlist_custom_art,
+        }
+    }
 }
 
 impl PlaylistsPage {
@@ -408,9 +428,8 @@ impl PlaylistsPage {
             )
         };
 
-        use crate::widgets::slot_list::{SlotListConfig, slot_list_view_with_scroll};
+        use crate::widgets::slot_list::SlotListConfig;
 
-        let select_header_visible = data.chrome.select_visible;
         let slot_list_chrome = data.chrome.height();
 
         // Create layout config BEFORE empty checks to route empty states through
@@ -445,79 +464,10 @@ impl PlaylistsPage {
             SlotListConfig::with_dynamic_slots(data.window_height, data.chrome.effective())
                 .with_modifiers(data.modifiers);
 
-        // Capture values needed in closure
-        let playlists = data.playlists; // Borrow slice to extend lifetime
-        let playlist_artwork = data.playlist_artwork;
-        let album_art = data.album_art;
-        let playlist_custom_art = data.playlist_custom_art;
-        let open_menu_for_rows = data.open_menu;
-
-        // Build flattened list (playlists + injected tracks when expanded)
-        let flattened = self.expansion.build_flattened_list(playlists, |p| &p.id);
-
-        // Render slot list using generic component with item renderer closure
-        let slot_list_content = slot_list_view_with_scroll(
-            &self.common.slot_list,
-            &flattened,
-            &config,
-            PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
-            PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
-            crate::views::scroll_seek_msg(flattened.len(), PlaylistsMessage::SlotList),
-            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
-                PlaylistsMessage::SlotList,
-            )),
-            |entry, ctx| match entry {
-                SlotListEntry::Parent(playlist) => {
-                    let row = self.render_playlist_row(
-                        playlist,
-                        &ctx,
-                        PlaylistRowArtwork {
-                            playlist_artwork,
-                            album_art,
-                            playlist_custom_art,
-                        },
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                        data.session_user_id,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        PlaylistsMessage::SlotList,
-                        row,
-                    )
-                }
-                SlotListEntry::Child(song, parent_playlist_id) => {
-                    let sub_index_label =
-                        self.expansion
-                            .child_sub_index_label(ctx.item_index, playlists, |p| &p.id);
-                    // Smart parents get no Remove-from-Playlist entry (the
-                    // server rejects track mutations on smart playlists).
-                    let parent_is_smart = playlists
-                        .iter()
-                        .find(|p| p.id == **parent_playlist_id)
-                        .is_some_and(|p| p.is_smart);
-                    let row = Self::render_track_row(
-                        song,
-                        &ctx,
-                        &sub_index_label,
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                        parent_is_smart,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        PlaylistsMessage::SlotList,
-                        row,
-                    )
-                }
-            },
-        );
-
-        // Wrap slot list content with standard background (prevents color bleed-through)
-        use crate::widgets::slot_list::slot_list_background_container;
-        let slot_list_content = slot_list_background_container(slot_list_content);
+        let slot_list_content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
 
         // The artwork column, unless the pane layout's Browsing Art pane draws
         // this panel in the view's place.
@@ -543,6 +493,82 @@ impl PlaylistsPage {
             Some(PlaylistsMessage::ArtworkColumnDrag),
             Some(PlaylistsMessage::ArtworkColumnVerticalDrag),
         )
+    }
+
+    /// The view's rows as slots.
+    fn slots<'a>(
+        &'a self,
+        data: &PlaylistsViewData<'a>,
+        config: &crate::widgets::slot_list::SlotListConfig,
+    ) -> Element<'a, PlaylistsMessage> {
+        use crate::widgets::slot_list::slot_list_view_with_scroll;
+
+        // Capture values needed in closure
+        let playlists = data.playlists; // Borrow slice to extend lifetime
+        let artwork = PlaylistRowArtwork::of(data);
+        let open_menu_for_rows = data.open_menu;
+
+        // Build flattened list (playlists + injected tracks when expanded)
+        let flattened = self.expansion.build_flattened_list(playlists, |p| &p.id);
+
+        // Render slot list using generic component with item renderer closure
+        let slot_list_content = slot_list_view_with_scroll(
+            &self.common.slot_list,
+            &flattened,
+            config,
+            PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
+            PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
+            crate::views::scroll_seek_msg(flattened.len(), PlaylistsMessage::SlotList),
+            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
+                PlaylistsMessage::SlotList,
+            )),
+            |entry, ctx| match entry {
+                SlotListEntry::Parent(playlist) => {
+                    let row = self.render_playlist_row(
+                        playlist,
+                        &ctx,
+                        artwork,
+                        data.stable_viewport,
+                        open_menu_for_rows,
+                        data.session_user_id,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        PlaylistsMessage::SlotList,
+                        row,
+                    )
+                }
+                SlotListEntry::Child(song, parent_playlist_id) => {
+                    let sub_index_label =
+                        self.expansion
+                            .child_sub_index_label(ctx.item_index, playlists, |p| &p.id);
+                    // Smart parents get no Remove-from-Playlist entry (the
+                    // server rejects track mutations on smart playlists).
+                    let parent_is_smart = playlists
+                        .iter()
+                        .find(|p| p.id == **parent_playlist_id)
+                        .is_some_and(|p| p.is_smart);
+                    let row = Self::render_track_row(
+                        song,
+                        &ctx,
+                        &sub_index_label,
+                        data.stable_viewport,
+                        open_menu_for_rows,
+                        parent_is_smart,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        PlaylistsMessage::SlotList,
+                        row,
+                    )
+                }
+            },
+        );
+
+        // Wrap slot list content with standard background (prevents color bleed-through)
+        crate::widgets::slot_list::slot_list_background_container(slot_list_content)
     }
 
     /// The view's artwork panel: the centred playlist's custom cover or
@@ -1029,19 +1055,39 @@ impl PlaylistsPage {
             PlaylistsMessage::SlotList,
         );
 
+        Self::with_playlist_menu(
+            playlist,
+            ctx.item_index,
+            slot_button,
+            open_menu,
+            session_user_id,
+            None,
+        )
+    }
+
+    /// A playlist's row with its menu on it. `unfold` in a list: whether its
+    /// songs show.
+    pub(super) fn with_playlist_menu<'a>(
+        playlist: &PlaylistUIViewData,
+        item_idx: usize,
+        row: Element<'a, PlaylistsMessage>,
+        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        session_user_id: &str,
+        unfold: Option<bool>,
+    ) -> Element<'a, PlaylistsMessage> {
         use crate::widgets::context_menu::{context_menu, open_state_for};
-        let item_idx = ctx.item_index;
         let cm_id = crate::app_message::ContextMenuId::LibraryRow {
             view: crate::View::Playlists,
             item_index: item_idx,
         };
         let (cm_open, cm_position) = open_state_for(open_menu, &cm_id);
         context_menu(
-            slot_button,
+            row,
             playlist_context_entries(PlaylistRowFlags {
                 has_custom_art: playlist.uploaded_image.is_some(),
                 is_smart: playlist.is_smart,
                 is_owned: playlist_is_owned(&playlist.owner_id, session_user_id),
+                unfold,
             }),
             move |entry, length| {
                 playlist_entry_view(entry, length, |e| {

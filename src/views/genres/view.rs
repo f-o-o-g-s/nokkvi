@@ -156,9 +156,8 @@ impl GenresPage {
             )
         };
 
-        use crate::widgets::slot_list::{SlotListConfig, slot_list_view_with_scroll};
+        use crate::widgets::slot_list::SlotListConfig;
 
-        let select_header_visible = data.chrome.select_visible;
         let slot_list_chrome = data.chrome.height();
 
         // Create layout config BEFORE empty checks to route empty states through
@@ -193,6 +192,39 @@ impl GenresPage {
             SlotListConfig::with_dynamic_slots(data.window_height, data.chrome.effective())
                 .with_modifiers(data.modifiers);
 
+        let slot_list_content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
+
+        // The artwork column, unless the pane layout's Browsing Art pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            self.artwork_panel(
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
+            .panel
+        });
+
+        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
+            &layout_config,
+            header,
+            slot_list_content,
+            artwork_content,
+            Some(GenresMessage::ArtworkColumnDrag),
+            Some(GenresMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+
+    /// The view's rows as slots.
+    fn slots<'a>(
+        &'a self,
+        data: &GenresViewData<'a>,
+        config: &crate::widgets::slot_list::SlotListConfig,
+    ) -> Element<'a, GenresMessage> {
+        use crate::widgets::slot_list::slot_list_view_with_scroll;
+
         // Capture values needed in closure
         let genres = data.genres; // Borrow slice to extend lifetime
         let genre_artwork = data.genre_artwork;
@@ -205,7 +237,7 @@ impl GenresPage {
         let slot_list_content = slot_list_view_with_scroll(
             &self.common.slot_list,
             &flattened,
-            &config,
+            config,
             GenresMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
             GenresMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
             crate::views::scroll_seek_msg(flattened.len(), GenresMessage::SlotList),
@@ -223,7 +255,7 @@ impl GenresPage {
                         open_menu_for_rows,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
+                        data.chrome.select_visible,
                         &ctx,
                         GenresMessage::SlotList,
                         row,
@@ -245,7 +277,7 @@ impl GenresPage {
                         open_menu_for_rows,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
+                        data.chrome.select_visible,
                         &ctx,
                         GenresMessage::SlotList,
                         row,
@@ -255,27 +287,7 @@ impl GenresPage {
         );
 
         // Wrap slot list content with standard background (prevents color bleed-through)
-        use crate::widgets::slot_list::slot_list_background_container;
-        let slot_list_content = slot_list_background_container(slot_list_content);
-
-        // The artwork column, unless the pane layout's Browsing Art pane draws
-        // this panel in the view's place.
-        let artwork_content = data.chrome.show_artwork.then(|| {
-            self.artwork_panel(
-                &data,
-                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
-            )
-            .panel
-        });
-
-        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
-            &layout_config,
-            header,
-            slot_list_content,
-            artwork_content,
-            Some(GenresMessage::ArtworkColumnDrag),
-            Some(GenresMessage::ArtworkColumnVerticalDrag),
-        )
+        crate::widgets::slot_list::slot_list_background_container(slot_list_content)
     }
 
     /// The view's artwork panel: the centred genre's collage (the parent

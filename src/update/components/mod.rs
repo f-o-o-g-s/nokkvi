@@ -102,10 +102,10 @@ fn error_toast_then(text: String, next: Message) -> Message {
 // The pure planning half of `prefetch_album_artwork_tasks`, for the handler
 // tests (production calls go through the task builder).
 pub(super) use artwork_prefetch::{
-    ArtworkGate, album_prefetch_entry, artist_mini_task, expansion_album_artwork_tasks,
-    expansion_child_album_ids, prefetch_album_artwork_tasks, prefetch_quad_album_artwork_tasks,
-    prefetch_song_artwork_tasks, quad_album_artwork_tasks_for_ids, queue_row_artwork_tasks,
-    song_cover_entry,
+    ArtworkGate, album_prefetch_entry, artist_mini_task, children_on_show,
+    expansion_album_artwork_tasks, expansion_child_album_ids, prefetch_album_artwork_tasks,
+    prefetch_quad_album_artwork_tasks, prefetch_song_artwork_tasks,
+    quad_album_artwork_tasks_for_ids, queue_row_artwork_tasks, song_cover_entry, song_cover_tasks,
 };
 #[cfg(test)]
 pub(super) use artwork_prefetch::{

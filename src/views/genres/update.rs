@@ -8,6 +8,7 @@ use iced::Task;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, genres::GenreUIViewData},
     types::ItemKind,
+    utils::formatters::compute_rating_toggle,
 };
 
 use super::{
@@ -154,6 +155,25 @@ impl GenresPage {
                         None => (Task::none(), GenresAction::None),
                     }
                 }
+                GenresMessage::ClickSetRating(item_index, rating) => {
+                    match self.expansion.get_entry_at(item_index, genres, |g| &g.id) {
+                        Some(SlotListEntry::Child(album, _)) => {
+                            let current = album.rating.unwrap_or(0) as usize;
+                            (
+                                Task::none(),
+                                GenresAction::SetRating(
+                                    album.id.clone(),
+                                    ItemKind::Album,
+                                    compute_rating_toggle(current, rating),
+                                ),
+                            )
+                        }
+                        // A genre has no rating.
+                        Some(SlotListEntry::Parent(_)) | None => {
+                            (Task::none(), GenresAction::None)
+                        }
+                    }
+                }
                 GenresMessage::NavigateAndFilter(view, filter) => {
                     (Task::none(), GenresAction::Common(CommonViewAction::NavigateAndFilter(view, filter)))
                 }
@@ -168,13 +188,16 @@ impl GenresPage {
                         GenresAction::ColumnVisibilityChanged(col, new_value),
                     )
                 }
+                GenresMessage::ContextMenuAction(row, LibraryContextEntry::Unfold { .. }) => {
+                    self.update(GenresMessage::FocusAndExpand(row), total_items, genres)
+                }
                 GenresMessage::ContextMenuAction(clicked_idx, entry) => (
                     Task::none(),
                     self.context_menu_action(clicked_idx, entry, genres),
                 ),
                 // Routed up to root in `handle_genres` before this match runs.
                 GenresMessage::SetOpenMenu(_)
- | GenresMessage::List(_)
+                | GenresMessage::List(_)
                 | GenresMessage::Roulette
                 | GenresMessage::ArtworkColumnDrag(_)
                 | GenresMessage::ArtworkColumnVerticalDrag(_)

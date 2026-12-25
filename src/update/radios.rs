@@ -1,6 +1,7 @@
 //! Radio data loading and component message handlers
 
 use iced::Task;
+use nokkvi_data::types::library_lists::LibraryList;
 use tracing::{debug, error, info};
 
 use crate::{
@@ -29,8 +30,8 @@ impl ListTarget for RadiosTarget {
         Some(&mut app.radios_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Radios, false)
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {

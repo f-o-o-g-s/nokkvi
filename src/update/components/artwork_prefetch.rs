@@ -31,6 +31,7 @@ use nokkvi_data::{
 use crate::{
     app_message::{ArtworkMessage, Message, MiniArt},
     state::ArtworkState,
+    views::expansion::{ExpansionState, SlotListEntry},
     widgets::{SlotListView, slot_list::SlotRows},
 };
 
@@ -336,6 +337,42 @@ where
     )
 }
 
+/// [`prefetch_song_artwork_tasks`] for `songs` alone, wherever they stand: those
+/// on show under an open playlist ([`children_on_show`]).
+pub(crate) fn song_cover_tasks<'s, T: 's, F>(
+    songs: impl IntoIterator<Item = &'s T>,
+    gate: &ArtworkGate<'_>,
+    albums_vm: AlbumsService,
+    cover_key: F,
+) -> (Vec<String>, Vec<Task<Message>>)
+where
+    F: Fn(&T) -> Option<(&str, Option<String>)>,
+{
+    song_mini_tasks(plan_song_covers(songs, gate, cover_key), albums_vm)
+}
+
+/// The open parent's own rows that a list has on show, and as many again on
+/// either side: those whose covers are worth asking for, however many there are
+/// (a playlist can hold 10 000 songs). None in slots, or with nothing open.
+pub(crate) fn children_on_show<'a, P, C: Clone>(
+    slot_list: &SlotListView,
+    expansion: &'a ExpansionState<C>,
+    parents: &'a [P],
+    id: impl Fn(&P) -> &str + 'a,
+) -> impl Iterator<Item = &'a C> + 'a {
+    let shown = slot_list
+        .list()
+        .map_or(0..0, |list| list.viewport().visible_items());
+    let more = shown.len();
+    let window = shown.start.saturating_sub(more)..shown.end + more;
+    expansion
+        .rows_at(window, parents, id)
+        .filter_map(|row| match row {
+            SlotListEntry::Child(child, _) => Some(child),
+            SlotListEntry::Parent(_) => None,
+        })
+}
+
 /// The `(cover key, version)` fetches [`prefetch_song_artwork_tasks`] would
 /// dispatch for this viewport, in prefetch order: the pure planning half.
 pub(crate) fn plan_song_artwork_fetches<T, F>(
@@ -351,12 +388,25 @@ where
     if total == 0 {
         return Vec::new();
     }
+    let shown = slot_list
+        .cover_indices(total)
+        .filter_map(|idx| songs.row(idx));
+    plan_song_covers(shown, gate, cover_key)
+}
 
+/// The fetches for the covers of `songs`, each key once.
+fn plan_song_covers<'s, T: 's, F>(
+    songs: impl IntoIterator<Item = &'s T>,
+    gate: &ArtworkGate<'_>,
+    cover_key: F,
+) -> Vec<(String, Option<String>)>
+where
+    F: Fn(&T) -> Option<(&str, Option<String>)>,
+{
     let mut already_queued = HashSet::new();
 
-    slot_list
-        .cover_indices(total)
-        .filter_map(|idx| songs.row(idx))
+    songs
+        .into_iter()
         .filter_map(|song| {
             cover_key(song).and_then(|(id, updated_at)| {
                 let id = id.to_owned();

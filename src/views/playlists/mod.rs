@@ -5,6 +5,7 @@
 //!
 //! Module layout:
 //! - `mod.rs`: types (Page, Message, Action, ViewData, PlaylistContextEntry), trait impls
+//! - `list.rs`: the rows while the view is a list
 //! - `update.rs`: `impl PlaylistsPage { fn update }`
 //! - `view.rs`: `impl PlaylistsPage { fn view, fn render_playlist_row, fn render_track_row }`,
 //!   plus the column-visibility helpers and the playlist context-menu rendering.
@@ -27,6 +28,7 @@ use crate::{
     widgets::{SlotListPageState, view_header::SortMode},
 };
 
+mod list;
 mod update;
 pub(crate) mod view;
 
@@ -85,10 +87,11 @@ pub struct PlaylistsToolbarData<'a> {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct PlaylistsViewData<'a> {
-    /// The columns its rows and the rows under them show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
+    /// Those of an open playlist's songs there (`Nokkvi::child_song_ticks`).
+    pub(crate) song_columns: super::library_row::RowTicks,
     pub playlists: &'a [PlaylistUIViewData],
     pub playlist_artwork: &'a HashMap<String, image::Handle>,
     pub playlist_collage_artwork: &'a HashMap<String, Vec<image::Handle>>,
@@ -165,7 +168,7 @@ pub enum PlaylistsMessage {
     SlotList(crate::widgets::SlotListPageMessage),
 
     // Mouse click on star/heart (item_index, value)
-    ClickSetRating(usize, usize), // (item_index, rating 1-5), playlist rows
+    ClickSetRating(usize, usize), // (item_index, rating 1-5)
     ClickToggleStar(usize),       // item_index
 
     // Context menu (shared library entries for child tracks)
@@ -208,6 +211,9 @@ pub enum PlaylistsMessage {
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     /// Navigate to Artists and auto-expand the artist with this id (no filter set).
     NavigateAndExpandArtist(String),
+    /// The same for the album with this id and the genre with this name.
+    NavigateAndExpandAlbum(String),
+    NavigateAndExpandGenre(String),
 
     /// Context-menu open/close request — bubbled to root
     /// `Message::SetOpenMenu`. Intercepted in `handle_playlists` before the
@@ -253,7 +259,7 @@ pub enum PlaylistsAction {
     PlayPlaylistFromTrack(String, usize, bool), // (playlist_id, track_index, force_shuffle)
     LoadArtwork(String),    // playlist_id - load artwork for centered playlist on slot list scroll
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
-    /// Set an absolute rating on a playlist row (item_id, kind, rating).
+    /// Set an absolute rating on a playlist or a track (item_id, kind, rating).
     SetRating(String, ItemKind, usize),
     DeletePlaylist(String),                     // playlist_id
     RenamePlaylist(String),                     // playlist_id — triggers rename flow
