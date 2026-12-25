@@ -437,24 +437,24 @@ where
                 SLOT_LIST_SLOT_PADDING, slot_list_index_column, slot_list_text,
             };
             let style = ctx.slot_style(is_current, is_current, 0);
+            let thumbnail = || {
+                cover_key
+                    .as_deref()
+                    .and_then(|key| crate::views::mini_or_placeholder(album_art, placeholders, key))
+            };
+            let genre_name = if genre.is_empty() {
+                "Unknown".to_string()
+            } else {
+                genre.clone()
+            };
 
             if let Some(sizes) = &one_line {
-                let thumbnail = || {
-                    cover_key.as_deref().and_then(|key| {
-                        crate::views::mini_or_placeholder(album_art, placeholders, key)
-                    })
-                };
                 let link = |to: SongRowLink| {
                     on_link
                         .filter(|_| crate::theme::is_slot_text_links())
                         .map(|open| open(to))
                 };
                 let named = show_artist && (!grouped || artist_beside);
-                let genre_name = if genre.is_empty() {
-                    "Unknown".to_string()
-                } else {
-                    genre.clone()
-                };
                 let song = OneLineSong {
                     lead: if grouped {
                         OneLineLead::Track(track.clone())
@@ -550,9 +550,7 @@ where
             if column_visibility.thumbnail && !grouped {
                 use crate::widgets::slot_list::slot_list_artwork_column;
                 lead.push(slot_list_artwork_column(
-                    cover_key.as_deref().and_then(|key| {
-                        crate::views::mini_or_placeholder(album_art, placeholders, key)
-                    }),
+                    thumbnail(),
                     artwork_size,
                     ctx.is_center,
                     is_current,
@@ -614,12 +612,7 @@ where
                 let info = (container({
                     let on_link = on_link.filter(|_| crate::theme::is_slot_text_links());
                     let click_album = on_link.map(|open| open(SongRowLink::Album(album_id)));
-                    let click_genre = on_link.map(|open| open(SongRowLink::Genre(genre.clone())));
-                    let genre_label = if genre.is_empty() {
-                        "Unknown".to_string()
-                    } else {
-                        genre
-                    };
+                    let click_genre = on_link.map(|open| open(SongRowLink::Genre(genre)));
                     let make_link =
                         |label: String, font_size: f32, click: Option<M>| -> Element<'_, M> {
                             crate::widgets::link_text::LinkText::new(label)
@@ -638,13 +631,13 @@ where
                         (true, true) => {
                             let album_widget = make_link(album, m.metadata_size, click_album);
                             let genre_widget =
-                                make_link(genre_label, m.genre_stack_size, click_genre);
+                                make_link(genre_name, m.genre_stack_size, click_genre);
                             column![album_widget, genre_widget]
                                 .spacing(crate::widgets::slot_list::SLOT_LIST_STACK_SPACING)
                                 .boxed()
                         }
                         (true, false) => make_link(album, m.metadata_size, click_album),
-                        (false, true) => make_link(genre_label, m.metadata_size, click_genre),
+                        (false, true) => make_link(genre_name, m.metadata_size, click_genre),
                         (false, false) => unreachable!(),
                     };
                     content

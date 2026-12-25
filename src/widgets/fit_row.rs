@@ -165,6 +165,8 @@ where
             .zip(&mut tree.children)
             .take(measured)
             .enumerate()
+            // The kept one has its size already.
+            .filter(|(i, _)| *i != 1 || !self.keeps_second)
         {
             let child_limits = if i == 0 {
                 &lead_limits

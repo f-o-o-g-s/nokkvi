@@ -1546,15 +1546,9 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
             &menu_bounds,
         );
 
-        // A press between the rows (a title, a divider, the frame) picks
-        // nothing and stops here: what the menu covers must not take it.
-        if !self.close_on_click
-            && is_primary_press(event)
-            && cursor.position_over(menu_bounds).is_some()
-        {
-            shell.capture_event();
-        }
-
+        // A press inside stops here, between the rows (a title, a divider, the
+        // frame) too: what the menu covers must not take it.
+        //
         // Action dropdowns dismiss on selection: the child `mouse_area` above
         // already published the row's action into `shell` for this press (and
         // captured the event); publish the close in the same frame so the menu
@@ -1567,11 +1561,10 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
         // "publish action then SetOpenMenu(None)" contract of the context-menu /
         // hamburger action menus. The left button and a finger, as the rows
         // and the trigger take them.
-        if self.close_on_click
-            && is_primary_press(event)
-            && cursor.position_over(menu_bounds).is_some()
-        {
-            shell.publish((self.on_open_change)(None));
+        if is_primary_press(event) && cursor.position_over(menu_bounds).is_some() {
+            if self.close_on_click {
+                shell.publish((self.on_open_change)(None));
+            }
             shell.capture_event();
         }
     }

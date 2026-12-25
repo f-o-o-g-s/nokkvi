@@ -34,6 +34,24 @@ impl Nokkvi {
             .position(|s| s.entry_id == entry_id)
     }
 
+    /// Save a setting picked in the Queue's own toolbar. Its Settings row shows
+    /// the same value: rebuild it on the next visit.
+    fn pick_queue_setting(
+        &mut self,
+        key: &str,
+        label: &str,
+        options: &[&'static str],
+    ) -> Task<Message> {
+        self.settings_page.config_dirty = true;
+        self.handle_settings_general(
+            key.to_string(),
+            nokkvi_data::types::setting_value::SettingValue::Enum {
+                val: label.to_string(),
+                options: options.to_vec(),
+            },
+        )
+    }
+
     /// Where rows moved above the shown row at `to` go in the backend: above
     /// that song, or below the last one shown when `to` is past it. The
     /// backend can hold rows after that one which the Queue has not loaded.
@@ -1042,27 +1060,18 @@ impl Nokkvi {
             }
             // From the open menu, which stays up as it does for a tick.
             QueueAction::SetRowHeight(height) => {
-                self.settings_page.config_dirty = true;
-                return self.handle_settings_general(
-                    "general.queue_row_height".to_string(),
-                    nokkvi_data::types::setting_value::SettingValue::Enum {
-                        val: height.as_label().to_string(),
-                        options: nokkvi_data::types::player_settings::QueueRowHeight::LABELS
-                            .to_vec(),
-                    },
+                return self.pick_queue_setting(
+                    "general.queue_row_height",
+                    height.as_label(),
+                    nokkvi_data::types::player_settings::QueueRowHeight::LABELS,
                 );
             }
             QueueAction::SetLayout(layout) => {
                 self.open_menu = None;
-                // The Settings row shows the same value: rebuild it on the
-                // next visit.
-                self.settings_page.config_dirty = true;
-                return self.handle_settings_general(
-                    "general.queue_layout".to_string(),
-                    nokkvi_data::types::setting_value::SettingValue::Enum {
-                        val: layout.as_label().to_string(),
-                        options: nokkvi_data::types::player_settings::QueueLayout::LABELS.to_vec(),
-                    },
+                return self.pick_queue_setting(
+                    "general.queue_layout",
+                    layout.as_label(),
+                    nokkvi_data::types::player_settings::QueueLayout::LABELS,
                 );
             }
             QueueAction::OpenTrawl => {
