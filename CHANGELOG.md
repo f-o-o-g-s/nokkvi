@@ -38,7 +38,7 @@ All notable changes to this project will be documented in this file.
 - Tabs shown as icons in the sidebar, a Navigation pane or a top bar without One Strip now name themselves when pointed at.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
 - With a Now Playing Card pane in your layout, Settings and other full-window views keep the card along the bottom instead of the player bar.
-- In a low window the Now Playing card is about half as tall, its controls on one line, so the page keeps its room.
+- Docked or in a pane, the Now Playing card is about half as tall in a low window, its controls on one line.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
@@ -53,10 +53,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- On some themes, grey covers and light Frosted cards, the Now Playing card's seek bar hardly showed the played part; it now stands out.
+- On some themes and on light Frosted cards, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - With Over the Cover on, the player no longer vanishes where no cover on screen has room for it; it stays docked.
 - With the player in a pane along the top of a layout, messages and the Bottom Band visualizer now show at the window's bottom.
-- A saved layout edited in config.toml while its layout rule shows it is on screen at once; a divider drag wrote over the edit.
+- Editing a saved layout in config.toml while a layout rule has it on screen changes the window at once; a divider drag wrote over it.
 - Saving a layout, or dragging a divider under a layout rule, no longer deletes saved layouts in config.toml that nokkvi can't read.
 - In Theater Mode the player bar no longer folds mode buttons it has the room for into its ⋮ menu.
 - Edit Layout in the player's app menu leaves Theater Mode first; the editor opened behind the cover, out of sight.

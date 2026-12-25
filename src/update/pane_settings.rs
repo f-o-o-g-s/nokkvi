@@ -630,8 +630,8 @@ impl Nokkvi {
             }
             // The card standing, docked or in a pane of its own: the player's
             // style, what it is drawn on, its corners, its mode keys, its
-            // stars and its seek bar's style. Where it sits and when it hides
-            // are the lifted card's.
+            // stars and its seek bar's style. Where it sits on a cover is the
+            // lifted card's.
             //
             // In Theater Mode only what the card there shows: another style
             // would take the card from under the menu, and nothing is over a
