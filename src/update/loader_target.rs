@@ -32,6 +32,7 @@ use super::{
         prefetch_song_artwork_tasks, song_cover_entry,
     },
     list_loading::{PagedTarget, RowsAsk, missing_rows, rows_to_ask},
+    list_target::ListTarget,
 };
 use crate::{
     Nokkvi,
@@ -1057,7 +1058,7 @@ impl Nokkvi {
     /// rows, count, viewport and error alike, so a background reload of
     /// thousands of rows can't land on top of the search or sort the user
     /// made while it was out. `None` (tests) is never stale.
-    pub(crate) fn handle_loaded_with<T: LoaderTarget>(
+    pub(crate) fn handle_loaded_with<T: LoaderTarget + ListTarget>(
         &mut self,
         result: Result<Vec<T::Item>, String>,
         total_count: usize,
@@ -1095,7 +1096,9 @@ impl Nokkvi {
                 } else {
                     (None, None)
                 };
+                let before = T::library(self).page_slot(0);
                 T::library_mut(self).set_first_page(items, total_count);
+                self.list_replaced::<T>(before, background);
                 T::apply_viewport_on_load(self, background, anchor_id.as_deref());
                 if let Some(row) = &viewport {
                     T::reanchor(self, row);
@@ -1127,6 +1130,9 @@ impl Nokkvi {
                 }
                 error!("Error loading {}: {}", T::entity_label(), e);
                 T::library_mut(self).set_loading(false);
+                if !background {
+                    self.list_replace_failed::<T>();
+                }
                 if T::CANCEL_PENDING_ON_ERR {
                     self.cancel_pending_expand();
                 }
