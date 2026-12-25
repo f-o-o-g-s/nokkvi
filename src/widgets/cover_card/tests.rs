@@ -379,6 +379,26 @@ fn a_docked_card_keeps_the_gap_on_the_pages_side() {
     }
 }
 
+/// A pane with room for the full rows and the small cover draws them at every
+/// size over that: the scale it is drawn at divides its size back, and a
+/// thousandth of a pixel lost there turned the card compact at a few heights
+/// on the way (190 to 193 px at 1274 px wide), so it blinked small and back
+/// under a dragged divider.
+#[test]
+fn a_card_pane_with_room_for_the_full_card_never_blinks_compact() {
+    // The pane is the card and its margins.
+    let margins = 2 * PANE_MARGIN as u16;
+    for width in (PANE_FULL_WIDTH as u16 + margins..1900).step_by(7) {
+        for height in 172 + margins..width.min(400) {
+            let (room, _) = in_pane(Size::new(f32::from(width), f32::from(height)));
+            let body = card_body(room);
+            assert_eq!(body.padding, PADDING, "{width} x {height}");
+            assert!(body.tile.is_some(), "{width} x {height}");
+            assert!(body.slider.is_some(), "{width} x {height}");
+        }
+    }
+}
+
 /// The empty space above a pane's rows starts at 0 on the least card, whose
 /// rows fill it, and grows with the pane a little at a time: what rides on
 /// the card never jumps while the pane's divider is dragged.

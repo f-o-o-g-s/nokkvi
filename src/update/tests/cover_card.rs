@@ -253,7 +253,11 @@ pub(super) mod card {
     // ── The Tinted ground's read ────────────────────────────────────────
 
     /// `app` playing station `id`, its logo's mini (and large) cached.
-    fn playing_station(app: &mut crate::Nokkvi, id: &str, large: bool) -> String {
+    pub(in crate::update::tests) fn playing_station(
+        app: &mut crate::Nokkvi,
+        id: &str,
+        large: bool,
+    ) -> String {
         use iced::widget::image::Handle;
         app.active_playback =
             crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
@@ -500,7 +504,7 @@ pub(super) mod card {
     }
 
     /// The pane the layout shows the Now Playing card in.
-    fn card_pane(app: &crate::Nokkvi) -> iced::widget::pane_grid::Pane {
+    pub(super) fn card_pane(app: &crate::Nokkvi) -> iced::widget::pane_grid::Pane {
         app.layout
             .pane_of(PanelKind::NowPlayingCard)
             .expect("a card pane")
@@ -1058,7 +1062,7 @@ pub(super) mod card {
 
     /// The card as a pane's panel is the player bar: no bar is docked, the
     /// card fills its pane, and its ground is read there with Over the Cover
-    /// off. Where the panes are not drawn the bar is docked again.
+    /// off. Theater Mode has the bar, a pane or none.
     #[test]
     fn a_card_pane_takes_the_docked_bars_place() {
         use nokkvi_data::types::pane_layout::Chrome;
@@ -1076,9 +1080,10 @@ pub(super) mod card {
         assert_eq!(app.card_pane_body(), Some(app.pane_body_rect(pane)));
         let (bar, body) = (app.chrome_rect(Chrome::PlayerBar), app.pane_body_rect(pane));
         assert_eq!((bar.x, bar.width), (body.x, body.width), "across the pane");
-        assert!(
-            bar.y > body.y && bar.y + bar.height < body.y + body.height,
-            "what rides on it rides on its rows"
+        assert_eq!(
+            (bar.y, bar.y + bar.height),
+            (body.y - crate::state::PANE_SPACING, body.y + body.height),
+            "its rows fill it: what rides on it stands on the gap above"
         );
         playing_station(&mut app, "s", false);
         assert!(app.playing_cover_drawn_full_size(), "for its small cover");
@@ -2515,7 +2520,7 @@ fn a_card_pane_keeps_its_margin_beside_what_is_docked_on_it() {
 fn what_is_sized_by_the_card_counts_its_margin() {
     use crate::{
         app_message::Message,
-        widgets::cover_card::{PANE_MARGIN as M, PANE_MIN_CARD, in_pane, rows_in_pane},
+        widgets::cover_card::{DOCK_GAP, PANE_MARGIN as M, PANE_MIN_CARD, in_pane, rows_in_pane},
     };
     let _guard = BarGuard::take();
     let wide = |spec: &str, editing: bool| {
@@ -2536,9 +2541,21 @@ fn what_is_sized_by_the_card_counts_its_margin() {
     let app = wide("row(37, now-playing-card, main)", false);
     let card = app.card_pane_rect().expect("the card");
     let rows = rows_in_pane(card.size());
-    let (top, height) = (rows.spare + rows.padding, rows.height);
+    assert!(rows.spare > 100.0, "a tall pane");
+    // The top navigation is over it, so its margin there is a gap or its own.
+    let above = if card.y > app.pane_body_rect(card::card_pane(&app)).y {
+        M
+    } else {
+        DOCK_GAP
+    };
     let bar = app.chrome_rect(nokkvi_data::types::pane_layout::Chrome::PlayerBar);
-    assert_eq!((bar.y, bar.height), (card.y + top, height));
+    assert_eq!(
+        (bar.y, bar.height),
+        (
+            card.y + rows.spare - above,
+            above + 2.0 * rows.padding + rows.height + M
+        )
+    );
     assert_eq!(app.player_bar_scale(), in_pane(card.size()).1);
 }
 

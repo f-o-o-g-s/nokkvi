@@ -48,6 +48,20 @@ const NARROW_BREAKPOINT_WIDTH: f32 = 1400.0;
 /// plus a 1 px bottom border).
 const NARROW_STRIP_HEIGHT: f32 = 56.0;
 
+/// Height of the narrow variant's search header: the search input (its text
+/// in its own padding), 8 px over and under it, and the 1 px bottom border.
+const NARROW_SEARCH_HEIGHT: f32 = 49.0;
+
+/// The least of the detail pane worth opening Settings for: about three rows
+/// with their titles and subtitles.
+const LEAST_DETAIL_HEIGHT: f32 = 264.0;
+
+/// The least height the page is of use in, in its narrow variant: the search
+/// header, the chips, the section index and three rows. A player docked
+/// under it leaves it this (`Nokkvi::player_form`).
+pub(crate) const LEAST_PAGE_HEIGHT: f32 =
+    NARROW_SEARCH_HEIGHT + NARROW_STRIP_HEIGHT + MINI_INDEX_HEIGHT + LEAST_DETAIL_HEIGHT;
+
 impl SettingsPage {
     /// Render the settings view — persistent two-pane layout.
     ///

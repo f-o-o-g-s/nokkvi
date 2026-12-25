@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
-    player_settings::{ArtworkColumnMode, CoverCardPosition, OverCoverStyle},
+    player_settings::{ArtworkColumnMode, CoverCardPosition, NavLayout, OverCoverStyle},
 };
 use tracing::debug;
 
@@ -177,6 +177,37 @@ impl CardSite {
 /// worth reading beside its buttons down to here.
 pub(crate) const CARD_MIN_COVER_WIDTH: f32 = 260.0;
 
+/// The narrowest dock the Now Playing card is drawn in: the least card a pane
+/// holds, with the margin at its two ends.
+pub(crate) const CARD_BAND_MIN_WIDTH: f32 =
+    crate::widgets::cover_card::PANE_MIN_CARD.width + 2.0 * crate::widgets::cover_card::PANE_MARGIN;
+
+/// Whether a window has the height for the docked card
+/// ([`Nokkvi::player_form`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayerForm {
+    Tall,
+    Short,
+}
+
+/// The tallest top chrome the settings give a view, whatever is drawn right
+/// now: the top bar on a strip of its own or on a list's line, and the strip
+/// row where the strip mode puts one there.
+fn tallest_top_chrome() -> f32 {
+    let top_nav = theme::nav_layout() == NavLayout::Top;
+    let nav = if top_nav {
+        theme::nav_strip_height().max(theme::nav_line_height())
+    } else {
+        0.0
+    };
+    let strip = if theme::top_strip_row_mode(top_nav) {
+        crate::widgets::track_info_strip::STRIP_HEIGHT_WITH_SEPARATOR
+    } else {
+        0.0
+    };
+    nav + strip
+}
+
 /// The edge of the host the lifted bar sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiftEdge {
@@ -191,15 +222,46 @@ impl Nokkvi {
     /// user set up alone (the settings, the layout's tree, the window's
     /// size): the pane grid is measured with it, so it never reads what is
     /// drawn.
+    ///
+    /// The card, where the layout has a Now Playing Card pane (behind a tab
+    /// too), whatever the Player Bar Style: what a pane shows is what the
+    /// player looks like, so it looks the same where the pane is not drawn.
+    /// The bar stands in for it in a window too short ([`Self::player_form`])
+    /// or too narrow for it.
     pub(crate) fn docked_face(&self) -> PlayerFace {
-        /// Nothing docks the card yet: a layout with a Now Playing Card pane
-        /// has the bar where that pane is not drawn.
-        const DOCKS_THE_CARD: bool = false;
-        if DOCKS_THE_CARD && self.layout.holds_card() {
-            PlayerFace::Card
-        } else {
-            PlayerFace::Bar
+        if !self.layout.holds_card() || self.dock_width() < CARD_BAND_MIN_WIDTH {
+            return PlayerFace::Bar;
         }
+        match self.player_form() {
+            PlayerForm::Tall => PlayerFace::Card,
+            PlayerForm::Short => PlayerFace::Bar,
+        }
+    }
+
+    /// Whether the window has the height for the docked card, by its size
+    /// and what the user set up: the tallest top chrome the settings give, a
+    /// Settings page of use and the card's band, and the panes' least height
+    /// beside that band. Heights only: a window made wider never turns the
+    /// player tall, and no view has another form than the next.
+    fn player_form(&self) -> PlayerForm {
+        let band = crate::widgets::cover_card::DOCK_BAND;
+        let page = self.window.height - tallest_top_chrome() - band;
+        if page >= crate::views::settings::LEAST_PAGE_HEIGHT && self.panes_fit_height_beside(band) {
+            PlayerForm::Tall
+        } else {
+            PlayerForm::Short
+        }
+    }
+
+    /// The width of the content column by the Nav Layout setting: the
+    /// window's, less a sidebar (one docked on a pane is back on the window
+    /// wherever the panes are not drawn).
+    fn dock_width(&self) -> f32 {
+        let sidebar = match theme::nav_layout() {
+            NavLayout::Side => crate::widgets::side_nav_bar::side_nav_total_width(),
+            NavLayout::Top | NavLayout::None => 0.0,
+        };
+        self.window.width - sidebar
     }
 
     /// What the player does at its dock right now: lifted off it

@@ -481,7 +481,14 @@ pub(crate) fn in_pane(pane: Size) -> (CardRoom, f32) {
         } else {
             1.0
         };
-        let size = Size::new(pane.width / scale, pane.height / scale);
+        // Drawn larger, it has the whole of what it was fitted to: divided
+        // back, a hair of it is lost to rounding at some sizes, and the card
+        // took the compact rows there.
+        let own = |pane: f32, whole: f32| {
+            let own = pane / scale;
+            if scale > 1.0 { own.max(whole) } else { own }
+        };
+        let size = Size::new(own(pane.width, whole.width), own(pane.height, whole.height));
         (CardRoom::Pane { size, stacked }, scale)
     };
     // The cover goes above the rows where it would cost them a control beside

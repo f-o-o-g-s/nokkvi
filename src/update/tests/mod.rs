@@ -36,6 +36,7 @@ mod cross_pane_drag;
 mod default_playlist_picker;
 mod discography;
 mod discord;
+mod docked_card;
 mod dynamic_accent;
 mod editor;
 mod editor_list;

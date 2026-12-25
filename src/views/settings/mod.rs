@@ -44,6 +44,7 @@ use items::{ActivateKind, SettingValue, SettingsEntry};
 #[cfg(test)]
 pub(crate) use sub_lists::ThemePreviewColors;
 pub(crate) use sub_lists::{FontRow, FontSubListState, SubListState, ThemeRow, ThemeSubListState};
+pub(crate) use view::LEAST_PAGE_HEIGHT;
 #[cfg(test)]
 pub(crate) use view::chip_text_size;
 

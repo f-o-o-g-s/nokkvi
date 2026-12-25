@@ -15,6 +15,7 @@ use nokkvi_data::types::{
 use crate::{
     Nokkvi, Screen, View,
     app_message::{Message, NavigationMessage},
+    theme::PlayerDock,
     update::{
         bar_over_cover::CardSite,
         layout::{ChromePlace, PlayingSurface, SideNavPlace},
@@ -699,6 +700,9 @@ impl Nokkvi {
     /// `home_view` sizes that chrome to it and the view pins its slot-list
     /// column to it (`ArtworkBleed::bottom`), so the edges meet.
     ///
+    /// A list too narrow for a docked Now Playing card leaves it the whole
+    /// content column.
+    ///
     /// Applies when the view renders a Horizontal artwork column, resolved
     /// from the same config the view builds (raw `window.height`); never in
     /// split-view. `ViewPage::uses_horizontal_artwork_column` names the views
@@ -736,7 +740,12 @@ impl Nokkvi {
         // The column runs from the window's top edge to its bottom edge; the
         // top chrome and the player bar dock over the list beside it.
         let side = horizontal_artwork_side_width(&layout, pane_width, self.window.height);
-        Some((pane_width - side).max(0.0))
+        let list = (pane_width - side).max(0.0);
+        let least = match crate::theme::player_dock() {
+            PlayerDock::Card => crate::update::bar_over_cover::CARD_BAND_MIN_WIDTH,
+            PlayerDock::Bar | PlayerDock::Lifted => 0.0,
+        };
+        (list >= least).then_some(list)
     }
 
     /// This frame's [`ArtworkBleed`], which `home_view` threads into the

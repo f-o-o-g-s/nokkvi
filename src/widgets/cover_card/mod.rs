@@ -61,9 +61,9 @@ pub(crate) use self::geometry::card_rect;
 use self::{geometry::*, ground::*, rows::*, visualizer::Spot};
 pub(crate) use self::{
     geometry::{
-        CardRoom, DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect,
-        dock_frame, docked_in, draws_small_cover, in_pane, pane_frame, rows_in_pane,
-        stacks_small_cover,
+        CardRoom, DOCK_BAND, DOCK_GAP, PANE_MARGIN, PANE_MIN_CARD, card_clip, card_fits,
+        card_slid_rect, dock_frame, docked_in, draws_small_cover, in_pane, pane_frame,
+        rows_in_pane, stacks_small_cover,
     },
     ground::{CardCover, CardGround},
     visualizer::CardVisualizer,

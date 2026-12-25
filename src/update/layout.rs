@@ -241,6 +241,9 @@ struct Measure {
     /// handed in and never asked for: what the player is drawn as can depend
     /// on whether the panes have room beside it.
     player: f32,
+    /// The least width a docked player is drawn in, which the pane it is
+    /// docked on keeps.
+    player_width: f32,
 }
 
 /// What a fit of the panes comes to: each split's ratio, and the panes a
@@ -425,12 +428,29 @@ impl Nokkvi {
         need.width <= have.width + 0.5 && need.height <= have.height + 0.5
     }
 
+    /// Whether the panes have their least height beside a player docked
+    /// `player` tall. Never their width, which no player's height changes.
+    pub(super) fn panes_fit_height_beside(&self, player: f32) -> bool {
+        let m = Measure {
+            editor: false,
+            player,
+            player_width: 0.0,
+        };
+        let need = self.node_min_size(self.layout.grid.layout(), m).height;
+        need <= self.closed_grid_size(m).height + 0.5
+    }
+
     /// What the grid is measured with: the player's face at its dock, and the
     /// layout editor's chrome with `editor`.
     fn measure(&self, editor: bool) -> Measure {
+        let face = self.docked_face();
         Measure {
             editor,
-            player: self.grid_player_height(self.docked_face()),
+            player: self.grid_player_height(face),
+            player_width: match face {
+                theme::PlayerFace::Bar => 0.0,
+                theme::PlayerFace::Card => super::bar_over_cover::CARD_BAND_MIN_WIDTH,
+            },
         }
     }
 
@@ -540,6 +560,15 @@ impl Nokkvi {
             crate::widgets::cover_card::PANE_MIN_CARD.width + margin.x()
         } else {
             PANE_MIN_SIZE
+        };
+        let docks_player = matches!(
+            self.grid_chrome_place(Chrome::PlayerBar),
+            ChromePlace::Pane(on, _) if on == pane
+        );
+        let width = if docks_player {
+            width.max(m.player_width)
+        } else {
+            width
         };
         Size::new(
             width + sidebar,
@@ -1570,8 +1599,9 @@ impl Nokkvi {
     /// The window rectangle `chrome` is drawn in right now (the bar itself;
     /// its handle sits above it). Two bars on one edge stack with the
     /// navigation the outer one: over the player bar on a top edge, under it
-    /// on a bottom edge. The Now Playing card in a pane of its own fills the
-    /// pane, and reports the band of its rows.
+    /// on a bottom edge. The Now Playing card docked there has the whole of
+    /// its band, the gap to the page included, and in a pane of its own the
+    /// same band around its rows.
     pub(crate) fn chrome_rect(&self, chrome: Chrome) -> Rectangle {
         let place = self.chrome_place(chrome);
         let outside = match chrome {
@@ -1587,15 +1617,22 @@ impl Nokkvi {
         if let ChromePlace::Panel(pane) = place {
             // The pane's own panel: across its body, centred in its height.
             let body = self.pane_body_rect(pane);
-            // The Now Playing card fills it, its rows centred: what rides on
-            // the bar rides on them, as on the bar centred in its pane.
+            // The Now Playing card fills it, its rows centred. What rides on
+            // the bar stands clear of the least card, whose rows fill it, on
+            // the gap to the page above, as on a docked card's band; over a
+            // taller one it comes down with the rows, a pixel at a time.
             if chrome == Chrome::PlayerBar
                 && let Some(card) = self.card_pane_rect()
             {
-                let rows = crate::widgets::cover_card::rows_in_pane(card.size());
+                use crate::widgets::cover_card::{DOCK_GAP, rows_in_pane};
+                let rows = rows_in_pane(card.size());
+                let margin = self.card_margin_now().unwrap_or_default();
+                // A side on a gap keeps no margin of its own.
+                let beyond = |margin: f32| if margin > 0.0 { margin } else { DOCK_GAP };
+                let (above, below) = (beyond(margin.top), beyond(margin.bottom));
                 return Rectangle {
-                    y: card.y + rows.spare + rows.padding,
-                    height: rows.height,
+                    y: card.y + rows.spare.max(0.0) - above,
+                    height: above + 2.0 * rows.padding + rows.height + below,
                     ..body
                 };
             }
@@ -4310,7 +4347,12 @@ impl Nokkvi {
         // The counts are read after the fit below, which sizes the panes for
         // the bars' new heights (a Player Bar pane steps aside or back with
         // Over the Cover): read before it, they held for one message.
+        let room = crate::widgets::player_bar::player_bar_reserve();
         let mut hosts_changed = self.sync_pane_hosts();
+        // The docked card takes more of the page than what it stands in for:
+        // the lists keep their cursors' rows clear of it.
+        let card_docked = self.layout.player_dock == theme::PlayerDock::Card
+            && crate::widgets::player_bar::player_bar_reserve() > room;
         // A new song or station, a play, a pause or a mode brings the lifted
         // player bar up, whichever route changed it.
         self.note_bar_changes();
@@ -4324,7 +4366,9 @@ impl Nokkvi {
             // aside before the fit, and the navigation's form follows that.
             hosts_changed |= self.sync_nav_line();
         }
-        if hosts_changed || art_pane != self.artwork_pane_on_screen() {
+        if card_docked {
+            self.resync_slot_counts_on_the_cursors();
+        } else if hosts_changed || art_pane != self.artwork_pane_on_screen() {
             self.resync_slot_counts();
         }
         self.settle_line_form();
