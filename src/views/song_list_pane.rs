@@ -341,8 +341,7 @@ where
         })
         .unwrap_or_default();
 
-    // A list laid out in one-line rows is drawn in them; the slots and the
-    // playlist editor have no list, so they never are.
+    // A list laid out in one-line rows is drawn in them; the slots never are.
     let layout = slot_list.list().map(|list| list.viewport().layout());
     let letters = layout.map_or_else(
         || list_config.row_height(),

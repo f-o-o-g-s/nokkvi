@@ -26,7 +26,7 @@ use crate::{
     app_message::{CrossPaneDragMessage, Message},
     state::CrossPaneDragState,
     views,
-    widgets::{HoveredSlot, list_layout::ListLayout},
+    widgets::{HoveredSlot, SlotListPageState, list_layout::ListLayout},
 };
 
 /// Minimum pixel distance before a press becomes a drag
@@ -46,6 +46,13 @@ pub(crate) struct WithinListDrag<'a> {
     pub(crate) target_slot: Option<usize>,
     /// The active surface's song buffer (queue or editor), for identity lookup.
     songs: &'a [QueueSongUIViewData],
+    /// The surface's list, where it is drawn as one and not as slots.
+    list: Option<&'a ListLayout>,
+}
+
+/// The layout of a page's list, `None` while it shows slots.
+fn list_of(page: &SlotListPageState) -> Option<&ListLayout> {
+    Some(page.slot_list.list()?.viewport().layout())
 }
 
 impl<'a> WithinListDrag<'a> {
@@ -855,6 +862,7 @@ impl Nokkvi {
                     cursor: editor.drag_cursor,
                     target_slot: editor.drag_target_slot,
                     songs: editor.songs.as_slice(),
+                    list: list_of(&editor.common),
                 });
             }
             return None;
@@ -865,6 +873,7 @@ impl Nokkvi {
                 cursor: self.queue_page.drag_cursor,
                 target_slot: self.queue_page.drag_target_slot,
                 songs: self.library.queue_songs.as_slice(),
+                list: list_of(&self.queue_page.common),
             });
         }
         None
@@ -887,16 +896,8 @@ impl Nokkvi {
         let art = song
             .cover_key(self.settings.track_artwork)
             .and_then(|key| self.artwork.album_art.snapshot.get(key));
-        // The list being dragged in, when the queue draws one (the editor, over
-        // the queue, has slots).
-        let list = self
-            .queue_page
-            .common
-            .slot_list
-            .list()
-            .filter(|_| self.playlist_editor.is_none())
-            .map(|list| list.viewport().layout());
-        let one_line = list
+        let one_line = drag
+            .list
             .map(|layout| layout.metrics())
             .filter(|metrics| metrics.one_line);
         let (row, slot_height, badge_at) = match one_line {
@@ -930,7 +931,7 @@ impl Nokkvi {
             cursor,
             iced::Size::new(slot_width, slot_height),
             iced::Size::new(self.window.width, self.window.height),
-            list.map(|layout| ListLayout::drop_reach(layout)),
+            drag.list.map(ListLayout::drop_reach),
         );
         let (pad_left, pad_top) = (place.x, place.y);
 

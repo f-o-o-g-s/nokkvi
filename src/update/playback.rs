@@ -429,6 +429,27 @@ pub(crate) fn seek_failure_text(failure: nokkvi_data::audio::engine::SeekFailure
     }
 }
 
+/// [`Nokkvi::tick_within_list_autoscroll`]'s step where the view is a list
+/// (false where it is slots): the list scrolls and its cursor stays.
+fn scroll_dragged_list(
+    slot_list: &mut crate::widgets::SlotListView,
+    edge: crate::widgets::drag_column::EdgeZone,
+) -> bool {
+    use crate::widgets::drag_column::EdgeZone;
+
+    let Some(list) = slot_list.list() else {
+        return false;
+    };
+    let step = AUTOSCROLL_ROWS_PER_TICK as f32 * list.viewport().layout().metrics().grouped_song;
+    let pixels = match edge {
+        EdgeZone::Top => -step,
+        EdgeZone::Bottom => step,
+        EdgeZone::None => return true,
+    };
+    slot_list.scroll_list_by(pixels);
+    true
+}
+
 impl Nokkvi {
     /// One edge-hold auto-scroll step for an in-progress within-list reorder
     /// drag: nudge the active surface's viewport toward the edge the cursor sits
@@ -441,7 +462,8 @@ impl Nokkvi {
     /// Drag motion returns before any prefetch (it fires per `CursorMoved`),
     /// so on both surfaces this tick is the only source of thumbnails for
     /// auto-scrolled rows. A tick that leaves the viewport in place returns
-    /// `Task::none()`.
+    /// `Task::none()`, and so does one that scrolls a list: the end of the
+    /// update fetches for the rows it shows (`list_shows_more`).
     pub(crate) fn tick_within_list_autoscroll(&mut self) -> Task<Message> {
         use crate::widgets::drag_column::EdgeZone;
 
@@ -454,7 +476,10 @@ impl Nokkvi {
         // can't be active. Gate on an accepted pick + no active search.
         if let Some(editor) = self.playlist_editor.as_mut() {
             let mut moved = false;
-            if editor.drag_source.is_some() && editor.common.search_query.is_empty() {
+            if editor.drag_source.is_some()
+                && editor.common.search_query.is_empty()
+                && !scroll_dragged_list(&mut editor.common.slot_list, editor.drag_edge)
+            {
                 let total = editor.songs.len();
                 let before = editor.common.slot_list.viewport_offset;
                 match editor.drag_edge {
@@ -479,24 +504,11 @@ impl Nokkvi {
             };
         }
 
-        if self.queue_page.drag_source.is_some()
-            && self.queue_page.common.search_query.is_empty()
-            && let Some(list) = self.queue_page.common.slot_list.list()
+        let queue = &mut self.queue_page;
+        if queue.drag_source.is_some()
+            && queue.common.search_query.is_empty()
+            && !scroll_dragged_list(&mut queue.common.slot_list, queue.drag_edge)
         {
-            let step =
-                AUTOSCROLL_ROWS_PER_TICK as f32 * list.viewport().layout().metrics().grouped_song;
-            let pixels = match self.queue_page.drag_edge {
-                EdgeZone::Top => -step,
-                EdgeZone::Bottom => step,
-                EdgeZone::None => return Task::none(),
-            };
-            // The end of the update fetches the covers of the rows this brings
-            // on screen (`list_shows_more`).
-            self.queue_page.common.slot_list.scroll_list_by(pixels);
-            return Task::none();
-        }
-
-        if self.queue_page.drag_source.is_some() && self.queue_page.common.search_query.is_empty() {
             let total = self.library.queue_songs.len();
             let before = self.queue_page.common.slot_list.viewport_offset;
             match self.queue_page.drag_edge {

@@ -8,6 +8,8 @@
 //! `View::PlaylistEditor`, and routes all mutations and Save through this
 //! buffer — the live play queue is never read or written during a session.
 
+use std::collections::BTreeSet;
+
 use nokkvi_data::types::playlist_edit::PlaylistEditState;
 
 use crate::{views::queue::QueueColumnVisibility, widgets::SlotListPageState};
@@ -199,10 +201,15 @@ impl PlaylistEditorState {
         self.kind.rules_mut()
     }
 
-    /// Settle the slot list after rows left the buffer (the editor view
-    /// renders the whole buffer).
-    pub fn settle_slot_list_after_shrink(&mut self) {
-        self.common.settle_after_shrink(self.songs.len());
+    /// Settle the slot list after the rows `gone` left the `before` there were
+    /// (the editor view renders the whole buffer). A list keeps its cursor on
+    /// its song.
+    pub fn settle_slot_list_after_shrink(&mut self, gone: &BTreeSet<usize>, before: usize) {
+        if self.common.slot_list.list().is_some() {
+            self.common.settle_after_removal(gone, before);
+        } else {
+            self.common.settle_after_shrink(self.songs.len());
+        }
     }
 
     /// Reset all in-progress within-list drag state. Called on drop; the editor's

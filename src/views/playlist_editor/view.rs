@@ -288,7 +288,7 @@ impl PlaylistEditorState {
                 )
                 .boxed()
             },
-            // The editor shows slots, which have no headers.
+            // No album headers, in slots or as a list.
             None,
         );
         let slot_list_content = slot_list_background_container(slot_list_content);
