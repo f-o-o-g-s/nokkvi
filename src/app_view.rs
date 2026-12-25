@@ -1348,6 +1348,19 @@ impl Nokkvi {
         })
     }
 
+    /// The mode keys standing on the card now, the ones held under the
+    /// pointer included.
+    pub(crate) fn standing_card_keys(
+        &self,
+        bar: &widgets::PlayerBarViewData,
+    ) -> widgets::player_bar::CardKeys {
+        widgets::player_bar::card_mode_keys(
+            bar,
+            self.settings.player_bar_card_keys,
+            self.card_hold.keys.as_ref(),
+        )
+    }
+
     /// The Now Playing card at `site`, fitted to its room
     /// ([`CardSite::room`]), on the ground the Card Surface setting picks
     /// over its cover (none floating or in a pane). In a pane of its own
@@ -1369,7 +1382,7 @@ impl Nokkvi {
             song: self.cover_card_song(),
             rating_stars: self.settings.player_bar_card_rating,
             mode_keys: self.settings.player_bar_card_keys,
-            held_keys: self.card_hold.keys.as_ref(),
+            keys: self.standing_card_keys(bar),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

@@ -3221,11 +3221,7 @@ mod held_keys {
     /// The card's keys: the ones that stood, then the ones that came, each
     /// as its tooltip's first line.
     fn keys(app: &crate::Nokkvi) -> [Vec<&'static str>; 2] {
-        let keys = crate::widgets::player_bar::card_mode_keys(
-            &app.player_bar_data(None),
-            app.settings.player_bar_card_keys,
-            app.card_hold.keys.as_ref(),
-        );
+        let keys = app.standing_card_keys(&app.player_bar_data(None));
         [keys.standing, keys.arrived].map(|keys| {
             keys.iter()
                 .filter_map(|key| key.tip.lines().next())
@@ -3350,5 +3346,108 @@ mod held_keys {
         app.modes.consume = false;
         let _ = app.settle_pane_layout();
         assert_eq!(keys(&app)[0], ["Consume: Off", "UI Sounds: On"]);
+    }
+    /// Consume, Crossfade and UI Sounds on, the pointer on the card, and
+    /// Crossfade switched off: held.
+    fn one_off(spec: &str) -> crate::Nokkvi {
+        let mut app = three_on(spec);
+        hover(&mut app, true);
+        app.settings.crossfade_enabled = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(keys(&app)[0].len(), 3, "{spec}");
+        app
+    }
+
+    /// Closing to the tray drops the window's widgets with no leave.
+    #[test]
+    fn closing_the_window_lets_the_keys_go() {
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = one_off(spec);
+            app.lifted_bar_window_closed();
+            let _ = app.settle_pane_layout();
+            assert!(!app.card_hold.over, "{spec}");
+            assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{spec}");
+        }
+    }
+
+    /// A card on a cover and one in a pane are two widgets, and a new layout
+    /// builds its panes anew: neither says the pointer left the old one.
+    #[test]
+    fn a_card_that_goes_somewhere_else_lets_its_keys_go() {
+        let _guard = BarGuard::take();
+        for (from, to) in [
+            (SPECS[1], SPECS[0]),
+            (SPECS[1], "row(40, now-playing-card, main)"),
+        ] {
+            let mut app = one_off(from);
+            let _ = app.apply_pane_layout(
+                &nokkvi_data::types::pane_layout::PaneLayout::parse(to).expect("a spec"),
+            );
+            let _ = app.settle_pane_layout();
+            assert!(app.card_site().is_some(), "{to}");
+            assert!(!app.card_hold.over, "{to}");
+            assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{to}");
+        }
+        // The layout unchanged: the window too small for its panes, where the
+        // Queue fills it and Over the Cover floats the card.
+        let mut app = one_off(SPECS[1]);
+        app.current_view = View::Queue;
+        app.sync_main_view();
+        let _ = app.settle_pane_layout();
+        assert!(app.card_hold.over && app.card_pane_rect().is_some());
+        let _ = app.handle_window_resized(360.0, 500.0);
+        let _ = app.settle_pane_layout();
+        assert!(app.cover_card_place().is_some(), "floating");
+        assert!(!app.card_hold.over);
+    }
+
+    /// A drag of the volume or the seek bar that strays off the card keeps
+    /// the keys until its release: a column that closed under it moved the
+    /// slider along under the hand.
+    #[test]
+    fn a_drag_that_leaves_the_card_holds_until_its_release() {
+        use crate::app_message::CrossPaneDragMessage as Drag;
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = one_off(spec);
+            let _ = app.update(Message::CrossPaneDrag(Drag::Pressed));
+            hover(&mut app, false);
+            assert_eq!(keys(&app)[0].len(), 3, "{spec}: dragging");
+            let _ = app.update(Message::CrossPaneDrag(Drag::Released));
+            assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "{spec}");
+            // A press that began elsewhere holds nothing.
+            let _ = app.update(Message::CrossPaneDrag(Drag::Pressed));
+            assert!(!app.card_hold.pressed, "{spec}");
+        }
+    }
+
+    /// The pointer leaves the card for a menu of its own, which hangs from a
+    /// button the keys would move: they hold until it closes. A mode turned
+    /// on in it takes the next free seat meanwhile.
+    #[test]
+    fn a_menu_of_the_cards_holds_the_keys_it_hangs_beside() {
+        use crate::app_message::OpenMenu;
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = one_off(spec);
+            app.open_menu = Some(OpenMenu::PlayerModes);
+            hover(&mut app, false);
+            app.settings.autoplay_enabled = true;
+            let _ = app.settle_pane_layout();
+            assert_eq!(keys(&app).map(|keys| keys.len()), [3, 1], "{spec}: open");
+            app.open_menu = None;
+            let _ = app.settle_pane_layout();
+            assert_eq!(
+                keys(&app)[0],
+                ["Consume: On", "Autoplay: On", "UI Sounds: On"],
+                "{spec}: closed"
+            );
+            // One opened with nothing held (from the keyboard) holds nothing.
+            app.open_menu = Some(OpenMenu::PlayerModes);
+            app.modes.consume = false;
+            let _ = app.settle_pane_layout();
+            assert_eq!(keys(&app)[0], ["Autoplay: On", "UI Sounds: On"], "{spec}");
+        }
     }
 }

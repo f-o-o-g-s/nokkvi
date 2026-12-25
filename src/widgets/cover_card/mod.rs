@@ -34,7 +34,7 @@ pub(crate) use nokkvi_data::types::player_settings::{
     CoverCardCorners, CoverCardKeys, CoverCardPosition, CoverCardSurface,
 };
 
-use super::player_bar::{HeldKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
+use super::player_bar::{CardKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
     app_message::{ContextMenuId, OpenMenu},
     theme,
@@ -176,8 +176,8 @@ pub(crate) struct CoverCardData<'a> {
     pub rating_stars: bool,
     /// Which modes have a key on the card, and which its three dots list.
     pub mode_keys: CoverCardKeys,
-    /// The keys held under the pointer (Only Active).
-    pub held_keys: Option<&'a HeldKeys>,
+    /// Those keys, as they stand now.
+    pub keys: CardKeys,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -211,7 +211,7 @@ pub(crate) fn has_modes_menu(room: CardRoom, keys: CoverCardKeys, station: bool)
 }
 
 /// The card.
-pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
+pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
     let narrow = data.room.narrow();
     let body = card_body(data.room);
     let Body {
@@ -229,7 +229,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         dots: has_modes_menu(data.room, data.mode_keys, data.bar.is_radio),
         app_menu: data.bar.layout.app_menu,
     };
-    let keys = widgets::player_bar::card_mode_keys(data.bar, data.mode_keys, data.held_keys);
+    let keys = std::mem::take(&mut data.keys);
     let (side_keys, small_keys, columns) = match key_spot(&body, extras) {
         KeySpot::Nowhere => (None, None, 0),
         KeySpot::Beside => {

@@ -368,3 +368,31 @@ fn a_placement_is_found_by_its_mode() {
         );
     }
 }
+
+/// Show Active Mode Buttons does nothing on the Now Playing card: a search
+/// for it finds the card's own setting too, while a card is in use.
+#[test]
+fn a_search_for_show_active_finds_the_cards_setting() {
+    let data = view_data(
+        InterfaceSettingsData {
+            layout_holds_card: true,
+            ..Default::default()
+        },
+        PlaybackSettingsData::default(),
+    );
+    for query in ["show active", "active modes"] {
+        let found = SettingsPage::search_all_entries(&data, query);
+        for key in [
+            "general.player_bar_show_active_modes",
+            "general.player_bar_card_keys",
+        ] {
+            assert!(
+                found.iter().any(|entry| matches!(
+                    entry,
+                    SettingsEntry::Item(item) if item.key.as_ref() == key
+                )),
+                "{query:?}: {key}"
+            );
+        }
+    }
+}

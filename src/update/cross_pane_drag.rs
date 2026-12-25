@@ -129,6 +129,7 @@ impl Nokkvi {
                 self.nav_focus = None;
                 // A press on the Now Playing card holds it up to the release.
                 self.lifted_bar_pressed();
+                self.card_hold.pressed = self.card_hold.over;
                 // A press can move the keyboard into or out of a search field
                 // with no message of ours: ask where it went.
                 let settle = crate::widgets::focused_widget_id().map(Message::SearchFocusSettled);
@@ -137,6 +138,7 @@ impl Nokkvi {
             CrossPaneDragMessage::Moved(pos) => self.handle_cross_pane_drag_moved(pos),
             CrossPaneDragMessage::Released => {
                 self.lifted_bar_released();
+                self.card_hold.pressed = false;
                 self.handle_cross_pane_drag_released()
             }
             CrossPaneDragMessage::Cancel => {

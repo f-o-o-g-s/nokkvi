@@ -156,6 +156,8 @@ pub struct CardHold {
     /// The pointer is on the card, by the card's own enter and leave. A card
     /// that unmounts sends no leave: each settle without one clears this.
     pub over: bool,
+    /// A left press that began on the card is held down.
+    pub pressed: bool,
     /// The card's room at the last settle: another one seats its keys anew.
     pub(crate) room: Option<crate::widgets::cover_card::CardRoom>,
     /// The keys held; `None` where nothing is.

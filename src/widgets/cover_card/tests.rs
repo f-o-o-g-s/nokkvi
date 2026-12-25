@@ -729,7 +729,8 @@ mod on_screen {
 
     use super::{super::*, NO_KEYS, TINTED};
     use crate::widgets::{
-        player_bar::mode_descriptor_tests::sample_data, pointer_gate::PointerGate,
+        player_bar::{card_mode_keys, mode_descriptor_tests::sample_data},
+        pointer_gate::PointerGate,
     };
 
     async fn software_renderer() -> iced::Renderer {
@@ -847,7 +848,7 @@ mod on_screen {
             song: starred.map(card_song),
             rating_stars,
             mode_keys: NO_KEYS,
-            held_keys: None,
+            keys: CardKeys::default(),
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -1073,7 +1074,7 @@ mod on_screen {
                 song: Some(card_song(false)),
                 rating_stars: true,
                 mode_keys,
-                held_keys: None,
+                keys: card_mode_keys(&bar, mode_keys, None),
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -1384,7 +1385,7 @@ mod on_screen {
             song: (!bar.is_radio).then(|| card_song(false)),
             rating_stars: true,
             mode_keys,
-            held_keys: None,
+            keys: card_mode_keys(bar, mode_keys, None),
             song_menu: (false, None),
             has_local_path: false,
             ground: CardGround::Theme,
@@ -1522,7 +1523,7 @@ mod on_screen {
             };
             let at = |bar, held, point| {
                 let data = CoverCardData {
-                    held_keys: Some(held),
+                    keys: card_mode_keys(bar, CoverCardKeys::OnlyActive, Some(held)),
                     ..keyed(bar, room, CoverCardKeys::OnlyActive)
                 };
                 toggled(&run(&renderer, data, true, &click(), point).0)
@@ -1654,7 +1655,7 @@ mod on_screen {
         let mut bar = playing_bar();
         for on in [true, false] {
             bar.sound_effects_enabled = on;
-            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CoverCardKeys::All, None);
+            let keys = card_mode_keys(&bar, CoverCardKeys::All, None);
             let said = keys
                 .standing
                 .iter()

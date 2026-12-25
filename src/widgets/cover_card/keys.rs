@@ -7,7 +7,7 @@
 use iced::widget::tooltip::Position;
 
 use super::*;
-use crate::widgets::player_bar::{CardKeys, ModeKey};
+use crate::widgets::player_bar::ModeKey;
 
 /// An unlit key's ground: black, so it is a darker shade of whatever the
 /// card is drawn on, a picture too. Light cards take less of it.

@@ -231,7 +231,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                      button turned off here leaves the bar and stays in the bar's overflow \
                      menu (the three dots), where it still shows whether it is on and still \
                      toggles. Turn every button off, in this row and the next, to keep only \
-                     the menu.",
+                     the menu. The Now Playing card has Card Mode Keys instead.",
             ),
             mode_badges(KEBAB_GROUPS[0], menu_modes),
         ),

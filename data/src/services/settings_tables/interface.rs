@@ -153,7 +153,7 @@ define_settings! {
                      player bar while its mode is on, and leaves again when the mode is \
                      turned off. Off: it stays in the overflow menu, whose button shows a dot \
                      while a mode in it is on. The Now Playing card has Card Mode Keys \
-                     for this.",
+                     instead.",
                 ),
                 read_field: |d| d.player_bar_show_active_modes,
             },
@@ -169,9 +169,10 @@ define_settings! {
                 label: "Card Mode Keys",
                 category: "Player Bar",
                 subtitle: Some(
-                    "The Now Playing card's small keys. All: one for every mode, lit while the \
-                     mode is on. Only Active: one for each mode that is on. None: no keys. With \
-                     Only Active or None, the card's three dots list every mode.",
+                    "Which modes have a small key on the Now Playing card (Shuffle and Repeat \
+                     have buttons of their own there). All: every one, lit while the mode is \
+                     on. Only Active: just the modes that are on. None: no keys. With Only \
+                     Active or None, the card's three dots list them all.",
                 ),
                 options: CoverCardKeys::LABELS,
                 read_field: |d| d.player_bar_card_keys.as_ref(),

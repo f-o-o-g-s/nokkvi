@@ -646,16 +646,30 @@ impl Nokkvi {
     /// press there is on the same mode, and one that comes takes the next
     /// free seat ([`HeldKeys`](crate::widgets::player_bar::HeldKeys)). Until
     /// the pointer leaves the card, not the keys alone: a column that closed
-    /// as it left them for the heart slid the heart from under it.
+    /// as it left them for the heart slid the heart from under it. A drag
+    /// that began on the card, and a menu that hangs from it, hold them past
+    /// that: the slider or the menu's button would slide too.
     pub(crate) fn hold_the_cards_keys(&mut self) {
         use nokkvi_data::types::player_settings::CoverCardKeys;
         let room = self.card_site().map(CardSite::room);
         if room != self.card_hold.room {
+            // A card on a cover and one in a pane are two widgets: neither
+            // says the pointer left the other.
+            let same_card = matches!(
+                (self.card_hold.room, room),
+                (Some(CardRoom::Cover(_)), Some(CardRoom::Cover(_)))
+                    | (Some(CardRoom::Pane { .. }), Some(CardRoom::Pane { .. }))
+            );
+            if !same_card {
+                self.card_hold = crate::state::CardHold::default();
+            }
             self.card_hold.room = room;
             self.card_hold.keys = None;
         }
-        self.card_hold.over &= room.is_some();
-        if !self.card_hold.over || self.settings.player_bar_card_keys != CoverCardKeys::OnlyActive {
+        let holds = self.card_hold.over
+            || self.card_hold.pressed
+            || (self.card_hold.keys.is_some() && self.bar_menu_open());
+        if !holds || self.settings.player_bar_card_keys != CoverCardKeys::OnlyActive {
             self.card_hold.keys = None;
             return;
         }
@@ -1202,6 +1216,8 @@ impl Nokkvi {
     /// its first frame. Resting hidden also keeps a press that lands after
     /// the close (a menu item fires on the press) from holding the card.
     pub(crate) fn lifted_bar_window_closed(&mut self) {
+        // The card's widget went with the window and sends no leave.
+        self.card_hold = crate::state::CardHold::default();
         self.lifted_bar_unfocused();
         self.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
             since: Instant::now(),

@@ -65,6 +65,12 @@ pub const KEY_CHANGES: &[KeyChange] = &[
         key: "settings.nav_harbour_at_start",
         change: Change::Retired,
     },
+    // All Mode Keys, unreleased: Card Mode Keys (`player_bar_card_keys`)
+    // replaced the switch.
+    KeyChange {
+        key: "settings.player_bar_card_mode_keys",
+        change: Change::Retired,
+    },
     // The old on/off normalization, read by a migration shim until
     // d3e5a9d1 (2026-04-26); `volume_normalization_mode` replaced it.
     KeyChange {

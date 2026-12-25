@@ -3923,6 +3923,7 @@ impl Nokkvi {
         self.cancel_cross_pane_drag();
         // A list that stays on screen can have moved in the tree too.
         self.forget_hovered_rows();
+        self.card_hold = crate::state::CardHold::default();
         // A split the change made has the ratio it was made with.
         self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back, and
