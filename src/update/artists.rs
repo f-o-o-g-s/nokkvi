@@ -19,7 +19,9 @@ use crate::{
     update::{
         ArtistsTarget, PagedLoad, Reload,
         components::RowItems,
+        list_loading::missing_rows,
         list_target::{ListTarget, tree_items},
+        loader_target::LoaderTarget,
     },
     views::{self, ArtistsAction, ArtistsMessage, artists::discography::DiscographyRow},
     widgets::{
@@ -48,6 +50,10 @@ impl ListTarget for ArtistsTarget {
             app.library.artists.generation(),
             app.artists_page.expansion.children.revision(),
         )
+    }
+
+    fn missing(app: &Nokkvi) -> usize {
+        missing_rows::<Self>(app)
     }
 
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
@@ -84,7 +90,7 @@ impl ListTarget for ArtistsTarget {
     }
 
     fn on_show(app: &mut Nokkvi) -> Task<Message> {
-        Task::batch(app.prefetch_and_maybe_load_next_page::<Self>(Nokkvi::handle_artists_load_page))
+        Task::batch(Self::prefetch_artwork_tasks(app))
     }
 }
 
@@ -165,12 +171,17 @@ impl Nokkvi {
 
     /// Load a subsequent page of artists (triggered by scroll near edge of loaded data)
     pub(crate) fn handle_artists_load_page(&mut self, offset: usize) -> Task<Message> {
+        self.load_artists_rows(PagedLoad::Page(offset))
+    }
+
+    /// Fetch rows that follow the loaded ones.
+    pub(crate) fn load_artists_rows(&mut self, load: PagedLoad) -> Task<Message> {
         let is_rating_sort =
             self.artists_page.common.current_sort_mode == widgets::view_header::SortMode::Rating;
         let album_artists_only = self.settings.show_album_artists_only;
-        let slot = self.library.artists.page_slot(offset);
+        let slot = self.library.artists.page_slot(load.offset());
         self.load_paged::<ArtistsTarget, _, _, _>(
-            PagedLoad::Page(offset),
+            load,
             move |outcome| {
                 Message::ArtistsLoader(crate::app_message::ArtistsLoaderMessage::PageLoaded {
                     slot,
@@ -187,23 +198,7 @@ impl Nokkvi {
     /// Force-load an artists page regardless of the scroll-edge gate. Used
     /// by `try_resolve_pending_expand_artist` to walk the full library.
     pub(crate) fn force_load_artists_page(&mut self, offset: usize) -> Task<Message> {
-        let is_rating_sort =
-            self.artists_page.common.current_sort_mode == widgets::view_header::SortMode::Rating;
-        let album_artists_only = self.settings.show_album_artists_only;
-        let slot = self.library.artists.page_slot(offset);
-        self.load_paged::<ArtistsTarget, _, _, _>(
-            PagedLoad::ForcedPage(offset),
-            move |outcome| {
-                Message::ArtistsLoader(crate::app_message::ArtistsLoaderMessage::PageLoaded {
-                    slot,
-                    result: outcome.result,
-                    total_count: outcome.total_count,
-                })
-            },
-            move |shell, params| {
-                Self::fetch_artists_page(shell, params, is_rating_sort, album_artists_only)
-            },
-        )
+        self.load_artists_rows(PagedLoad::ForcedPage(offset))
     }
 
     /// Fetch the 500 px artist artwork and stash it in `large_artwork`.

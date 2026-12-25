@@ -7,7 +7,7 @@ paths:
 ---
 # Library views as lists
 
-Every library view, Radios and the playlist editor can be drawn as the Queue's pixel-scrolled list (ui-queue-list.md has the list itself). Slots is the start, for new installs too.
+Every library view, Radios and the playlist editor can be drawn as one pixel-scrolled list (ui-list.md has the list itself: layout, scroll, opening a row). Slots is the start, for new installs too.
 
 - **`library_lists` says which are lists** (`Nokkvi::settings`, a `NameSet` of `LibraryList`; Settings' Show as a List). Change it through `Nokkvi::show_as_list`; a view's rows ask `Nokkvi::list_shape(list, albums)` in their `ListTarget::shape`. The Queue keeps `queue_layout`.
 - **A list's columns are its own**: `page.list_columns`, one enum and key per view (`ListColumn`), never Slots' ticks. A missing key means `C::starting()` for good, so a change to a starting set changes it for everyone who never ticked. Only the Queue's follow Slots until the first tick.

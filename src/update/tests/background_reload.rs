@@ -120,7 +120,7 @@ fn the_newest_load_lands_after_an_older_one() {
 /// on was gone and the view jumped to the top.
 #[test]
 fn a_reload_fetches_every_row_down_to_the_viewport() {
-    let deep = artists_app(917, 917, 905);
+    let mut deep = artists_app(917, 917, 905);
     assert_eq!(
         deep.background_reload::<ArtistsTarget>(),
         Some(Reload {
@@ -130,7 +130,7 @@ fn a_reload_fetches_every_row_down_to_the_viewport() {
         "three 500-row pages reach past the viewport and its look-ahead"
     );
 
-    let top = artists_app(917, 917, 0);
+    let mut top = artists_app(917, 917, 0);
     assert_eq!(
         top.background_reload::<ArtistsTarget>()
             .map(|reload| reload.rows),

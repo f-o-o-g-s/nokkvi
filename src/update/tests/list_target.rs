@@ -273,8 +273,11 @@ fn releases(artist: &str, count: usize) -> Vec<nokkvi_data::backend::albums::Alb
 /// What must hold after any message, whatever came before it.
 fn check(app: &Nokkvi, trail: &str) {
     let page = &app.artists_page;
-    let shown = page.expansion.flattened_len(&app.library.artists);
+    let loaded = page.expansion.flattened_len(&app.library.artists);
     let slots = &page.common.slot_list;
+    // A list has the rows that are not loaded yet too.
+    let missing = slots.list().map_or(0, |_| ArtistsTarget::missing(app));
+    let shown = loaded + missing;
     let cursor = slots.viewport_offset;
     assert!(cursor < shown.max(1), "cursor {cursor} of {shown}: {trail}");
     let marked = slots.selected_offset.iter().chain(&slots.anchor_index);
@@ -289,7 +292,8 @@ fn check(app: &Nokkvi, trail: &str) {
     let layout = view.layout();
 
     // The rows on record are the ones there are.
-    let fresh = ListLayout::new(&ArtistsTarget::items(app), layout.metrics(), false);
+    let fresh =
+        ListLayout::new(&ArtistsTarget::items(app), layout.metrics(), false).with_missing(missing);
     assert_eq!(layout.rows(), fresh.rows(), "stale rows: {trail}");
     assert_eq!(layout.groups(), fresh.groups(), "stale parent: {trail}");
     assert_eq!(layout.item_count(), shown, "{trail}");

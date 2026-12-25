@@ -14,13 +14,15 @@ use nokkvi_data::types::player_settings::{ListRowHeight, ListSpacing, QueueLayou
 use super::{
     HoveredSlot, SlotListPageMessage, SlotListView,
     drag_column::{DragColumn, DragEvent, HELD_SLOT},
-    list_layout::{ListGroup, ListMetrics, ListRow, ListViewport},
+    list_layout::{ListGroup, ListLayout, ListMetrics, ListRow, ListViewport},
     slot_list::{
-        RowChrome, SlotHoverCallback, SlotListConfig, SlotListRowContext, SlotRows,
-        drop_indicator_line, interactive_slot, slot_list_text,
+        RowChrome, SLOT_LIST_SLOT_PADDING, SlotHoverCallback, SlotListConfig, SlotListRowContext,
+        SlotRows, drop_indicator_line, interactive_slot, on_baseline, primary_slot_button,
+        slot_list_index_column, slot_list_static_icon_color, slot_list_text,
     },
+    text_measure::TextFace,
 };
-use crate::theme;
+use crate::{theme, views::one_line_row::figures_width};
 
 /// How far one notch of a mouse wheel scrolls, in pixels: the slots move one
 /// row a notch, and a list of small rows wants a few.
@@ -213,6 +215,12 @@ fn list_body<'a, T, Message: Clone + 'a>(
                 (head, None, false)
             }
             ListRow::Disc { disc, .. } => (disc_line(disc), None, false),
+            ListRow::Missing(item) => {
+                let mut ctx = chrome.context(sl, config, item, |sl| sl.viewport_offset == item);
+                ctx.metrics = RowChrome::new(config, metrics.letters).metrics;
+                let press = on_list.clone();
+                (missing_row(layout, &ctx, press), None, config.hover_wash)
+            }
             ListRow::Song(_) => {
                 let Some((row, flash)) = item_row(item_index, chrome) else {
                     children.push(gap());
@@ -340,6 +348,42 @@ fn list_body<'a, T, Message: Clone + 'a>(
     mouse_area(indicated)
         .on_scroll(move |delta| on_list(SlotListPageMessage::ScrollListBy(wheel_pixels(delta))))
         .boxed()
+}
+
+/// A row that is not loaded yet: its number, where and as the index column
+/// has it, whatever is ticked. It takes a click as any row does, and what the
+/// click does to it waits for the row (`Nokkvi::await_missing_row`).
+fn missing_row<'a, Message: Clone + 'a>(
+    layout: &ListLayout,
+    ctx: &SlotListRowContext,
+    on_list: impl Fn(SlotListPageMessage) -> Message,
+) -> Element<'a, Message> {
+    let style = ctx.slot_style(false, false, 0);
+    let letters = ctx.metrics;
+    let place = layout.own_row(ctx.item_index);
+    let number = if layout.metrics().one_line {
+        let small = letters.metadata_size;
+        let widest = layout.item_count().max(10).to_string();
+        let width = figures_width(&widest, TextFace::new(small, theme::ui_font()));
+        let ink = slot_list_static_icon_color(style, theme::fg4(), ctx.opacity * 0.7);
+        let text = slot_list_text((place + 1).to_string(), small, ink);
+        container(on_baseline(text, small, letters.title_size_lg))
+            .width(Length::Fixed(width))
+            .align_x(Alignment::End)
+            .boxed()
+    } else {
+        slot_list_index_column(place, letters.metadata_size, style, ctx.opacity)
+    };
+    let row = container(number)
+        .width(Length::Fill)
+        .height(Length::Fixed(ctx.row_height))
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            ..iced::Padding::ZERO
+        })
+        .align_y(Alignment::Center)
+        .style(move |_| style.to_container_style());
+    primary_slot_button(row, ctx, true, on_list)
 }
 
 /// The line that opens a disc of an album.

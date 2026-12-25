@@ -16,6 +16,7 @@ use crate::{
     widgets::{
         SlotListPageState,
         list_layout::{ListItem, ListShape, RowKind},
+        view_header::SortMode,
     },
 };
 
@@ -77,14 +78,33 @@ impl ListTarget for GenresTarget {
 
 impl Nokkvi {
     pub(crate) fn handle_load_genres(&mut self) -> Task<Message> {
-        debug!(" LoadGenres message received, loading genres...");
+        self.load_genres(false)
+    }
+
+    /// Reload the genres behind the user's back (the server announced a
+    /// change): a list keeps its rows on show and its cursor on its genre. The
+    /// slots start again at the top, as for a load the user asked for.
+    pub(crate) fn reload_genres_in_background(&mut self) -> Task<Message> {
+        let list = self.loads_as_list::<GenresTarget>();
+        if list && self.genres_page.common.current_sort_mode == SortMode::Random {
+            return Task::none();
+        }
+        self.load_genres(list)
+    }
+
+    fn load_genres(&mut self, background: bool) -> Task<Message> {
+        debug!(" Loading genres (background: {background})...");
         let view_str =
             views::GenresPage::sort_mode_to_api_string(self.genres_page.common.current_sort_mode);
         let sort_ascending = self.genres_page.common.sort_ascending;
         let search_query_clone = self.genres_page.common.search_query.clone();
 
         // Mark buffer as loading to prevent duplicate fetches
-        self.library.genres.set_loading(true);
+        if background {
+            self.library.genres.set_loading_quiet();
+        } else {
+            self.library.genres.set_loading(true);
+        }
         // This load replaces the list: a newer one outranks it when it lands.
         let replace = Some(self.library.genres.begin_replace());
 
@@ -123,6 +143,7 @@ impl Nokkvi {
                     result,
                     total_count,
                     replace,
+                    background,
                 ))
             },
         )
@@ -250,9 +271,10 @@ impl Nokkvi {
         result: Result<Vec<GenreUIViewData>, String>,
         total_count: usize,
         replace: Option<nokkvi_data::types::paged_buffer::ReplaceTicket>,
+        background: bool,
     ) -> Task<Message> {
         let task =
-            self.handle_loaded_with::<GenresTarget>(result, total_count, false, None, replace);
+            self.handle_loaded_with::<GenresTarget>(result, total_count, background, None, replace);
         self.genres_page.expansion.close_if_gone(
             &self.library.genres,
             |g| &g.id,
@@ -424,8 +446,8 @@ impl Nokkvi {
     ) -> Task<Message> {
         use crate::app_message::GenresLoaderMessage;
         match msg {
-            GenresLoaderMessage::Loaded(result, total_count, replace) => {
-                self.handle_genres_loaded(result, total_count, replace)
+            GenresLoaderMessage::Loaded(result, total_count, replace, background) => {
+                self.handle_genres_loaded(result, total_count, replace, background)
             }
         }
     }

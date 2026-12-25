@@ -119,9 +119,10 @@ impl Nokkvi {
             tasks.push(self.reload_playlists_in_background());
         }
 
-        // 5. Genres: single-shot reload, same shape as playlists.
+        // 5. Genres: single-shot reload, same shape as playlists. The slots
+        //    go back to the top; a list stays on its rows.
         if affects_genres && !self.library.genres.is_empty() {
-            tasks.push(self.handle_load_genres());
+            tasks.push(self.reload_genres_in_background());
         }
 
         // 6. Library list refresh on a full scan and on Navidrome's `library`

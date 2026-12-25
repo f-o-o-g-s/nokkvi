@@ -776,7 +776,7 @@ fn genres_and_playlists_loaded_unauthorized_trigger_logout() {
 
     let mut app = test_app();
     app.screen = crate::Screen::Home;
-    let _ = app.handle_genres_loaded(Err(err()), 0, None);
+    let _ = app.handle_genres_loaded(Err(err()), 0, None, false);
     assert_eq!(app.screen, crate::Screen::Login, "genres");
 
     let mut app = test_app();
@@ -802,6 +802,7 @@ fn a_failed_genres_or_playlists_load_keeps_the_rows_and_toasts() {
         Err("API GET /api/genre failed with status 500: boom".into()),
         0,
         None,
+        false,
     );
     assert_eq!(app.screen, crate::Screen::Home);
     assert_eq!(app.library.genres.len(), 1, "the genre rows stay");

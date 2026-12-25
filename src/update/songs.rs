@@ -16,7 +16,9 @@ use crate::{
     update::{
         PagedLoad, Reload, SongsTarget,
         components::{ReplaceWith, RowItems},
+        list_loading::missing_rows,
         list_target::{ListTarget, RowKeys},
+        loader_target::LoaderTarget,
     },
     views::{self, SongsAction},
     widgets::{
@@ -44,6 +46,10 @@ impl ListTarget for SongsTarget {
         (app.library.songs.generation(), 0)
     }
 
+    fn missing(app: &Nokkvi) -> usize {
+        missing_rows::<Self>(app)
+    }
+
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
         let mut keys = RowKeys::default();
         app.library
@@ -61,7 +67,7 @@ impl ListTarget for SongsTarget {
     }
 
     fn on_show(app: &mut Nokkvi) -> Task<Message> {
-        Task::batch(app.prefetch_and_maybe_load_next_page::<Self>(Nokkvi::handle_songs_load_page))
+        Task::batch(Self::prefetch_artwork_tasks(app))
     }
 }
 
@@ -239,9 +245,14 @@ impl Nokkvi {
 
     /// Load a subsequent page of songs (triggered by scroll near edge of loaded data)
     pub(crate) fn handle_songs_load_page(&mut self, offset: usize) -> Task<Message> {
-        let slot = self.library.songs.page_slot(offset);
+        self.load_songs_rows(PagedLoad::Page(offset))
+    }
+
+    /// Fetch rows that follow the loaded ones.
+    pub(crate) fn load_songs_rows(&mut self, load: PagedLoad) -> Task<Message> {
+        let slot = self.library.songs.page_slot(load.offset());
         self.load_paged::<SongsTarget, _, _, _>(
-            PagedLoad::Page(offset),
+            load,
             move |outcome| {
                 Message::SongsLoader(crate::app_message::SongsLoaderMessage::PageLoaded {
                     slot,
@@ -258,18 +269,7 @@ impl Nokkvi {
     /// library while the viewport stays at 0 (the user pressed Shift+C and
     /// the playing track isn't in the loaded buffer yet).
     pub(crate) fn force_load_songs_page(&mut self, offset: usize) -> Task<Message> {
-        let slot = self.library.songs.page_slot(offset);
-        self.load_paged::<SongsTarget, _, _, _>(
-            PagedLoad::ForcedPage(offset),
-            move |outcome| {
-                Message::SongsLoader(crate::app_message::SongsLoaderMessage::PageLoaded {
-                    slot,
-                    result: outcome.result,
-                    total_count: outcome.total_count,
-                })
-            },
-            Self::fetch_songs_page,
-        )
+        self.load_songs_rows(PagedLoad::ForcedPage(offset))
     }
 
     pub(crate) fn handle_songs_page_loaded(
