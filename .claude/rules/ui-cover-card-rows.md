@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/widgets/cover_card/{mod,rows,tests}.rs"
+  - "src/widgets/cover_card/{mod,rows,placed,quality,tests}.rs"
 ---
 
 # The Now Playing card's rows and controls

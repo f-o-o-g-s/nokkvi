@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/widgets/{player_bar,progress_bar,volume_slider,track_info_strip,format_info}.rs"
+  - "src/update/player_style.rs"
 ---
 
 # Widgets: Player Bar & Seek Bar
@@ -32,7 +33,7 @@ Theater Mode reuses the bar unchanged (ui-theater.md; the card, where that is th
 
 **The mini player is the bar's style, not a place for the strip** (`settings.player_bar_style`; the theme's `player_bar_style()` is the live one; **ask `theme::is_mini_player()`**, never `track_info_display() == MiniPlayer`). `TrackInfoDisplay::MiniPlayer` stays in the enum only so old configs parse: `PersistedPlayerSettings::settle_player_bar_style` turns it into the style plus `Off`, and the theme's strip functions treat it as no strip. With the mini player the bar carries no strip whatever the place says (`player_bar_strip_mode_edge` is `None`); a place in the top chrome draws as usual. Tests that walk the old six looks use `theme::set_strip_or_mini`.
 
-**The Mini Player style** draws a full-width scrub in its own Seekbar Style (`theme::mini_player_seekbar_style()`, default Capsule, while the standard bar reads `theme::seekbar_style()`, default Classic, so neither bar changed look when the setting arrived), above a content row. `wide_for_three_section` (hysteretic, deliberately BELOW the cull range so modes cull while the layout stays centred) picks three sections (metadata | transports | modes + volume) or one cluster with every mode folded. Volume is rightmost in both; the bar height is the same in both.
+**The Mini Player style** draws a full-width scrub in its own Seekbar Style (`theme::mini_player_seekbar_style()`, default Capsule, while the bar reads `theme::seekbar_style()`, default Classic, so neither bar changed look when the setting arrived), above a content row. `wide_for_three_section` (hysteretic, deliberately BELOW the cull range so modes cull while the layout stays centred) picks three sections (metadata | transports | modes + volume) or one cluster with every mode folded. Volume is rightmost in both; the bar height is the same in both.
 
 ## Progress Bar (`progress_bar.rs`)
 
