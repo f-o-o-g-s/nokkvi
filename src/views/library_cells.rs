@@ -2,10 +2,6 @@
 //! ([`super::library_row`]), wherever they stand: in Songs, in Albums, and
 //! under an open album, playlist, artist or genre, whose rows are whole here
 //! ([`list_child_song_row`], [`list_child_album_row`]).
-#![allow(
-    dead_code,
-    reason = "the library views' lists take these up one view at a time; the last one removes this line"
-)]
 
 use iced::{Element, widget::image::Handle};
 use nokkvi_data::{
@@ -192,7 +188,6 @@ pub(crate) enum BesideAlbum<M> {
     Year,
     /// Its artist, and what a click there does: under a genre, while Albums'
     /// list has the Artist column.
-    #[allow(dead_code, reason = "Genres' list says it, which comes next")]
     Artist(Option<M>),
     /// Its artist whatever the columns: the open one only appears on it, and
     /// nothing else says whose it is.

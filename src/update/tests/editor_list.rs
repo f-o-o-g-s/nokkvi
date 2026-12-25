@@ -3,17 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use iced::{
-    Event, Point, Rectangle, Size,
-    advanced::{
-        Layout, Shell, Widget as _,
-        layout::Limits,
-        shell::{Bus, Waker},
-        widget::Tree,
-    },
-    keyboard::Modifiers,
-    mouse, window,
-};
+use iced::{Point, keyboard::Modifiers};
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
@@ -648,93 +638,11 @@ fn a_playlist_of_thousands_reaches_its_end() {
     assert_eq!(scroll(&app), 0.0);
 }
 
-/// The window drawn and driven by the pointer, as a user has it.
-struct Ui {
-    app: Nokkvi,
-    tree: Option<Tree>,
-    renderer: iced::Renderer,
-    id: window::Id,
-    /// Rows are measured across several events, and other tests change their
-    /// process-wide sizes.
-    _sizes: parking_lot::MutexGuard<'static, ()>,
-}
-
-impl Ui {
-    async fn new(list: bool, height: ListRowHeight) -> Self {
-        let renderer = software_renderer().await;
-        let sizes = crate::theme::THEME_MODE_LOCK.lock();
-        let mut app = app_of(TOTAL, list);
-        app.settings.list_row_height = height;
-        // The bars take their form as the app settles, which moves the list.
-        settle(&mut app);
-        app.resync_slot_counts();
-        Self {
-            app,
-            tree: None,
-            renderer,
-            id: window::Id::unique(),
-            _sizes: sizes,
-        }
-    }
-
-    fn send(&mut self, event: Event, at: Point) -> Vec<String> {
-        static HEADLESS: window::Headless = window::Headless;
-        let size = Size::new(self.app.window.width, self.app.window.height);
-        let mut root = self.app.view(self.id);
-        let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
-        tree.diff(&mut root);
-        root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
-        let mut bus = Bus::new();
-        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
-        let layout = Layout::new(tree.size);
-        root.update(
-            &mut tree,
-            &event,
-            layout,
-            mouse::Cursor::Available(at),
-            &self.renderer,
-            &mut shell,
-            &Rectangle::with_size(size),
-        );
-        drop(root);
-        self.tree = Some(tree);
-        let messages: Vec<Message> = bus.drain().map(|(message, _)| message).collect();
-        let sent = messages.iter().map(|m| format!("{m:?}")).collect();
-        for message in messages {
-            let _ = self.app.update(message);
-        }
-        sent
-    }
-
-    fn move_to(&mut self, y: f32) {
-        let position = Point::new(150.0, y);
-        self.send(
-            Event::Mouse(mouse::Event::CursorMoved { position }),
-            position,
-        );
-    }
-
-    fn press(&mut self, y: f32) {
-        self.move_to(y);
-        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
-        self.send(Event::Mouse(press), Point::new(150.0, y));
-    }
-
-    fn release(&mut self, y: f32) -> Vec<String> {
-        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
-        self.send(Event::Mouse(release), Point::new(150.0, y))
-    }
-
-    /// The list's top edge in the window: the first height with a row under it.
-    fn top(&mut self) -> f32 {
-        (0..700)
-            .map(|y| y as f32)
-            .find(|y| {
-                self.move_to(y + 0.5);
-                editor(&self.app).common.slot_list.hovered_slot.is_some()
-            })
-            .expect("a list on screen")
-    }
+/// The window with the editor in it as a list, and a pointer over its rows.
+async fn ui(height: ListRowHeight) -> Ui {
+    let mut app = app_of(TOTAL, true);
+    app.settings.list_row_height = height;
+    Ui::new(app, |app| &editor(app).common.slot_list).await
 }
 
 /// A row dragged by the pointer lands on the line, on a row's upper or lower
@@ -743,7 +651,7 @@ impl Ui {
 #[tokio::test]
 async fn a_row_dragged_by_the_pointer_lands_on_the_line() {
     for height in ListRowHeight::ALL {
-        let mut ui = Ui::new(true, height).await;
+        let mut ui = ui(height).await;
         let top = ui.top();
         let row = list(&ui.app).viewport().layout().metrics().song;
         let foot = list(&ui.app).viewport().height();
@@ -800,7 +708,7 @@ async fn a_row_dragged_by_the_pointer_lands_on_the_line() {
 #[tokio::test]
 async fn a_drag_from_the_browsing_panel_goes_by_the_row_under_the_pointer() {
     for height in ListRowHeight::ALL {
-        let mut ui = Ui::new(true, height).await;
+        let mut ui = ui(height).await;
         let top = ui.top();
         for scrolled in [0.0, 1517.0, 99999.0] {
             page(&mut ui.app, SlotListPageMessage::ScrollListTo(0.0));
@@ -825,7 +733,7 @@ async fn a_drag_from_the_browsing_panel_goes_by_the_row_under_the_pointer() {
 /// row plays nothing.
 #[tokio::test]
 async fn a_click_selects_and_never_plays() {
-    let mut ui = Ui::new(true, ListRowHeight::OneLine).await;
+    let mut ui = ui(ListRowHeight::OneLine).await;
     let y = ui.top() + 100.0;
     ui.press(y);
     ui.release(y);
@@ -848,20 +756,6 @@ async fn a_click_selects_and_never_plays() {
         page(&mut ui.app, SlotListPageMessage::SetOffset(row, keys));
         let ticks = &editor(&ui.app).common.slot_list.selected_indices;
         assert_eq!(*ticks, ticked.into_iter().collect::<BTreeSet<_>>());
-    }
-}
-
-/// A small repeatable random source, so a failure names a seed to run again.
-struct Dice(u64);
-
-impl Dice {
-    /// A number below `n` (0 for an empty range).
-    fn below(&mut self, n: usize) -> usize {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) % n.max(1) as u64) as usize
     }
 }
 

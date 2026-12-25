@@ -201,10 +201,6 @@ impl Nokkvi {
     /// How `view` is drawn as a list, `None` while it shows slots: what its
     /// `ListTarget::shape` says. `albums`: neighbours from one album stand
     /// under a header.
-    #[allow(
-        dead_code,
-        reason = "each view's list calls it, one after another; the last one removes this line"
-    )]
     pub(crate) fn list_shape(&self, view: LibraryList, albums: bool) -> Option<ListShape> {
         self.settings.library_lists.has(view).then(|| ListShape {
             albums,

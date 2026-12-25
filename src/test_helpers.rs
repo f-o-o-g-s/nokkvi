@@ -5,6 +5,16 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use iced::{
+    Event, Point, Rectangle, Size,
+    advanced::{
+        Layout, Shell, Widget as _,
+        layout::Limits,
+        shell::{Bus, Waker},
+        widget::Tree,
+    },
+    mouse, window,
+};
 use nokkvi_data::{
     backend::{
         albums::AlbumUIViewData, artists::ArtistUIViewData, genres::GenreUIViewData,
@@ -13,7 +23,11 @@ use nokkvi_data::{
     utils::search::build_searchable_lower,
 };
 
-use crate::Nokkvi;
+use crate::{
+    Nokkvi,
+    app_message::Message,
+    widgets::{HoveredSlot, SlotListView},
+};
 
 /// Monotonic process-wide counter handing out unique per-row queue entry
 /// IDs to test factories. Distinct factory calls — even with the same
@@ -715,6 +729,139 @@ impl Drop for FullToolbar {
     fn drop(&mut self) {
         // Runs before the lock field is released.
         crate::theme::set_toolbar_style(nokkvi_data::types::player_settings::ToolbarStyle::Compact);
+    }
+}
+
+/// splitmix64: random enough, and the same on every run, so a failure names a
+/// seed to run again.
+pub(crate) struct Dice(pub u64);
+
+impl Dice {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `n` (0 for an empty range).
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    pub(crate) fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// The whole window with a pointer in it, so a test meets a list through the
+/// widgets that draw it.
+pub(crate) struct Ui {
+    pub app: Nokkvi,
+    /// The list the pointer is over.
+    slot_list: fn(&Nokkvi) -> &SlotListView,
+    tree: Option<Tree>,
+    renderer: iced::Renderer,
+    id: window::Id,
+    /// Bars and rows are measured across several events, and other tests change
+    /// their process-wide sizes.
+    _sizes: parking_lot::MutexGuard<'static, ()>,
+}
+
+impl Ui {
+    pub(crate) async fn new(mut app: Nokkvi, slot_list: fn(&Nokkvi) -> &SlotListView) -> Self {
+        let renderer = software_renderer().await;
+        let sizes = crate::theme::THEME_MODE_LOCK.lock();
+        // The bars take their form as the app settles, which moves the list.
+        settle(&mut app);
+        app.resync_slot_counts();
+        Self {
+            app,
+            slot_list,
+            tree: None,
+            renderer,
+            id: window::Id::unique(),
+            _sizes: sizes,
+        }
+    }
+
+    /// Send `event` with the pointer at `at`, act on what comes of it, and say
+    /// what that was.
+    pub(crate) fn send(&mut self, event: Event, at: Point) -> Vec<String> {
+        let messages = self.sent_by(&event, at);
+        let sent = messages.iter().map(|m| format!("{m:?}")).collect();
+        for message in messages {
+            let _ = self.app.update(message);
+        }
+        sent
+    }
+
+    /// What the window sends for `event`, without acting on it.
+    pub(crate) fn sent_by(&mut self, event: &Event, at: Point) -> Vec<Message> {
+        static HEADLESS: window::Headless = window::Headless;
+        let size = Size::new(self.app.window.width, self.app.window.height);
+        let mut root = self.app.view(self.id);
+        let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
+        tree.diff(&mut root);
+        root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
+        let mut bus = Bus::new();
+        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+        let layout = Layout::new(tree.size);
+        root.update(
+            &mut tree,
+            event,
+            layout,
+            mouse::Cursor::Available(at),
+            &self.renderer,
+            &mut shell,
+            &Rectangle::with_size(size),
+        );
+        drop(root);
+        self.tree = Some(tree);
+        bus.drain().map(|(message, _)| message).collect()
+    }
+
+    pub(crate) fn move_to(&mut self, y: f32) {
+        let position = Point::new(150.0, y);
+        self.send(
+            Event::Mouse(mouse::Event::CursorMoved { position }),
+            position,
+        );
+    }
+
+    pub(crate) fn press(&mut self, y: f32) {
+        self.move_to(y);
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        self.send(Event::Mouse(press), Point::new(150.0, y));
+    }
+
+    pub(crate) fn release(&mut self, y: f32) -> Vec<String> {
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        self.send(Event::Mouse(release), Point::new(150.0, y))
+    }
+
+    pub(crate) fn redraw(&mut self, y: f32) {
+        let now = std::time::Instant::now();
+        self.send(
+            Event::Window(window::Event::RedrawRequested(now)),
+            Point::new(150.0, y),
+        );
+    }
+
+    pub(crate) fn hovered(&self) -> Option<HoveredSlot> {
+        (self.slot_list)(&self.app).hovered_slot
+    }
+
+    /// The list's top edge in the window: the first height with a row under it.
+    pub(crate) fn top(&mut self) -> f32 {
+        (0..700)
+            .map(|y| y as f32)
+            .find(|y| {
+                self.move_to(y + 0.5);
+                self.hovered().is_some()
+            })
+            .expect("a list on screen")
     }
 }
 

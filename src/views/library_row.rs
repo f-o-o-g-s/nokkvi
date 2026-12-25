@@ -15,10 +15,6 @@
 //! button it wants (`primary_slot_button`, `highlight_only_slot_button`).
 //! `library_cells` answers for a song and an album wherever they stand, and has
 //! the rows under an open parent whole.
-#![allow(
-    dead_code,
-    reason = "the library views' lists take these up one view at a time; the last one removes this line"
-)]
 
 use iced::{Element, Length, Widget as _, widget::container};
 use nokkvi_data::{

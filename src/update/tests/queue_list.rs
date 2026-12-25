@@ -2,17 +2,7 @@
 //! scrolled list whose cursor and scroll position are apart, with an album's
 //! songs under one header.
 
-use iced::{
-    Event, Point, Rectangle, Size,
-    advanced::{
-        Layout, Shell, Widget as _,
-        layout::Limits,
-        shell::{Bus, Waker},
-        widget::Tree,
-    },
-    keyboard::Modifiers,
-    mouse, window,
-};
+use iced::{Event, Point, keyboard::Modifiers, mouse, window};
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
@@ -372,108 +362,9 @@ fn removing_an_album_from_its_header_menu_takes_only_its_rows() {
     assert_eq!(order(&app), expected);
 }
 
-/// The whole window with a pointer in it, so a test meets the list through the
-/// widgets that draw it.
-struct Ui {
-    app: Nokkvi,
-    tree: Option<Tree>,
-    renderer: iced::Renderer,
-    id: window::Id,
-    /// Bars and rows are measured across several events, and other tests change
-    /// their process-wide sizes.
-    _sizes: parking_lot::MutexGuard<'static, ()>,
-}
-
-impl Ui {
-    async fn new(mut app: Nokkvi) -> Self {
-        let renderer = software_renderer().await;
-        let sizes = crate::theme::THEME_MODE_LOCK.lock();
-        // The bars take their form as the app settles, which moves the list.
-        settle(&mut app);
-        Self {
-            app,
-            tree: None,
-            renderer,
-            id: window::Id::unique(),
-            _sizes: sizes,
-        }
-    }
-
-    fn send(&mut self, event: Event, at: Point) -> Vec<String> {
-        let messages = self.sent_by(&event, at);
-        let sent = messages.iter().map(|m| format!("{m:?}")).collect();
-        for message in messages {
-            let _ = self.app.update(message);
-        }
-        sent
-    }
-
-    /// What the window sends for `event`, without acting on it.
-    fn sent_by(&mut self, event: &Event, at: Point) -> Vec<Message> {
-        static HEADLESS: window::Headless = window::Headless;
-        let size = Size::new(self.app.window.width, self.app.window.height);
-        let mut root = self.app.view(self.id);
-        let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
-        tree.diff(&mut root);
-        root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
-        let mut bus = Bus::new();
-        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
-        let layout = Layout::new(tree.size);
-        root.update(
-            &mut tree,
-            event,
-            layout,
-            mouse::Cursor::Available(at),
-            &self.renderer,
-            &mut shell,
-            &Rectangle::with_size(size),
-        );
-        drop(root);
-        self.tree = Some(tree);
-        bus.drain().map(|(message, _)| message).collect()
-    }
-
-    fn move_to(&mut self, y: f32) {
-        let position = Point::new(150.0, y);
-        self.send(
-            Event::Mouse(mouse::Event::CursorMoved { position }),
-            position,
-        );
-    }
-
-    fn press(&mut self, y: f32) {
-        self.move_to(y);
-        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
-        self.send(Event::Mouse(press), Point::new(150.0, y));
-    }
-
-    fn release(&mut self, y: f32) -> Vec<String> {
-        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
-        self.send(Event::Mouse(release), Point::new(150.0, y))
-    }
-
-    fn redraw(&mut self, y: f32) {
-        let now = std::time::Instant::now();
-        self.send(
-            Event::Window(window::Event::RedrawRequested(now)),
-            Point::new(150.0, y),
-        );
-    }
-
-    fn hovered(&self) -> Option<HoveredSlot> {
-        self.app.queue_page.common.slot_list.hovered_slot
-    }
-
-    /// The list's top edge in the window: the first height with a row under it.
-    fn top(&mut self) -> f32 {
-        (0..700)
-            .map(|y| y as f32)
-            .find(|y| {
-                self.move_to(y + 0.5);
-                self.hovered().is_some()
-            })
-            .expect("a list on screen")
-    }
+/// The window with `app` in it and a pointer over the queue.
+async fn ui(app: Nokkvi) -> Ui {
+    Ui::new(app, |app| &app.queue_page.common.slot_list).await
 }
 
 /// The marker goes with the removed row; the cursor stays where it was, so a
@@ -580,8 +471,8 @@ fn new_rows_are_noticed_once() {
 /// though its own row is off screen.
 #[tokio::test]
 async fn the_held_header_drags_its_album() {
-    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui(app_with(QueueLayout::Albums)).await.top();
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
     let viewport = list(&ui.app).viewport();
     let held = viewport.sticky_header().expect("held").group as u64;
@@ -596,8 +487,8 @@ async fn the_held_header_drags_its_album() {
 /// where one on the header in its own place does.
 #[tokio::test]
 async fn the_held_header_is_a_drop_target() {
-    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui(app_with(QueueLayout::Albums)).await.top();
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
     let first = held_album(&ui.app).start;
     let header = list(&ui.app).viewport().layout().metrics().header;
@@ -611,8 +502,8 @@ async fn the_held_header_is_a_drop_target() {
 /// Dragging up onto the held header keeps the drag live, so the list scrolls.
 #[tokio::test]
 async fn a_drag_onto_the_held_header_scrolls_up() {
-    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui(app_with(QueueLayout::Albums)).await.top();
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     page(&mut ui.app, SlotListPageMessage::ScrollListBy(2000.0));
     ui.press(top + 300.0);
     ui.move_to(top + 280.0);
@@ -627,7 +518,7 @@ async fn a_drag_onto_the_held_header_scrolls_up() {
 /// the gap a release drops into.
 #[tokio::test]
 async fn the_drop_line_follows_the_auto_scroll() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     let y = top + list(&ui.app).viewport().height() - 20.0;
     ui.press(top + 200.0);
@@ -648,7 +539,7 @@ async fn the_drop_line_follows_the_auto_scroll() {
 /// takes the song, and does not play it.
 #[tokio::test]
 async fn a_click_after_the_header_selects_the_song() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     page(
         &mut ui.app,
@@ -671,7 +562,7 @@ async fn a_click_after_the_header_selects_the_song() {
 #[tokio::test]
 async fn a_second_click_on_a_song_plays_it() {
     for layout in [QueueLayout::List, QueueLayout::Albums] {
-        let mut ui = Ui::new(app_with(layout)).await;
+        let mut ui = ui(app_with(layout)).await;
         let top = ui.top();
         let y = {
             let view = list(&ui.app).viewport();
@@ -697,7 +588,7 @@ async fn a_second_click_on_a_song_plays_it() {
 #[tokio::test]
 async fn a_drop_is_no_click_on_the_row_under_it() {
     for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
-        let mut ui = Ui::new(app_with(layout)).await;
+        let mut ui = ui(app_with(layout)).await;
         let y = ui.top() + 150.0;
         ui.press(y);
         ui.release(y);
@@ -727,7 +618,7 @@ async fn a_drop_is_no_click_on_the_row_under_it() {
 #[tokio::test]
 async fn the_drop_line_is_nearest_the_pointer_over_the_dragged_row_too() {
     for layout in QueueLayout::ALL {
-        let mut ui = Ui::new(app_with(layout)).await;
+        let mut ui = ui(app_with(layout)).await;
         let top = ui.top();
         let before = order(&ui.app);
         ui.move_to(top + 200.0);
@@ -764,7 +655,7 @@ async fn the_drop_line_is_nearest_the_pointer_over_the_dragged_row_too() {
 #[tokio::test]
 async fn a_drag_the_window_lost_leaves_no_row_pressed() {
     for layout in QueueLayout::ALL {
-        let mut ui = Ui::new(app_with(layout)).await;
+        let mut ui = ui(app_with(layout)).await;
         let y = ui.top() + 100.0;
         ui.press(y);
         ui.move_to(y + 40.0);
@@ -828,7 +719,7 @@ async fn a_one_line_row_takes_each_click_where_it_is_drawn() {
         }
         app.library.queue_songs = songs.into();
         one_line(&mut app);
-        let mut ui = Ui::new(app).await;
+        let mut ui = ui(app).await;
         crate::theme::set_slot_text_links(true);
         let top = ui.top();
         let y = {
@@ -882,7 +773,7 @@ async fn a_one_line_row_takes_each_click_where_it_is_drawn() {
 /// the next album is pushing out.
 #[tokio::test]
 async fn a_drop_on_the_held_header_lands_above_its_album() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     let (header, song) = {
         let metrics = list(&ui.app).viewport().layout().metrics();
@@ -1606,7 +1497,7 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
 /// enter comes first and the row's exit last.
 #[tokio::test]
 async fn moving_onto_the_held_header_keeps_a_drop_target() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let mut ui = ui(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
     let header = list(&ui.app).viewport().layout().metrics().header;
@@ -2006,28 +1897,6 @@ fn ticked(app: &Nokkvi) -> Vec<u64> {
         .into_iter()
         .map(|row| shown.get(row).expect("a ticked row that shows").entry_id)
         .collect()
-}
-
-/// A small repeatable random source, so a failure names a seed to run again.
-struct Dice(u64);
-
-impl Dice {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A number below `n` (0 for an empty range).
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
-
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
-        from[self.below(from.len())]
-    }
 }
 
 /// What must hold after any message, whatever came before it.
