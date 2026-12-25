@@ -1410,7 +1410,7 @@ impl Nokkvi {
         let carried = self.layout.carrying == Some(Carried::Bar(chrome));
         let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
         column![
-            chrome_handle(chrome, carried, moved, self.chrome_handle_actions(chrome)),
+            chrome_handle(chrome, carried, moved, Self::chrome_handle_actions(chrome)),
             bar
         ]
         .boxed()
@@ -1418,11 +1418,11 @@ impl Nokkvi {
 
     /// What the handle over `chrome` offers beside the drag: the docked
     /// player bar splits into a pane of its own, with room beside it or
-    /// under it (while no pane holds the bar as its panel, whose title bar
-    /// then does that); the navigation hides.
-    fn chrome_handle_actions(&self, chrome: Chrome) -> Vec<HandleAction> {
+    /// under it (one that has a pane has no handle: `chrome_movable`); the
+    /// navigation hides.
+    fn chrome_handle_actions(chrome: Chrome) -> Vec<HandleAction> {
         match chrome {
-            Chrome::PlayerBar if self.layout.bar_panel().is_none() => vec![
+            Chrome::PlayerBar => vec![
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: false,
@@ -1436,7 +1436,6 @@ impl Nokkvi {
                     message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Column)),
                 },
             ],
-            Chrome::PlayerBar => Vec::new(),
             Chrome::NavBar => vec![HandleAction {
                 icon: "assets/icons/eye-off.svg",
                 quarter_turn: false,

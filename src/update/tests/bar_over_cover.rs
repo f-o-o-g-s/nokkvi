@@ -437,7 +437,11 @@ fn with_the_setting_off_nothing_changes() {
         let mut app = app(view, spec, false);
         assert_eq!(app.bar_place(), BarPlace::Docked, "{spec}");
         assert!(!bar_lifted());
-        assert!(app.chrome_movable(Chrome::PlayerBar));
+        // A pane that is the player has its title bar to drag.
+        assert_eq!(
+            app.chrome_movable(Chrome::PlayerBar),
+            app.layout.bar_panel().is_none()
+        );
         assert!(app.layout.collapsed.is_empty());
         // The bar keeps its room, and is drawn at the height it keeps.
         assert_eq!(
@@ -454,7 +458,11 @@ fn with_the_setting_off_nothing_changes() {
         app.layout.editing = true;
         app.layout.choosing_panel = app.layout.pane_of(PanelKind::NowPlaying);
         assert!(!app.bar_withheld(), "{spec}");
-        assert!(app.chrome_movable(Chrome::PlayerBar));
+        assert_eq!(
+            app.chrome_movable(Chrome::PlayerBar),
+            app.layout.bar_panel().is_none(),
+            "{spec}"
+        );
     }
 }
 

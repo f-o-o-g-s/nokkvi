@@ -304,7 +304,8 @@ fn a_card_on_any_dock_is_measured_the_same_from_everywhere() {
         (ChromeDock::Pane(PanelKind::Main, ChromeEdge::Bottom), true),
         (ChromeDock::Pane(PanelKind::Lyrics, ChromeEdge::Top), false),
     ] {
-        let mut app = at_home(View::Albums, COVERED);
+        let mut app = at_home(View::Albums, "row(60, main, lyrics)");
+        app.settings.player_bar_card = true;
         app.layout.chrome.player_bar = dock;
         for height in [420.0, 560.0, 700.0, 1000.0] {
             go(&mut app, View::Albums);

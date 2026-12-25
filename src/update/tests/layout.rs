@@ -2308,6 +2308,34 @@ fn only_the_top_navigation_moves() {
     );
 }
 
+/// The player docked while the pane that holds it is behind a tab: its place
+/// is that pane's, so a dock would be dropped by the next save. It has no
+/// handle to drag then, and none of the room one takes.
+#[test]
+fn a_player_whose_pane_is_behind_a_tab_has_no_handle() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for panel in ["player-bar", "now-playing-card"] {
+        let spec = format!("row(50, main, tabs(*lyrics, {panel}))");
+        let mut app = app_with_layout(View::Albums, &spec);
+        let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+        assert!(app.chrome_handles_shown(), "{panel}");
+        assert_eq!(
+            app.chrome_place(Chrome::PlayerBar),
+            ChromePlace::Window(ChromeEdge::Bottom)
+        );
+        assert_eq!(app.chrome_handle_height(Chrome::PlayerBar), 0.0, "{panel}");
+        assert_eq!(
+            app.chrome_handle_height(Chrome::NavBar),
+            PANE_TITLE_HEIGHT,
+            "{panel}"
+        );
+        let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(
+            Chrome::PlayerBar,
+        )));
+        assert!(app.layout.carrying.is_none(), "{panel}");
+    }
+}
+
 #[test]
 fn the_editor_gives_each_bar_a_handle() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();

@@ -1173,8 +1173,9 @@ impl Nokkvi {
         match chrome {
             // Kept and ignored while the bar is lifted over a cover (Over
             // the Cover): it has no dock to move, like the top bar a
-            // Navigation pane replaces.
-            Chrome::PlayerBar => !self.grid_bar_lifted(),
+            // Navigation pane replaces. Nor has one whose place is a pane's,
+            // behind a tab too: a saved layout has a dock or a pane.
+            Chrome::PlayerBar => !self.grid_bar_lifted() && self.layout.bar_panel().is_none(),
             // The grid's own answer: a top bar a Navigation pane replaces is
             // no bar to move, drawn right now or not.
             Chrome::NavBar => self.grid_nav_layout() == NavLayout::Top,
@@ -1452,17 +1453,18 @@ impl Nokkvi {
     /// drawn right now (it decides that: [`Self::layout_fits`]).
     pub(super) fn grid_chrome_place(&self, chrome: Chrome) -> ChromePlace {
         let home = chrome_home(chrome);
-        if !self.chrome_movable(chrome) {
-            return home;
-        }
         // A pane showing the Player Bar panel, or the Now Playing card, IS
         // the player bar (a tab of it that is not up is not: the bar is then
         // docked as usual).
         if chrome == Chrome::PlayerBar
+            && !self.grid_bar_lifted()
             && let Some((pane, kind)) = self.layout.bar_panel()
             && self.layout.has(kind)
         {
             return ChromePlace::Panel(pane);
+        }
+        if !self.chrome_movable(chrome) {
+            return home;
         }
         match self.layout.chrome.of(chrome) {
             ChromeDock::Default => home,
@@ -1635,10 +1637,7 @@ impl Nokkvi {
     /// Height of the handle drawn above `chrome` right now.
     pub(crate) fn chrome_handle_height(&self, chrome: Chrome) -> f32 {
         // A bar that is a pane's panel has the pane's title bar, no handle.
-        if self.chrome_handles_shown()
-            && self.chrome_movable(chrome)
-            && !matches!(self.chrome_place(chrome), ChromePlace::Panel(_))
-        {
+        if self.chrome_handles_shown() && self.chrome_movable(chrome) {
             PANE_TITLE_HEIGHT
         } else {
             0.0
