@@ -67,7 +67,7 @@ Ctrl+E from Queue opens it. It reuses the library page structs, so with the pane
 
 Root dispatch in `update/mod.rs`; `ls src/update/` for handler files.
 
-**`update/chrome.rs`**: every `handle_*` starts with `dispatch_view_chrome(handler, msg, view)`, which intercepts `SetOpenMenu`, `Roulette` and the artwork-pane drags (per-frame events, handled synchronously; the caller returns) and plays the nav/expand SFX for everything else. Each view message type gets one `impl_view_chrome!` invocation with its axes (`roulette`, `expand`, `drag`); `yes` names the variant, so a wrong flag is a compile error. A new view-message enum gets an invocation, not a hand-written impl.
+**`update/chrome.rs`**: every `handle_*` starts with `dispatch_view_chrome(handler, msg, view)`, which intercepts `SetOpenMenu`, `Roulette` and the artwork-pane drags (per-frame events, handled synchronously; the caller returns) and plays the nav/expand SFX for everything else. Each view message type gets one `impl_view_chrome!` invocation with its axes (`roulette`, `expand`, `drag`); `yes` names the variant, so a wrong flag is a compile error (`playlists` is for a menu with a message of its own: assert the message the menu sends). A new view-message enum gets an invocation, not a hand-written impl.
 
 **`update/components/`** (`ls` it) holds the shared action helpers:
 - `add_or_insert_to_queue_task` (`row_activation.rs`) is the row route's add body, shared with every batch add (Shift+A, Add to Queue).

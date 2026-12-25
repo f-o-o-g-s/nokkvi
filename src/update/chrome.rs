@@ -14,7 +14,7 @@ use crate::{
     app_message::{Message, OpenMenu, RouletteMessage},
     views::{
         AlbumsMessage, ArtistsMessage, GenresMessage, HarbourMessage, PlaylistsMessage,
-        QueueMessage, RadiosMessage, SimilarMessage, SongsMessage,
+        QueueMessage, RadiosMessage, SimilarMessage, SongsMessage, playlists::PlaylistContextEntry,
     },
     widgets::{artwork_split_handle::DragEvent, context_menu::LibraryContextEntry},
 };
@@ -95,8 +95,8 @@ pub(crate) fn dispatch_view_chrome<M: HasViewChrome>(
 ///   over the result list).
 /// - `expand`: `yes` ⇒ `Self::CollapseExpansion | Self::ExpandCenter` and the
 ///   row menu's `Unfold` trigger the expand SFX (the expansion views);
-///   `sections` adds Artists'
-///   `ToggleSection`, `harbour` is Harbour's own pair; `no` for the rest.
+///   `sections` adds Artists' `ToggleSection`, `playlists` names the `Unfold`
+///   of its own menu, `harbour` is Harbour's own pair; `no` for the rest.
 /// - `drag`: `yes` ⇒ extract `Self::ArtworkColumnDrag` /
 ///   `Self::ArtworkColumnVerticalDrag`; `no` for views without an artwork
 ///   pane (Radios). The trait methods still exist on those views so
@@ -133,6 +133,18 @@ macro_rules! impl_view_chrome {
                 | Self::ExpandCenter
                 | Self::ToggleSection(_)
                 | Self::ContextMenuAction(_, LibraryContextEntry::Unfold { .. })
+        )
+    };
+    // A playlist's row menu has entries of its own around the shared ones.
+    (@expand playlists, $self:ident) => {
+        matches!(
+            $self,
+            Self::CollapseExpansion
+                | Self::ExpandCenter
+                | Self::PlaylistContextAction(
+                    _,
+                    PlaylistContextEntry::Library(LibraryContextEntry::Unfold { .. })
+                )
         )
     };
     (@expand no, $self:ident) => {
@@ -205,7 +217,7 @@ impl_view_chrome!(GenresMessage {
 });
 impl_view_chrome!(PlaylistsMessage {
     roulette: yes,
-    expand: yes,
+    expand: playlists,
     drag: yes
 });
 impl_view_chrome!(QueueMessage {
@@ -466,7 +478,8 @@ mod tests {
             open: true,
         };
         assert!(AlbumsMessage::ContextMenuAction(0, songs).is_expand_action());
-        assert!(PlaylistsMessage::ContextMenuAction(0, songs).is_expand_action());
+        let playlist = PlaylistContextEntry::Library(songs);
+        assert!(PlaylistsMessage::PlaylistContextAction(0, playlist).is_expand_action());
         assert!(ArtistsMessage::ContextMenuAction(0, albums).is_expand_action());
         assert!(GenresMessage::ContextMenuAction(0, albums).is_expand_action());
         let queue = AlbumsMessage::ContextMenuAction(0, LibraryContextEntry::AddToQueue);
