@@ -1,9 +1,10 @@
-//! The card's rows: the song, the seek row (or a station's live row) and
-//! the transport with its modes and volume.
+//! The card's parts: the song with its stars, heart and menus, the seek row
+//! (or a station's live row), and the transport with shuffle, repeat and the
+//! volume. Where each stands is [`Seats`]'.
 
 // `column!` is iced's macro as well as the parent's import: named here, or
 // the glob below makes it ambiguous.
-use iced::widget::column;
+use iced::widget::{column, tooltip::Position};
 
 use super::*;
 
@@ -65,7 +66,7 @@ fn mode_toggle<'a>(
             message,
         ),
         tip,
-        iced::widget::tooltip::Position::Top,
+        Position::Top,
     )
 }
 
@@ -188,13 +189,12 @@ fn menu_button(
 /// listing the modes that live in it (`player_bar::card_mode_rows`), shuffle
 /// and repeat too on a narrow card, with the bar's dot while it hides one
 /// that is on. Hung from the button itself: above it, or below it on a card
-/// along the top of its cover. A narrow button: its dots sit in the middle
-/// of the glyph's box, so a full-width one left them short of the right
-/// edge the times and the volume slider end on.
-fn modes_menu(
+/// along the top of its cover. `size` is narrow on the tall card: the dots sit
+/// in the middle of the glyph's box, so a full-width one left them short of
+/// the right edge the times and the volume slider end on.
+pub(super) fn modes_menu(
     data: &CoverCardData<'_>,
-    narrow: bool,
-    height: f32,
+    size: Size,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     use crate::widgets::{
@@ -202,7 +202,7 @@ fn modes_menu(
         player_modes_menu::PlayerModesMenu,
     };
     let bar = data.bar;
-    let size = Size::new(KEBAB_WIDTH, height);
+    let narrow = data.room.narrow();
     let open = bar.player_modes_open;
     let trigger = PlayerModesMenu::new(
         card_mode_rows(bar, data.mode_keys, narrow),
@@ -221,12 +221,7 @@ fn modes_menu(
         trigger.boxed(),
         size,
     );
-    widgets::menu_chrome::tooltip_unless_open(
-        button,
-        "Playback Modes",
-        iced::widget::tooltip::Position::Top,
-        open,
-    )
+    widgets::menu_chrome::tooltip_unless_open(button, "Playback Modes", Position::Top, open)
 }
 
 /// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
@@ -258,12 +253,7 @@ pub(super) fn app_menu_button(
     .bare()
     .chassis(size.width, size.height);
     let button = menu_button(menu_face(glyph, size, open), trigger.boxed(), size);
-    widgets::menu_chrome::tooltip_unless_open(
-        button,
-        "Menu",
-        iced::widget::tooltip::Position::Top,
-        open,
-    )
+    widgets::menu_chrome::tooltip_unless_open(button, "Menu", Position::Top, open)
 }
 
 /// The playing song's stars, the heart's size and on its line: as tall as
@@ -271,7 +261,11 @@ pub(super) fn app_menu_button(
 /// Filled in the rating colour with an outline in the small ink, empty the
 /// outline alone (a filled colour alone read quieter than an empty outline
 /// on a light ground).
-fn song_stars(song: &CardSong, height: f32, ink: Ink) -> Element<'static, PlayerBarMessage> {
+pub(super) fn song_stars(
+    song: &CardSong,
+    height: f32,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
     widgets::rating_stars::RatingStars::new(
         song.id.clone(),
         song.rating,
@@ -285,51 +279,20 @@ fn song_stars(song: &CardSong, height: f32, ink: Ink) -> Element<'static, Player
     .boxed()
 }
 
-/// What the song row holds besides the song.
-pub(super) struct SongRow {
-    /// Its stars: the setting on and the width for them ([`stars_fit`]).
-    pub(super) stars: bool,
-    pub(super) extras: Extras,
-    /// The mode keys standing on the artist's line, where that is their
-    /// place ([`KeySpot::UnderStars`]), none lit there included: everything
-    /// else in the row then keeps to the title's line.
-    pub(super) small_keys: Option<widgets::player_bar::CardKeys>,
-}
-
-/// The song (title, artist · album), its stars and the heart where a song
-/// plays, the app menu where the card carries it, and the ⋯ where it lists a
-/// mode. The text stays the row's first child, and the row the first layer
-/// under the small keys', so none of them coming or going rebuilds its
-/// marquees.
-pub(super) fn song_row(
+/// The song: its title, and the artist and album under it, on the middle of
+/// the row. Its texts keep their places in the tree on every card, so none
+/// starts its scroll over.
+pub(super) fn song(
     data: &CoverCardData<'_>,
-    body: &Body,
-    holds: SongRow,
+    m: Metrics,
+    small_keys: Option<SmallKeys>,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
-    let m = body.m;
-    let SongRow {
-        stars: with_stars,
-        extras,
-        small_keys: keys,
-    } = holds;
     let (title, subtitle) = song_lines(bar, data.room.compact());
-    let (title_line, artist_line) = song_lines_split(m);
-    // Over small keys the stars and the buttons keep to the title's line.
-    let (button_height, stars_height) = match keys {
-        Some(_) => (title_line, title_line),
-        None => (SMALL_BUTTON, m.song_row),
-    };
-    let corner = corner_width(
-        with_stars && data.song.is_some(),
-        data.song.is_some(),
-        extras,
-    );
-    let (key_width, name_inset) = keys.as_ref().map_or((0.0, 0.0), |keys| {
-        let width = small_key_width(body, keys.most);
-        (width, artist_inset(keys.len(), width, corner))
-    });
+    // The wide card's title stands alone on the middle where nothing plays.
+    let no_second_line = subtitle.is_empty() && data.room.wide();
+    let name_inset = small_keys.map_or(0.0, |keys| keys.artist_inset);
     let lines = column![
         widgets::marquee_text::marquee_text(title)
             .size(m.title)
@@ -340,9 +303,14 @@ pub(super) fn song_row(
                 .size(SUBTITLE_SIZE)
                 .color(ink.small),
         )
+        .height(if no_second_line {
+            Length::Fixed(0.0)
+        } else {
+            Length::Shrink
+        })
         .padding(iced::Padding::default().right(name_inset)),
     ]
-    .spacing(SONG_LINES_GAP)
+    .spacing(if no_second_line { 0.0 } else { SONG_LINES_GAP })
     .padding(iced::Padding::default().left(BUTTON_INSET))
     .width(Length::Fill);
     // A right press on the song opens the song's menu, as on the bar's
@@ -361,77 +329,64 @@ pub(super) fn song_row(
         PlayerBarMessage::SetOpenMenu,
         Vec::new(),
     );
-    // A heart only where a song plays: a station or nothing queued has
-    // nothing to star (`song` is `None`).
-    let heart: Option<Element<'static, PlayerBarMessage>> = data.song.as_ref().map(|song| {
-        let (icon, color) = if song.starred {
-            ("assets/icons/heart-filled.svg", theme::love_color())
-        } else {
-            ("assets/icons/heart.svg", ink.small)
-        };
-        icon_button(
-            icon,
-            Size::new(SMALL_BUTTON, button_height),
-            SMALL_ICON,
-            color,
-            false,
-            PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar),
-        )
-    });
-    // The stars sit outside the song's menu, beside the heart: a right press
-    // on them opens what one on the heart does.
-    let stars = data
-        .song
-        .as_ref()
-        .filter(|_| with_stars)
-        .map(|song| song_stars(song, stars_height, ink));
-    // Where the bar would carry the app menu (no navigation draws it), the
-    // card carries it in the bar's place, or it is out of reach.
-    let app_menu = extras.app_menu.then(|| app_menu_button(bar, button_height));
-    let dots = extras
-        .dots
-        .then(|| modes_menu(data, data.room.narrow(), button_height, ink));
-    // Wrapped whether or not the keys stand under them: a container passes
-    // for its content in the tree, so one coming and going would hand the
-    // stars the state they had before it (another song's).
-    let on_line = if keys.is_some() {
-        Alignment::Start
-    } else {
-        Alignment::Center
-    };
-    let seat = |control: Element<'static, PlayerBarMessage>| {
-        container(control)
-            .height(Length::Fixed(m.song_row))
-            .align_y(on_line)
-            .boxed()
-    };
-    let song = iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
-        .push(lines)
-        .extend(
-            [stars, heart, app_menu, dots]
-                .into_iter()
-                .flatten()
-                .map(seat),
-        )
-        .spacing(SONG_ROW_GAP)
-        .align_y(Alignment::Center)
-        .height(Length::Fixed(m.song_row));
-    let keys = match keys {
-        Some(keys) => container(
-            container(super::keys::small_keys_line(keys, key_width, ink))
-                .center_y(Length::Fixed(artist_line)),
-        )
-        .width(Length::Fill)
-        .height(Length::Fixed(m.song_row))
-        .align_x(Alignment::End)
-        .align_y(Alignment::End)
-        .boxed(),
-        None => Space::new().boxed(),
-    };
-    Stack::with_children([song.boxed(), keys])
-        .width(Length::Fill)
-        .height(Length::Fixed(m.song_row))
+    container(lines).center_y(Length::Fill).boxed()
+}
+
+/// The box of the song's text on the card, no wider than the text: what a
+/// click on the song presses, so the empty stretch after a short title is
+/// not a button.
+pub(super) fn song_text_box(data: &CoverCardData<'_>, body: &Body, song: Rectangle) -> Rectangle {
+    let (title, subtitle) = song_lines(data.bar, data.room.compact());
+    let title = text_width(
+        &title,
+        TextFace::new(body.m.title, theme::weighted_ui_font(Weight::Semibold)),
+    );
+    let subtitle = text_width(&subtitle, TextFace::new(SUBTITLE_SIZE, theme::ui_font()));
+    Rectangle {
+        x: song.x + BUTTON_INSET,
+        width: title
+            .max(subtitle)
+            .min((song.width - BUTTON_INSET).max(0.0)),
+        ..song
+    }
+}
+
+/// A left click on the song: the metadata strip's Click Action. It lies under
+/// the song's texts, whose menu takes the right press before it.
+pub(super) fn song_press() -> Element<'static, PlayerBarMessage> {
+    use nokkvi_data::types::player_settings::StripClickAction;
+    if theme::strip_click_action() == StripClickAction::DoNothing {
+        return Space::new().boxed();
+    }
+    mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+        .on_press(PlayerBarMessage::StripClicked)
+        .interaction(iced::mouse::Interaction::Pointer)
         .boxed()
+}
+
+/// The small mode keys on the artist's line: how wide each is, and how far
+/// the artist's name stops short for them.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SmallKeys {
+    pub(super) key: f32,
+    pub(super) artist_inset: f32,
+}
+
+/// The heart, `size` big: filled in the love colour while the song is starred.
+pub(super) fn heart(song: &CardSong, size: Size, ink: Ink) -> Element<'static, PlayerBarMessage> {
+    let (icon, color) = if song.starred {
+        ("assets/icons/heart-filled.svg", theme::love_color())
+    } else {
+        ("assets/icons/heart.svg", ink.small)
+    };
+    icon_button(
+        icon,
+        size,
+        SMALL_ICON,
+        color,
+        false,
+        PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar),
+    )
 }
 
 /// The width of the seek row's time boxes: the widest either time can be
@@ -457,6 +412,32 @@ fn time_box_width(elapsed: &str, length: &str, live: bool) -> f32 {
 const LIVE_SIZE: f32 = 11.0;
 const LIVE_PAD: f32 = 8.0;
 
+/// What the two times say on hover, beyond themselves.
+pub(super) struct TimeTips {
+    pub(super) elapsed: Option<String>,
+    pub(super) remaining: Option<String>,
+    /// They open into the gaps at both sides of the seek row (the wide card's,
+    /// whose buttons stand over the times) and not over the song.
+    pub(super) sideways: bool,
+}
+
+/// How wide a sentence in a tooltip gets before it wraps.
+pub(super) const TIP_WIDTH: f32 = 232.0;
+
+/// `label`, with `tip` on hover, opening `side` on the wide card.
+fn time_tip(
+    label: Element<'static, PlayerBarMessage>,
+    tip: Option<String>,
+    sideways: bool,
+    side: Position,
+) -> Element<'static, PlayerBarMessage> {
+    let Some(tip) = tip else {
+        return label;
+    };
+    let position = if sideways { side } else { Position::Top };
+    widgets::menu_chrome::tooltip_wrapped(label, tip, position, 4.0, TIP_WIDTH)
+}
+
 fn time_label(
     label: String,
     width: f32,
@@ -476,7 +457,11 @@ fn time_label(
 
 /// A station's seek row: how long it has been listened to, an inert line
 /// where a song's track would be, and LIVE where its time left would be.
-fn live_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, PlayerBarMessage> {
+fn live_row(
+    bar: &PlayerBarViewData,
+    tips: TimeTips,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
     let (elapsed, length) = widgets::player_bar::seek_times(bar.playback_position, 0, true);
     let width = time_box_width(&elapsed, &length, true);
     let live = container(
@@ -506,7 +491,12 @@ fn live_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, PlayerBarMess
             ..Default::default()
         });
     row![
-        time_label(elapsed, width, Alignment::Start, ink),
+        time_tip(
+            time_label(elapsed, width, Alignment::Start, ink),
+            tips.elapsed,
+            tips.sideways,
+            Position::Left,
+        ),
         line,
         container(live)
             .width(Length::Fixed(width))
@@ -540,9 +530,13 @@ pub(super) fn skip_color(bar: &PlayerBarViewData, ink: Ink) -> Color {
     }
 }
 
-pub(super) fn seek_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, PlayerBarMessage> {
+pub(super) fn seek_row(
+    bar: &PlayerBarViewData,
+    tips: TimeTips,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
     if bar.is_radio {
-        return live_row(bar, ink);
+        return live_row(bar, tips, ink);
     }
     let position = bar.playback_position;
     let duration = bar.playback_duration;
@@ -553,7 +547,12 @@ pub(super) fn seek_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Pl
     // in the track).
     let width = time_box_width(&elapsed, &length, false);
     row![
-        time_label(elapsed, width, Alignment::Start, ink),
+        time_tip(
+            time_label(elapsed, width, Alignment::Start, ink),
+            tips.elapsed,
+            tips.sideways,
+            Position::Left,
+        ),
         widgets::progress_bar::progress_bar(
             position as f32,
             duration as f32,
@@ -564,10 +563,16 @@ pub(super) fn seek_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Pl
         .is_playing(bar.playback_playing)
         .hide_handle(!bar.seekable)
         .interactive(bar.seekable)
+        .played(ink.played)
         .unplayed(Some(ink.unplayed))
         .width(Length::Fill)
         .height(SEEK_ROW),
-        time_label(remaining, width, Alignment::End, ink),
+        time_tip(
+            time_label(remaining, width, Alignment::End, ink),
+            tips.remaining,
+            tips.sideways,
+            Position::Right,
+        ),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
@@ -575,48 +580,53 @@ pub(super) fn seek_row(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Pl
     .boxed()
 }
 
-pub(super) fn transport_row(
+/// Shuffle and repeat, `gap` px apart. A station has no queue to shuffle or
+/// repeat, and a narrow card has them in its ellipsis menu.
+pub(super) fn modes(
     bar: &PlayerBarViewData,
-    sides: Sides,
     narrow: bool,
-    m: Metrics,
+    gap: f32,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
+    if bar.is_radio || narrow {
+        return Space::new().boxed();
+    }
     let repeat_icon = if bar.is_repeat_queue_mode {
         "assets/icons/repeat-2.svg"
     } else {
         "assets/icons/repeat-1.svg"
     };
     let [shuffle_tip, repeat_tip] = widgets::player_bar::card_toggle_tips(bar);
-    // A station has no queue to shuffle or repeat: the toggles go, and the
-    // Fill sides keep the transport centred. A narrow card has them in its
-    // ellipsis menu.
-    let modes: Element<'static, PlayerBarMessage> = if bar.is_radio || narrow {
-        Space::new().boxed()
-    } else {
-        row![
-            mode_toggle(
-                "assets/icons/shuffle.svg",
-                bar.is_random_mode,
-                shuffle_tip,
-                ink,
-                PlayerBarMessage::ToggleRandom,
-            ),
-            mode_toggle(
-                repeat_icon,
-                bar.is_repeat_mode || bar.is_repeat_queue_mode,
-                repeat_tip,
-                ink,
-                PlayerBarMessage::ToggleRepeat,
-            ),
-        ]
-        .spacing(MODES_GAP)
-        .align_y(Alignment::Center)
-        .boxed()
-    };
+    let toggles = row![
+        mode_toggle(
+            "assets/icons/shuffle.svg",
+            bar.is_random_mode,
+            shuffle_tip,
+            ink,
+            PlayerBarMessage::ToggleRandom,
+        ),
+        mode_toggle(
+            repeat_icon,
+            bar.is_repeat_mode || bar.is_repeat_queue_mode,
+            repeat_tip,
+            ink,
+            PlayerBarMessage::ToggleRepeat,
+        ),
+    ]
+    .spacing(gap)
+    .align_y(Alignment::Center);
+    container(toggles).center_y(Length::Fill).boxed()
+}
+
+/// Previous, play and next.
+pub(super) fn transport(
+    bar: &PlayerBarViewData,
+    m: Metrics,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
     let skip_color = skip_color(bar, ink);
     let skip = Size::new(m.skip, m.skip);
-    let transport = row![
+    let buttons = row![
         icon_button(
             "assets/icons/skip-back.svg",
             skip,
@@ -637,40 +647,40 @@ pub(super) fn transport_row(
     ]
     .spacing(TRANSPORT_GAP)
     .align_y(Alignment::Center);
-    let volume_icon = fixed_centered(
+    container(buttons).center_y(Length::Fill).boxed()
+}
+
+/// The volume's icon and, where the card has the width, its slider.
+pub(super) fn volume(
+    bar: &PlayerBarViewData,
+    fits: Volume,
+    ink: Ink,
+) -> Element<'static, PlayerBarMessage> {
+    let icon = fixed_centered(
         svg_icon("assets/icons/volume-2.svg", SMALL_ICON, ink.small).boxed(),
-        sides.volume_icon,
+        fits.icon,
         SMALL_BUTTON,
     );
-    let volume: Element<'static, PlayerBarMessage> = match sides.slider {
-        None => volume_icon.boxed(),
+    let volume: Element<'static, PlayerBarMessage> = match fits.slider {
+        None => icon.boxed(),
         Some(length) => row![
-            volume_icon,
+            icon,
             widgets::volume_slider(bar.volume, PlayerBarMessage::VolumeChanged)
                 .on_release(PlayerBarMessage::VolumeCommitted)
                 .on_scroll(PlayerBarMessage::ScrollVolume)
                 .horizontal(true)
                 .length(length)
-                .track_color(ink.rail),
+                .track_color(ink.rail)
+                .fill_color(ink.played),
         ]
         .spacing(VOLUME_GAP)
         .padding(iced::Padding::default().right(BUTTON_INSET))
         .align_y(Alignment::Center)
         .boxed(),
     };
-    // Equal Fill sides keep the transport centred on the card whatever the
-    // two sides hold; beside mode keys the left one is as wide as it is
-    // without them, so the transport stays where it was.
-    row![
-        container(modes)
-            .width(sides.left.map_or(Length::Fill, Length::Fixed))
-            .align_x(Alignment::Start),
-        transport,
-        container(volume)
-            .width(Length::Fill)
-            .align_x(Alignment::End),
-    ]
-    .align_y(Alignment::Center)
-    .height(Length::Fixed(m.transport_row))
-    .boxed()
+    container(volume)
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .center_y(Length::Fill)
+        .boxed()
 }

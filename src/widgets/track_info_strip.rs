@@ -61,6 +61,19 @@ pub(crate) fn bit_perfect_badge(
     }
 }
 
+/// Whether the Now Playing card draws the playing song's codec, bitrate and
+/// bit-perfect badge: the strip's own Format Info setting, while no metadata
+/// strip on screen shows them already (in a pane, under or over the page, or
+/// in the top bar). The player bar's own strip is not one of those: the card
+/// is drawn in that bar's place.
+pub(crate) fn card_shows_format_info() -> bool {
+    let shown_by_a_strip = theme::strip_in_pane()
+        || theme::show_top_bar_strip()
+        || theme::show_top_bar_under_strip()
+        || (theme::is_top_nav() && super::nav_bar::song_in_bar());
+    theme::strip_show_format_info() && !shown_by_a_strip
+}
+
 /// The kHz NUMBER for a sample rate as a string — "96", "44.1", "176.4" (one
 /// decimal only when it isn't a whole number of kHz). Shared by the compact
 /// badge label (which appends "k") and the hover tooltip (which appends " kHz")
@@ -748,6 +761,49 @@ mod tests {
 
     const DOT: &str = "  ·  ";
     const PIPE: &str = "  |  ";
+
+    /// The card says what the sound is while no strip on screen does: never
+    /// beside one in a pane or in the top chrome, and beside the player bar's
+    /// own, which the card's own place takes off the screen. Off with the
+    /// strip's Format Info, which asks for it.
+    #[test]
+    fn the_card_shows_the_format_where_no_strip_does() {
+        use nokkvi_data::types::player_settings::{NavLayout, TrackInfoDisplay as Strip};
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let was = (
+            theme::nav_layout(),
+            theme::track_info_display(),
+            theme::strip_show_format_info(),
+            theme::strip_in_pane(),
+        );
+        theme::set_strip_show_format_info(true);
+        theme::set_strip_in_pane(false);
+        for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
+            theme::set_nav_layout(nav);
+            for (strip, card) in [
+                (Strip::Off, true),
+                (Strip::PlayerBar, true),
+                (Strip::PlayerBarAbove, true),
+                (Strip::MiniPlayer, true),
+                (Strip::TopBar, false),
+                (Strip::TopBarUnder, false),
+            ] {
+                theme::set_track_info_display(strip);
+                assert_eq!(card_shows_format_info(), card, "{nav:?}, {strip:?}");
+            }
+            theme::set_track_info_display(Strip::Off);
+            theme::set_strip_in_pane(true);
+            assert!(!card_shows_format_info(), "{nav:?}: a strip in a pane");
+            theme::set_strip_in_pane(false);
+            theme::set_strip_show_format_info(false);
+            assert!(!card_shows_format_info(), "{nav:?}: the setting off");
+            theme::set_strip_show_format_info(true);
+        }
+        theme::set_nav_layout(was.0);
+        theme::set_track_info_display(was.1);
+        theme::set_strip_show_format_info(was.2);
+        theme::set_strip_in_pane(was.3);
+    }
 
     #[test]
     fn badge_label_per_status() {

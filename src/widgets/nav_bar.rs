@@ -1195,8 +1195,9 @@ impl NavBarViewData {
     }
 }
 
-/// Whether the bar holds the song's own info beside the tabs.
-fn song_in_bar() -> bool {
+/// Whether the top bar holds the song's own info beside the tabs, by the
+/// setting (whether the bar is drawn is `theme::is_top_nav`'s).
+pub(crate) fn song_in_bar() -> bool {
     use nokkvi_data::types::player_settings::TrackInfoDisplay;
     theme::track_info_display() == TrackInfoDisplay::TopBar
 }

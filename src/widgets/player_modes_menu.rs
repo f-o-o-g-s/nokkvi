@@ -58,6 +58,8 @@ const TRIGGER_BORDER_WIDTH: f32 = 1.0;
 
 /// The dot's size on a trigger the caller draws ([`PlayerModesMenu::bare`]).
 const BARE_BADGE: f32 = 7.0;
+/// How far that dot reaches right of the glyph's middle.
+const BARE_BADGE_REACH: f32 = 9.0;
 
 const MENU_ROW_INSET: f32 = 6.0;
 const MENU_CHECK_GAP: f32 = 8.0;
@@ -275,12 +277,12 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
         let bounds = layout.bounds();
         if self.bare.is_some() {
             if self.bare_badge && !self.is_open {
-                // At the glyph's upper right: the trigger is narrower than
-                // the corner pip's insets were made for.
+                // At the glyph's upper right, however wide the trigger: it is
+                // smaller than the corner pip's insets were made for.
                 super::badge_pip::fill_pip(
                     renderer,
                     Rectangle {
-                        x: bounds.x + bounds.width - BARE_BADGE,
+                        x: bounds.center_x() + BARE_BADGE_REACH - BARE_BADGE,
                         y: bounds.center_y() - BARE_BADGE - 3.0,
                         width: BARE_BADGE,
                         height: BARE_BADGE,

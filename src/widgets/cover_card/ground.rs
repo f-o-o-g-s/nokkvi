@@ -71,6 +71,9 @@ impl CardCover {
 /// Harvest under Svalbard) and the playhead was lost; at 20 % it is 1.25:1
 /// there and 1.5 to 3:1 on most covers, and the track still shows.
 const FROSTED_TRACK: f32 = 0.20;
+/// ... and under dark text, where the played part takes the text's colour and
+/// not the accent ([`Ink::played`]): the track can be plainer beside that.
+const FROSTED_TRACK_LIGHT: f32 = 0.30;
 
 /// The colours the card's text, icons and tracks are drawn in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,6 +84,9 @@ pub(super) struct Ink {
     pub(super) small: Color,
     /// Previous and next with nothing to skip through.
     pub(super) dimmed: Color,
+    /// The seek bar's played part, the volume's filled one and their handles:
+    /// `None` for the accent.
+    pub(super) played: Option<Color>,
     /// The seek bar's unplayed part.
     pub(super) unplayed: Color,
     /// The volume slider's unfilled track.
@@ -108,19 +114,37 @@ impl Ink {
                     main,
                     small: theme::fg2(),
                     dimmed: theme::fg4(),
+                    played: None,
                     unplayed: by_ground(0.38, 0.32),
                     rail: by_ground(0.18, 0.14),
                     line: at(0.20),
                 }
             }
-            CoverCardSurface::Frosted => Self {
-                main,
-                small: cover_frost::small_ink(main),
-                dimmed: at(0.40),
-                unplayed: at(FROSTED_TRACK),
-                rail: at(FROSTED_TRACK),
-                line: at(FROSTED_TRACK),
-            },
+            CoverCardSurface::Frosted => Self::on_frost(main),
+        }
+    }
+
+    /// On Frosted, by the theme's text colour. Its ground is as light as dark
+    /// text can stand, or as dark as light text can: every accent reads on the
+    /// second and hardly any on the first (1.0 to 1.14:1 measured on two
+    /// covers, a seek bar with no playhead), so there the played part takes the
+    /// ink the ground was made for.
+    pub(super) fn on_frost(main: Color) -> Self {
+        let at = |a: f32| Color { a, ..main };
+        let small = cover_frost::small_ink(main);
+        let (played, track) = if cover_frost::ink_is_light(main) {
+            (None, FROSTED_TRACK)
+        } else {
+            (Some(small), FROSTED_TRACK_LIGHT)
+        };
+        Self {
+            main,
+            small,
+            dimmed: at(0.40),
+            played,
+            unplayed: at(track),
+            rail: at(track),
+            line: at(track),
         }
     }
 }

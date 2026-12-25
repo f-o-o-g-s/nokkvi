@@ -997,6 +997,9 @@ pub(crate) struct ModeKey {
     pub icon: &'static str,
     /// The mode and its state in a few words.
     pub tip: &'static str,
+    /// What the sound card makes of the mode (Bit-Perfect alone, while that
+    /// is known).
+    pub output: Option<OutputStatus>,
     /// The mode is on.
     pub on: bool,
     /// A press acts (not on a station, for a mode that needs the queue).
@@ -1006,6 +1009,32 @@ pub(crate) struct ModeKey {
     /// sounds' over their own key while they are on, as the docked bar has
     /// their slider only then.
     pub wheel: fn(ScrollDelta) -> PlayerBarMessage,
+}
+
+/// Whether Bit-Perfect is that right now, in the metadata strip's own words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OutputStatus {
+    /// The strip's badge, with the app that holds the output device.
+    pub badge: String,
+    /// The sentence that badge opens on hover: why, and what to do.
+    pub words: String,
+    /// The mode is on and the sound is being resampled all the same.
+    pub resampled: bool,
+}
+
+impl OutputStatus {
+    /// `None` while the mode is off, or the device's rate is not read yet.
+    pub(crate) fn of(data: &PlayerBarViewData) -> Option<Self> {
+        use super::track_info_strip::{bit_perfect_badge, bit_perfect_status_tooltip};
+        let status = data.bit_perfect_status;
+        let holder = data.bit_perfect_holder.as_deref();
+        let (badge, _) = bit_perfect_badge(status, holder)?;
+        Some(Self {
+            badge,
+            words: bit_perfect_status_tooltip(status, holder)?,
+            resampled: matches!(status, crate::state::BitPerfectStatus::Resampled { .. }),
+        })
+    }
 }
 
 /// The keys standing on the card now.
@@ -1023,6 +1052,14 @@ pub(crate) struct CardKeys {
 impl CardKeys {
     pub(crate) fn len(&self) -> usize {
         self.standing.len() + self.arrived.len()
+    }
+
+    /// One of them knows what the output device makes of Bit-Perfect.
+    pub(crate) fn says_output_status(&self) -> bool {
+        self.standing
+            .iter()
+            .chain(&self.arrived)
+            .any(|key| key.output.is_some())
     }
 }
 
@@ -1087,6 +1124,9 @@ pub(crate) fn card_mode_keys(
                 (ModeId::Sfx, false) => "UI Sounds: Off",
                 _ => d.kebab_label,
             },
+            output: (mode == ModeId::BitPerfect && d.active)
+                .then(|| OutputStatus::of(data))
+                .flatten(),
             on: d.active,
             enabled: d.enabled,
             message: d.message,

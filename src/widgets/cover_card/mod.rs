@@ -28,7 +28,7 @@ use iced::{
     Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
     Widget as _,
     font::Weight,
-    widget::{Space, Stack, button, column, container, image, mouse_area, row, text},
+    widget::{Space, Stack, button, container, image, mouse_area, row, text},
 };
 pub(crate) use nokkvi_data::types::player_settings::{
     CoverCardCorners, CoverCardKeys, CoverCardPosition, CoverCardSurface,
@@ -50,6 +50,8 @@ use crate::{
 mod geometry;
 mod ground;
 mod keys;
+mod placed;
+mod quality;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -58,12 +60,12 @@ mod visualizer;
 /// The handler tests measure the card on a cover against it.
 #[cfg(test)]
 pub(crate) use self::geometry::card_rect;
-use self::{geometry::*, ground::*, rows::*, visualizer::Spot};
+use self::{geometry::*, ground::*, placed::Placed, rows::*, visualizer::Spot};
 pub(crate) use self::{
     geometry::{
-        CardRoom, DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect,
-        dock_frame, docked_in, draws_small_cover, in_pane, pane_frame, rows_in_pane,
-        stacks_small_cover,
+        CardRoom, DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD, PaneForm, card_clip, card_fits,
+        card_slid_rect, dock_frame, docked_in, draws_small_cover, in_pane, pane_frame,
+        rows_in_pane, stacks_small_cover,
     },
     ground::{CardCover, CardGround},
     visualizer::CardVisualizer,
@@ -96,6 +98,8 @@ const PLAY_ICON: f32 = 22.0;
 /// The volume slider: short, since the rows share the card with the small
 /// cover.
 const VOLUME_LENGTH: f32 = 70.0;
+/// ... and in the wide card's right column, which has more room.
+const WIDE_VOLUME_LENGTH: f32 = 110.0;
 /// Between the volume's icon and its slider.
 const VOLUME_GAP: f32 = 2.0;
 /// Between the transport's buttons, and between shuffle and repeat.
@@ -109,8 +113,11 @@ const SIDE_CLEAR: f32 = 12.0;
 const COVER_ROW_GAP: f32 = 15.0;
 /// Between the rows' text and the small cover.
 const TILE_GAP: f32 = 18.0;
-/// The kebab's button width (see `song_row`).
+/// The kebab's button width on the tall card (see `modes_menu`).
 const KEBAB_WIDTH: f32 = 18.0;
+/// How far the middle of its three dots stands inside the text's edge, there
+/// and in the wide card's whole button.
+const DOTS_INSET: f32 = KEBAB_WIDTH / 2.0 - BUTTON_INSET;
 /// Between the song row's text, its stars and its buttons.
 const SONG_ROW_GAP: f32 = 4.0;
 /// Between two stars: the lists' rating row's.
@@ -179,6 +186,9 @@ pub(crate) struct CoverCardData<'a> {
     pub mode_keys: CoverCardKeys,
     /// Those keys, as they stand now.
     pub keys: CardKeys,
+    /// Whether it draws the song's codec, bitrate and bit-perfect badge where
+    /// it has the room (`track_info_strip::card_shows_format_info`).
+    pub format_info: bool,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -213,36 +223,35 @@ pub(crate) fn has_modes_menu(room: CardRoom, keys: CoverCardKeys, station: bool)
 
 /// The card.
 pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
-    let narrow = data.room.narrow();
+    let bar = data.bar;
     let body = card_body(data.room);
     let Body {
         m, padding, tile, ..
     } = body;
     // In a pane the card is the pane, its rows (with a small cover above
     // them) centred in what is left over.
-    let size = match data.room {
-        CardRoom::Cover(cover) => card_size(cover),
-        CardRoom::Pane { size, .. } => size,
-    };
+    let size = data.room.card(&body);
     let top = data.room.group_top(&body);
     let extras = Extras {
         keys: data.mode_keys.can_stand(),
-        dots: has_modes_menu(data.room, data.mode_keys, data.bar.is_radio),
-        app_menu: data.bar.layout.app_menu,
+        dots: has_modes_menu(data.room, data.mode_keys, bar.is_radio),
+        app_menu: bar.layout.app_menu,
     };
     let keys = std::mem::take(&mut data.keys);
-    let (side_keys, small_keys, columns) = match key_spot(&body, extras) {
-        KeySpot::Nowhere => (None, None, 0),
-        KeySpot::Beside => {
-            let columns = key_columns(keys.len());
-            (Some(keys), None, columns)
-        }
-        KeySpot::UnderStars => (None, Some(keys), 0),
+    let spot = key_spot(&body, extras);
+    let columns = match spot {
+        KeySpot::Beside => key_columns(keys.len()),
+        KeySpot::Nowhere | KeySpot::UnderStars | KeySpot::Row => 0,
     };
     let keys_width = keys_width(columns);
-    // The one switch for the stars, the setting and the width: off, the song
-    // row has no stars child.
-    let stars = data.rating_stars && stars_fit(&body, extras, keys_width);
+    let holds = Holds {
+        // The one switch for the stars, the setting and the width.
+        stars: data.rating_stars && stars_fit(&body, extras, keys_width),
+        song: data.song.is_some(),
+        extras,
+        small_keys: spot == KeySpot::UnderStars,
+    };
+    let seats = Seats::new(&body, top, holds, keys_width);
     let visualizer = data
         .visualizer
         .as_ref()
@@ -252,45 +261,56 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
         Some((_, Spot::OverCover)) | None => Ink::on(data.surface),
     };
     let rim = Rim::on(data.surface);
-    let rows = column![
-        song_row(
-            &data,
-            &body,
-            SongRow {
-                stars,
-                extras,
-                small_keys,
-            },
-            ink,
-        ),
-        container(seek_row(data.bar, ink)).padding([0.0, BUTTON_INSET]),
-        transport_row(data.bar, Sides::new(&body, keys_width), narrow, m, ink),
-    ]
-    .spacing(m.row_gap)
-    .width(Length::Fill);
-    // The rows, then the small cover, then the mode keys beside it, each a
-    // layer of its own whatever the card holds and wherever the cover sits:
-    // the rows keep their place in the tree through every step, so none
-    // rebuilds them (a marquee, a drag of a slider).
+    // The controls, the small cover and the mode keys beside it, each a layer
+    // of its own whatever the card holds and wherever the cover sits.
     let layer = |content: Element<'static, PlayerBarMessage>, padding: iced::Padding| {
         container(content)
             .padding(padding)
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
     };
-    let side = Body::rows_inset(padding);
-    let beside = body.beside();
-    let rows = layer(
-        rows.boxed(),
-        iced::Padding::default()
-            .top(top + body.above_the_rows())
-            .left(side)
-            .right(side + beside + keys_width),
+    let nothing = || Space::new().boxed();
+    // The Bit-Perfect key's tooltip explains the badge where it can be as wide
+    // as a sentence needs; elsewhere the elapsed time's does.
+    let key_says_status = match spot {
+        KeySpot::UnderStars | KeySpot::Row => keys.says_output_status(),
+        KeySpot::Nowhere | KeySpot::Beside => false,
+    };
+    let (small_keys, mode_keys) = match spot {
+        KeySpot::Nowhere => (None, nothing()),
+        KeySpot::UnderStars => (Some(keys), nothing()),
+        KeySpot::Beside => {
+            let from_the_right = padding + body.beside() - TILE_GAP + KEYS_TO_COVER;
+            let keys = layer(
+                keys::side_keys(keys, m, ink),
+                iced::Padding::default().top(top).right(from_the_right),
+            );
+            (None, keys.align_x(Alignment::End).boxed())
+        }
+        KeySpot::Row => {
+            let row = seats.key_row;
+            let keys = layer(
+                keys::key_row(keys, row.height, ink),
+                iced::Padding::default()
+                    .top(row.y)
+                    .right(size.width - row.x - row.width),
+            );
+            (None, keys.align_x(Alignment::End).boxed())
+        }
+    };
+    let controls = controls(
+        &data,
+        &body,
+        &seats,
+        small_keys,
+        keys_width,
+        key_says_status,
+        ink,
     );
     // The visualizer has a layer in both its places, drawn or not.
     let over_cover = |side: f32| match visualizer {
         Some((viz, Spot::OverCover)) => viz.over(side, tile_radius(data.corners).bottom_left),
-        Some((_, Spot::Behind)) | None => Space::new().boxed(),
+        Some((_, Spot::Behind)) | None => nothing(),
     };
     let behind = match visualizer {
         Some((viz, Spot::Behind)) => viz.behind(
@@ -299,7 +319,7 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
             data.ground,
             ink.small,
         ),
-        Some((_, Spot::OverCover)) | None => Space::new().boxed(),
+        Some((_, Spot::OverCover)) | None => nothing(),
     };
     let small = match tile {
         Some(Tile { side, above }) => layer(
@@ -314,22 +334,11 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
             Alignment::End
         })
         .boxed(),
-        None => Space::new().boxed(),
-    };
-    let mode_keys = match side_keys {
-        Some(side_keys) => layer(
-            keys::side_keys(side_keys, m, ink),
-            iced::Padding::default()
-                .top(top)
-                .right(padding + beside - TILE_GAP + KEYS_TO_COVER),
-        )
-        .align_x(Alignment::End)
-        .boxed(),
-        None => Space::new().boxed(),
+        None => nothing(),
     };
     let layers = ground_layers(data.ground, &data.cover, size, rim, data.corners)
         .into_iter()
-        .chain([behind, rows.boxed(), small, mode_keys]);
+        .chain([behind, controls.boxed(), small, mode_keys]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
     // docked bar (the same message; the slider and the mode keys take their
     // own wheel first).
@@ -344,4 +353,98 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
     .on_enter(PlayerBarMessage::CardHovered(true))
     .on_exit(PlayerBarMessage::CardHovered(false))
     .boxed()
+}
+
+/// Everything on the card but its cover and the mode keys beside it, each in
+/// its seat. The same parts in the same order on every card, a part it has not
+/// an empty place: iced finds a widget's state by its place, so no step of the
+/// card, no song and no key takes a title's scroll or a held slider from it,
+/// or hands the stars another song's hover.
+fn controls(
+    data: &CoverCardData<'_>,
+    body: &Body,
+    seats: &Seats,
+    small_keys: Option<CardKeys>,
+    keys_width: f32,
+    key_says_status: bool,
+    ink: Ink,
+) -> Placed<'static, PlayerBarMessage> {
+    let bar = data.bar;
+    let m = body.m;
+    let nothing = || Space::new().boxed();
+    let small_fit = small_keys.as_ref().map(|keys| {
+        let key = small_key_width(body, keys.most);
+        // What stands right of the title already keeps the name clear.
+        let corner = seats.small_keys.x + seats.small_keys.width - seats.song.x - seats.song.width;
+        SmallKeys {
+            key,
+            artist_inset: artist_inset(keys.len(), key, corner),
+        }
+    });
+    // A heart and stars only where a song plays: a station or nothing queued
+    // has nothing to star. They sit outside the song's menu: a right press on
+    // them opens the card's.
+    let heart = data
+        .song
+        .as_ref()
+        .map_or_else(nothing, |song| heart(song, seats.heart.size(), ink));
+    let stars = match &data.song {
+        Some(song) if seats.stars.width > 0.0 => song_stars(song, seats.stars.height, ink),
+        Some(_) | None => nothing(),
+    };
+    // Where the bar would carry the app menu (no navigation draws it), the
+    // card carries it in the bar's place, or it is out of reach.
+    let app_menu = if seats.app_menu.width > 0.0 {
+        app_menu_button(bar, seats.app_menu.height)
+    } else {
+        nothing()
+    };
+    let dots = if seats.dots.width > 0.0 {
+        modes_menu(data, seats.dots.size(), ink)
+    } else {
+        nothing()
+    };
+    let small_line = match (small_keys, small_fit) {
+        (Some(keys), Some(fit)) => container(keys::small_keys_line(keys, fit.key, ink))
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+            .center_y(Length::Fill)
+            .boxed(),
+        _ => nothing(),
+    };
+    // A card on a cover never has it: 616 px at the most, for larger buttons.
+    let in_a_pane = matches!(data.room, CardRoom::Pane { .. });
+    let has_line = data.format_info && in_a_pane && data.song.is_some() && !data.room.narrow();
+    let quality = has_line
+        .then_some(seats.quality.width)
+        .and_then(|room| quality::line(bar, room, ink))
+        .unwrap_or_else(nothing);
+    let times = TimeTips {
+        elapsed: quality::elapsed_tip(bar, !key_says_status),
+        remaining: quality::remaining_tip(bar),
+        sideways: data.room.wide(),
+    };
+    Placed::new(
+        data.room.card(body),
+        [
+            (song_text_box(data, body, seats.song), song_press()),
+            (seats.song, song(data, m, small_fit, ink)),
+            (seats.stars, stars),
+            (seats.heart, heart),
+            (seats.app_menu, app_menu),
+            (seats.dots, dots),
+            (seats.small_keys, small_line),
+            (seats.seek, seek_row(bar, times, ink)),
+            (
+                seats.modes,
+                modes(bar, data.room.narrow(), seats.modes_gap, ink),
+            ),
+            (seats.transport, transport(bar, m, ink)),
+            (
+                seats.volume,
+                volume(bar, Volume::new(body, keys_width), ink),
+            ),
+            (seats.quality, quality),
+        ],
+    )
 }

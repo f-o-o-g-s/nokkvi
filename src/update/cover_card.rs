@@ -34,7 +34,7 @@ use crate::{
         components::cover_job::{CoverJob, cover_job},
     },
     widgets::{
-        cover_card::{CardCover, CardRoom, draws_small_cover},
+        cover_card::{CardCover, CardRoom, PaneForm, draws_small_cover},
         cover_frost::{self, CardPictures, CardShape},
     },
 };
@@ -241,15 +241,19 @@ impl Nokkvi {
         }
     }
 
-    /// The shape of the card: tall where its pane stacks it
+    /// The shape of the card: tall where its pane stacks it, a strip where it
+    /// draws its three columns
     /// ([`in_pane`](crate::widgets::cover_card::in_pane)), square where the
     /// card in its pane (inside the pane's margin: the ground is squeezed to
     /// the card) is about as tall as wide ([`CardShape::beside_in`]), else
     /// wide.
     fn cover_card_shape(&self) -> CardShape {
         match self.card_site().map(|site| site.room()) {
-            Some(CardRoom::Pane { stacked: true, .. }) => CardShape::Tall,
-            Some(CardRoom::Pane { size, .. }) => CardShape::beside_in(size),
+            Some(CardRoom::Pane { size, form }) => match form {
+                PaneForm::Stacked => CardShape::Tall,
+                PaneForm::Wide => CardShape::Strip,
+                PaneForm::Beside => CardShape::beside_in(size),
+            },
             Some(CardRoom::Cover(_)) | None => CardShape::Wide,
         }
     }

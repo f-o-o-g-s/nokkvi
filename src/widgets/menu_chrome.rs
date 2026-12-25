@@ -46,6 +46,23 @@ pub(crate) fn tooltip_apart<'a, Message: 'a>(
         .boxed()
 }
 
+/// [`tooltip_apart`] for a sentence: its lines wrap at `width`.
+pub(crate) fn tooltip_wrapped<'a, Message: 'a>(
+    button: Element<'a, Message>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    gap: f32,
+    width: f32,
+) -> Element<'a, Message> {
+    let tip = container(text(label).size(11.0).font(theme::ui_font()))
+        .padding(4)
+        .width(iced::Length::Fit.max(width));
+    tooltip(button, tip, position)
+        .gap(gap)
+        .style(theme::container_tooltip)
+        .boxed()
+}
+
 /// A menu button with its tooltip ([`tooltip_on`]), left out while the
 /// button's menu is open and the tooltip [`tip_shows`] would not.
 pub(crate) fn menu_tooltip<'a, Message: 'a>(

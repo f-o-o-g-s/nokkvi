@@ -48,14 +48,51 @@ pub(super) fn icon_on(fill: Color, own: Color) -> Color {
 /// The least contrast of a lit key's icon on its fill.
 const LIT_CONTRAST: f32 = 4.5;
 
-/// One key. `tip` is where its tooltip opens, and how far off.
-fn mode_key(
-    key: ModeKey,
-    face: KeyFace,
-    ink: Ink,
-    tip: (Position, f32),
-) -> Element<'static, PlayerBarMessage> {
+/// Where a key's tooltip opens, how far off, and how much it can say: over the
+/// small cover the strip's badge ("RESAMPLED→96k"), elsewhere the sentence that
+/// explains it.
+#[derive(Clone, Copy)]
+struct Tip {
+    position: Position,
+    gap: f32,
+    sentence: bool,
+}
+
+/// The dot on a key whose mode is on and does not do what it says: Bit-Perfect
+/// while the sound is resampled all the same. In the lit icon's ink, on the
+/// accent.
+fn fault_dot(key: Size, color: Color) -> Element<'static, PlayerBarMessage> {
+    let side = if key.height >= KEY_WIDTH { 6.0 } else { 4.0 };
+    container(
+        container(Space::new().width(side).height(side)).style(move |_: &Theme| container::Style {
+            background: Some(color.into()),
+            border: Border {
+                radius: (side / 2.0).into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    )
+    .padding(side / 2.0)
+    .width(Length::Fixed(key.width))
+    .height(Length::Fixed(key.height))
+    .align_x(Alignment::End)
+    .boxed()
+}
+
+/// What `key` says on hover.
+fn said(key: &ModeKey, sentence: bool) -> String {
+    match &key.output {
+        Some(status) if sentence => format!("{}\n{}", key.tip, status.words),
+        Some(status) => format!("{}\n{}", key.tip, status.badge),
+        None => key.tip.to_owned(),
+    }
+}
+
+/// One key.
+fn mode_key(key: ModeKey, face: KeyFace, ink: Ink, tip: Tip) -> Element<'static, PlayerBarMessage> {
     let KeyFace { size, icon, radius } = face;
+    let words = said(&key, tip.sentence);
     let lit = key.on && key.enabled;
     let (fill, on_fill) = lit_colors();
     let glyph = svg_icon(key.icon, icon, if lit { on_fill } else { ink.small })
@@ -71,7 +108,14 @@ fn mode_key(
         };
         (faded(Color::BLACK, ground * whole), faded(edge, whole))
     };
-    let button = button(fixed_centered(glyph.boxed(), size.width, size.height))
+    let glyph = fixed_centered(glyph.boxed(), size.width, size.height).boxed();
+    let resampled = lit && key.output.as_ref().is_some_and(|output| output.resampled);
+    let dot = if resampled {
+        fault_dot(size, on_fill)
+    } else {
+        Space::new().boxed()
+    };
+    let button = button(Stack::with_children([glyph, dot]))
         .padding(0)
         .style(move |_: &Theme, _| button::Style {
             background: Some(ground.into()),
@@ -83,7 +127,6 @@ fn mode_key(
             ..Default::default()
         })
         .on_press_maybe(key.enabled.then_some(key.message));
-    let (position, gap) = tip;
     let face = HoverOverlay::new(button)
         .border_radius(radius)
         .on_accent_surface(lit)
@@ -91,11 +134,12 @@ fn mode_key(
     // Every key takes its own wheel, though only UI Sounds sets something
     // else with it than the card: one kind of widget whatever the mode and
     // its state.
-    widgets::menu_chrome::tooltip_apart(
+    widgets::menu_chrome::tooltip_wrapped(
         mouse_area(face).on_scroll(key.wheel).boxed(),
-        key.tip,
-        position,
-        gap,
+        words,
+        tip.position,
+        tip.gap,
+        TIP_WIDTH,
     )
 }
 
@@ -120,10 +164,15 @@ pub(super) fn side_keys(
         radius: theme::ui_radius_sm_player(),
     };
     let over_the_cover = KEYS_TO_COVER + BUTTON_INSET;
+    let over_cover = |gap| Tip {
+        position: Position::Right,
+        gap,
+        sentence: false,
+    };
     let column = |keys: Vec<ModeKey>, gap: f32| {
         iced::widget::Column::with_children(
             keys.into_iter()
-                .map(|key| mode_key(key, face, ink, (Position::Right, gap))),
+                .map(|key| mode_key(key, face, ink, over_cover(gap))),
         )
         .spacing(KEY_GAP)
         .boxed()
@@ -143,9 +192,40 @@ pub(super) fn side_keys(
     }
 }
 
+/// The wide card's keys in one row, `side` px square, in the menu's order: a
+/// new one opens at the left, so the others and the three dots after them stay
+/// where they are. Their tooltips open over the card's top edge, clear of the
+/// volume under them.
+pub(super) fn key_row(keys: CardKeys, side: f32, ink: Ink) -> Element<'static, PlayerBarMessage> {
+    let face = KeyFace {
+        size: Size::new(side, side),
+        icon: if side >= SMALL_BUTTON {
+            SMALL_ICON
+        } else {
+            14.0
+        },
+        radius: theme::ui_radius_sm_player(),
+    };
+    let tip = Tip {
+        position: Position::Top,
+        gap: 4.0,
+        sentence: true,
+    };
+    let keys = in_a_row(keys).map(|key| mode_key(key, face, ink, tip));
+    iced::widget::Row::with_children(keys)
+        .spacing(KEY_GAP)
+        .boxed()
+}
+
+/// `keys` from left to right in a row that ends where it is: the ones that
+/// came under the pointer open left of the others, the last one leftmost, so
+/// none moves.
+fn in_a_row(keys: CardKeys) -> impl Iterator<Item = ModeKey> {
+    keys.arrived.into_iter().rev().chain(keys.standing)
+}
+
 /// The small keys on the artist's line, each `width` wide, ending on the
-/// text's inset: the ones that came under the pointer open left of the
-/// others, the last one leftmost, so none moves.
+/// text's inset.
 pub(super) fn small_keys_line(
     keys: CardKeys,
     width: f32,
@@ -156,12 +236,12 @@ pub(super) fn small_keys_line(
         icon: SMALL_KEY_ICON.min(width - 3.0),
         radius: theme::ui_radius_xs_player(),
     };
-    let keys = keys
-        .arrived
-        .into_iter()
-        .rev()
-        .chain(keys.standing)
-        .map(|key| mode_key(key, face, ink, (Position::Bottom, 4.0)));
+    let tip = Tip {
+        position: Position::Bottom,
+        gap: 4.0,
+        sentence: true,
+    };
+    let keys = in_a_row(keys).map(|key| mode_key(key, face, ink, tip));
     container(iced::widget::Row::with_children(keys).spacing(SMALL_KEY_GAP))
         .padding(iced::Padding::default().right(BUTTON_INSET))
         .boxed()

@@ -21,6 +21,9 @@ use crate::theme;
 pub enum CardShape {
     /// The rows with the small cover at their right.
     Wide,
+    /// The same in three columns: a card 1140 px wide or more, as low as a
+    /// docked one.
+    Strip,
     /// The same on a card in a pane about as tall as it is wide
     /// ([`CardShape::beside_in`]).
     Square,
@@ -36,6 +39,9 @@ impl CardShape {
     const fn ground_size(self) -> (u32, u32) {
         match self {
             Self::Wide => (308, 86),
+            // The wide one drawn 14 times as wide as tall has every colour of
+            // the cover as a smear across a third of the window.
+            Self::Strip => (616, 44),
             Self::Square => (240, 240),
             Self::Tall => (172, 308),
         }
@@ -63,7 +69,7 @@ impl CardShape {
     /// that still uploads in the frame that draws it (2 MiB of RGBA).
     const fn tile_side(self) -> u32 {
         match self {
-            Self::Wide | Self::Square => 280,
+            Self::Wide | Self::Strip | Self::Square => 280,
             Self::Tall => 720,
         }
     }
@@ -289,7 +295,12 @@ mod tests {
 
     const LIGHT: Color = Color::from_rgb(0.92, 0.94, 0.93);
     const DARK: Color = Color::from_rgb(0.12, 0.13, 0.14);
-    const SHAPES: [CardShape; 3] = [CardShape::Wide, CardShape::Square, CardShape::Tall];
+    const SHAPES: [CardShape; 4] = [
+        CardShape::Wide,
+        CardShape::Strip,
+        CardShape::Square,
+        CardShape::Tall,
+    ];
 
     fn pixels(handle: &Handle) -> (u32, u32, Vec<Color>) {
         let Handle::Rgba {

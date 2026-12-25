@@ -47,7 +47,7 @@ fn rooms() -> impl Iterator<Item = CardRoom> {
 fn widest_keys(body: &Body, extras: Extras) -> f32 {
     match key_spot(body, extras) {
         KeySpot::Beside => keys_width(2),
-        KeySpot::Nowhere | KeySpot::UnderStars => 0.0,
+        KeySpot::Nowhere | KeySpot::UnderStars | KeySpot::Row => 0.0,
     }
 }
 
@@ -56,7 +56,7 @@ impl CardRoom {
     const fn pane(size: Size) -> Self {
         Self::Pane {
             size,
-            stacked: false,
+            form: PaneForm::Beside,
         }
     }
 
@@ -321,7 +321,7 @@ fn the_full_stacked_card_is_just_over_the_card_on_the_compact_step() {
     );
     let full = CardRoom::Pane {
         size: Size::new(PANE_STACKED_WIDTH, 712.0),
-        stacked: true,
+        form: PaneForm::Stacked,
     };
     assert!(!full.compact());
     let body = card_body(full);
@@ -384,12 +384,14 @@ fn a_docked_card_keeps_the_gap_on_the_pages_side() {
 /// the card never jumps while the pane's divider is dragged.
 #[test]
 fn the_space_above_a_panes_rows_grows_from_none() {
-    for width in [300.0, 558.0, 1274.0] {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The wide card is drawn larger first, so it fills a little more.
+    for (width, more) in [(300.0, 8.0), (558.0, 8.0), (1274.0, 24.0)] {
         let spare = |height: f32| rows_in_pane(Size::new(width, height)).spare;
         let least = PANE_MIN_CARD.height;
         assert_eq!(spare(least), 0.0, "{width}");
         assert!(spare(least + 1.0) <= 1.0, "{width}");
-        assert!(spare(least + 8.0) > 0.0, "{width}");
+        assert!(spare(least + more) > 0.0, "{width}");
     }
 }
 
@@ -431,6 +433,198 @@ fn a_tall_pane_puts_the_small_cover_above_the_rows() {
     for (width, height) in [(640.0, 1300.0), (553.0, 668.0), (668.0, 668.0)] {
         let tile = body(width, height).tile.expect("a small cover");
         assert!(tile.above, "{width} x {height}");
+    }
+}
+
+/// The quality line stands between repeat and previous, 12 px clear of each,
+/// and only where the codec fits there whole: not on the owner's card pane or
+/// the Gallery's, whose controls take the width. A wider card adds the bitrate
+/// and then the badge, by its width alone.
+#[test]
+fn the_quality_line_grows_with_the_card() {
+    use quality::Shows;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = RoundedModeGuard::set(RoundedMode::On);
+    let holds = Holds {
+        stars: true,
+        song: true,
+        extras: ALL_KEYS,
+        small_keys: false,
+    };
+    let shows = |width: f32| {
+        let (room, _) = in_pane_with(Size::new(width, 132.0), false);
+        let body = card_body(room);
+        let seats = Seats::new(&body, room.group_top(&body), holds, 0.0);
+        if body.columns.is_none() && seats.quality.width > 0.0 {
+            let repeat = Body::rows_inset(body.padding) + MODES_SIDE;
+            assert!(seats.quality.x >= repeat + SIDE_CLEAR, "{width}");
+            let end = seats.quality.x + seats.quality.width;
+            assert!(end + SIDE_CLEAR <= seats.transport.x + 0.01, "{width}");
+        }
+        Shows::in_room(seats.quality.width)
+    };
+    for width in [228.0, 330.0, 510.0, 558.0] {
+        assert_eq!(shows(width), None, "{width}");
+    }
+    assert!(shows(754.0) >= Some(Shows::Codec));
+    assert_eq!(shows(994.0), Some(Shows::All));
+    let mut last = None;
+    for width in 558..1140_u16 {
+        let now = shows(f32::from(width));
+        assert!(now >= last, "{width}: {last:?} to {now:?}");
+        last = now;
+    }
+    // The wide card always has the first two.
+    for width in 1140..2600_u16 {
+        assert!(
+            shows(f32::from(width)) >= Some(Shows::CodecAndRate),
+            "{width}"
+        );
+    }
+    assert_eq!(shows(1274.0), Some(Shows::All), "a 1280 px window");
+}
+
+/// The wide card's columns at the widths it was drawn for: a third of the
+/// card in the middle, 360 to 860 px of it, and as much at either side.
+#[test]
+fn the_wide_card_stands_in_three_columns() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let columns = |width: f32| {
+        let (room, scale) = in_pane_with(Size::new(width, 132.0), false);
+        assert_eq!(scale, 1.0, "{width}");
+        let body = card_body(room);
+        assert_eq!(body.tile, Some(Tile::beside(108.0)), "{width}");
+        let columns = body.columns.expect("the wide form");
+        (columns.side.round(), columns.middle.round())
+    };
+    // The card in a window of 1146, 1280, 1850 and 2560 px.
+    assert_eq!(columns(1140.0), (344.0, 380.0));
+    assert_eq!(columns(1274.0), (389.0, 425.0));
+    assert_eq!(columns(1844.0), (579.0, 615.0));
+    assert_eq!(columns(2554.0), (815.0, 851.0));
+    assert_eq!(columns(3440.0).1, 860.0);
+}
+
+/// The wide card starts where its right column holds all eight mode keys, the
+/// app menu beside them where the card carries it, and draws them as large as
+/// its other buttons once they fit so.
+#[test]
+fn the_wide_card_starts_where_its_keys_fit() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for (app_menu, step, larger) in [(false, 1140.0, 1236.0), (true, 1236.0, 1332.0)] {
+        assert_eq!(wide_step(app_menu), step);
+        let key = |width: f32| {
+            let (room, _) = in_pane_with(Size::new(width, 132.0), app_menu);
+            let body = card_body(room);
+            body.columns.map(|columns| columns.key(app_menu))
+        };
+        assert_eq!(key(step - 1.0), None, "{app_menu}: the tall card");
+        assert_eq!(key(step), Some(24.0), "{app_menu}");
+        assert_eq!(key(larger - 1.0), Some(24.0), "{app_menu}");
+        assert_eq!(key(larger), Some(28.0), "{app_menu}");
+    }
+}
+
+/// A pane pulled taller keeps its three columns until the rows would be drawn
+/// larger there, changes once, and its text is the same size on both sides of
+/// that change. (By the scaled width a 1844 px pane went back to rows wherever
+/// its scale passed 1.6.)
+#[test]
+fn a_wide_pane_pulled_taller_changes_its_card_once() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for width in [1140.0, 1274.0, 1500.0, 1844.0] {
+        let mut last: Option<(PaneForm, f32)> = None;
+        let mut changes = 0;
+        for height in 132..700_u16 {
+            let (room, scale) = in_pane_with(Size::new(width, f32::from(height)), false);
+            let CardRoom::Pane { form, .. } = room else {
+                unreachable!("a pane")
+            };
+            if let Some((before, size)) = last {
+                assert!(scale >= size, "{width} x {height} draws smaller");
+                if before != form {
+                    changes += 1;
+                    assert!(scale - size < 0.02, "{width} x {height}: {size} to {scale}");
+                }
+            }
+            last = Some((form, scale));
+        }
+        assert_eq!(changes, 1, "{width}");
+        assert_eq!(last.map(|(form, _)| form), Some(PaneForm::Beside));
+    }
+}
+
+/// Nothing on the wide card touches anything else, at any width, with every
+/// mode key there, the app menu and the three dots after them: eight keys and
+/// the dots take 21 px more than the right column has on the narrowest one,
+/// from the gap before it.
+#[test]
+fn nothing_on_the_wide_card_overlaps() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let holds = |extras| Holds {
+        stars: true,
+        song: true,
+        extras,
+        small_keys: false,
+    };
+    for mode in [RoundedMode::On, RoundedMode::Off] {
+        let _mode = RoundedModeGuard::set(mode);
+        for (dots, app_menu) in [(false, false), (true, false), (false, true), (true, true)] {
+            for width in (wide_step(app_menu) as u16..3000).step_by(7) {
+                let (room, _) = in_pane_with(Size::new(f32::from(width), 132.0), app_menu);
+                let body = card_body(room);
+                let extras = Extras {
+                    keys: true,
+                    dots,
+                    app_menu,
+                };
+                let seats = Seats::new(&body, room.group_top(&body), holds(extras), 0.0);
+                let toggle = |x| Rectangle {
+                    x,
+                    width: SMALL_BUTTON,
+                    ..seats.modes
+                };
+                let cover = Rectangle::new(
+                    Point::new(body.width - 120.0, 12.0),
+                    Size::new(108.0, 108.0),
+                );
+                let parts = [
+                    ("song", seats.song),
+                    ("stars", seats.stars),
+                    ("heart", seats.heart),
+                    ("seek", seats.seek),
+                    ("shuffle", toggle(seats.modes.x)),
+                    (
+                        "repeat",
+                        toggle(seats.modes.x + seats.modes.width - SMALL_BUTTON),
+                    ),
+                    ("transport", seats.transport),
+                    ("keys", seats.key_row),
+                    ("app menu", seats.app_menu),
+                    ("dots", seats.dots),
+                    ("volume", seats.volume),
+                    ("cover", cover),
+                ];
+                let card = Rectangle::with_size(Size::new(body.width, 132.0));
+                for (n, (name, at)) in parts.iter().enumerate() {
+                    if at.width == 0.0 {
+                        continue;
+                    }
+                    let inside = card.intersection(at).unwrap_or_default();
+                    assert!(
+                        (inside.width - at.width).abs() < 0.01
+                            && (inside.height - at.height).abs() < 0.01,
+                        "{name} at {width}: {at:?}"
+                    );
+                    for (other, beside) in &parts[n + 1..] {
+                        assert!(
+                            beside.width == 0.0 || at.intersection(beside).is_none(),
+                            "{name} and {other} at {width}: {at:?} {beside:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -610,17 +804,25 @@ fn the_mode_keys_move_no_transport_button_and_keep_the_volume_slider() {
             let body = card_body(room);
             let transport = 2.0 * body.m.skip + body.m.play + 2.0 * TRANSPORT_GAP;
             let today = (body.rows() - transport) / 2.0;
+            let holds = |extras| Holds {
+                stars: false,
+                song: true,
+                extras,
+                small_keys: false,
+            };
+            let without = Seats::new(&body, 0.0, holds(DOTS_ALONE), 0.0).transport;
             for extras in [ALL_KEYS, KEYS_AND_DOTS] {
                 if key_spot(&body, extras) != KeySpot::Beside {
                     continue;
                 }
                 for columns in [1, 2] {
                     let keys = keys_width(columns);
-                    let sides = Sides::new(&body, keys);
-                    assert_eq!(sides.left, Some(today), "{room:?}");
-                    assert_eq!(sides.slider.is_some(), body.slider.is_some(), "{room:?}");
-                    let volume = sides.volume_icon
-                        + sides
+                    let seats = Seats::new(&body, 0.0, holds(extras), keys);
+                    assert_eq!(seats.transport, without, "{room:?}");
+                    let fits = Volume::new(&body, keys);
+                    assert_eq!(fits.slider.is_some(), body.slider.is_some(), "{room:?}");
+                    let volume = fits.icon
+                        + fits
                             .slider
                             .map_or(0.0, |length| VOLUME_GAP + length + BUTTON_INSET);
                     assert!(
@@ -629,14 +831,11 @@ fn the_mode_keys_move_no_transport_button_and_keep_the_volume_slider() {
                         today - keys
                     );
                     // The icon keeps 4 px of air each side of its glyph.
-                    assert!(
-                        sides.volume_icon >= SMALL_ICON + 8.0 - 0.01,
-                        "{room:?}: {sides:?}"
-                    );
-                    assert!(sides.slider.is_none_or(|length| length >= VOLUME_MIN));
+                    assert!(fits.icon >= SMALL_ICON + 8.0 - 0.01, "{room:?}: {fits:?}");
+                    assert!(fits.slider.is_none_or(|length| length >= VOLUME_MIN));
                     // The speaker reads as one more transport button without
                     // the clear space repeat has: the slider gives that first.
-                    if sides.slider.is_some_and(|length| length > VOLUME_MIN) {
+                    if fits.slider.is_some_and(|length| length > VOLUME_MIN) {
                         let clear = today - keys - volume;
                         assert!(clear >= SIDE_CLEAR - 0.01, "{room:?}: {clear}");
                     }
@@ -884,6 +1083,7 @@ mod on_screen {
             rating_stars,
             mode_keys: NO_KEYS,
             keys: CardKeys::default(),
+            format_info: true,
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -1094,6 +1294,35 @@ mod on_screen {
         }
     }
 
+    /// The wide card is the same tree of widgets as the tall one, so crossing
+    /// the step keeps every one of them: a title's scroll, a held slider, the
+    /// star under the pointer.
+    #[tokio::test]
+    async fn the_wide_card_is_the_same_tree() {
+        fn shape(tree: &Tree) -> (iced::advanced::widget::tree::Tag, Vec<String>) {
+            let below = tree
+                .children
+                .iter()
+                .map(|tree| format!("{:?}", shape(tree)));
+            (tree.tag, below.collect())
+        }
+        let bar = playing_bar();
+        let grown = |room: CardRoom| {
+            let mut card = cover_card(keyed(&bar, room, NO_KEYS));
+            let mut tree = Tree::new(&card);
+            tree.diff(&mut card);
+            shape(&tree)
+        };
+        let tall = grown(super::super::in_pane(Size::new(1000.0, 132.0)).0);
+        assert_eq!(tall, grown(WIDE));
+        assert_eq!(tall, grown(CardRoom::Cover(Size::new(712.0, 712.0))));
+        assert_eq!(
+            tall,
+            grown(super::super::in_pane(Size::new(420.0, 620.0)).0),
+            "a stacked one"
+        );
+    }
+
     /// A drag of the volume outlives a pane that stacks the card under it,
     /// another surface picked and the mode keys coming to stand beside it:
     /// the rows keep their place in the tree, so the release still commits
@@ -1110,6 +1339,7 @@ mod on_screen {
                 rating_stars: true,
                 mode_keys,
                 keys: card_mode_keys(&bar, mode_keys, None),
+                format_info: true,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -1125,23 +1355,31 @@ mod on_screen {
         let frosted = CoverCardSurface::Frosted;
         let wide = Size::new(600.0, 172.0 + 2.0 * PANE_MARGIN);
         let all = CoverCardKeys::All;
-        for (pane, surface, keys) in [
-            (Size::new(420.0, 420.0), frosted, NO_KEYS),
-            (wide, TINTED, NO_KEYS),
-            (wide, frosted, all),
-            (Size::new(420.0, 420.0), frosted, all),
+        let columns = Size::new(1280.0, 132.0 + 2.0 * PANE_MARGIN);
+        for (from, pane, surface, keys) in [
+            (wide, Size::new(420.0, 420.0), frosted, NO_KEYS),
+            (wide, wide, TINTED, NO_KEYS),
+            (wide, wide, frosted, all),
+            (wide, Size::new(420.0, 420.0), frosted, all),
+            (wide, columns, frosted, NO_KEYS),
+            (wide, columns, frosted, all),
+            (columns, wide, frosted, NO_KEYS),
         ] {
-            let (mut before, room) = card(wide, frosted, NO_KEYS);
+            let (mut before, room) = card(from, frosted, NO_KEYS);
             let mut tree = Tree::new(&before);
             tree.diff(&mut before);
             let size = room.size();
             let limits = layout::Limits::new(Size::ZERO, size);
             before.layout(&mut tree, &renderer, &limits);
             let Body { m, padding, .. } = card_body(room);
-            let on_slider = Point::new(
-                size.width - padding - m.rows_height() - TILE_GAP - VOLUME_LENGTH / 2.0,
-                size.height - padding - m.transport_row / 2.0,
-            );
+            let on_slider = if room.wide() {
+                Point::new(size.width - 136.0 - 55.0, 94.0)
+            } else {
+                Point::new(
+                    size.width - padding - m.rows_height() - TILE_GAP - VOLUME_LENGTH / 2.0,
+                    size.height - padding - m.transport_row / 2.0,
+                )
+            };
             static HEADLESS: window::Headless = window::Headless;
             let mut bus = Bus::new();
             let [press, release] = click();
@@ -1421,6 +1659,7 @@ mod on_screen {
             rating_stars: true,
             mode_keys,
             keys: card_mode_keys(bar, mode_keys, None),
+            format_info: true,
             song_menu: (false, None),
             has_local_path: false,
             ground: CardGround::Theme,
@@ -1433,6 +1672,12 @@ mod on_screen {
         }
     }
 
+    /// The card of a 1280 px window's pane along its bottom.
+    const WIDE: CardRoom = CardRoom::Pane {
+        size: Size::new(1274.0, 132.0),
+        form: PaneForm::Wide,
+    };
+
     /// Seat `n` of eight keys: beside the small cover, or on the artist's
     /// line.
     fn seat(room: CardRoom, n: usize) -> Point {
@@ -1443,6 +1688,10 @@ mod on_screen {
         };
         let top = room.group_top(&body);
         let extras = super::ALL_KEYS;
+        if body.columns.is_some() {
+            // One row of 28 px keys that ends 16 px before the cover.
+            return Point::new(size.width - 136.0 - 14.0 - (7 - n) as f32 * 32.0, 52.0);
+        }
         if key_spot(&body, extras) == KeySpot::Beside {
             let key = key_size(body.m);
             let (column, line) = (n / COLUMN_KEYS, n % COLUMN_KEYS);
@@ -1462,8 +1711,8 @@ mod on_screen {
     }
 
     /// The rooms of every shape the keys take: the owner's pane, a cover, a
-    /// tall pane, a narrow cover, the least pane and a stacked one.
-    fn key_rooms() -> [CardRoom; 6] {
+    /// tall pane, a narrow cover, the least pane, a stacked one and a wide one.
+    fn key_rooms() -> [CardRoom; 7] {
         [
             super::super::in_pane(Size::new(574.0, 128.0)).0,
             CardRoom::Cover(Size::new(712.0, 712.0)),
@@ -1471,7 +1720,159 @@ mod on_screen {
             CardRoom::Cover(Size::new(420.0, 420.0)),
             super::super::in_pane(PANE_MIN_CARD).0,
             super::super::in_pane(Size::new(420.0, 620.0)).0,
+            WIDE,
         ]
+    }
+
+    /// A card in `room` whose song is a FLAC resampled to 96 kHz under
+    /// Bit-Perfect.
+    fn resampled_bar() -> PlayerBarViewData {
+        let mut bar = playing_bar();
+        bar.format_suffix = "flac".to_owned();
+        bar.sample_rate = 44_100;
+        bar.bitrate = 1411;
+        bar.bit_perfect_mode = nokkvi_data::types::player_settings::BitPerfectMode::Strict;
+        bar.bit_perfect_status = crate::state::BitPerfectStatus::Resampled {
+            device_rate: 96_000,
+        };
+        bar.bit_perfect_holder = Some("Zen".to_owned());
+        bar
+    }
+
+    /// The card says what the sound is only where it is asked to and has the
+    /// room: never over a cover, and never while a strip on screen does.
+    #[tokio::test]
+    async fn the_quality_line_is_drawn_where_it_has_the_room() {
+        let mut renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let bar = resampled_bar();
+        let mut drawn = |room: CardRoom, format_info| {
+            let data = CoverCardData {
+                format_info,
+                ..keyed(&bar, room, NO_KEYS)
+            };
+            let size = data.room.card(&card_body(room));
+            let size = Size::new(size.width as u32, size.height as u32);
+            crate::test_helpers::picture(&mut renderer, cover_card(data), size)
+        };
+        let pane = |width| super::super::in_pane_with(Size::new(width, 132.0), false).0;
+        for (room, has_it) in [
+            (WIDE, true),
+            (pane(994.0), true),
+            (pane(558.0), false),
+            (CardRoom::Cover(Size::new(712.0, 712.0)), false),
+        ] {
+            assert_eq!(drawn(room, true) != drawn(room, false), has_it, "{room:?}");
+        }
+    }
+
+    /// The elapsed time's tooltip has the whole line on every card, and what
+    /// the output device does to it where no key says so; the remaining time's
+    /// the song's length. A station and an empty card have neither.
+    #[test]
+    fn the_times_say_what_the_card_has_no_room_for() {
+        let bar = resampled_bar();
+        let line = "FLAC 44.1kHz · 1411kbps";
+        assert_eq!(quality::elapsed_tip(&bar, false).as_deref(), Some(line));
+        let whole = quality::elapsed_tip(&bar, true).expect("a tooltip");
+        assert!(
+            whole.starts_with(line) && whole.contains("by Zen"),
+            "{whole}"
+        );
+        assert_eq!(
+            quality::remaining_tip(&bar).as_deref(),
+            Some("Length: 3:20")
+        );
+        let empty = sample_data();
+        assert_eq!(quality::elapsed_tip(&empty, true), None);
+        assert_eq!(quality::remaining_tip(&empty), None);
+    }
+
+    /// Bit-Perfect's key wears a dot while the sound is resampled all the
+    /// same, on every kind of card, and none while it holds.
+    #[tokio::test]
+    async fn a_dot_on_the_bit_perfect_key_says_it_does_not_hold() {
+        let mut renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut drawn = |room: CardRoom, status| {
+            let bar = PlayerBarViewData {
+                bit_perfect_status: status,
+                ..resampled_bar()
+            };
+            let data = CoverCardData {
+                format_info: false,
+                ..keyed(&bar, room, CoverCardKeys::All)
+            };
+            let size = data.room.card(&card_body(room));
+            let size = Size::new(size.width.ceil() as u32, size.height.ceil() as u32);
+            crate::test_helpers::picture(&mut renderer, cover_card(data), size)
+        };
+        use crate::state::BitPerfectStatus::{Resampled, Unknown, Verified};
+        for room in key_rooms() {
+            let holds = drawn(room, Verified);
+            assert!(holds == drawn(room, Unknown), "{room:?}");
+            let resampled = drawn(
+                room,
+                Resampled {
+                    device_rate: 96_000,
+                },
+            );
+            assert!(holds != resampled, "{room:?}");
+        }
+    }
+
+    /// A left click on the song's text runs the metadata strip's Click Action,
+    /// a right one opens the song's menu there as before, and the empty stretch
+    /// after the text is no button. With the action off neither is the text.
+    #[tokio::test]
+    async fn a_click_on_the_song_runs_the_strips_action() {
+        use nokkvi_data::types::player_settings::StripClickAction;
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let was = crate::theme::strip_click_action();
+        let bar = playing_bar();
+        let right = [Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))];
+        for (action, clicks) in [
+            (StripClickAction::GoToQueue, 1),
+            (StripClickAction::DoNothing, 0),
+        ] {
+            crate::theme::set_strip_click_action(action);
+            for room in key_rooms() {
+                let body = card_body(room);
+                let song = if room == WIDE {
+                    Point::new(20.0, 44.0)
+                } else {
+                    let top = room.group_top(&body) + body.above_the_rows();
+                    Point::new(body.padding + 8.0, top + 10.0)
+                };
+                let sent = |events: &[Event], at| {
+                    run(&renderer, keyed(&bar, room, NO_KEYS), true, events, at).0
+                };
+                let clicked = |sent: Vec<PlayerBarMessage>| {
+                    sent.iter()
+                        .filter(|message| matches!(message, PlayerBarMessage::StripClicked))
+                        .count()
+                };
+                assert_eq!(clicked(sent(&click(), song)), clicks, "{action:?} {room:?}");
+                assert!(
+                    matches!(
+                        sent(&right, song)[..],
+                        [PlayerBarMessage::SetOpenMenu(Some(OpenMenu::Context {
+                            id: ContextMenuId::CoverCardSong,
+                            ..
+                        }))]
+                    ),
+                    "{room:?}"
+                );
+                if room == WIDE {
+                    let after = Point::new(300.0, song.y);
+                    assert_eq!(clicked(sent(&click(), after)), 0, "past the text");
+                }
+            }
+        }
+        crate::theme::set_strip_click_action(was);
     }
 
     /// The mode a press sent, by the message the bar's button for it sends.
@@ -1708,9 +2109,17 @@ mod on_screen {
         for room in key_rooms() {
             let body = card_body(room);
             let left = Body::rows_inset(body.padding);
-            let y = room.group_top(&body) + body.above_the_rows() + body.m.rows_height()
-                - body.m.transport_row / 2.0;
-            let play = left + body.rows() / 2.0;
+            let y = if room == WIDE {
+                52.0
+            } else {
+                room.group_top(&body) + body.above_the_rows() + body.m.rows_height()
+                    - body.m.transport_row / 2.0
+            };
+            let play = if room == WIDE {
+                room.size().width / 2.0
+            } else {
+                left + body.rows() / 2.0
+            };
             let step = body.m.play / 2.0 + TRANSPORT_GAP + body.m.skip / 2.0;
             for keys in [NO_KEYS, CoverCardKeys::All] {
                 let press = |x| {
@@ -1750,14 +2159,18 @@ mod on_screen {
             } else {
                 0.0
             };
-            let at = Point::new(
-                size.width
-                    - Body::rows_inset(body.padding)
-                    - body.beside()
-                    - taken
-                    - KEBAB_WIDTH / 2.0,
-                room.group_top(&body) + body.above_the_rows() + 10.0,
-            );
+            let at = if room == WIDE {
+                Point::new(size.width - 139.0, 52.0)
+            } else {
+                Point::new(
+                    size.width
+                        - Body::rows_inset(body.padding)
+                        - body.beside()
+                        - taken
+                        - KEBAB_WIDTH / 2.0,
+                    room.group_top(&body) + body.above_the_rows() + 10.0,
+                )
+            };
             let (sent, _) = run(&renderer, keyed(&bar, room, keys), true, &click(), at);
             sent.iter().any(|message| {
                 matches!(
@@ -1831,6 +2244,39 @@ fn the_small_text_is_brighter_on_a_picture() {
     let frosted = Ink::on(CoverCardSurface::Frosted);
     assert_eq!(frosted.small, cover_frost::small_ink(theme::fg0()));
     assert_eq!(frosted.main, theme::fg0());
+}
+
+/// The playhead shows on every frosted card. Under dark text (most themes'
+/// light palettes) the ground is about as light as the accent, so the played
+/// part takes the text's own colour, which the ground is made for: 4.5:1 on
+/// the darkest ground a cover can leave, and plainly apart from the track
+/// under it. Under light text the accent stays.
+#[test]
+fn the_played_part_shows_on_every_frost() {
+    let mut dark_text = 0;
+    for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
+        let ink = Ink::on_frost(theme.fg0);
+        let Some(played) = ink.played else {
+            assert!(cover_frost::ink_is_light(theme.fg0), "{name}/{mode}");
+            assert_eq!(ink.unplayed.a, 0.20, "{name}/{mode}");
+            continue;
+        };
+        dark_text += 1;
+        let ground = cover_frost::brightest_ground(ink.small);
+        let over = |ink: Color| {
+            let mix = |g: f32, i: f32| g + (i - g) * ink.a;
+            Color::from_rgb(
+                mix(ground.r, ink.r),
+                mix(ground.g, ink.g),
+                mix(ground.b, ink.b),
+            )
+        };
+        let reads = theme::contrast_ratio(over(played), ground);
+        assert!(reads >= 4.5, "{name}/{mode}: {reads:.2} on the ground");
+        let apart = theme::contrast_ratio(over(played), over(ink.unplayed));
+        assert!(apart >= 2.5, "{name}/{mode}: {apart:.2} from the track");
+    }
+    assert!(dark_text > 10, "{dark_text} palettes");
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it

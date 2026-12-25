@@ -812,15 +812,17 @@ pub(super) mod card {
     }
 
     /// A pane card with its cover beside the rows takes the ground nearest
-    /// its proportions: a strip the wide one, a card about as tall as it is
-    /// wide a square one (the wide ground stretched that tall came out in
+    /// its proportions: the wide card's three columns a strip, a card twice as
+    /// wide as tall the wide one, a card about as tall as it is wide a square
+    /// one (the wide ground stretched that tall came out in
     /// vertical streaks), and a pane taller than wide stacks.
     #[test]
     fn a_pane_card_takes_the_ground_nearest_its_proportions() {
         use crate::widgets::cover_frost::CardShape;
         let _guard = BarGuard::take();
         for (spec, shape) in [
-            ("col(78, main, now-playing-card)", CardShape::Wide),
+            ("col(78, main, now-playing-card)", CardShape::Strip),
+            ("col(60, main, now-playing-card)", CardShape::Wide),
             ("row(55, main, now-playing-card)", CardShape::Square),
             ("row(70, main, now-playing-card)", CardShape::Tall),
         ] {
@@ -845,7 +847,10 @@ pub(super) mod card {
     fn a_card_panes_ground_shape_follows_the_card_not_its_pane() {
         use crate::{
             update::bar_over_cover::CardSite,
-            widgets::{cover_card::CardRoom, cover_frost::CardShape},
+            widgets::{
+                cover_card::{CardRoom, PaneForm},
+                cover_frost::CardShape,
+            },
         };
         let _guard = BarGuard::take();
         let mut app = card_app(View::Albums, "row(55, main, now-playing-card)", false);
@@ -860,7 +865,7 @@ pub(super) mod card {
             let body = app.card_pane_body().expect("the card's pane");
             let CardRoom::Pane {
                 size,
-                stacked: false,
+                form: PaneForm::Beside,
             } = site.room()
             else {
                 continue;

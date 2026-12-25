@@ -1424,6 +1424,7 @@ impl Nokkvi {
             rating_stars: self.settings.player_bar_card_rating,
             mode_keys: self.settings.player_bar_card_keys,
             keys: self.standing_card_keys(bar),
+            format_info: widgets::track_info_strip::card_shows_format_info(),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

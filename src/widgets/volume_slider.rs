@@ -93,6 +93,8 @@ pub(crate) struct VolumeSlider<'a, Message> {
     horizontal: bool,
     /// The unfilled track's colour; `None` is `theme::bg0()`.
     track: Option<Color>,
+    /// The filled part's colour and the handle's; `None` is the variant's.
+    fill: Option<Color>,
 }
 
 impl<'a, Message> VolumeSlider<'a, Message> {
@@ -110,6 +112,7 @@ impl<'a, Message> VolumeSlider<'a, Message> {
             variant: SliderVariant::default(),
             horizontal: false,
             track: None,
+            fill: None,
         }
     }
 
@@ -175,6 +178,13 @@ impl<'a, Message> VolumeSlider<'a, Message> {
     /// `theme::bg0()` all but vanishes.
     pub(crate) fn track_color(mut self, color: Color) -> Self {
         self.track = Some(color);
+        self
+    }
+
+    /// The filled part's colour and the handle's, for a slider over a ground
+    /// the accent is lost on; `None` is the variant's own.
+    pub(crate) fn fill_color(mut self, color: Option<Color>) -> Self {
+        self.fill = color;
         self
     }
 
@@ -342,7 +352,7 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for VolumeSlider<'_,
         // visual feedback
         let volume = state.drag.display_value(self.volume);
 
-        let accent = self.variant.accent_color();
+        let accent = self.fill.unwrap_or_else(|| self.variant.accent_color());
         let border = crate::theme::border();
         let track_bg = self.track.unwrap_or_else(crate::theme::bg0);
 

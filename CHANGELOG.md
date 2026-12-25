@@ -23,6 +23,8 @@ All notable changes to this project will be documented in this file.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
+- A Now Playing card pane as wide as the window spreads into three columns: the song, the controls, then the mode keys and volume.
+- A card pane with room shows the song's codec, bitrate and bit-perfect badge, and clicking the song's name runs your Click Action.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 
 ### Changed
@@ -41,6 +43,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
