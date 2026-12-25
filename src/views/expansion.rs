@@ -150,6 +150,15 @@ impl<C: Clone> ExpansionState<C> {
         Some(found)
     }
 
+    /// The last place in `parents` a reload is to bring back, or
+    /// [`Self::close_if_gone`] closes what is there: the open parent's, and
+    /// that of one whose children are on their way.
+    pub fn last_open<P>(&self, parents: &[P], id_fn: impl Fn(&P) -> &str) -> Option<usize> {
+        let awaited = self.awaiting.as_deref();
+        let awaited = awaited.and_then(|id| parents.iter().position(|p| id_fn(p) == id));
+        self.open_index(parents, id_fn).max(awaited)
+    }
+
     /// Build the flattened list of parents + expanded children.
     ///
     /// Every row is borrowed. A view calls this on each frame (the display's

@@ -288,6 +288,12 @@ pub(crate) trait LoaderTarget {
         Self::library(app).len()
     }
 
+    /// The last row of [`Self::library`] that is open, or opens once its own
+    /// rows are here. Default: a view without inline expansion.
+    fn last_open(_app: &Nokkvi) -> Option<usize> {
+        None
+    }
+
     /// The highlighted row (the focus marker a click or a find-and-expand pin
     /// leaves), in terms a reload can find again: its parent row's id and its
     /// place under that parent. Read before a background reload replaces the
@@ -443,6 +449,11 @@ impl LoaderTarget for AlbumsTarget {
             .flat_index_of_parent(parent, &app.library.albums, |x| &x.id)
     }
 
+    fn last_open(app: &Nokkvi) -> Option<usize> {
+        let expansion = &app.albums_page.expansion;
+        expansion.last_open(&app.library.albums, |x| &x.id)
+    }
+
     fn flattened_len(app: &Nokkvi) -> usize {
         app.albums_page.expansion.flattened_len(&app.library.albums)
     }
@@ -530,6 +541,11 @@ impl LoaderTarget for ArtistsTarget {
         app.artists_page
             .expansion
             .flat_index_of_parent(parent, &app.library.artists, |x| &x.id)
+    }
+
+    fn last_open(app: &Nokkvi) -> Option<usize> {
+        let expansion = &app.artists_page.expansion;
+        expansion.last_open(&app.library.artists, |x| &x.id)
     }
 
     fn flattened_len(app: &Nokkvi) -> usize {
@@ -1143,10 +1159,11 @@ impl Nokkvi {
         Task::none()
     }
 
-    /// The background reload of a paged view: [`reload_rows`] from the top
-    /// and the row the viewport is on as the anchor. `None` for a view not
-    /// loaded yet (it fetches fresh on its first visit) or scrolled past
-    /// [`MAX_RELOAD_ROWS`] (it keeps its rows).
+    /// The background reload of a paged view: [`reload_rows`] from the top, or
+    /// down to the open row where that is further, and the row the viewport is
+    /// on as the anchor. `None` for a view not loaded yet (it fetches fresh on
+    /// its first visit) or scrolled past [`MAX_RELOAD_ROWS`] (it keeps its
+    /// rows).
     pub(crate) fn background_reload<T: PagedTarget>(&mut self) -> Option<Reload> {
         if T::library(self).is_empty() || self.reload_waits::<T>() {
             return None;
@@ -1157,6 +1174,13 @@ impl Nokkvi {
             Some(rows) => rows,
             None => reload_rows(slot_list, page_size),
         }?;
+        // An open row far from the view is to come back too, or it would close
+        // as one the server lost (`ExpansionState::close_if_gone`).
+        let page_size = page_size.max(1);
+        let through_open = T::last_open(self)
+            .map(|open| (open + 1).div_ceil(page_size) * page_size)
+            .filter(|rows| *rows <= MAX_RELOAD_ROWS);
+        let rows = rows.max(through_open.unwrap_or(0));
         Some(Reload {
             rows,
             anchor_id: T::viewport_row(self).map(|row| row.id),

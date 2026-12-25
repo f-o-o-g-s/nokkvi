@@ -955,6 +955,51 @@ fn a_reload_covers_the_rows_on_show() {
     assert_eq!(rows(&mut app), None);
 }
 
+/// An album is open far down and the user is back at the top. The reload of a
+/// server event did not reach the album, which closed as one the server lost,
+/// in the slots too. One whose songs are still on their way counts as open.
+#[test]
+fn a_reload_reaches_the_open_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let album = |app: &mut Nokkvi, message| {
+        let _ = app.update(Message::Albums(message));
+    };
+    for (as_list, songs_here) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = albums_list();
+        let total = 4 * PAGE;
+        (app.library.albums).set_first_page(albums_indexed(total), total);
+        app.albums_page.common.slot_list.list_for_test = as_list.then(shape);
+        app.resync_slot_counts();
+        album(&mut app, AlbumsMessage::FocusAndExpand(900));
+        let id = app.library.albums[900].id.clone();
+        let tracks = AlbumsMessage::TracksLoaded(id.clone(), songs(0, 0..12));
+        if songs_here {
+            album(&mut app, tracks.clone());
+        }
+        app.albums_page.common.slot_list.set_offset(3, total);
+        app.resync_slot_counts();
+
+        let reload = app.background_reload::<AlbumsTarget>().expect("a reload");
+        assert_eq!(reload.rows, 2 * PAGE, "as far as the album");
+        let message = crate::app_message::AlbumsLoaderMessage::Loaded {
+            result: Ok(albums_indexed(reload.rows)),
+            total_count: total,
+            background: true,
+            anchor_id: reload.anchor_id,
+            replace: None,
+        };
+        let _ = app.update(Message::AlbumsLoader(message));
+        if !songs_here {
+            album(&mut app, tracks);
+        }
+        assert!(
+            app.albums_page.expansion.is_expanded_parent(&id),
+            "closed: list {as_list}, songs here {songs_here}"
+        );
+        assert_eq!(app.albums_page.common.slot_list.cursor(), 3);
+    }
+}
+
 /// The Genres come whole. A server event reloads a list's behind its back.
 #[test]
 fn a_genres_list_stays_on_its_rows_through_a_reload() {
