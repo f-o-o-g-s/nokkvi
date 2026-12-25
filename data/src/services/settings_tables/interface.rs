@@ -548,7 +548,9 @@ define_settings! {
             ui_meta: {
                 label: "Card Position",
                 category: "Player",
-                subtitle: Some("Where the card sits on the cover."),
+                subtitle: Some(
+                    "Where the card sits on the cover. In Theater Mode it is always at the bottom.",
+                ),
                 options: CoverCardPosition::LABELS,
                 read_field: |d| d.player_bar_card_position.as_ref(),
             },

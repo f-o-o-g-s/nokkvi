@@ -249,15 +249,17 @@ fn only_a_layout_with_a_card_pane_docks_the_card() {
     }
 }
 
-/// Theater Mode and the login screen draw a bar of their own, or none.
+/// The login screen draws no player. Theater Mode draws the card itself, and
+/// the page behind it keeps the docked one's band.
 #[test]
-fn theater_and_the_login_screen_never_dock_the_card() {
+fn theater_and_the_login_screen_draw_no_docked_card() {
     let _guard = Look::shipped();
     let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
     assert_docked(&app, "before");
     app.theater.active = true;
     let _ = app.settle_pane_layout();
-    assert_bar(&app, "Theater Mode");
+    assert!(matches!(app.card_site(), Some(CardSite::Theater(_))));
+    assert_eq!(app.window_chrome_height(ChromeEdge::Bottom), 139.0);
     app.theater.active = false;
     let _ = app.settle_pane_layout();
     assert_docked(&app, "after it");
@@ -882,11 +884,11 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
     assert_eq!(list.cursor_on_show(), Some(row), "the window grew");
 
     // The card takes the bar's place with the window as it was.
-    app.theater.active = true;
+    app.screen = crate::Screen::Login;
     let _ = app.settle_pane_layout();
-    assert_bar(&app, "Theater Mode");
+    assert_bar(&app, "the login screen");
     let row = lowest_row_on_show(&mut app);
-    app.theater.active = false;
+    app.screen = crate::Screen::Home;
     let _ = app.settle_pane_layout();
     assert_docked(&app, "back from it");
     let list = &app.queue_page.common.slot_list;
@@ -960,8 +962,8 @@ fn the_cursors_row_stays_in_view_whatever_docks_the_card() {
 }
 
 /// A list that fills the window reads the docked player's height, which is
-/// settled after the message's first count: Theater Mode left over a window
-/// too small for the panes keeps the row in view all the same.
+/// settled after the message's first count: Theater Mode entered and left over
+/// a window too small for the panes keeps the row in view all the same.
 #[test]
 fn the_cursors_row_stays_in_view_as_theater_gives_the_card_back() {
     let _guard = Look::shipped();
@@ -973,9 +975,11 @@ fn the_cursors_row_stays_in_view_as_theater_gives_the_card_back() {
     sized(&mut app, 500.0, 900.0);
     assert_docked(&app, "too narrow for the panes");
     let toggle = || Message::Theater(TheaterMessage::Toggle);
-    let _ = app.update(toggle());
-    assert_bar(&app, "Theater Mode");
     let row = lowest_row_on_show(&mut app);
+    let _ = app.update(toggle());
+    assert!(matches!(app.card_site(), Some(CardSite::Theater(_))));
+    let list = &app.queue_page.common.slot_list;
+    assert_eq!(list.cursor_on_show(), Some(row), "behind Theater Mode");
     let _ = app.update(toggle());
     assert_docked(&app, "back from it");
     let list = &app.queue_page.common.slot_list;
@@ -1639,7 +1643,7 @@ mod one_card {
         let mut app = playing(SHIPPED_LAYOUT, 1280.0, 760.0);
         let card = app.card_site().and_then(|site| match site {
             CardSite::Pane(card) => Some(card),
-            CardSite::Dock(_) | CardSite::Cover(_) => None,
+            CardSite::Dock(_) | CardSite::Cover(_) | CardSite::Theater(_) => None,
         });
         let own = app.layout.pane_of(PanelKind::NowPlayingCard);
         let other = app.layout.pane_of(PanelKind::Main);

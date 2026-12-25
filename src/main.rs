@@ -889,10 +889,11 @@ impl Nokkvi {
         let theater_events = if self.theater.active {
             event::listen_with(|event, _status, _window| match event {
                 Event::Mouse(
-                    iced::mouse::Event::CursorMoved { .. }
-                    | iced::mouse::Event::WheelScrolled { .. }
-                    | iced::mouse::Event::ButtonPressed(_),
+                    iced::mouse::Event::CursorMoved { .. } | iced::mouse::Event::ButtonPressed(_),
                 ) => Some(Message::Theater(app_message::TheaterMessage::Activity)),
+                Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) => {
+                    Some(Message::Theater(app_message::TheaterMessage::Wheel))
+                }
                 _ => None,
             })
         } else {

@@ -3854,9 +3854,11 @@ impl Nokkvi {
     /// ([`Self::persist_pane_layout`]). A layout the user picked by hand
     /// under a rule stays until the rules name another one or let go.
     /// Never under the open editor, and a rule's layout the window has no
-    /// room for is passed over.
+    /// room for is passed over. Nor behind Theater Mode, which may have the
+    /// window fill the screen: another layout there could swap the player on
+    /// screen, and its way out reads the rules again.
     pub(crate) fn settle_auto_layout(&mut self) -> Task<Message> {
-        if self.layout.editing || self.screen != crate::Screen::Home {
+        if self.layout.editing || self.theater.active || self.screen != crate::Screen::Home {
             return Task::none();
         }
         let saved = self.saved_layouts();

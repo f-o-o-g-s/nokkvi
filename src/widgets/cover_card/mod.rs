@@ -67,8 +67,8 @@ use self::{geometry::*, ground::*, placed::Placed, rows::*, visualizer::Spot};
 pub(crate) use self::{
     geometry::{
         CardRoom, DOCK_BAND, DOCK_GAP, PANE_MARGIN, PANE_MIN_CARD, PaneForm, SHORT_CARD,
-        SHORT_DOCK_BAND, card_clip, card_fits, card_slid_rect, dock_frame, docked_in,
-        draws_small_cover, in_pane, pane_frame, rows_in_pane, stacks_small_cover,
+        SHORT_DOCK_BAND, card_clip, card_fits, card_gutter, card_slid_rect, dock_frame, docked_in,
+        draws_small_cover, gutter_within, in_pane, pane_frame, rows_in_pane, stacks_small_cover,
     },
     ground::{CardCover, CardGround},
     visualizer::CardVisualizer,

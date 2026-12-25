@@ -1007,7 +1007,12 @@ fn the_card_fits_wherever_its_compact_rows_do() {
 fn the_slide_takes_the_card_out_past_its_edge() {
     let cover = Rectangle::new(Point::new(0.0, 0.0), square(712.0));
     let rest = card_rect(cover, CoverCardPosition::Bottom);
-    let gone = card_slid_rect(cover, CoverCardPosition::Bottom, 1.0);
+    let gone = card_slid_rect(
+        cover,
+        CoverCardPosition::Bottom,
+        card_gutter(cover.size()),
+        1.0,
+    );
     assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
     assert_eq!(gone.size(), rest.size());
     // Top goes until its shadow, which falls down into the cover, has
@@ -1015,19 +1020,34 @@ fn the_slide_takes_the_card_out_past_its_edge() {
     // the cover's top (iced draws a container whose bounds overlap its
     // clip by any amount, and f32 sums leave a few 1e-5 px on some
     // sizes, such as this 559 px square).
-    let gone = card_slid_rect(cover, CoverCardPosition::Top, 1.0);
+    let gone = card_slid_rect(
+        cover,
+        CoverCardPosition::Top,
+        card_gutter(cover.size()),
+        1.0,
+    );
     assert!((gone.y + gone.height + card_halo() - cover.y).abs() < 0.01);
     let odd = Rectangle::new(Point::new(0.0, 240.0), square(559.0));
-    let gone = card_slid_rect(odd, CoverCardPosition::Top, 1.0);
+    let gone = card_slid_rect(odd, CoverCardPosition::Top, card_gutter(odd.size()), 1.0);
     assert!(gone.intersection(&odd).is_none(), "{gone:?} on {odd:?}");
 
     let slot = card_clip(cover, CoverCardPosition::Middle);
-    let gone = card_slid_rect(cover, CoverCardPosition::Middle, 1.0);
+    let gone = card_slid_rect(
+        cover,
+        CoverCardPosition::Middle,
+        card_gutter(cover.size()),
+        1.0,
+    );
     assert!(
         (gone.y - card_halo() - (slot.y + slot.height)).abs() < 0.01,
         "the card's shadow has left its slot: {gone:?} {slot:?}"
     );
-    let half = card_slid_rect(cover, CoverCardPosition::Middle, 0.5);
+    let half = card_slid_rect(
+        cover,
+        CoverCardPosition::Middle,
+        card_gutter(cover.size()),
+        0.5,
+    );
     let rest = card_rect(cover, CoverCardPosition::Middle);
     assert!(half.y > rest.y && half.y < slot.y + slot.height);
 }

@@ -77,10 +77,21 @@ pub(crate) enum FormatPlace {
 
 impl FormatPlace {
     pub(crate) fn now() -> Self {
-        let strip = theme::strip_in_pane()
-            || theme::show_top_bar_strip()
-            || theme::show_top_bar_under_strip()
-            || (theme::is_top_nav() && super::nav_bar::song_in_bar());
+        Self::beside(
+            theme::strip_in_pane()
+                || theme::show_top_bar_strip()
+                || theme::show_top_bar_under_strip()
+                || (theme::is_top_nav() && super::nav_bar::song_in_bar()),
+        )
+    }
+
+    /// Where it goes in Theater Mode, which draws no strip and no navigation.
+    pub(crate) fn in_theater() -> Self {
+        Self::beside(false)
+    }
+
+    /// Where it goes with a `strip` on screen, or none.
+    fn beside(strip: bool) -> Self {
         match (theme::strip_show_format_info(), strip) {
             (false, _) => Self::Nowhere,
             (true, true) => Self::Strip,

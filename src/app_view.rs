@@ -1028,6 +1028,7 @@ impl Nokkvi {
         let lifted_box = self.lifted_bar_box();
         let player_bar_width = match lifted_box {
             Some((host, _)) => Some(host.width),
+            None if self.theater_card().is_some() => None,
             None => lowered_bar_width.or_else(|| {
                 self.chrome_pane_width(Chrome::PlayerBar)
                     .map(|width| width / player_bar_scale)
@@ -1120,18 +1121,30 @@ impl Nokkvi {
         };
 
         // Theater Mode: the now-playing panel fills the window and the player
-        // bar rides above it. The nav, the strips, the elevated artwork and
+        // (the bar, or the Now Playing card) rides above it. The nav, the strips, the elevated artwork and
         // `main_content` are all left out (nothing is torn down by omitting
         // them: the split view, the editor and the search come back as they
         // were).
         if self.theater.active {
-            return self.theater_view(
-                self.player_bar_with_menu(
-                    widgets::player_bar(&player_bar_data, player_strip)
-                        .map(Message::PlayerBar)
-                        .boxed(),
+            let chrome = match self.card_site() {
+                Some(site @ CardSite::Theater(at)) => self.theater_card_chrome(
+                    self.card_pane_with_menu(
+                        self.card_at(&player_bar_data, site)
+                            .map(Message::PlayerBar)
+                            .boxed(),
+                    ),
+                    at,
                 ),
-            );
+                Some(CardSite::Cover(_) | CardSite::Pane(_) | CardSite::Dock(_)) | None => self
+                    .theater_bar_chrome(
+                        self.player_bar_with_menu(
+                            widgets::player_bar(&player_bar_data, player_strip)
+                                .map(Message::PlayerBar)
+                                .boxed(),
+                        ),
+                    ),
+            };
+            return self.theater_view(chrome);
         }
 
         // The chrome docked above `main_content`: the nav bar with the
@@ -1171,7 +1184,8 @@ impl Nokkvi {
                     .map(Message::PlayerBar)
                     .boxed(),
             ),
-            None => self.player_bar_with_menu(
+            // Theater Mode's is drawn above, with the rest of it.
+            Some(CardSite::Theater(_)) | None => self.player_bar_with_menu(
                 widgets::player_bar(&player_bar_data, player_strip)
                     .map(Message::PlayerBar)
                     .boxed(),
@@ -1218,7 +1232,10 @@ impl Nokkvi {
                 (Chrome::PlayerBar, Some(CardSite::Dock(_))) => {
                     crate::widgets::cover_card::dock_frame(bar, place.edge())
                 }
-                (Chrome::PlayerBar, Some(CardSite::Cover(_) | CardSite::Pane(_)) | None)
+                (
+                    Chrome::PlayerBar,
+                    Some(CardSite::Cover(_) | CardSite::Pane(_) | CardSite::Theater(_)) | None,
+                )
                 | (Chrome::NavBar, _) => bar,
             };
             let bar = self.chrome_with_handle(chrome, bar);
@@ -1241,7 +1258,8 @@ impl Nokkvi {
                             scaled,
                             self.card_margin_now().unwrap_or_default(),
                         ),
-                        Some(CardSite::Cover(_) | CardSite::Dock(_)) | None => scaled.boxed(),
+                        Some(CardSite::Cover(_) | CardSite::Dock(_) | CardSite::Theater(_))
+                        | None => scaled.boxed(),
                     });
                 }
             }
@@ -1314,8 +1332,10 @@ impl Nokkvi {
         );
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_site {
-            Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
-            Some(CardSite::Pane(_) | CardSite::Dock(_)) | None => {
+            Some(CardSite::Cover(place)) => {
+                Self::cover_card_layer(lifted_bar, place, &self.lifted_bar)
+            }
+            Some(CardSite::Pane(_) | CardSite::Dock(_) | CardSite::Theater(_)) | None => {
                 self.lifted_bar_layer(lifted_bar, lifted_box)
             }
         });
@@ -1439,16 +1459,14 @@ impl Nokkvi {
     /// its `OverflowPin` scissors the card to it and its `PointerGate` takes
     /// the pointer only inside it, and the card rises into place from past
     /// the cover's edge or from under its slot
-    /// ([`crate::widgets::cover_card::card_slid_rect`]) as the bar slides.
+    /// ([`crate::widgets::cover_card::card_slid_rect`]) as `chrome` slides:
+    /// the lifted bar's, or Theater Mode's.
     fn cover_card_layer<'a>(
-        &self,
         card: Option<Element<'a, Message>>,
         place: crate::update::bar_over_cover::CardPlace,
+        chrome: &impl crate::state::TransientChrome,
     ) -> Element<'a, Message> {
-        use crate::{
-            state::TransientChrome,
-            widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate},
-        };
+        use crate::widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate};
         let Some(card) = card else {
             return iced::widget::Space::new()
                 .width(Length::Fill)
@@ -1456,11 +1474,11 @@ impl Nokkvi {
                 .boxed();
         };
         let clip = place.clip;
-        let card_at = place.slid(self.lifted_bar.offset(std::time::Instant::now()));
+        let card_at = place.slid(chrome.offset(std::time::Instant::now()));
         let in_clip = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(card))
                 .position(iced::Point::new(card_at.x - clip.x, card_at.y - clip.y)),
-            self.lifted_bar.chrome.is_shown(),
+            chrome.motion().is_shown(),
         ))
         .width(Length::Fixed(clip.width))
         .height(Length::Fixed(clip.height));
@@ -1514,6 +1532,7 @@ impl Nokkvi {
             CardSite::Pane(card) | CardSite::Dock(card) => {
                 (None, card.center_y() < self.window.height / 2.0)
             }
+            CardSite::Theater(_) => (None, false),
         };
         cover_card::cover_card(CoverCardData {
             bar,
@@ -1521,7 +1540,12 @@ impl Nokkvi {
             rating_stars: self.settings.player_bar_card_rating,
             mode_keys: self.settings.player_bar_card_keys,
             keys: self.standing_card_keys(bar),
-            format_info: widgets::track_info_strip::FormatPlace::now(),
+            format_info: match site {
+                CardSite::Theater(_) => widgets::track_info_strip::FormatPlace::in_theater(),
+                CardSite::Cover(_) | CardSite::Pane(_) | CardSite::Dock(_) => {
+                    widgets::track_info_strip::FormatPlace::now()
+                }
+            },
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,
@@ -1552,6 +1576,8 @@ impl Nokkvi {
         let (scale, shown) = match site {
             CardSite::Cover(_) => (1.0, 1.0 - self.lifted_bar.offset(std::time::Instant::now())),
             CardSite::Pane(_) | CardSite::Dock(_) => (self.player_bar_scale(), 1.0),
+            // No mode is placed on it (`visualizer_slots_for`).
+            CardSite::Theater(_) => return None,
         };
         Some(crate::widgets::cover_card::CardVisualizer {
             viz: viz.clone(),
@@ -1693,10 +1719,10 @@ impl Nokkvi {
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
     /// `Stack`, because `Stack` matches child state by position: the panel,
-    /// the two bottom-band layers (real or placeholder), and the chrome, which
+    /// the two bottom-band layers (real or placeholder), and the `chrome`, which
     /// stays mounted at the same index and only moves.
-    fn theater_view<'a>(&'a self, player_bar: Element<'a, Message>) -> Element<'a, Message> {
-        use crate::widgets::{base_slot_list_layout::artwork_outer_bg, overflow_pin::OverflowPin};
+    fn theater_view<'a>(&'a self, chrome: Element<'a, Message>) -> Element<'a, Message> {
+        use crate::widgets::base_slot_list_layout::artwork_outer_bg;
 
         // The square artwork modes draw their square at the panel's own origin
         // (the slot-list layouts centre it and paint the letterbox), so the
@@ -1729,8 +1755,68 @@ impl Nokkvi {
             },
         );
 
-        let stack = self.bottom_band_layers(Stack::new().push(panel.boxed()));
+        self.bottom_band_layers(Stack::new().push(panel.boxed()))
+            .push(chrome)
+            .boxed()
+    }
 
+    /// Theater Mode's exit icon. Its own hover flag holds the chrome like the
+    /// player's does.
+    fn theater_exit_icon<'a>() -> Element<'a, Message> {
+        use crate::app_message::TheaterMessage;
+        iced::widget::mouse_area(crate::widgets::theater_corner::corner_button(
+            "assets/icons/minimize-2.svg",
+            Message::Theater(TheaterMessage::Exit),
+        ))
+        .on_enter(Message::Theater(TheaterMessage::CornerHover(true)))
+        .on_exit(Message::Theater(TheaterMessage::CornerHover(false)))
+        .boxed()
+    }
+
+    /// Theater Mode's chrome where the player is the Now Playing card: the
+    /// `card` bottom centre, drawn at `at.scale`, and the exit icon in the
+    /// window's corner at its own size ([`TheaterCard::corner`]), under the
+    /// card. Both only move, as the bar does; the card's layer is the lifted
+    /// one's (`cover_card_layer`), so a hidden or leaving card takes no press.
+    /// Always scaled, at 1 too: a window dragged past that size keeps the card
+    /// it has.
+    ///
+    /// [`TheaterCard::corner`]: crate::update::theater_card::TheaterCard::corner
+    fn theater_card_chrome<'a>(
+        &self,
+        card: Element<'a, Message>,
+        at: crate::update::theater_card::TheaterCard,
+    ) -> Element<'a, Message> {
+        use crate::{
+            state::TransientChrome,
+            widgets::{overflow_pin::OverflowPin, scaled::Scaled},
+        };
+        let icon = match at.corner(self.theater.offset(std::time::Instant::now())) {
+            Some(icon) => OverflowPin::new(Self::theater_exit_icon())
+                .position(icon.position())
+                .boxed(),
+            None => iced::widget::Space::new().boxed(),
+        };
+        let card = Scaled::new(
+            Self::cover_card_layer(Some(card), at.place, &self.theater),
+            at.scale,
+        );
+        Stack::new()
+            .push(icon)
+            .push(card.boxed())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .boxed()
+    }
+
+    /// Theater Mode's chrome where the player is a bar: the bar along the
+    /// bottom edge, the exit icon above its right end.
+    fn theater_bar_chrome<'a>(&self, player_bar: Element<'a, Message>) -> Element<'a, Message> {
+        use crate::widgets::{
+            overflow_pin::OverflowPin,
+            theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
+        };
+        let now = std::time::Instant::now();
         // The chrome is translated, never resized: a `Column` spacer would
         // squash a `Fixed`-height bar instead of moving it (and `pin` has the
         // same squash), so `OverflowPin` lays the bar out at full size and
@@ -1745,29 +1831,16 @@ impl Nokkvi {
         // slides out and back in under a parked cursor. `Idle` makes the bar
         // opaque to the pointer, so a right-click on it never reaches the
         // panel's menu beneath.
-        use crate::widgets::theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET, corner_button};
-        // The exit icon rides above the bar's right end and slides with it;
-        // its own hover flag holds the chrome like the bar's does.
-        let corner_row = container(
-            iced::widget::mouse_area(corner_button(
-                "assets/icons/minimize-2.svg",
-                Message::Theater(crate::app_message::TheaterMessage::Exit),
-            ))
-            .on_enter(Message::Theater(
-                crate::app_message::TheaterMessage::CornerHover(true),
-            ))
-            .on_exit(Message::Theater(
-                crate::app_message::TheaterMessage::CornerHover(false),
-            )),
-        )
-        .width(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Right)
-        .padding(iced::Padding {
-            top: 0.0,
-            right: CORNER_INSET,
-            bottom: CORNER_INSET,
-            left: 0.0,
-        });
+        // The exit icon rides above the bar's right end and slides with it.
+        let corner_row = container(Self::theater_exit_icon())
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .padding(iced::Padding {
+                top: 0.0,
+                right: CORNER_INSET,
+                bottom: CORNER_INSET,
+                left: 0.0,
+            });
         let chrome_h = widgets::player_bar::player_bar_height() + CORNER_BUTTON_SIZE + CORNER_INSET;
         let bar = iced::widget::mouse_area(player_bar)
             .on_enter(Message::Theater(
@@ -1779,15 +1852,11 @@ impl Nokkvi {
             .interaction(iced::mouse::Interaction::Idle);
         let chrome = column![corner_row, bar].width(Length::Fill);
         let offset = crate::update::theater::slide_offset(self.theater.chrome, now);
-        stack
-            .push(
-                OverflowPin::new(chrome)
-                    .position(iced::Point::new(
-                        0.0,
-                        self.window.height - chrome_h + offset * chrome_h,
-                    ))
-                    .boxed(),
-            )
+        OverflowPin::new(chrome)
+            .position(iced::Point::new(
+                0.0,
+                self.window.height - chrome_h + offset * chrome_h,
+            ))
             .boxed()
     }
 
@@ -2072,6 +2141,10 @@ impl Nokkvi {
         // the room for one is no place for them.
         let card_takes = |mode: widgets::visualizer::VisualizationMode| {
             self.card_site().is_some_and(|site| {
+                // Theater Mode's window is the picture: it plays there.
+                if matches!(site, CardSite::Theater(_)) {
+                    return false;
+                }
                 !mode.fills_panel() || widgets::cover_card::draws_small_cover(site.room())
             })
         };
@@ -2284,7 +2357,10 @@ impl Nokkvi {
                     self.theater.chrome,
                     std::time::Instant::now(),
                 );
-                (1.0 - offset) * widgets::player_bar::player_bar_height() + 12.0
+                match self.theater_card() {
+                    Some(card) => card.toast_reserve(offset),
+                    None => (1.0 - offset) * widgets::player_bar::player_bar_height() + 12.0,
+                }
             } else if self.screen == Screen::Home {
                 self.bottom_chrome_reserve()
                     .max(self.lifted_bar_on_window_bottom())

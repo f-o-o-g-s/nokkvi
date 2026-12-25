@@ -17,10 +17,14 @@ pub struct TheaterState {
     /// the window loses focus, so the bar returns on the next real activity
     /// rather than on refocus alone.
     pub last_activity: Option<Instant>,
-    /// The cursor is on the transient bar (its `mouse_area` enter / exit). Cleared on unfocus and exit, whose `on_exit` may never fire.
+    /// The cursor is on the transient bar, where the player is one (its `mouse_area` enter / exit). Cleared on unfocus and exit, whose `on_exit` may never fire.
     pub bar_hovered: bool,
     /// The cursor is on the corner exit icon riding above the bar.
     pub corner_hovered: bool,
+    /// The pointer moved or pressed since the chrome last went, so resting on
+    /// the Now Playing card it is aimed at it and holds it up. One parked
+    /// before that is not (`Nokkvi::theater_chrome_target`).
+    pub pointer_aims: bool,
     /// OS window focus, mirrored from `WindowFocused` / `WindowUnfocused`.
     pub window_focused: bool,
     /// Where the chrome is going, since when, and from what offset it left.
@@ -41,6 +45,7 @@ impl Default for TheaterState {
             last_activity: None,
             bar_hovered: false,
             corner_hovered: false,
+            pointer_aims: false,
             window_focused: true,
             chrome: ChromeMotion::Shown {
                 since: Instant::now(),

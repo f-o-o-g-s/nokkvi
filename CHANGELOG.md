@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 
 - The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
+- With the card as your player, Theater Mode shows it too, larger on a big screen; Up and Down set the volume there.
 
 ### Changed
 

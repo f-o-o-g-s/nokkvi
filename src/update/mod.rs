@@ -130,6 +130,7 @@ mod tests_queue_filter;
 mod tests_star_rating;
 mod text_input_dialog;
 pub(crate) mod theater;
+pub(crate) mod theater_card;
 mod toast;
 mod trawl_modal;
 mod tray;

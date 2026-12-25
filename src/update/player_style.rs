@@ -173,6 +173,8 @@ impl Nokkvi {
     /// player that is a bar and comes up over the cover as the card, the row
     /// that says so: Player Style reads Bar already.
     pub(crate) fn show_player_style_row(&mut self) -> Task<Message> {
+        // Settings already open behind Theater Mode would stay behind it.
+        let leave = self.exit_theater();
         self.open_menu = None;
         let lifted = matches!(self.card_site(), Some(CardSite::Cover(_)));
         let key = if lifted && self.player_style() != PlayerStyle::Card {
@@ -190,6 +192,6 @@ impl Nokkvi {
         if !self.settings_page.show_row(interface, key, &data) {
             tracing::warn!(" [SETTINGS] No Player Style row to open");
         }
-        Task::batch([open, Self::detail_pane_scroll_task()])
+        Task::batch([leave, open, Self::detail_pane_scroll_task()])
     }
 }

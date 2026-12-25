@@ -220,8 +220,9 @@ impl Nokkvi {
         if slots.card.is_some() {
             return match self.card_site() {
                 Some(CardSite::Cover(_)) => self.lifted_bar.offset(now) >= 1.0,
-                // In a pane or at the dock it never hides.
-                Some(CardSite::Pane(_) | CardSite::Dock(_)) | None => false,
+                // In a pane or at the dock it never hides, and Theater Mode's
+                // card draws none (`visualizer_slots_for`).
+                Some(CardSite::Pane(_) | CardSite::Dock(_) | CardSite::Theater(_)) | None => false,
             };
         }
         slots.bottom_band.is_none() && !self.over_cover_on_screen()
@@ -287,13 +288,7 @@ impl Nokkvi {
         if !self.theater.active {
             return false;
         }
-        let target = super::theater::chrome_target(
-            &self.theater,
-            now,
-            self.open_menu.is_some(),
-            self.theater_controls(),
-        );
-        self.theater.in_motion(target, now)
+        self.theater.in_motion(self.theater_chrome_target(now), now)
     }
 
     /// A sheet dissolving out, a synced sheet's glide still easing toward

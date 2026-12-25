@@ -1069,7 +1069,7 @@ pub(super) mod card {
 
     /// The card as a pane's panel is the player bar: no bar is docked, the
     /// card fills its pane, and its ground is read there with Over the Cover
-    /// off. Theater Mode has the bar, a pane or none.
+    /// off. Theater Mode draws a card of its own, a pane or none.
     #[test]
     fn a_card_pane_takes_the_docked_bars_place() {
         use nokkvi_data::types::pane_layout::Chrome;
@@ -1099,7 +1099,7 @@ pub(super) mod card {
         assert!(app.cover_card_tint_task().is_some());
 
         app.theater.active = true;
-        assert_eq!(app.card_pane_body(), None, "Theater Mode has its own bar");
+        assert_eq!(app.card_pane_body(), None, "Theater Mode has its own card");
     }
 
     /// The toasts and the bottom band ride on the card's rows in its pane,

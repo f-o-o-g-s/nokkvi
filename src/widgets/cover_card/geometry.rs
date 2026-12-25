@@ -1010,9 +1010,15 @@ const PANE_STACKED_FULL: Size = Size::new(
 /// The card's inset from the cover edge it sits on: its usual gutter, or on
 /// a cover too short for that, what the card leaves of the cover's height
 /// split in two, down to [`CARD_MIN_GUTTER`].
-pub(super) fn card_gutter(cover: Size) -> f32 {
+pub(crate) fn card_gutter(cover: Size) -> f32 {
+    gutter_within(cover, usual_gutter(cover.width))
+}
+
+/// `usual` as far as `cover` has the height for it ([`card_gutter`]). Theater
+/// Mode has a usual gutter of its own (`TheaterCard`).
+pub(crate) fn gutter_within(cover: Size, usual: f32) -> f32 {
     let spare = (cover.height - card_size(cover).height) / 2.0;
-    usual_gutter(cover.width).min(spare.max(CARD_MIN_GUTTER))
+    usual.min(spare.max(CARD_MIN_GUTTER))
 }
 
 /// Whether the card has room on `cover` with its gutters (its width floor
@@ -1027,10 +1033,11 @@ pub(crate) fn card_fits(cover: Size) -> bool {
 /// [`card_gutter`] below the cover's top edge (Top), centred on its height
 /// (Middle) or [`card_gutter`] above its bottom edge (Bottom).
 pub(crate) fn card_rect(cover: Rectangle, position: CoverCardPosition) -> Rectangle {
-    card_slid_rect(cover, position, 0.0)
+    card_slid_rect(cover, position, card_gutter(cover.size()), 0.0)
 }
 
-/// [`card_rect`] moved `offset` of the way out of sight (0 at rest, 1 gone),
+/// [`card_rect`], `gutter` off its edge ([`card_gutter`] on a cover), moved
+/// `offset` of the way out of sight (0 at rest, 1 gone),
 /// not cut to anything: Bottom down past the cover's bottom edge by its
 /// height and its gutter; Top up past its top edge by those and its
 /// shadow's reach, since the shadow falls down into the cover (stopped on
@@ -1041,10 +1048,10 @@ pub(crate) fn card_rect(cover: Rectangle, position: CoverCardPosition) -> Rectan
 pub(crate) fn card_slid_rect(
     cover: Rectangle,
     position: CoverCardPosition,
+    gutter: f32,
     offset: f32,
 ) -> Rectangle {
     let size = card_size(cover.size());
-    let gutter = card_gutter(cover.size());
     let y = match position {
         CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter + card_halo()),
         CoverCardPosition::Middle => {

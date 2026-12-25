@@ -1667,9 +1667,11 @@ pub enum TheaterMessage {
     Toggle,
     /// Leave Theater Mode (the theater panel's menu row).
     Exit,
-    /// A mouse move, wheel or press while active: keeps the bar (and the
+    /// A mouse move or press while active: keeps the player (and the
     /// cursor) on screen for another hold.
     Activity,
+    /// The wheel turned while active (`Nokkvi::handle_theater_wheel`).
+    Wheel,
     /// The cursor entered (`true`) or left (`false`) the bar.
     BarHover(bool),
     /// The cursor entered (`true`) or left (`false`) the corner exit icon

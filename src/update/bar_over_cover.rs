@@ -4,7 +4,7 @@
 //! [`Nokkvi::bar_place`] is the one answer to where the bar goes:
 //! [`BarPlace::Docked`] (today's behaviour, a Player Bar pane included),
 //! [`BarPlace::OverCover`] or [`BarPlace::Floating`]. Theater Mode keeps its
-//! own path and is never asked.
+//! own path (`theater_card.rs` for the Now Playing card) and is never asked.
 //!
 //! **Whether the bar is lifted never reads what is drawn**
 //! ([`Nokkvi::bar_lift_eligible`]): the setting, the screen, the layout's
@@ -30,7 +30,7 @@ use crate::{
     app_message::{ContextMenuId, OpenMenu},
     state::{BarFace, CardSpot, HIDE_DELAY, LiftedBarItem, LiftedBox, TransientChrome},
     theme::{self, PlayerDock, PlayerFace},
-    update::{components::Playing, layout::ChromePlace},
+    update::{components::Playing, layout::ChromePlace, theater_card::TheaterCard},
     widgets::cover_card::CardRoom,
 };
 
@@ -106,6 +106,9 @@ pub(crate) struct CardPlace {
     /// the Card Position setting, Bottom hung from the top edge on Browsing
     /// Art following a view, Bottom while floating.
     pub position: CoverCardPosition,
+    /// How far off that edge it sits
+    /// ([`card_gutter`](crate::widgets::cover_card::card_gutter) on a cover).
+    pub gutter: f32,
     /// What it is clipped to and takes the pointer inside
     /// ([`card_clip`](crate::widgets::cover_card::card_clip)): `area` on an
     /// edge, the card's own slot in the middle.
@@ -123,7 +126,7 @@ impl CardPlace {
     /// pointer's tests both read it
     /// ([`card_slid_rect`](crate::widgets::cover_card::card_slid_rect)).
     pub(crate) fn slid(&self, offset: f32) -> Rectangle {
-        crate::widgets::cover_card::card_slid_rect(self.area, self.position, offset)
+        crate::widgets::cover_card::card_slid_rect(self.area, self.position, self.gutter, offset)
     }
 
     /// Whether the card sits along the top of its cover, by the position in
@@ -139,6 +142,8 @@ impl CardPlace {
 /// Where the Now Playing card is drawn right now ([`Nokkvi::card_site`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum CardSite {
+    /// Theater Mode's, over its whole window ([`Nokkvi::theater_card`]).
+    Theater(TheaterCard),
     /// Lifted in Over the Cover's Card style: on a cover, or floating
     /// ([`Nokkvi::cover_card_place`]).
     Cover(CardPlace),
@@ -169,7 +174,9 @@ impl CardSite {
     /// the card of a pane as big.
     pub(crate) fn room(self) -> CardRoom {
         match self {
-            Self::Cover(place) => CardRoom::Cover(place.area.size()),
+            Self::Theater(TheaterCard { place, .. }) | Self::Cover(place) => {
+                CardRoom::Cover(place.area.size())
+            }
             Self::Pane(card) | Self::Dock(card) => {
                 crate::widgets::cover_card::in_pane(card.size()).0
             }
@@ -179,6 +186,7 @@ impl CardSite {
     /// Which of its places this is.
     pub(crate) fn spot(self) -> CardSpot {
         match self {
+            Self::Theater(_) => CardSpot::Theater,
             Self::Cover(_) => CardSpot::Cover,
             Self::Pane(_) => CardSpot::Pane,
             Self::Dock(_) => CardSpot::Dock,
@@ -289,10 +297,13 @@ impl Nokkvi {
     }
 
     /// What the player does at its dock right now: lifted off it
-    /// ([`Self::bar_lift_eligible`]), or its face there. Theater Mode and the
-    /// login screen know the bar alone.
+    /// ([`Self::bar_lift_eligible`]), or its face there. The login screen
+    /// knows the bar alone, and so does Theater Mode unless it draws the card:
+    /// the lists behind it keep the height the docked card leaves them then.
     fn player_dock(&self) -> PlayerDock {
-        if self.screen != crate::Screen::Home || self.theater.active {
+        if self.screen != crate::Screen::Home
+            || (self.theater.active && self.theater_card().is_none())
+        {
             return PlayerDock::Bar;
         }
         if self.bar_lift_eligible() {
@@ -412,7 +423,7 @@ impl Nokkvi {
     /// Whether the Now Playing card fits on `cover`: at least
     /// [`CARD_MIN_COVER_WIDTH`] wide, and as tall as the card with its
     /// gutter above and below.
-    fn cover_fits_card(cover: Rectangle) -> bool {
+    pub(super) fn cover_fits_card(cover: Rectangle) -> bool {
         cover.width >= CARD_MIN_COVER_WIDTH && crate::widgets::cover_card::card_fits(cover.size())
     }
 
@@ -588,16 +599,20 @@ impl Nokkvi {
         let docked = match self.card_site() {
             Some(CardSite::Dock(_)) => true,
             Some(CardSite::Pane(_)) => false,
-            Some(CardSite::Cover(_)) | None => return false,
+            Some(CardSite::Cover(_) | CardSite::Theater(_)) | None => return false,
         };
         // By the form the window has: a pane is fitted to it only later.
         let grows = self.card_hold.seat.is_some_and(|(_, was)| was.is_low())
             && matches!(self.player_form(), PlayerForm::Tall);
-        let docks = docked && !self.card_hold.at(CardSpot::Dock);
+        // Behind Theater Mode's card the pages have the docked one's band off
+        // them already (`player_dock`).
+        let docks =
+            docked && !self.card_hold.at(CardSpot::Dock) && !self.card_hold.at(CardSpot::Theater);
         docks || grows
     }
 
-    /// Where the Now Playing card is drawn right now: lifted on its cover or
+    /// Where the Now Playing card is drawn right now: in Theater Mode, which
+    /// hides every other place, lifted on its cover or
     /// floating, in a Now Playing Card pane, or docked in the bar's place;
     /// `None` where the player bar is drawn, or nothing is (the editor
     /// withholding the card). The one answer the drawing, the work its ground
@@ -605,8 +620,9 @@ impl Nokkvi {
     /// keeps its home dock (`chrome_place`), so no pane draws the card then,
     /// and a card in its pane is not at the dock.
     pub(crate) fn card_site(&self) -> Option<CardSite> {
-        self.cover_card_place()
-            .map(CardSite::Cover)
+        self.theater_card()
+            .map(CardSite::Theater)
+            .or_else(|| self.cover_card_place().map(CardSite::Cover))
             .or_else(|| self.card_pane_rect().map(CardSite::Pane))
             .or_else(|| self.docked_card_rect().map(CardSite::Dock))
     }
@@ -644,7 +660,7 @@ impl Nokkvi {
                 card,
                 clip: self.chrome_rect(Chrome::PlayerBar),
             },
-            CardSite::Cover(_) => return None,
+            CardSite::Cover(_) | CardSite::Theater(_) => return None,
         };
         let own = self.layout.pane_of(PanelKind::NowPlayingCard);
         let picks = |pane: Option<Pane>| pane.is_some() && pane == own;
@@ -681,6 +697,7 @@ impl Nokkvi {
             host,
             area,
             position,
+            gutter: crate::widgets::cover_card::card_gutter(area.size()),
             clip: crate::widgets::cover_card::card_clip(area, position),
         }
     }
@@ -903,12 +920,12 @@ impl Nokkvi {
         use nokkvi_data::types::player_settings::CoverCardKeys;
         let seat = self.card_site().map(|site| (site.spot(), site.room()));
         let was = self.card_hold.seat;
-        // The lifted card and the one that stands in the page are two
-        // widgets: neither says the pointer left the other. In its pane and
-        // at a dock it is one (`standing_card_layer`), which says no second
-        // time that the pointer is on it.
-        let lifted = |seat: Option<(CardSpot, _)>| seat.map(|(spot, _)| spot == CardSpot::Cover);
-        if lifted(seat) != lifted(was) {
+        let same_widget = match (seat, was) {
+            (Some((spot, _)), Some((was, _))) => spot.same_widget(was),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        if !same_widget {
             self.card_hold = crate::state::CardHold::default();
         } else if seat.map(|(_, room)| room) != was.map(|(_, room)| room) {
             self.card_hold.keys = None;
@@ -1023,9 +1040,12 @@ pub(crate) const CATCH_STRIP: f32 = 6.0;
 /// bottom: its line at iced's 1.3 line height, its padding and border, with
 /// a little air): a card or bar whose bottom, at rest, reaches into it sits
 /// under a toast.
-pub(crate) const TOAST_BAND: f32 = {
+pub(crate) const TOAST_BAND: f32 = TOAST_HEIGHT + 4.0;
+
+/// How high the toast strip is.
+pub(crate) const TOAST_HEIGHT: f32 = {
     use crate::app_view::{TOAST_BORDER, TOAST_PAD_Y, TOAST_TEXT_SIZE};
-    TOAST_TEXT_SIZE * 1.3 + 2.0 * (TOAST_PAD_Y + TOAST_BORDER) + 4.0
+    TOAST_TEXT_SIZE * 1.3 + 2.0 * (TOAST_PAD_Y + TOAST_BORDER)
 };
 
 /// Where the Bar style's lifted bar is at slide `offset` (0 shown, 1 hidden)
@@ -1542,7 +1562,9 @@ impl Nokkvi {
         let announce = match &now_playing {
             // The card always names the song.
             Some(LiftedBarItem::Song(_)) => {
-                self.cover_card_style() || theme::lifted_bar_names_song()
+                self.cover_card_style()
+                    || self.theater_card().is_some()
+                    || theme::lifted_bar_names_song()
             }
             Some(LiftedBarItem::Station(_)) => true,
             None => false,

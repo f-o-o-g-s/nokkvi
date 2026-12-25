@@ -356,6 +356,9 @@ impl Nokkvi {
     /// top takes them even over Settings: the key gate only lets them through
     /// for a list-taking modal, and the slot-list routing hands them to it.
     pub(crate) fn handle_edit_value(&mut self, up: bool) -> Task<Message> {
+        if let Some(volume) = self.theater_volume_key(up) {
+            return volume;
+        }
         match self.edit_value_route() {
             EditValueRoute::SettingsRow => {
                 if up {

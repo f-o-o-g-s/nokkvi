@@ -160,6 +160,24 @@ pub(crate) enum CardSpot {
     Pane,
     /// Docked along an edge.
     Dock,
+    /// Theater Mode's.
+    Theater,
+}
+
+impl CardSpot {
+    /// Whether the card there and the one at `other` are one widget, which
+    /// goes on where it was as the card moves: in its pane and at a dock it is
+    /// one (`standing_card_layer`), and says no second time that the pointer
+    /// is on it. The lifted card and Theater Mode's are widgets of their own,
+    /// and none says the pointer left another.
+    pub(crate) fn same_widget(self, other: Self) -> bool {
+        let widget = |spot| match spot {
+            Self::Cover => 0,
+            Self::Pane | Self::Dock => 1,
+            Self::Theater => 2,
+        };
+        widget(self) == widget(other)
+    }
 }
 
 /// The pointer resting on the Now Playing card (`Nokkvi.card_hold`), and

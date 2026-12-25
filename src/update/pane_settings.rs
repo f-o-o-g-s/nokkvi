@@ -629,11 +629,18 @@ impl Nokkvi {
             // stars and its seek bar's style. Where it sits and when it hides
             // are the lifted card's, and Over the Cover is the docked one's:
             // a card with a pane of its own stays in it.
+            //
+            // In Theater Mode only what the card there shows: another style
+            // would take the card from under the menu, and nothing is over a
+            // cover there.
             PanelKind::NowPlayingCard => {
-                let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::BarStyle)];
-                if self.layout.bar_panel().is_none() {
-                    groups.push(BAR_OVER_COVER);
-                    groups.extend(self.bar_over_cover_groups());
+                let mut groups = Vec::new();
+                if self.theater_card().is_none() {
+                    groups.push(PaneSettingGroup::Choices(PaneSetting::BarStyle));
+                    if self.layout.bar_panel().is_none() {
+                        groups.push(BAR_OVER_COVER);
+                        groups.extend(self.bar_over_cover_groups());
+                    }
                 }
                 groups.extend([
                     PaneSettingGroup::Choices(PaneSetting::CardSurface),
@@ -744,11 +751,15 @@ impl Nokkvi {
 
     /// Where the visualizer goes, on either menu of the card: the placement
     /// of the mode on right now, none while a Visualizer pane has every mode
-    /// whatever its placement, then Draw Over the Card's Cover while the card
+    /// whatever its placement, nor in Theater Mode, where it plays over the
+    /// cover, then Draw Over the Card's Cover while the card
     /// draws bars or a line and has its cover above the controls to put them
     /// on.
     fn card_visualizer_groups(&self) -> Vec<PaneSettingGroup> {
-        if self.visualizer_placement_now().is_none() || self.visualizer_panel_hosts() {
+        if self.visualizer_placement_now().is_none()
+            || self.visualizer_panel_hosts()
+            || self.theater_card().is_some()
+        {
             return Vec::new();
         }
         if matches!(

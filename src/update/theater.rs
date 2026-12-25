@@ -51,12 +51,14 @@ pub(crate) fn effective_prior_mode(
 }
 
 /// Where the chrome should be right now. `AutoHide` shows it while the
-/// window has focus and the cursor is on the bar, an overlay menu is open, or
+/// window has focus and the cursor is on the bar, something else holds it (an
+/// open overlay menu, what holds the Now Playing card:
+/// `Nokkvi::theater_chrome_target`), or
 /// there was activity within [`HIDE_DELAY`].
 pub(crate) fn chrome_target(
     state: &TheaterState,
     now: Instant,
-    menu_open: bool,
+    held: bool,
     setting: TheaterControls,
 ) -> bool {
     match setting {
@@ -66,7 +68,7 @@ pub(crate) fn chrome_target(
             state.window_focused
                 && (state.bar_hovered
                     || state.corner_hovered
-                    || menu_open
+                    || held
                     || activity_recent(state, now))
         }
     }
@@ -94,13 +96,12 @@ pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
     if !app.theater.active {
         return;
     }
-    let target = chrome_target(
-        &app.theater,
-        now,
-        app.open_menu.is_some(),
-        app.theater_controls(),
-    );
+    let target = app.theater_chrome_target(now);
     app.theater.steer(target, now);
+    if !target {
+        // The pointer that rested somewhere as the card went is parked there.
+        app.theater.pointer_aims = false;
+    }
 }
 
 /// What a hotkey does while Theater Mode is active. See
@@ -258,6 +259,11 @@ impl Nokkvi {
             TheaterMessage::Exit => self.exit_theater(),
             TheaterMessage::Activity => {
                 self.stamp_theater_activity();
+                self.theater.pointer_aims = self.theater.active;
+                Task::none()
+            }
+            TheaterMessage::Wheel => {
+                self.handle_theater_wheel();
                 Task::none()
             }
             TheaterMessage::PriorModeKnown(id, prior) => self.handle_prior_window_mode(id, prior),
@@ -300,6 +306,9 @@ impl Nokkvi {
         self.theater.last_activity = Some(now);
         self.theater.bar_hovered = false;
         self.theater.corner_hovered = false;
+        self.theater.pointer_aims = false;
+        // The home layout's card goes, and sends no leave.
+        self.card_hold = crate::state::CardHold::default();
         self.theater.chrome = ChromeMotion::Shown {
             since: now,
             from: 0.0,
@@ -346,15 +355,18 @@ impl Nokkvi {
         if !self.leave_theater_state() {
             return Task::none();
         }
+        // The layout rules held off while it was up (`settle_auto_layout`).
+        let ruled = self.auto_layout_timer();
         // Restore the window mode Theater Fills the Screen replaced. Taken even
         // without a window, so a stale prior never outlives this exit.
-        match (self.theater.prior_window_mode.take(), self.main_window_id) {
+        let restored = match (self.theater.prior_window_mode.take(), self.main_window_id) {
             (Some(prior), Some(id)) => {
                 self.theater.restore_sent = Some((prior, Instant::now()));
                 iced::window::set_mode(id, prior)
             }
             _ => Task::none(),
-        }
+        };
+        Task::batch([ruled, restored])
     }
 
     /// Keep the bar and the cursor on screen for another [`HIDE_DELAY`].
@@ -413,6 +425,8 @@ impl Nokkvi {
         // The bar unmounts, so its `on_exit` may never fire.
         self.theater.bar_hovered = false;
         self.theater.corner_hovered = false;
+        self.theater.pointer_aims = false;
+        self.card_hold = crate::state::CardHold::default();
         self.open_menu = None;
         true
     }
@@ -427,7 +441,11 @@ impl Nokkvi {
             HotkeyAction::ToggleBrowsingPanel => self.browsing_panel.is_some(),
             _ => false,
         };
+        // Up and Down set the volume there (`theater_volume_key`).
+        let sets_volume = matches!(action, HotkeyAction::EditUp | HotkeyAction::EditDown)
+            && self.theater_card().is_some();
         match theater_key_policy(action) {
+            TheaterKeyPolicy::ExitOnly if sets_volume => TheaterKeyPolicy::Passthrough,
             TheaterKeyPolicy::ExitThenPerform if already_on => TheaterKeyPolicy::ExitOnly,
             policy => policy,
         }
