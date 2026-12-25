@@ -27,10 +27,13 @@ use crate::{
 /// The window's shorter side that shows the card at its own size; a larger
 /// window draws it larger by as much.
 const OWN_SIZE_SIDE: f32 = 900.0;
-/// The most it is drawn larger: a 1440 px high window has it.
-const MAX_SCALE: f32 = 1.6;
-/// The gap under the card, in window pixels.
+/// The most it is drawn larger: a 4K screen at scale 1 has it.
+const MAX_SCALE: f32 = 2.4;
+/// The gap under the card, in window pixels, up to [`GAP_SCALE`].
 const GAP: f32 = 32.0;
+/// The card's scale past which its gap grows with it (a 1440 px high window),
+/// or it looks thin under so large a card.
+const GAP_SCALE: f32 = 1.6;
 
 /// The Now Playing card in Theater Mode ([`Nokkvi::theater_card`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,7 +57,7 @@ impl TheaterCard {
         );
         Self {
             area,
-            gutter: cover_card::gutter_within(area.size(), GAP / scale),
+            gutter: cover_card::gutter_within(area.size(), GAP / scale.min(GAP_SCALE)),
             scale,
         }
     }
@@ -72,8 +75,9 @@ impl TheaterCard {
     }
 
     /// The exit icon with the chrome `offset` of the way out of sight, in
-    /// window coordinates: in the window's corner, above the card where the
-    /// card at rest covers that corner (a narrow window), and out through the
+    /// window coordinates: in the window's corner, above the card's right end
+    /// where the card at rest covers that corner (a narrow window), and out
+    /// through the
     /// bottom edge as the card goes. `None` where a low window leaves no room
     /// above the card.
     pub(crate) fn corner(&self, offset: f32) -> Option<Rectangle> {
@@ -86,13 +90,17 @@ impl TheaterCard {
             Size::new(CORNER_BUTTON_SIZE, CORNER_BUTTON_SIZE),
         );
         let card = self.rest();
-        let y = if card.intersects(&icon) {
-            card.y - CORNER_INSET - CORNER_BUTTON_SIZE
+        let at = if card.intersects(&icon) {
+            Point::new(
+                card.x + card.width - CORNER_BUTTON_SIZE,
+                card.y - CORNER_INSET - CORNER_BUTTON_SIZE,
+            )
         } else {
-            icon.y
+            icon.position()
         };
-        (y >= 0.0).then_some(Rectangle {
-            y: y + offset * (window.height - y),
+        (at.y >= 0.0).then_some(Rectangle {
+            x: at.x,
+            y: at.y + offset * (window.height - at.y),
             ..icon
         })
     }

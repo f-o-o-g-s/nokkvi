@@ -137,17 +137,19 @@ fn a_bar_lifted_as_the_card_is_the_bar_in_theater_mode() {
 }
 
 /// Bottom centre, 32 px off the edge, larger on a larger window: at its own
-/// size up to a 900 px shorter side and 1.6 times it at most.
+/// size up to a 900 px shorter side. Past 1440 px the gap grows with it, so a
+/// 4K screen at scale 1 shows the picture a 1440 px one does.
 #[test]
 fn it_sits_bottom_centre_and_grows_with_the_window() {
     let _guard = BarGuard::take();
-    for (width, height, scale) in [
-        (1280.0, 720.0, 1.0),
-        (1920.0, 1080.0, 1.2),
-        (2560.0, 1440.0, 1.6),
-        (3840.0, 2160.0, 1.6),
-        (1080.0, 1920.0, 1.2),
-        (564.0, 1406.0, 1.0),
+    for (width, height, scale, gap) in [
+        (1280.0, 720.0, 1.0, 32.0),
+        (1920.0, 1080.0, 1.2, 32.0),
+        (2560.0, 1440.0, 1.6, 32.0),
+        (3840.0, 2160.0, 2.4, 48.0),
+        (7680.0, 4320.0, 2.4, 48.0),
+        (1080.0, 1920.0, 1.2, 32.0),
+        (564.0, 1406.0, 1.0, 32.0),
     ] {
         let app = theater(SHIPPED_LAYOUT, width, height);
         let at = card(&app);
@@ -155,7 +157,7 @@ fn it_sits_bottom_centre_and_grows_with_the_window() {
         let rest = at.rest();
         assert!(close(rest.center_x(), width / 2.0), "{width}: {rest:?}");
         assert!(
-            close(height - rest.y - rest.height, 32.0),
+            close(height - rest.y - rest.height, gap),
             "{width}x{height}: {rest:?}"
         );
         assert!(rest.width <= 616.0 * scale + 0.01, "{rest:?}");
@@ -209,7 +211,12 @@ fn the_exit_icon_stays_clear_of_the_card() {
     }
     let app = theater(SHIPPED_LAYOUT, 564.0, 1406.0);
     let at = icon(&app, 0.0);
-    assert!(close(at.y + at.height + CORNER_INSET, card(&app).rest().y));
+    let rest = card(&app).rest();
+    assert!(close(at.y + at.height + CORNER_INSET, rest.y));
+    assert!(
+        close(at.x + at.width, rest.x + rest.width),
+        "in line with its edge"
+    );
     assert!(icon(&app, 1.0).y >= 1406.0 - 0.01);
 }
 
