@@ -7,7 +7,7 @@ paths:
 
 # Widgets: Slot Lists
 
-The Queue can draw a scrolled list instead of slots: ui-queue-list.md.
+A view can draw a scrolled list instead of slots: ui-list.md, and ui-queue-list.md for the Queue's.
 
 ## Layout Constants (`slot_list.rs`)
 
