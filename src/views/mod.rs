@@ -26,6 +26,7 @@ mod radios_list;
 pub(crate) mod row_menu;
 pub(crate) mod settings;
 pub(crate) mod similar;
+mod similar_list;
 pub(crate) mod song_list_pane;
 pub(crate) mod songs;
 pub(crate) mod sort_api;

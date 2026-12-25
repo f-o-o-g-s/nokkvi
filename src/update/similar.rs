@@ -6,7 +6,7 @@
 use iced::Task;
 use nokkvi_data::{
     services::api::similar::TopSongsArtist,
-    types::{ItemKind, song::SongCover},
+    types::{ItemKind, library_lists::LibraryList, song::SongCover},
 };
 use tracing::{debug, info, warn};
 
@@ -36,8 +36,8 @@ impl ListTarget for SimilarTarget {
         Some(&mut app.similar_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Similar, false)
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {

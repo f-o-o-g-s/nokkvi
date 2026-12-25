@@ -5,7 +5,10 @@
 //! View rendering lives in `view.rs`; types live in `mod.rs`.
 
 use iced::Task;
-use nokkvi_data::{backend::songs::SongUIViewData, types::batch::BatchItem};
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{batch::BatchItem, list_columns::SongsListColumn},
+};
 
 use super::{
     super::{
@@ -31,13 +34,15 @@ impl SongsPage {
             SongsMessage::SlotList(msg) => {
                 use crate::widgets::SlotListPageMessage;
 
-                // For navigate up/down and set-offset, we need to trigger artwork loading
-                // after the state mutation. Detect these cases before delegating.
+                // For navigate up/down, set-offset and a click on an album's header, we
+                // need to trigger artwork loading after the state mutation. Detect these
+                // cases before delegating.
                 let needs_artwork_load = matches!(
                     msg,
                     SlotListPageMessage::NavigateUp
                         | SlotListPageMessage::NavigateDown
                         | SlotListPageMessage::SetOffset(_, _)
+                        | SlotListPageMessage::SelectRange(_, _)
                 );
                 match self.common.handle(msg, total_items) {
                     SlotListPageAction::ActivateCenter(force) => {
@@ -142,6 +147,23 @@ impl SongsPage {
                 self.context_menu_action(clicked_idx, entry, songs),
             ),
 
+            SongsMessage::AlbumMenuAction(items, entry) => {
+                // A row menu acts on the selection its row is in, so the album
+                // is ticked and the entry runs on its first song. Ticked
+                // whole already, with others or not, the ticks stay. The cursor
+                // stays too, as it does for a row's menu.
+                let ticked = &self.common.slot_list.selected_indices;
+                if !items.clone().all(|item| ticked.contains(&item)) {
+                    self.common.clear_multi_selection();
+                    let ticked = &mut self.common.slot_list.selected_indices;
+                    ticked.extend(items.clone());
+                }
+                (
+                    Task::none(),
+                    self.context_menu_action(items.start, entry, songs),
+                )
+            }
+
             // Routed up to root in `handle_songs` before this match runs;
             // arm exists only for exhaustiveness.
             SongsMessage::SetOpenMenu(_)
@@ -196,6 +218,20 @@ impl SongsPage {
             .collect();
         row_action(entry, MenuRow::Song(SongRow::Library(song)), &targets)
             .map_or(SongsAction::None, SongsAction::Row)
+    }
+
+    /// Whether the songs of an album stand together in the sort now: what
+    /// Album Headers need.
+    pub(crate) fn sorted_by_album(&self) -> bool {
+        matches!(
+            self.common.current_sort_mode,
+            SortMode::Album | SortMode::Artist
+        )
+    }
+
+    /// Whether the list has a header over each album's songs.
+    pub(crate) fn has_album_headers(&self) -> bool {
+        self.list_columns.has(SongsListColumn::AlbumHeaders) && self.sorted_by_album()
     }
 
     /// Convert SortMode to API string for ViewModel.

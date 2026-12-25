@@ -17,6 +17,8 @@
 //! `album_column_visible`, …) live here too, beside the renderer that consumes
 //! them. The queue view re-exports them for its existing unit tests.
 
+use std::collections::HashMap;
+
 use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{Row, column, container},
@@ -39,9 +41,9 @@ use super::{
 use crate::widgets::{
     SlotListPageMessage, SlotListView,
     drag_column::DragEvent,
-    list_layout::{ListGroup, ListMetrics},
+    list_layout::{ListGroup, ListMetrics, ListViewport},
     slot_list::{
-        RowChrome, SlotListConfig, SlotListRowContext, SlotListRowMetrics, SlotTextColumn,
+        RowChrome, SlotListConfig, SlotListRowContext, SlotListRowMetrics, SlotRows, SlotTextColumn,
     },
     text_measure::{TextFace, text_width},
 };
@@ -186,30 +188,85 @@ impl Figures {
     }
 }
 
+/// A song an album header can stand over, in the Queue and in Songs.
+pub(crate) trait HeadedSong {
+    fn album(&self) -> &str;
+    /// The album's own artist, where the server says one.
+    fn album_artist(&self) -> Option<&str>;
+    fn artist(&self) -> &str;
+    fn track(&self) -> Option<u32>;
+}
+
+macro_rules! impl_headed_song {
+    ($($song:ty),* $(,)?) => {$(
+        impl HeadedSong for $song {
+            fn album(&self) -> &str {
+                &self.album
+            }
+            fn album_artist(&self) -> Option<&str> {
+                self.album_artist.as_deref()
+            }
+            fn artist(&self) -> &str {
+                &self.artist
+            }
+            fn track(&self) -> Option<u32> {
+                self.track
+            }
+        }
+    )*};
+}
+impl_headed_song!(
+    QueueSongUIViewData,
+    nokkvi_data::backend::songs::SongUIViewData,
+);
+
 /// What an album header says over its songs.
-struct AlbumHeading {
-    album: String,
+pub(crate) struct AlbumHeading {
+    pub album: String,
     /// The album's artist: the server's, else the one its songs share, else
     /// "Various Artists".
-    artist: String,
+    pub artist: String,
     /// Any of its songs has a track number, so its rows keep a place for one.
-    numbered: bool,
+    pub numbered: bool,
 }
 
 impl AlbumHeading {
-    fn of(songs: &[&QueueSongUIViewData]) -> Self {
+    fn of<S: HeadedSong>(songs: &[&S]) -> Self {
         let first = songs.first();
         let named = first
-            .and_then(|song| song.album_artist.as_deref())
+            .and_then(|song| song.album_artist())
             .filter(|artist| !artist.is_empty());
         let shared = first
-            .map(|song| song.artist.as_str())
-            .filter(|artist| songs.iter().all(|song| song.artist == *artist));
+            .map(|song| song.artist())
+            .filter(|artist| songs.iter().all(|song| song.artist() == *artist));
         Self {
-            album: first.map(|song| song.album.clone()).unwrap_or_default(),
+            album: first
+                .map(|song| song.album().to_string())
+                .unwrap_or_default(),
             artist: named.or(shared).unwrap_or("Various Artists").to_string(),
-            numbered: songs.iter().any(|song| song.track.is_some()),
+            numbered: songs.iter().any(|song| song.track().is_some()),
         }
+    }
+
+    /// The headings of the albums on screen, by group, which their rows read
+    /// too: a song names its artist only where it is not the header's.
+    pub(crate) fn on_show<S: HeadedSong>(
+        view: &ListViewport,
+        songs: &(impl SlotRows<S> + ?Sized),
+    ) -> HashMap<usize, Self> {
+        let shown = view.visible_items();
+        let layout = view.layout();
+        let first = shown.clone().find_map(|item| layout.group_of(item));
+        let last = shown.rev().find_map(|item| layout.group_of(item));
+        let groups = first.zip(last).map(|(first, last)| first..last + 1);
+        groups
+            .unwrap_or(0..0)
+            .map(|group| {
+                let items = layout.groups()[group].items.clone();
+                let songs: Vec<_> = items.filter_map(|item| songs.row(item)).collect();
+                (group, Self::of(&songs))
+            })
+            .collect()
     }
 }
 
@@ -316,29 +373,9 @@ where
     let albums_layout = slot_list
         .list()
         .is_some_and(|list| list.viewport().layout().grouped());
-    // The headings of the albums on screen, which their rows read too: a song
-    // names its artist only where it is not the header's.
-    let headings: std::collections::HashMap<usize, AlbumHeading> = slot_list
+    let headings = slot_list
         .list()
-        .map(|list| {
-            let view = list.viewport();
-            let shown = view.visible_items();
-            let layout = view.layout();
-            let first = shown.clone().find_map(|item| layout.group_of(item));
-            let last = shown.rev().find_map(|item| layout.group_of(item));
-            let groups = first.zip(last).map(|(first, last)| first..last + 1);
-            groups
-                .unwrap_or(0..0)
-                .map(|group| {
-                    let songs: Vec<_> = layout.groups()[group]
-                        .items
-                        .clone()
-                        .filter_map(|item| songs.get(item))
-                        .collect();
-                    (group, AlbumHeading::of(&songs))
-                })
-                .collect()
-        })
+        .map(|list| AlbumHeading::on_show(list.viewport(), songs))
         .unwrap_or_default();
 
     // A list laid out in one-line rows is drawn in them; the slots never are.
@@ -875,7 +912,8 @@ where
                         .then(|| open(SongRowLink::Artist(song.artist_id.clone())));
                     (open(SongRowLink::Album(song.album_id.clone())), artist)
                 });
-            let content = album_header(heading, album, cover, selected, links, select, chrome);
+            let content =
+                album_header(heading, album, cover, selected, links, select, true, chrome);
             match &album_menu {
                 Some(menu) => menu(content, album.items.clone()),
                 None => content,
@@ -933,17 +971,22 @@ fn song_row_button<'a, M: Clone + 'static>(
     crate::widgets::slot_list::glow_overlay(slot_button, style, ctx)
 }
 
-/// An album's header: its cover, name and artist, with the songs' count and
-/// running time at the far end. In a narrow list the time makes room for the
-/// name, then the count. The whole header is one button that selects the
-/// album; `links` are the album's and the artist's pages.
-fn album_header<'a, M: Clone + 'static>(
+/// An album's header: its cover, name and artist and, where it is `counted`,
+/// the songs' count and running time at the far end. In a narrow list the time
+/// makes room for the name, then the count. The whole header is one button that
+/// selects the album; `links` are the album's and the artist's pages.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one of each thing a header shows or does"
+)]
+pub(crate) fn album_header<'a, M: Clone + 'static>(
     heading: &AlbumHeading,
     album: &ListGroup,
     cover: Option<Option<&'a iced::widget::image::Handle>>,
     selected: bool,
     links: Option<(M, Option<M>)>,
     select: M,
+    counted: bool,
     chrome: RowChrome,
 ) -> Element<'a, M> {
     // A raised row: the step an expanded album's children take in the library
@@ -968,8 +1011,8 @@ fn album_header<'a, M: Clone + 'static>(
             NameLink::to(title, album_link),
             Some(NameLink::to(heading.artist.clone(), artist_link)),
         ),
-        note: Some(NameLink::plain(format!("{count} · {time}"))),
-        short_note: Some(NameLink::plain(count)),
+        note: counted.then(|| NameLink::plain(format!("{count} · {time}"))),
+        short_note: counted.then(|| NameLink::plain(count)),
     };
     let card = chrome.height - chrome.card_padding.y();
     let sizes = RowSizes::new(card, &letters, false);
@@ -1016,7 +1059,7 @@ mod tests {
         let layout = crate::widgets::list_layout::ListLayout::new(&songs, metrics, true);
         let chrome = RowChrome::new(&SlotListConfig::default(), 56.0);
         let group = &layout.groups()[0];
-        let header = album_header(&heading, group, Some(None), false, None, (), chrome);
+        let header = album_header(&heading, group, Some(None), false, None, (), true, chrome);
         let texts = crate::views::header_row::shown::texts(header, width, 56.0, renderer);
         texts.into_iter().map(|(text, _)| text).collect()
     }

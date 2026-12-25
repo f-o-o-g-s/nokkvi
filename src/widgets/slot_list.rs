@@ -32,6 +32,16 @@ pub trait SlotRows<T> {
     fn row(&self, index: usize) -> Option<&T>;
 }
 
+impl<T, R: SlotRows<T> + ?Sized> SlotRows<T> for &R {
+    fn row_count(&self) -> usize {
+        (**self).row_count()
+    }
+
+    fn row(&self, index: usize) -> Option<&T> {
+        (**self).row(index)
+    }
+}
+
 impl<T> SlotRows<T> for [T] {
     fn row_count(&self) -> usize {
         self.len()

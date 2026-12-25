@@ -98,7 +98,8 @@ type Reorder<'a, Message> = (Box<dyn Fn(DragEvent) -> Message + 'a>, Option<usiz
 /// (`cross_pane_drag`). `header` draws the album headers a layout was asked
 /// for (`ListShape::albums`); an open parent is drawn by `render_item`, in its
 /// place and held at the top alike, and `open_disc` draws the line over a disc
-/// of it.
+/// of it. `beside` is the room the view puts beside a row (its Select column),
+/// kept free beside one that is not loaded yet.
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors slot_list_view_with_scroll, its counterpart for the slots"
@@ -108,6 +109,7 @@ pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
     view: &ListViewport,
     items: &(impl SlotRows<T> + ?Sized),
     config: &SlotListConfig,
+    beside: f32,
     on_list: impl Fn(SlotListPageMessage) -> Message + Clone + 'a,
     on_hover: SlotHoverCallback<'a, Message>,
     header: Option<&HeaderBuilder<'_, 'a, Message>>,
@@ -119,6 +121,7 @@ pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
         view,
         items,
         config,
+        beside,
         on_list,
         on_hover,
         header,
@@ -150,6 +153,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
         view,
         items,
         config,
+        0.0,
         on_list,
         on_hover,
         Some(header),
@@ -168,6 +172,7 @@ fn list_body<'a, T, Message: Clone + 'a>(
     view: &ListViewport,
     items: &(impl SlotRows<T> + ?Sized),
     config: &SlotListConfig,
+    beside: f32,
     on_list: impl Fn(SlotListPageMessage) -> Message + Clone + 'a,
     on_hover: SlotHoverCallback<'a, Message>,
     header: Option<&HeaderBuilder<'_, 'a, Message>>,
@@ -235,7 +240,9 @@ fn list_body<'a, T, Message: Clone + 'a>(
                 let mut ctx = chrome.context(sl, config, item, |sl| sl.viewport_offset == item);
                 ctx.metrics = RowChrome::new(config, metrics.letters).metrics;
                 let press = on_list.clone();
-                (missing_row(layout, &ctx, press), None, config.hover_wash)
+                let row = missing_row(layout, &ctx, press);
+                let row = container(row).padding(iced::Padding::ZERO.left(beside));
+                (row.boxed(), None, config.hover_wash)
             }
             ListRow::Song(_) => {
                 let Some((row, flash)) = item_row(item_index, chrome) else {
