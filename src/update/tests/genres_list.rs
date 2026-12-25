@@ -1,1 +1,219 @@
 //! The Genres view shown as a list.
+
+use nokkvi_data::types::{
+    ItemKind,
+    library_lists::LibraryList,
+    list_columns::{AlbumsListColumn, GenresListColumn},
+    player_settings::ListRowHeight,
+};
+
+use super::list_texts::{Shown, at, texts_of};
+use crate::{
+    Nokkvi, View,
+    app_message::Message,
+    test_helpers::*,
+    views::{GenresAction, GenresMessage, GenresPage},
+    widgets::{
+        SlotListPageMessage,
+        base_slot_list_layout::ArtworkBleed,
+        context_menu::{LibraryContextEntry, RowHolds},
+    },
+};
+
+/// Genres as a list of 40, the third of them "Electronic".
+fn app(row_height: ListRowHeight) -> Nokkvi {
+    let mut app = home_app();
+    app.current_view = View::Genres;
+    app.window.width = 1000.0;
+    app.window.height = 800.0;
+    let mut genres = genres_indexed(40);
+    let electronic = &mut genres[2];
+    electronic.name = "Electronic".into();
+    electronic.album_count = 690;
+    electronic.song_count = 6_831;
+    seed_genres(&mut app, genres);
+    app.settings.list_row_height = row_height;
+    app.settings.library_lists.set(LibraryList::Genres, true);
+    app.resync_slot_counts();
+    app
+}
+
+fn genres(app: &mut Nokkvi, message: GenresMessage) {
+    let _ = app.update(Message::Genres(message));
+}
+
+/// Open the third genre, with `count` albums of an artist each.
+fn open(app: &mut Nokkvi, count: usize) {
+    genres(app, GenresMessage::FocusAndExpand(2));
+    let albums = (1..=count).map(|n| {
+        let mut album = make_album(
+            &format!("a{n}"),
+            &format!("Record {n}"),
+            &format!("Band {n}"),
+        );
+        album.duration = Some(3_426.0);
+        album
+    });
+    let id = app.library.genres[2].id.clone();
+    genres(app, GenresMessage::AlbumsLoaded(id, albums.collect()));
+}
+
+fn shown(app: &Nokkvi, renderer: &iced::Renderer) -> Shown {
+    let data = app.build_genres_view_data(true, ArtworkBleed::NONE);
+    texts_of(app.genres_page.view(data, None), renderer)
+}
+
+/// The view is a list when Show as a List says so, and the cursor keeps its
+/// row both ways.
+#[test]
+fn genres_are_a_list_when_the_setting_says_so() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::TwoLines);
+    assert!(app.genres_page.common.slot_list.list().is_some());
+    genres(
+        &mut app,
+        GenresMessage::SlotList(SlotListPageMessage::SetOffset(30, Default::default())),
+    );
+    for list in [false, true, false] {
+        app.show_as_list(LibraryList::Genres, list);
+        app.resync_slot_counts();
+        let page = &app.genres_page.common;
+        assert_eq!(page.slot_list.list().is_some(), list);
+        assert_eq!(page.get_center_item_index(40), Some(30), "{list}");
+    }
+}
+
+/// An open genre says its counts under its name, once, and each album under it
+/// its artist and its time.
+#[tokio::test]
+async fn an_open_genre_reads_like_a_header() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for height in [ListRowHeight::OneLine, ListRowHeight::TwoLines] {
+        let mut app = app(height);
+        let closed = shown(&app, &renderer);
+        let name = at(&closed, "Electronic").expect("its name");
+        let albums = at(&closed, "690 albums").expect("its albums");
+        assert!(at(&closed, "6831 songs").is_some());
+        // The columns of figures line up on their right edges.
+        let others = at(&closed, "3 albums").expect("another's");
+        assert_eq!(others.x + others.width, albums.x + albums.width);
+
+        open(&mut app, 3);
+        let shown = shown(&app, &renderer);
+        let counts = at(&shown, "690 albums · 6831 songs").expect("its counts");
+        let opened = at(&shown, "Electronic").expect("its name");
+        assert_eq!(opened.x, name.x, "{height:?}");
+        assert!(counts.y > opened.y && counts.x == opened.x, "{height:?}");
+        assert!(at(&shown, "690 albums").is_none());
+        for text in ["Record 1", "Band 1", "57:06"] {
+            assert!(at(&shown, text).is_some(), "{text}, {height:?}");
+        }
+        // One line: the artist stands beside the album.
+        let (record, band) = (at(&shown, "Record 1"), at(&shown, "Band 1"));
+        let (record, band) = (record.expect("an album"), band.expect("its artist"));
+        assert!(band.x > record.x && (band.center_y() - record.center_y()).abs() < 4.0);
+    }
+}
+
+/// Its albums show the columns ticked for Albums' list, and count from one
+/// where Genres' Index is ticked.
+#[tokio::test]
+async fn its_albums_take_the_columns_of_albums() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    let columns = &mut app.genres_page.list_columns;
+    columns.set(GenresListColumn::Index, true);
+    let fourth = app.library.genres[3].name.clone();
+    let closed = shown(&app, &renderer);
+    open(&mut app, 3);
+    let albums = &mut app.albums_page.list_columns;
+    albums.set(AlbumsListColumn::Artist, false);
+    albums.set(AlbumsListColumn::SongCount, true);
+    let shown = shown(&app, &renderer);
+    assert!(at(&shown, "Band 1").is_none());
+    let counts = shown.iter().filter(|(text, _)| text == "10 songs").count();
+    assert_eq!(counts, 3);
+    // Opening moved no name, and the third album is "3".
+    let x = |shown: &Shown, text: &str| at(shown, text).expect("a name").x;
+    assert_eq!(x(&shown, &fourth), x(&closed, &fourth));
+    let row = at(&shown, "Record 3").expect("the third album").center_y();
+    let first = shown
+        .iter()
+        .filter(|(_, bounds)| (bounds.center_y() - row).abs() < 4.0)
+        .min_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    assert_eq!(first.map(|(text, _)| text.as_str()), Some("3"));
+}
+
+/// An album's stars rate it, a click on the last one lit clears them, and a
+/// genre has none.
+#[test]
+fn an_album_under_a_genre_takes_a_rating() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    open(&mut app, 3);
+    let genres = app.library.genres.to_vec();
+    let mut rate = |row: usize, stars: usize| {
+        let message = GenresMessage::ClickSetRating(row, stars);
+        app.genres_page.update(message, genres.len(), &genres).1
+    };
+    let action = rate(4, 5);
+    assert!(
+        matches!(&action, GenresAction::SetRating(id, ItemKind::Album, 5) if id == "a2"),
+        "{action:?}"
+    );
+    assert!(matches!(rate(0, 5), GenresAction::None));
+    app.genres_page.expansion.children[1].rating = Some(4);
+    let message = GenresMessage::ClickSetRating(4, 4);
+    let action = app.genres_page.update(message, genres.len(), &genres).1;
+    assert!(
+        matches!(&action, GenresAction::SetRating(_, _, 3)),
+        "{action:?}"
+    );
+}
+
+/// The list's menu shows a genre's albums and hides them again.
+#[test]
+fn the_menu_opens_and_closes_a_genre() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let entry = |open| LibraryContextEntry::Unfold {
+        holds: RowHolds::Albums,
+        open,
+    };
+    let offers = |menu: Vec<LibraryContextEntry>, wanted: bool| {
+        menu.iter().any(|entry| {
+            matches!(entry, LibraryContextEntry::Unfold { holds: RowHolds::Albums, open }
+                if *open == wanted)
+        })
+    };
+    assert!(offers(GenresPage::list_menu(false), false));
+    assert!(offers(GenresPage::list_menu(true), true));
+    let mut app = app(ListRowHeight::OneLine);
+    genres(&mut app, GenresMessage::ContextMenuAction(1, entry(false)));
+    let second = app.library.genres[1].id.clone();
+    assert!(app.genres_page.expansion.takes_children(&second));
+    open(&mut app, 3);
+    assert!(app.genres_page.expansion.is_expanded());
+    genres(&mut app, GenresMessage::ContextMenuAction(2, entry(true)));
+    assert!(!app.genres_page.expansion.is_expanded());
+}
+
+/// A genre of 690 albums asks for the covers of the rows on show, not for all.
+#[test]
+fn a_large_genre_asks_for_the_covers_on_show() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    open(&mut app, 690);
+    let wanted = app.genre_albums_on_show();
+    assert!((20..120).contains(&wanted.len()), "{}", wanted.len());
+    assert_eq!(wanted.first().map(|(id, ..)| id.as_str()), Some("a1"));
+    let list = SlotListPageMessage::ScrollListTo(0.5);
+    genres(&mut app, GenresMessage::SlotList(list));
+    let wanted = app.genre_albums_on_show();
+    assert!(wanted.len() < 150 && wanted.iter().any(|(id, ..)| id == "a345"));
+
+    app.show_as_list(LibraryList::Genres, false);
+    app.resync_slot_counts();
+    assert!(app.genre_albums_on_show().is_empty());
+}

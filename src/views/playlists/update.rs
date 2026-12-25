@@ -234,8 +234,20 @@ impl PlaylistsPage {
                                 ),
                             )
                         }
-                        // Only playlist rows carry the stars column.
-                        Some(SlotListEntry::Parent(_) | SlotListEntry::Child(..)) | None => {
+                        // A song's stars show in a list.
+                        Some(SlotListEntry::Child(song, _)) => {
+                            let current = song.rating.unwrap_or(0) as usize;
+                            (
+                                Task::none(),
+                                PlaylistsAction::SetRating(
+                                    song.id.clone(),
+                                    ItemKind::Song,
+                                    compute_rating_toggle(current, rating),
+                                ),
+                            )
+                        }
+                        // A server that rates no playlist, or no such row.
+                        Some(SlotListEntry::Parent(_)) | None => {
                             (Task::none(), PlaylistsAction::None)
                         }
                     }
@@ -247,6 +259,14 @@ impl PlaylistsPage {
                 PlaylistsMessage::NavigateAndExpandArtist(artist_id) => (
                     Task::none(),
                     PlaylistsAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
+                ),
+                PlaylistsMessage::NavigateAndExpandAlbum(album_id) => (
+                    Task::none(),
+                    PlaylistsAction::Common(CommonViewAction::NavigateAndExpandAlbum(album_id)),
+                ),
+                PlaylistsMessage::NavigateAndExpandGenre(genre_name) => (
+                    Task::none(),
+                    PlaylistsAction::Common(CommonViewAction::NavigateAndExpandGenre(genre_name)),
                 ),
 
                 PlaylistsMessage::SetCustomArtwork(id, name) => {
@@ -288,13 +308,17 @@ impl PlaylistsPage {
                     Task::none(),
                     self.track_menu_action(clicked_idx, entry, playlists),
                 ),
+                PlaylistsMessage::PlaylistContextAction(
+                    row,
+                    PlaylistContextEntry::Library(LibraryContextEntry::Unfold { .. }),
+                ) => self.update(PlaylistsMessage::FocusAndExpand(row), total_items, playlists),
                 PlaylistsMessage::PlaylistContextAction(clicked_idx, entry) => (
                     Task::none(),
                     self.playlist_menu_action(clicked_idx, entry, playlists),
                 ),
                 // Routed up to root in `handle_playlists` before this match runs.
                 PlaylistsMessage::SetOpenMenu(_)
- | PlaylistsMessage::List(_)
+                | PlaylistsMessage::List(_)
                 | PlaylistsMessage::Roulette
                 | PlaylistsMessage::ArtworkColumnDrag(_)
                 | PlaylistsMessage::ArtworkColumnVerticalDrag(_)

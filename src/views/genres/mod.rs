@@ -5,6 +5,7 @@
 //!
 //! Module layout:
 //! - `mod.rs`: types (Page, Message, Action, ViewData), trait impls, public re-exports
+//! - `list.rs`: the rows while the view is a list
 //! - `update.rs`: `impl GenresPage { fn update, fn resolve_artwork_action }`
 //! - `view.rs`: `impl GenresPage { fn view, fn render_genre_row, fn render_album_row }`
 
@@ -26,6 +27,7 @@ use crate::{
     widgets::{self, SlotListPageState, view_header::SortMode},
 };
 
+mod list;
 mod update;
 mod view;
 
@@ -57,10 +59,11 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct GenresViewData<'a> {
-    /// The columns its rows and the rows under them show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
+    /// Those of an open genre's albums there (`Nokkvi::child_album_ticks`).
+    pub(crate) album_columns: super::library_row::RowTicks,
     pub genres: &'a [GenreUIViewData],
     pub genre_artwork: &'a HashMap<String, image::Handle>,
     pub genre_collage_artwork: &'a HashMap<String, Vec<image::Handle>>,
@@ -95,8 +98,9 @@ pub enum GenresMessage {
     // Slot list navigation (consolidated)
     SlotList(crate::widgets::SlotListPageMessage),
 
-    // Mouse click on heart
-    ClickToggleStar(usize), // item_index
+    // Mouse click on an album's star/heart
+    ClickSetRating(usize, usize), // (item_index, rating 1-5)
+    ClickToggleStar(usize),       // item_index
 
     // Context menu
     ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
@@ -160,6 +164,8 @@ pub enum GenresAction {
     ExpandGenre(String),
     LoadArtwork(String), // genre_id - load artwork for centered genre on slot list scroll
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
+    /// Set an absolute rating on a child album (item_id, kind, rating).
+    SetRating(String, ItemKind, usize),
     /// Persist a column-visibility toggle change. Root forwards to the
     /// settings service so the new value survives across launches.
     ColumnVisibilityChanged(GenresColumn, bool),

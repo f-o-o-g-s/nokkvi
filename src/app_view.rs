@@ -2506,6 +2506,7 @@ impl Nokkvi {
         let chrome = self.library_page_chrome(LibraryPage::Genres);
         views::GenresViewData {
             columns: self.list_ticks(LibraryList::Genres),
+            album_columns: self.child_album_ticks(),
             genres: &self.library.genres,
             genre_artwork: &self.artwork.genre.mini.snapshot,
             genre_collage_artwork: &self.artwork.genre.collage.snapshot,
@@ -2531,6 +2532,7 @@ impl Nokkvi {
         let chrome = self.library_page_chrome(LibraryPage::Playlists);
         views::PlaylistsViewData {
             columns: self.list_ticks(LibraryList::Playlists),
+            song_columns: self.child_song_ticks(),
             playlists: &self.library.playlists,
             playlist_artwork: &self.artwork.playlist.mini.snapshot,
             playlist_collage_artwork: &self.artwork.playlist.collage.snapshot,

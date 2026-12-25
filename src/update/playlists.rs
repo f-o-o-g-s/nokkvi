@@ -3,11 +3,17 @@
 use std::collections::HashSet;
 
 use iced::Task;
-use nokkvi_data::{backend::playlists::PlaylistUIViewData, types::batch::BatchItem};
+use nokkvi_data::{
+    backend::playlists::PlaylistUIViewData,
+    types::{ItemKind, batch::BatchItem, library_lists::LibraryList},
+};
 use tracing::{debug, error, info};
 
 use super::{
-    components::{RowItems, session_expired_message},
+    components::{
+        ArtworkGate, RowItems, children_on_show, session_expired_message, song_cover_entry,
+        song_cover_tasks,
+    },
     list_target::{ListTarget, tree_items},
 };
 use crate::{
@@ -49,8 +55,8 @@ impl ListTarget for PlaylistsTarget {
         Some(&mut app.playlists_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Playlists, false)
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {
@@ -344,6 +350,22 @@ impl Nokkvi {
         Task::batch([task, self.prefetch_active_playlist_custom_cover()])
     }
 
+    /// The songs under an open playlist whose covers its list wants now: those
+    /// on show, where Songs' list has a thumbnail.
+    pub(crate) fn playlist_songs_on_show(
+        &self,
+    ) -> Vec<&nokkvi_data::backend::songs::SongUIViewData> {
+        if !self.child_song_ticks().cover {
+            return Vec::new();
+        }
+        let page = &self.playlists_page;
+        let playlists = &self.library.playlists;
+        children_on_show(&page.common.slot_list, &page.expansion, playlists, |p| {
+            &p.id
+        })
+        .collect()
+    }
+
     /// Load the artwork of the playlist rows on screen: the full collage
     /// for the playlist at `center_index` (an index into the playlist
     /// buffer, the row the artwork panel shows), a mini for every other
@@ -358,6 +380,7 @@ impl Nokkvi {
         if total == 0 {
             return Task::none();
         }
+        let albums_vm = shell.albums().clone();
 
         // Centered playlist gets the full collage fetch (mini +
         // 9 tiles for the right-side panel); every other visible
@@ -418,6 +441,17 @@ impl Nokkvi {
             tasks.push(Task::done(Message::Artwork(
                 ArtworkMessage::LoadPlaylistCustomLarge(id),
             )));
+        }
+
+        let songs = self.playlist_songs_on_show();
+        if !songs.is_empty() {
+            let mode = self.settings.track_artwork;
+            let (queued, covers) =
+                song_cover_tasks(songs, &ArtworkGate::new(&self.artwork), albums_vm, |song| {
+                    song_cover_entry(song, &song.updated_at, mode)
+                });
+            self.claim_minis(queued);
+            tasks.extend(covers);
         }
 
         Task::batch(tasks)
@@ -568,12 +602,13 @@ impl Nokkvi {
                 return self.toggle_star_with_revert_task(item_id, kind, star);
             }
             PlaylistsAction::SetRating(item_id, kind, new_rating) => {
-                let current = Self::find_current_rating(
-                    &self.library.playlists,
-                    &item_id,
-                    |p| &p.id,
-                    |p| p.rating,
-                );
+                let current = if kind == ItemKind::Song {
+                    let songs = &self.playlists_page.expansion.children;
+                    Self::find_current_rating(songs, &item_id, |s| &s.id, |s| s.rating)
+                } else {
+                    let playlists = &self.library.playlists;
+                    Self::find_current_rating(playlists, &item_id, |p| &p.id, |p| p.rating)
+                };
                 return self.set_item_rating_task(item_id, kind, new_rating, current);
             }
             PlaylistsAction::RemoveTrackFromPlaylist {

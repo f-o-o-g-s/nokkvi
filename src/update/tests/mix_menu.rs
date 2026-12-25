@@ -269,6 +269,7 @@ fn every_menu_divider_separates_two_groups() {
             has_custom_art: bits & 1 != 0,
             is_smart: bits & 2 != 0,
             is_owned: bits & 4 != 0,
+            ..Default::default()
         };
         let entries = crate::views::playlists::view::playlist_context_entries(flags);
         assert!(
@@ -377,6 +378,7 @@ fn playlist_queue_and_strip_menus_offer_instant_mix() {
             has_custom_art: bits & 1 != 0,
             is_smart: bits & 2 != 0,
             is_owned: bits & 4 != 0,
+            ..Default::default()
         };
         let entries = crate::views::playlists::view::playlist_context_entries(flags);
         assert!(
