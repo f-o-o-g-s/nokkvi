@@ -1820,6 +1820,7 @@ impl Nokkvi {
             theater: _,
             // Its holds and motion; the next session's bar starts hidden.
             lifted_bar: _,
+            card_hold: _,
             // Renderer, picker and cover; the preset library stays.
             milkdrop: _,
             dynamic_accent: _,
@@ -1924,6 +1925,7 @@ impl Nokkvi {
         // expiry); its layout must not greet the next login.
         let exit_theater = self.exit_theater();
         self.lifted_bar = crate::state::LiftedBarState::default();
+        self.card_hold = crate::state::CardHold::default();
         // The MilkDrop renderer and cover belong to the session; drop them.
         self.milkdrop_release();
         self.milkdrop_clear_cover();

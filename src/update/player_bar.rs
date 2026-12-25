@@ -29,6 +29,12 @@ impl Nokkvi {
             PlayerBarMessage::VolumeCommitted(vol) => {
                 Task::done(Message::Playback(PlaybackMessage::VolumeCommitted(vol)))
             }
+            // The settle after this message holds the card's keys, or lets
+            // them go (`hold_the_cards_keys`).
+            PlayerBarMessage::CardHovered(over) => {
+                self.card_hold.over = over;
+                Task::none()
+            }
             PlayerBarMessage::ToggleRandom => {
                 Task::done(Message::Playback(PlaybackMessage::ToggleRandom))
             }

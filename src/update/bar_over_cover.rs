@@ -641,6 +641,31 @@ impl Nokkvi {
         }
     }
 
+    /// Hold the card's keys where they are while the pointer rests on it
+    /// (Only Active): a key whose mode goes off stays, unlit, so a second
+    /// press there is on the same mode, and one that comes takes the next
+    /// free seat ([`HeldKeys`](crate::widgets::player_bar::HeldKeys)). Until
+    /// the pointer leaves the card, not the keys alone: a column that closed
+    /// as it left them for the heart slid the heart from under it.
+    pub(crate) fn hold_the_cards_keys(&mut self) {
+        use nokkvi_data::types::player_settings::CoverCardKeys;
+        let room = self.card_site().map(CardSite::room);
+        if room != self.card_hold.room {
+            self.card_hold.room = room;
+            self.card_hold.keys = None;
+        }
+        self.card_hold.over &= room.is_some();
+        if !self.card_hold.over || self.settings.player_bar_card_keys != CoverCardKeys::OnlyActive {
+            self.card_hold.keys = None;
+            return;
+        }
+        let on = crate::widgets::player_bar::lit_card_modes(&self.player_bar_data(None));
+        match &mut self.card_hold.keys {
+            Some(held) => held.admit(on),
+            None => self.card_hold.keys = Some(crate::widgets::player_bar::HeldKeys::new(on)),
+        }
+    }
+
     /// The lifted bar moved between a cover and the bottom edge (the cover
     /// went behind a tab or came back, the window narrowed past the bar's
     /// width): show where it went for [`HIDE_DELAY`], as the lift does.

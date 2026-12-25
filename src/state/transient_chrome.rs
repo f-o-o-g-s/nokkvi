@@ -149,6 +149,19 @@ pub struct LiftedBarState {
     pub captured_moves: bool,
 }
 
+/// The pointer resting on the Now Playing card (`Nokkvi.card_hold`), and
+/// the keys that stand still under it (`Nokkvi::hold_the_cards_keys`).
+#[derive(Debug, Default)]
+pub struct CardHold {
+    /// The pointer is on the card, by the card's own enter and leave. A card
+    /// that unmounts sends no leave: each settle without one clears this.
+    pub over: bool,
+    /// The card's room at the last settle: another one seats its keys anew.
+    pub(crate) room: Option<crate::widgets::cover_card::CardRoom>,
+    /// The keys held; `None` where nothing is.
+    pub(crate) keys: Option<crate::widgets::player_bar::HeldKeys>,
+}
+
 /// What the lifted bar's controls show: the transport, the modes and the
 /// volume. A change of any of them brings the bar up to show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

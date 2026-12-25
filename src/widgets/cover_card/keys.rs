@@ -100,8 +100,8 @@ fn mode_key(
 }
 
 /// The keys between the rows and the small cover, [`COLUMN_KEYS`] to a
-/// column, the first column next to the cover, so its keys keep their seats
-/// when a second one opens. Every
+/// column, the first column next to the cover: the ones that came under the
+/// pointer last, so the others keep their seats when a second one opens. Every
 /// tooltip opens over the cover, past the keys at its right: nowhere else
 /// would it hide no star, heart or key.
 pub(super) fn side_keys(
@@ -129,6 +129,7 @@ pub(super) fn side_keys(
         .boxed()
     };
     let mut near = keys.standing;
+    near.extend(keys.arrived);
     let far = near.split_off(near.len().min(COLUMN_KEYS));
     if far.is_empty() {
         column(near, over_the_cover)
@@ -143,7 +144,8 @@ pub(super) fn side_keys(
 }
 
 /// The small keys on the artist's line, each `width` wide, ending on the
-/// text's inset.
+/// text's inset: the ones that came under the pointer open left of the
+/// others, the last one leftmost, so none moves.
 pub(super) fn small_keys_line(
     keys: CardKeys,
     width: f32,
@@ -155,8 +157,10 @@ pub(super) fn small_keys_line(
         radius: theme::ui_radius_xs_player(),
     };
     let keys = keys
-        .standing
+        .arrived
         .into_iter()
+        .rev()
+        .chain(keys.standing)
         .map(|key| mode_key(key, face, ink, (Position::Bottom, 4.0)));
     container(iced::widget::Row::with_children(keys).spacing(SMALL_KEY_GAP))
         .padding(iced::Padding::default().right(BUTTON_INSET))

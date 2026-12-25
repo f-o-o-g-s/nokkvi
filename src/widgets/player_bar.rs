@@ -1008,20 +1008,55 @@ pub(crate) struct ModeKey {
 /// The keys standing on the card now.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CardKeys {
+    /// In the menu's order, or as they stood when the pointer came.
     pub standing: Vec<ModeKey>,
+    /// The ones turned on since the pointer came, in that order: they open at
+    /// the end no other key moves for.
+    pub arrived: Vec<ModeKey>,
     /// The most keys the setting can put on the card, whatever is on now.
     pub most: usize,
 }
 
 impl CardKeys {
     pub(crate) fn len(&self) -> usize {
-        self.standing.len()
+        self.standing.len() + self.arrived.len()
+    }
+}
+
+/// The keys of a card with only the modes that are on (Only Active), held
+/// where they are while the pointer rests on it: one going would bring the
+/// next under a second press, and one coming would push them all along.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeldKeys {
+    /// Those standing when the pointer came. One whose mode went off since
+    /// stays, unlit.
+    standing: Vec<ModeId>,
+    /// Those whose mode came on since.
+    arrived: Vec<ModeId>,
+}
+
+impl HeldKeys {
+    /// The keys of the modes that are `on` as the pointer comes.
+    pub(crate) const fn new(on: Vec<ModeId>) -> Self {
+        Self {
+            standing: on,
+            arrived: Vec::new(),
+        }
+    }
+
+    /// Add a key for each mode of `on` that has none.
+    pub(crate) fn admit(&mut self, on: Vec<ModeId>) {
+        for mode in on {
+            if !self.standing.contains(&mode) && !self.arrived.contains(&mode) {
+                self.arrived.push(mode);
+            }
+        }
     }
 }
 
 /// The modes that are on, of those a key can stand for: the ones Only Active
 /// gives one. A mode that does nothing on a station has none there.
-fn lit_card_modes(data: &PlayerBarViewData) -> Vec<ModeId> {
+pub(crate) fn lit_card_modes(data: &PlayerBarViewData) -> Vec<ModeId> {
     card_modes()
         .filter(|mode| {
             let d = mode_descriptor(*mode, data);
@@ -1030,8 +1065,13 @@ fn lit_card_modes(data: &PlayerBarViewData) -> Vec<ModeId> {
         .collect()
 }
 
-/// The keys standing on the card now, in the menu's order.
-pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CoverCardKeys) -> CardKeys {
+/// The keys standing on the card now: the ones the setting gives it, or with
+/// Only Active the ones `held` under the pointer.
+pub(crate) fn card_mode_keys(
+    data: &PlayerBarViewData,
+    keys: CoverCardKeys,
+    held: Option<&HeldKeys>,
+) -> CardKeys {
     let key = |mode: ModeId| {
         let d = mode_descriptor(mode, data);
         ModeKey {
@@ -1054,13 +1094,15 @@ pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CoverCardKeys) -> C
             },
         }
     };
-    let standing: Vec<_> = match keys {
-        CoverCardKeys::All => card_modes().collect(),
-        CoverCardKeys::OnlyActive => lit_card_modes(data),
-        CoverCardKeys::None => Vec::new(),
+    let HeldKeys { standing, arrived } = match (keys, held) {
+        (CoverCardKeys::All, _) => HeldKeys::new(card_modes().collect()),
+        (CoverCardKeys::OnlyActive, Some(held)) => held.clone(),
+        (CoverCardKeys::OnlyActive, None) => HeldKeys::new(lit_card_modes(data)),
+        (CoverCardKeys::None, _) => HeldKeys::default(),
     };
     CardKeys {
         standing: standing.into_iter().map(key).collect(),
+        arrived: arrived.into_iter().map(key).collect(),
         most: if keys.can_stand() {
             card_modes().count()
         } else {
@@ -1476,6 +1518,8 @@ pub(crate) struct PlayerBarViewData {
 /// Messages emitted by player bar interactions
 #[derive(Debug, Clone)]
 pub enum PlayerBarMessage {
+    /// The pointer came onto the Now Playing card, or left it.
+    CardHovered(bool),
     Play,
     Pause,
     NextTrack,
@@ -3804,7 +3848,7 @@ pub(crate) mod mode_descriptor_tests {
 
     /// The card's keys as their tooltips.
     fn card_keys(data: &PlayerBarViewData, keys: CoverCardKeys) -> Vec<&'static str> {
-        super::card_mode_keys(data, keys)
+        super::card_mode_keys(data, keys, None)
             .standing
             .into_iter()
             .map(|key| key.tip)
@@ -3841,7 +3885,7 @@ pub(crate) mod mode_descriptor_tests {
         assert_eq!(narrow[1].as_deref(), Some("Repeat: Off"));
         data.is_consume_mode = true;
         assert!(card_keys(&data, keys).is_empty() && !keys.can_stand());
-        assert_eq!(super::card_mode_keys(&data, keys).most, 0);
+        assert_eq!(super::card_mode_keys(&data, keys, None).most, 0);
     }
 
     /// All: the eight, in the menu's order, on or off, whatever the bar's own
@@ -3895,7 +3939,7 @@ pub(crate) mod mode_descriptor_tests {
                 "shuffle has its toggle"
             );
             assert_eq!(card_rows(&data, OnlyActive, false).len(), rows.len());
-            assert_eq!(super::card_mode_keys(&data, OnlyActive).most, 8);
+            assert_eq!(super::card_mode_keys(&data, OnlyActive, None).most, 8);
         }
     }
 
@@ -3929,7 +3973,7 @@ pub(crate) mod mode_descriptor_tests {
         data.is_radio = true;
         data.is_consume_mode = true;
         data.eq_enabled = true;
-        let inert: Vec<_> = super::card_mode_keys(&data, CoverCardKeys::All)
+        let inert: Vec<_> = super::card_mode_keys(&data, CoverCardKeys::All, None)
             .standing
             .into_iter()
             .filter(|key| !key.enabled)

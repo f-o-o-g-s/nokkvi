@@ -324,6 +324,8 @@ pub struct Nokkvi {
     /// Over the Cover: when the player bar lifted over a cover shows (see
     /// `update/bar_over_cover.rs`). Transient, never persisted.
     pub lifted_bar: crate::state::LiftedBarState,
+    /// The Now Playing card's keys, held still under the pointer.
+    pub card_hold: crate::state::CardHold,
     /// MilkDrop mode: the preset library, the load pipeline and the state
     /// shared with the render side (see `update/milkdrop.rs`).
     pub milkdrop: crate::state::MilkdropState,
@@ -655,6 +657,7 @@ impl Default for Nokkvi {
             nav_line_form: crate::widgets::nav_bar::LineForm::default(),
             theater: crate::state::TheaterState::default(),
             lifted_bar: crate::state::LiftedBarState::default(),
+            card_hold: crate::state::CardHold::default(),
             milkdrop: crate::state::MilkdropState::default(),
             dynamic_accent: crate::state::DynamicAccentState::default(),
             waveform: crate::state::WaveformState::default(),

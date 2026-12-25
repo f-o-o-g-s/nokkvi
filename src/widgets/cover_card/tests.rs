@@ -847,6 +847,7 @@ mod on_screen {
             song: starred.map(card_song),
             rating_stars,
             mode_keys: NO_KEYS,
+            held_keys: None,
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -893,7 +894,46 @@ mod on_screen {
             );
             captured.push(shell.is_event_captured());
         }
-        (bus.drain().map(|(message, _)| message).collect(), captured)
+        // Any event tells the card the pointer is on it ([`hovers`]).
+        let sent = bus
+            .drain()
+            .map(|(message, _)| message)
+            .filter(|message| !matches!(message, PlayerBarMessage::CardHovered(_)))
+            .collect();
+        (sent, captured)
+    }
+
+    /// What the card says of a pointer that moves through `path`.
+    fn hovers(renderer: &iced::Renderer, data: CoverCardData<'_>, path: &[Point]) -> Vec<bool> {
+        let size = match data.room {
+            CardRoom::Cover(cover) => card_size(cover),
+            CardRoom::Pane { size, .. } => size,
+        };
+        let mut card = cover_card(data);
+        let mut tree = Tree::new(&card);
+        tree.diff(&mut card);
+        card.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+        static HEADLESS: window::Headless = window::Headless;
+        let mut bus = Bus::new();
+        let laid_out = Layout::new(tree.size);
+        for &position in path {
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            card.update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::CursorMoved { position }),
+                laid_out,
+                mouse::Cursor::Available(position),
+                renderer,
+                &mut shell,
+                &Rectangle::with_size(size),
+            );
+        }
+        bus.drain()
+            .filter_map(|(message, _)| match message {
+                PlayerBarMessage::CardHovered(over) => Some(over),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What one wheel notch at `at` sends to the playing song's card.
@@ -1033,6 +1073,7 @@ mod on_screen {
                 song: Some(card_song(false)),
                 rating_stars: true,
                 mode_keys,
+                held_keys: None,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -1093,7 +1134,11 @@ mod on_screen {
                 &mut shell,
                 &Rectangle::with_size(size),
             );
-            let sent: Vec<_> = bus.drain().map(|(message, _)| message).collect();
+            let sent: Vec<_> = bus
+                .drain()
+                .map(|(message, _)| message)
+                .filter(|message| !matches!(message, PlayerBarMessage::CardHovered(_)))
+                .collect();
             assert!(
                 matches!(sent.last(), Some(PlayerBarMessage::VolumeCommitted(_))),
                 "to {pane:?} on {surface}: {sent:?}"
@@ -1339,6 +1384,7 @@ mod on_screen {
             song: (!bar.is_radio).then(|| card_song(false)),
             rating_stars: true,
             mode_keys,
+            held_keys: None,
             song_menu: (false, None),
             has_local_path: false,
             ground: CardGround::Theme,
@@ -1437,6 +1483,95 @@ mod on_screen {
         }
     }
 
+    /// Under the pointer no key moves: a press on any point of a key hits
+    /// the same mode after others went off and came on, in every shape of
+    /// card, beside the small cover (where a fifth opens the second column)
+    /// and on the artist's line, where the keys end at the right.
+    #[tokio::test]
+    async fn no_held_key_moves_for_one_that_goes_or_comes() {
+        use crate::widgets::player_bar::{HeldKeys, lit_card_modes};
+        let renderer = software_renderer().await;
+        let mut before = playing_bar();
+        before.is_consume_mode = true;
+        before.crossfade_enabled = true;
+        before.sound_effects_enabled = true;
+        let stood = HeldKeys::new(lit_card_modes(&before));
+        let mut after = playing_bar();
+        after.is_consume_mode = true;
+        after.sound_effects_enabled = true;
+        after.autoplay_enabled = true;
+        after.eq_enabled = true;
+        let mut held = stood.clone();
+        held.admit(lit_card_modes(&after));
+        for room in key_rooms() {
+            let body = card_body(room);
+            let rows_top = room.group_top(&body) + body.above_the_rows();
+            let beside = key_spot(&body, super::KEYS_AND_DOTS) == KeySpot::Beside;
+            let (title, artist) = song_lines_split(body.m);
+            let key = key_size(body.m).height;
+            let lines: Vec<f32> = if beside {
+                (0..COLUMN_KEYS)
+                    .map(|n| rows_top + key / 2.0 + n as f32 * (key + KEY_GAP))
+                    .collect()
+            } else {
+                vec![rows_top + title + artist / 2.0]
+            };
+            let width = match room {
+                CardRoom::Cover(cover) => card_size(cover).width,
+                CardRoom::Pane { size, .. } => size.width,
+            };
+            let at = |bar, held, point| {
+                let data = CoverCardData {
+                    held_keys: Some(held),
+                    ..keyed(bar, room, CoverCardKeys::OnlyActive)
+                };
+                toggled(&run(&renderer, data, true, &click(), point).0)
+            };
+            let (mut found, mut came) = (Vec::new(), Vec::new());
+            for y in lines {
+                for x in (0..width as usize).step_by(4) {
+                    let point = Point::new(x as f32 + 0.5, y);
+                    let was = at(&before, &stood, point);
+                    let is = at(&after, &held, point);
+                    if was.is_empty() {
+                        came.extend(is);
+                    } else {
+                        assert_eq!(is, was, "{room:?} at {point:?}");
+                        found.extend(was);
+                    }
+                }
+            }
+            for list in [&mut found, &mut came] {
+                list.sort_unstable();
+                list.dedup();
+            }
+            assert_eq!(found, ["consume", "crossfade", "sfx"], "{room:?}");
+            assert_eq!(came, ["autoplay", "eq"], "{room:?}");
+        }
+    }
+
+    /// The card says when the pointer comes onto it and when it leaves, once
+    /// each; the space between two keys is the card too.
+    #[tokio::test]
+    async fn the_card_says_when_the_pointer_comes_and_goes() {
+        let renderer = software_renderer().await;
+        let bar = playing_bar();
+        for room in key_rooms() {
+            let seen = hovers(
+                &renderer,
+                keyed(&bar, room, CoverCardKeys::OnlyActive),
+                &[
+                    seat(room, 0),
+                    seat(room, 1),
+                    Point::new(3.0, 3.0),
+                    Point::new(-20.0, -20.0),
+                    seat(room, 0),
+                ],
+            );
+            assert_eq!(seen, [true, false, true], "{room:?}");
+        }
+    }
+
     /// On a station the keys that do nothing take no press; the others work.
     #[tokio::test]
     async fn a_station_leaves_the_queues_keys_inert() {
@@ -1519,7 +1654,7 @@ mod on_screen {
         let mut bar = playing_bar();
         for on in [true, false] {
             bar.sound_effects_enabled = on;
-            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CoverCardKeys::All);
+            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CoverCardKeys::All, None);
             let said = keys
                 .standing
                 .iter()

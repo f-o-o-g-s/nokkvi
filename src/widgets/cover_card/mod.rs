@@ -34,7 +34,7 @@ pub(crate) use nokkvi_data::types::player_settings::{
     CoverCardCorners, CoverCardKeys, CoverCardPosition, CoverCardSurface,
 };
 
-use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
+use super::player_bar::{HeldKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
     app_message::{ContextMenuId, OpenMenu},
     theme,
@@ -176,6 +176,8 @@ pub(crate) struct CoverCardData<'a> {
     pub rating_stars: bool,
     /// Which modes have a key on the card, and which its three dots list.
     pub mode_keys: CoverCardKeys,
+    /// The keys held under the pointer (Only Active).
+    pub held_keys: Option<&'a HeldKeys>,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -227,7 +229,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         dots: has_modes_menu(data.room, data.mode_keys, data.bar.is_radio),
         app_menu: data.bar.layout.app_menu,
     };
-    let keys = widgets::player_bar::card_mode_keys(data.bar, data.mode_keys);
+    let keys = widgets::player_bar::card_mode_keys(data.bar, data.mode_keys, data.held_keys);
     let (side_keys, small_keys, columns) = match key_spot(&body, extras) {
         KeySpot::Nowhere => (None, None, 0),
         KeySpot::Beside => {
@@ -338,5 +340,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
             .height(Length::Fixed(size.height)),
     )
     .on_scroll(widgets::player_bar::wheel_volume)
+    .on_enter(PlayerBarMessage::CardHovered(true))
+    .on_exit(PlayerBarMessage::CardHovered(false))
     .boxed()
 }

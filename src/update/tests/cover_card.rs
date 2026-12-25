@@ -3184,3 +3184,171 @@ mod visualizer_in_the_card {
         let _ = std::fs::remove_file(db);
     }
 }
+
+// ============================================================================
+// The mode keys under the pointer (Only Active)
+// ============================================================================
+
+/// The card's keys stand still while the pointer rests on it, whatever a
+/// press, the keyboard or the menu turns on and off meanwhile.
+mod held_keys {
+    use nokkvi_data::types::player_settings::{CoverCardKeys, OverCoverStyle};
+
+    use super::*;
+    use crate::{app_message::Message, widgets::player_bar::PlayerBarMessage};
+
+    const SPECS: [&str; 2] = [NOW_PLAYING_BESIDE, "row(62, main, now-playing-card)"];
+
+    /// The card at `spec` with Consume, Crossfade and UI Sounds on.
+    fn three_on(spec: &str) -> crate::Nokkvi {
+        let mut app = super::card::card_app(View::Albums, spec, true);
+        app.settings.player_bar_card_keys = CoverCardKeys::OnlyActive;
+        app.modes.consume = true;
+        app.settings.crossfade_enabled = true;
+        app.settings.sound_effects_enabled = true;
+        app.settings.autoplay_enabled = false;
+        app.settings.visualization_mode =
+            nokkvi_data::types::player_settings::VisualizationMode::Off;
+        let _ = app.settle_pane_layout();
+        assert!(app.card_site().is_some(), "{spec}");
+        app
+    }
+
+    fn hover(app: &mut crate::Nokkvi, over: bool) {
+        let _ = app.update(Message::PlayerBar(PlayerBarMessage::CardHovered(over)));
+    }
+
+    /// The card's keys: the ones that stood, then the ones that came, each
+    /// as its tooltip's first line.
+    fn keys(app: &crate::Nokkvi) -> [Vec<&'static str>; 2] {
+        let keys = crate::widgets::player_bar::card_mode_keys(
+            &app.player_bar_data(None),
+            app.settings.player_bar_card_keys,
+            app.card_hold.keys.as_ref(),
+        );
+        [keys.standing, keys.arrived].map(|keys| {
+            keys.iter()
+                .filter_map(|key| key.tip.lines().next())
+                .collect()
+        })
+    }
+
+    /// A key switched off stays in its seat, unlit, so a second press there
+    /// is on the same mode; the gap closes once the pointer leaves.
+    #[test]
+    fn a_key_switched_off_stays_until_the_pointer_leaves() {
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = three_on(spec);
+            hover(&mut app, true);
+            app.settings.crossfade_enabled = false;
+            let _ = app.settle_pane_layout();
+            let held = ["Consume: On", "Crossfade: Off", "UI Sounds: On"];
+            assert_eq!(keys(&app), [held.to_vec(), vec![]], "{spec}");
+            app.settings.crossfade_enabled = true;
+            let _ = app.settle_pane_layout();
+            assert_eq!(keys(&app)[0][1], "Crossfade: On", "{spec}: the same seat");
+            app.settings.crossfade_enabled = false;
+            hover(&mut app, false);
+            assert_eq!(
+                keys(&app),
+                [vec!["Consume: On", "UI Sounds: On"], vec![]],
+                "{spec}: left"
+            );
+        }
+    }
+
+    /// A mode turned on elsewhere (the keyboard) takes the next free seat
+    /// and moves no key under the pointer; it goes to its own place once the
+    /// pointer leaves. Turned off again it keeps that seat too.
+    #[test]
+    fn a_key_that_comes_moves_none_until_the_pointer_leaves() {
+        let _guard = BarGuard::take();
+        for spec in SPECS {
+            let mut app = three_on(spec);
+            let stood = keys(&app)[0].clone();
+            hover(&mut app, true);
+            app.playback.eq_state.set_enabled(true);
+            let _ = app.settle_pane_layout();
+            app.settings.autoplay_enabled = true;
+            let _ = app.settle_pane_layout();
+            assert_eq!(
+                keys(&app),
+                [stood.clone(), vec!["Equalizer: On", "Autoplay: On"]],
+                "{spec}: in the order they came"
+            );
+            app.playback.eq_state.set_enabled(false);
+            let _ = app.settle_pane_layout();
+            assert_eq!(keys(&app)[1], ["Equalizer: Off", "Autoplay: On"], "{spec}");
+            hover(&mut app, false);
+            assert_eq!(
+                keys(&app),
+                [
+                    vec![
+                        "Consume: On",
+                        "Autoplay: On",
+                        "Crossfade: On",
+                        "UI Sounds: On"
+                    ],
+                    vec![]
+                ],
+                "{spec}: left"
+            );
+        }
+    }
+
+    /// Nothing is held away from the card, nor by the settings whose keys no
+    /// mode moves.
+    #[test]
+    fn only_the_pointer_and_only_active_hold_a_key() {
+        let _guard = BarGuard::take();
+        let mut app = three_on(NOW_PLAYING_BESIDE);
+        app.modes.consume = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(
+            keys(&app)[0],
+            ["Crossfade: On", "UI Sounds: On"],
+            "no pointer"
+        );
+        hover(&mut app, true);
+        for (setting, count) in [(CoverCardKeys::All, 8), (CoverCardKeys::None, 0)] {
+            app.settings.player_bar_card_keys = setting;
+            let _ = app.settle_pane_layout();
+            assert_eq!(keys(&app)[0].len(), count);
+            assert_eq!(app.card_hold.keys, None, "{setting:?}");
+        }
+        // Back on Only Active under the same pointer: what is on now.
+        app.settings.crossfade_enabled = false;
+        app.settings.player_bar_card_keys = CoverCardKeys::OnlyActive;
+        let _ = app.settle_pane_layout();
+        assert_eq!(keys(&app)[0], ["UI Sounds: On"]);
+    }
+
+    /// A card that goes away sends no leave, and a card of another size puts
+    /// its keys elsewhere anyway: neither keeps an unlit key.
+    #[test]
+    fn a_card_that_goes_or_changes_size_lets_its_keys_go() {
+        let _guard = BarGuard::take();
+        let mut app = three_on(NOW_PLAYING_BESIDE);
+        hover(&mut app, true);
+        app.settings.crossfade_enabled = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(keys(&app)[0].len(), 3);
+        app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
+        let _ = app.settle_pane_layout();
+        assert!(app.card_site().is_none());
+        assert!(!app.card_hold.over && app.card_hold.keys.is_none());
+
+        let mut app = three_on(NOW_PLAYING_BESIDE);
+        hover(&mut app, true);
+        app.settings.crossfade_enabled = false;
+        let _ = app.settle_pane_layout();
+        let _ = app.handle_window_resized(1500.0, 900.0);
+        let _ = app.settle_pane_layout();
+        assert_eq!(keys(&app)[0], ["Consume: On", "UI Sounds: On"], "resized");
+        // The pointer is on it still, so the next one off stays.
+        app.modes.consume = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(keys(&app)[0], ["Consume: Off", "UI Sounds: On"]);
+    }
+}
