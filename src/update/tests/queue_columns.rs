@@ -406,7 +406,7 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
     use nokkvi_data::types::player_settings::RoundedMode;
 
     use crate::{
-        views::one_line_row::{OneLineColumns, OneLineSizes},
+        views::one_line_row::{OneLineSizes, SongCell, SongFigures, queue_song_columns},
         widgets::slot_list::{SlotListRowMetrics, slot_card_padding},
     };
     let mut renderer = software_renderer().await;
@@ -449,11 +449,12 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
         let layout = view.viewport().layout();
         let card = slot_card_padding();
         let metrics = SlotListRowMetrics::from_row(layout.metrics().letters - card.y());
-        let sizes = OneLineSizes::of(layout, &metrics, card.x() > 0.0);
+        let sizes = OneLineSizes::new(layout.metrics().song, &metrics, card.x() > 0.0);
+        let figures = SongFigures::of(layout, layout.item_count(), &sizes);
         let ticked = app.queue_page.column_visibility;
         let row = least(&mut |width| {
-            OneLineColumns::of(width as f32, &sizes, &ticked, None)
-                .genre
+            queue_song_columns(width as f32, &sizes, &figures, &ticked, None)
+                .width_of(SongCell::Genre)
                 .is_some()
         });
         (drawn_at - row, card.x() as u32)

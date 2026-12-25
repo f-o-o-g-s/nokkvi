@@ -28,8 +28,8 @@ use nokkvi_data::{
 
 use super::{
     one_line_row::{
-        HEART_PADDING, NameLink, OneLineColumns, OneLineLead, OneLineSizes, OneLineSong,
-        one_line_row,
+        HEART_PADDING, LineCell, NameLink, OneLineLead, OneLineRow, OneLineSizes, SongCell,
+        SongFigures, one_line_row, queue_song_columns,
     },
     queue::{QueueColumnVisibility, QueueSortMode},
 };
@@ -45,7 +45,7 @@ use crate::widgets::{
 };
 
 /// Hide the stars of a two-line row when the queue panel is narrower than this
-/// (a one-line row goes by its title's room, [`OneLineColumns::of`]).
+/// (a one-line row goes by its title's room, [`queue_song_columns`]).
 /// Queue panel is measured (via `iced::widget::responsive`), so this fires
 /// correctly in split-view where the queue is roughly half the window.
 pub(crate) const BREAKPOINT_HIDE_QUEUE_STARS: f32 = 400.0;
@@ -345,7 +345,8 @@ where
         .filter(|layout| layout.metrics().one_line)
         .map(|layout| {
             let cards = chrome.card_padding != iced::Padding::ZERO;
-            OneLineSizes::of(layout, &chrome.metrics, cards)
+            let sizes = OneLineSizes::new(layout.metrics().song, &chrome.metrics, cards);
+            (sizes, SongFigures::of(layout, layout.item_count(), &sizes))
         });
     let figures = if one_line.is_some() {
         Figures::default()
@@ -455,16 +456,17 @@ where
                 genre.clone()
             };
 
-            if let Some(sizes) = &one_line {
+            if let Some((sizes, figures)) = &one_line {
                 let link = |to: SongRowLink| {
                     on_link
                         .filter(|_| crate::theme::is_slot_text_links())
                         .map(|open| open(to))
                 };
                 let named = show_artist && (!grouped || artist_beside);
-                let song = OneLineSong {
+                let row = OneLineRow {
+                    index: (ctx.item_index + 1).to_string(),
                     lead: if grouped {
-                        OneLineLead::Track(track.clone())
+                        OneLineLead::Number(track.clone())
                     } else {
                         OneLineLead::Cover(thumbnail())
                     },
@@ -480,28 +482,45 @@ where
                         is_bold: ctx.is_center || is_current,
                     },
                     mark: autoplay_mark,
-                    album: (!grouped).then(|| NameLink {
-                        name: album,
-                        open: link(SongRowLink::Album(album_id)),
-                    }),
-                    genre: NameLink {
-                        name: genre_name,
-                        open: link(SongRowLink::Genre(genre)),
-                    },
-                    rating,
-                    time: duration,
-                    plays: play_count,
-                    loved: starred,
                 };
-                let content = one_line_row(
-                    song,
-                    OneLineColumns::of(row_width, sizes, &column_visibility, current_sort_mode),
+                let item = ctx.item_index;
+                let cell = |column| {
+                    Some(match column {
+                        // The header names it, and the title takes its room.
+                        SongCell::Album if grouped => return None,
+                        SongCell::Album => LineCell::Name(NameLink {
+                            name: album.clone(),
+                            open: link(SongRowLink::Album(album_id.clone())),
+                        }),
+                        SongCell::Genre => LineCell::Name(NameLink {
+                            name: genre_name.clone(),
+                            open: link(SongRowLink::Genre(genre.clone())),
+                        }),
+                        SongCell::Stars => {
+                            let rate = on_event.clone();
+                            LineCell::Stars {
+                                rating,
+                                rate: Box::new(move |star| {
+                                    rate(SongListRowEvent::SetRating(item, star))
+                                }),
+                            }
+                        }
+                        SongCell::Time => LineCell::Figures(duration.clone()),
+                        SongCell::Plays => LineCell::Figures(Noun::PLAY.count(play_count)),
+                        SongCell::Heart => LineCell::Heart {
+                            loved: starred,
+                            toggle: on_event(SongListRowEvent::ToggleLove(item)),
+                        },
+                    })
+                };
+                let columns = queue_song_columns(
+                    row_width,
                     sizes,
-                    style,
-                    &ctx,
-                    is_current,
-                    &on_event,
+                    figures,
+                    &column_visibility,
+                    current_sort_mode,
                 );
+                let content = one_line_row(row, &columns, cell, sizes, style, &ctx, is_current);
                 let button = song_row_button(content, style, &ctx, stable_viewport, on_event);
                 return build_context_menu(button, ctx.item_index);
             }

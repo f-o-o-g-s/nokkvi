@@ -10,6 +10,7 @@ pub(crate) mod browsing_panel;
 pub(crate) mod expansion;
 pub(crate) mod genres;
 pub(crate) mod harbour;
+pub(crate) mod line_columns;
 pub(crate) mod login;
 pub(crate) mod one_line_row;
 pub(crate) mod playlist_editor;
