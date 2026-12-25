@@ -5,7 +5,10 @@
 use iced::keyboard::Modifiers;
 use nokkvi_data::{
     backend::songs::SongUIViewData,
-    types::{paged_buffer::PageSlot, player_settings::ListRowHeight},
+    types::{
+        paged_buffer::PageSlot,
+        player_settings::{ListRowHeight, ListSpacing},
+    },
 };
 
 use crate::{
@@ -33,7 +36,7 @@ const NONE: Modifiers = Modifiers::empty();
 
 fn shape() -> ListShape {
     ListShape {
-        metrics: list_metrics(1.0, ListRowHeight::TwoLines, Default::default()),
+        metrics: list_metrics(1.0, ListRowHeight::TwoLines, ListSpacing::Tight),
         albums: false,
     }
 }
@@ -735,7 +738,7 @@ fn random_moves_never_leave_a_loading_list_broken() {
         let mut app = songs_list(server.total);
         let albums = dice.below(2) == 0;
         let list = ListShape {
-            metrics: list_metrics(1.0, heights[dice.below(2)], Default::default()),
+            metrics: list_metrics(1.0, heights[dice.below(2)], ListSpacing::ALL[dice.below(3)]),
             albums,
         };
         app.songs_page.common.slot_list.list_for_test = Some(list);

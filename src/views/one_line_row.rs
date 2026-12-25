@@ -47,6 +47,21 @@ const COLUMN_LEAD: f32 = 6.0;
 /// Room beside the heart, on each side.
 pub(crate) const HEART_PADDING: f32 = 4.0;
 
+/// The widest `label` can get with other digits in it, with a little room for
+/// the pixel grid.
+pub(crate) fn figures_width(label: &str, face: TextFace) -> f32 {
+    let widest = ('0'..='9')
+        .map(|digit| {
+            let label: String = label
+                .chars()
+                .map(|c| if c.is_ascii_digit() { digit } else { c })
+                .collect();
+            text_width(&label, face)
+        })
+        .fold(0.0, f32::max);
+    widest + 2.0
+}
+
 /// The room a name in a column of its own takes. It has no width to go by, so
 /// it gets a share of the row, kept to a readable stretch of its letters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,22 +136,12 @@ impl RowSizes {
         (size * ARTIST_LEAST_EM).round()
     }
 
-    /// The widest `label` can get with other digits in it, with a little room
-    /// for the pixel grid. Measure the longest value of the whole list once per
-    /// view (for the index the server's count, not the loaded rows'), so no
-    /// column moves while the list scrolls or loads.
+    /// [`figures_width`] in the letters of a row's figures. Measure the longest
+    /// value of the whole list once per view (for the index the server's count,
+    /// not the loaded rows'), so no column moves while the list scrolls or
+    /// loads.
     pub(crate) fn figures(&self, label: &str) -> f32 {
-        let face = TextFace::new(self.small, crate::theme::ui_font());
-        let widest = ('0'..='9')
-            .map(|digit| {
-                let label: String = label
-                    .chars()
-                    .map(|c| if c.is_ascii_digit() { digit } else { c })
-                    .collect();
-                text_width(&label, face)
-            })
-            .fold(0.0, f32::max);
-        widest + 2.0
+        figures_width(label, TextFace::new(self.small, crate::theme::ui_font()))
     }
 
     /// The Index column's width in a list of `count` rows.
