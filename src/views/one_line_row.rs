@@ -23,8 +23,8 @@ use super::{
 use crate::widgets::{
     list_layout::ListLayout,
     slot_list::{
-        self, FavoriteIconKind, SLOT_LIST_SLOT_PADDING, STAR_ROW_SPACING, SlotListRowMetrics,
-        SlotListSlotStyle, SlotTextColumn, SubtitleMark, slot_list_text,
+        self, FavoriteIconKind, LineShares, SLOT_LIST_SLOT_PADDING, STAR_ROW_SPACING,
+        SlotListRowMetrics, SlotListSlotStyle, SlotTextColumn, SubtitleMark, slot_list_text,
     },
     text_measure::{TextFace, text_width},
 };
@@ -134,6 +134,16 @@ impl RowSizes {
     /// shows whole in less.
     pub(crate) fn artist_least(size: f32) -> f32 {
         (size * ARTIST_LEAST_EM).round()
+    }
+
+    /// How a title and the artist after it share a line in letters of `title`
+    /// and `artist`: a long title ends early for the artist, but keeps the room
+    /// the columns leave it, or a narrow row would cut short names for it too.
+    pub(crate) fn shares(title: f32, artist: f32) -> LineShares {
+        LineShares {
+            second: Self::artist_least(artist),
+            name: Some(Self::title_least(title)),
+        }
     }
 
     /// [`figures_width`] in the letters of a row's figures. Measure the longest
@@ -583,7 +593,7 @@ pub(crate) fn one_line_row<'a, C: Copy + PartialEq, M: Clone + 'static>(
         row.text,
         row.mark,
         style,
-        RowSizes::artist_least(sizes.artist),
+        RowSizes::shares(sizes.title, sizes.artist),
     );
     let after = column_cells(columns, cell, sizes, sizes.title, style);
     let cells = index.into_iter().chain(lead).chain([title]).chain(after);

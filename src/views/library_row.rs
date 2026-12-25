@@ -501,6 +501,9 @@ pub(crate) struct RowNames<M> {
     /// The tags leave a narrow row before the second name, which nothing else
     /// in the list says.
     pub second_first: bool,
+    /// The second name is the artist ([`Self::by`]): a long name ends early
+    /// for it.
+    pub by_artist: bool,
 }
 
 impl<M> RowNames<M> {
@@ -512,6 +515,15 @@ impl<M> RowNames<M> {
             marks: Vec::new(),
             tags: Vec::new(),
             second_first: false,
+            by_artist: false,
+        }
+    }
+
+    /// A song or an album, and its `artist` after it where the list shows one.
+    pub(crate) fn by(name: NameLink<M>, artist: Option<NameLink<M>>) -> Self {
+        Self {
+            by_artist: true,
+            ..Self::new(name, artist)
         }
     }
 
@@ -754,8 +766,10 @@ impl LibraryRows {
         let (beside, second) = if two_lines {
             (sizes.small, SecondName::Under)
         } else {
-            let least = RowSizes::artist_least(sizes.artist);
-            (sizes.title, SecondName::Beside { least })
+            let mut shares = RowSizes::shares(sizes.title, sizes.artist);
+            // Only for an artist: a count or an address leaves the name whole.
+            shares.name = shares.name.filter(|_| names.by_artist);
+            (sizes.title, SecondName::Beside(shares))
         };
         let index = columns
             .index

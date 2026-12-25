@@ -173,7 +173,7 @@ pub(crate) fn list_child_song_row<'a, M: Clone + 'static, F: Fn(usize) -> M + Cl
         form: RowForm::Child,
         index: child.index,
         lead: child.lead,
-        names: RowNames::new(
+        names: RowNames::by(
             NameLink::to(song.title.clone(), child.on_title_click),
             artist,
         ),
@@ -218,6 +218,7 @@ pub(crate) fn list_child_album_row<'a, M: Clone + 'static, F: Fn(usize) -> M + C
 ) -> Element<'a, M> {
     let album = child.cells.album;
     let guest = matches!(child.beside, BesideAlbum::Guest(_));
+    let by_artist = guest || matches!(child.beside, BesideAlbum::Artist(_));
     let beside = match child.beside {
         BesideAlbum::Artist(page) => ticks
             .artist
@@ -233,6 +234,7 @@ pub(crate) fn list_child_album_row<'a, M: Clone + 'static, F: Fn(usize) -> M + C
     );
     names.tags = child.tags;
     names.second_first = guest;
+    names.by_artist = by_artist;
     let row = LibraryRow {
         form: RowForm::Child,
         index: child.index,
@@ -257,11 +259,12 @@ mod tests {
         views::{
             header_row::shown::texts,
             library_row::{ListRowColumn, Longest},
+            one_line_row::RowSizes,
         },
         widgets::{
             SlotListView,
             list_view::list_metrics,
-            slot_list::{RowChrome, SlotListConfig},
+            slot_list::{RowChrome, SlotListConfig, SlotListRowMetrics},
         },
     };
 
@@ -328,7 +331,7 @@ mod tests {
             form,
             index: "4".to_string(),
             lead: RowLead::Cover(RowCover::One(None, None)),
-            names: RowNames::new(
+            names: RowNames::by(
                 NameLink::plain(album.name.clone()),
                 Some(NameLink::plain(album.artist.clone())),
             ),
@@ -342,6 +345,42 @@ mod tests {
     fn at<'t>(shown: &'t [(String, Rectangle)], text: &str) -> Option<&'t Rectangle> {
         let found = shown.iter().find(|(said, _)| said == text);
         found.map(|(_, bounds)| bounds)
+    }
+
+    /// An album with a very long name still says who it is by, cut to the least
+    /// an artist has, down to the row where the name has no room to give.
+    #[tokio::test]
+    async fn a_long_name_ends_early_for_its_artist() {
+        let renderer = software_renderer().await;
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let list = list(ListRowHeight::OneLine);
+        let letters = list_metrics(1.0, ListRowHeight::OneLine, ListSpacing::Tight).letters;
+        let sizes = SlotListRowMetrics::from_row(letters);
+        let shares = RowSizes::shares(sizes.title_size_lg, sizes.subtitle_size);
+        let name = "Get at the Wave ".repeat(12);
+        let mut album = thief();
+        album.name.clone_from(&name);
+        // Longer than its least room in any font.
+        album.artist = "Radiohead and a great many of their friends".to_string();
+        for width in (260..1200).step_by(20) {
+            let width = width as f32;
+            let columns = list.rows.columns(width, &started::<AlbumsListColumn>());
+            let row = album_row(&list, RowForm::Closed, &album, width);
+            let shown = texts(row, width, list.height, &renderer);
+            let artist = at(&shown, &album.artist).map(|bounds| bounds.width);
+            // The gap between them is three quarters of a title's letter.
+            let gap = (sizes.title_size_lg * 0.75).round();
+            let both = shares.second + shares.name.unwrap_or_default() + gap;
+            assert_eq!(
+                artist.is_some(),
+                columns.title_room(width) >= both,
+                "{width}"
+            );
+            assert!(
+                artist.is_none_or(|artist| artist > 40.0),
+                "{width}: {artist:?}"
+            );
+        }
     }
 
     /// Opening a row leaves its time where it was, in either row height, and

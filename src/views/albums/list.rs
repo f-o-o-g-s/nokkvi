@@ -127,7 +127,7 @@ impl AlbumsPage {
                 covers.get(&album.id),
                 album.image.loading_fill(),
             )),
-            names: RowNames::new(
+            names: RowNames::by(
                 NameLink::to(
                     album.name.clone(),
                     Some(AlbumsMessage::ContextMenuAction(

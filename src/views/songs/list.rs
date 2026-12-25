@@ -172,7 +172,7 @@ impl SongsPage {
             },
             index: (item + 1).to_string(),
             lead,
-            names: RowNames::new(NameLink::to(song.title.clone(), Some(info)), artist),
+            names: RowNames::by(NameLink::to(song.title.clone(), Some(info)), artist),
             note: None,
         };
         let cell = |cell| match cell {

@@ -2293,11 +2293,22 @@ pub(crate) fn on_baseline<'a, Message: 'a>(
 /// Where a name's second one stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SecondName {
-    /// Right after it, cut down to `least` px where the name leaves it no more
-    /// and left out under that.
-    Beside { least: f32 },
+    /// Right after it, on one line the two share.
+    Beside(LineShares),
     /// On a line of its own.
     Under,
+}
+
+/// How a name and the second one after it share a line ([`FitRow::rest`]).
+///
+/// [`FitRow::rest`]: crate::widgets::fit_row::FitRow::rest
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineShares {
+    /// The least room the second name is cut to.
+    pub(crate) second: f32,
+    /// What a name too long to leave it that is cut to for it. `None` where
+    /// the second leaves the line instead.
+    pub(crate) name: Option<f32>,
 }
 
 /// What a list row's name says ([`slot_list_name`]).
@@ -2362,9 +2373,11 @@ pub(crate) fn slot_list_name<'a, Message: Clone + 'a + 'static>(
     } else {
         let subtitle = second_line(parts, subtitle_size, style);
         match second {
-            SecondName::Beside { least } => {
+            SecondName::Beside(shares) => {
                 let subtitle = on_baseline(subtitle, subtitle_size, title_size);
-                let line = line.rest(subtitle, least, gap);
+                let line = line
+                    .rest(subtitle, shares.second, gap)
+                    .lead_least(shares.name);
                 if second_first {
                     line.rest_first().boxed()
                 } else {
@@ -2409,13 +2422,13 @@ fn second_line<'a, Message: Clone + 'a + 'static>(
 }
 
 /// [`slot_list_text_column_marked`] on one line: the subtitle right after the
-/// title, cut down to `least` px where the title leaves it no more and left
-/// out under that. The mark stands between them and always shows.
+/// title. The two share the line by `shares`. The mark stands between them and
+/// always shows.
 pub(crate) fn slot_list_text_beside<'a, Message: Clone + 'a + 'static>(
     text: SlotTextColumn<Message>,
     mark: Option<SubtitleMark>,
     style: SlotListSlotStyle,
-    least: f32,
+    shares: LineShares,
 ) -> Element<'a, Message> {
     let SlotTextColumn {
         title,
@@ -2446,11 +2459,13 @@ pub(crate) fn slot_list_text_beside<'a, Message: Clone + 'a + 'static>(
         } else {
             gap
         };
-        line = line.rest(
-            on_baseline(subtitle, subtitle_size, title_size),
-            least,
-            after,
-        );
+        line = line
+            .rest(
+                on_baseline(subtitle, subtitle_size, title_size),
+                shares.second,
+                after,
+            )
+            .lead_least(shares.name);
     }
     container(line)
         .width(Length::Fill)

@@ -77,7 +77,7 @@ fn list_row<'a>(
             song_cover_key(song).and_then(|key| covers.get(key)),
             None,
         )),
-        names: RowNames::new(
+        names: RowNames::by(
             NameLink::plain(song.title.clone()),
             artist.then(|| NameLink::plain(song.artist.clone())),
         ),
