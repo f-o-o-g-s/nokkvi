@@ -244,7 +244,7 @@ impl SlotListPageState {
         total_items: usize,
         modifiers: iced::keyboard::Modifiers,
     ) {
-        if offset >= total_items {
+        if offset >= self.slot_list.reach(total_items) {
             return;
         }
 

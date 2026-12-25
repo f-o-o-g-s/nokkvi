@@ -11,7 +11,9 @@ use crate::{
     app_message::{
         LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu, PlaybackMessage,
     },
-    services, views,
+    services,
+    update::{AlbumsTarget, ArtistsTarget, GenresTarget, SongsTarget},
+    views,
     widgets::{
         self,
         nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, ShownItems, ShownTabs},
@@ -67,7 +69,30 @@ fn pending_expand_timeout_toast(app: &mut Nokkvi, expected: &crate::state::Pendi
 ///
 /// Always resets `pending_expand.center_only = false`. CenterOnPlaying
 /// callers re-arm the flag *after* this returns — keep that order.
-pub(crate) fn prime_expand_target(app: &mut Nokkvi, pending: crate::state::PendingExpand) {
+///
+/// Returns whether the rows stayed (`Nokkvi::keep_rows_for_find`): the search
+/// then goes on from them (`Nokkvi::go_on_finding`) instead of a fresh load.
+#[must_use]
+pub(crate) fn prime_expand_target(app: &mut Nokkvi, pending: crate::state::PendingExpand) -> bool {
+    use crate::state::PendingExpand;
+
+    let keeps = match &pending {
+        PendingExpand::Album { .. } => {
+            app.keep_rows_for_find::<AlbumsTarget>(|app| app.albums_page.expansion.clear())
+        }
+        PendingExpand::Artist { .. } => {
+            app.keep_rows_for_find::<ArtistsTarget>(|app| app.artists_page.expansion.clear())
+        }
+        PendingExpand::Genre { .. } => {
+            app.keep_rows_for_find::<GenresTarget>(|app| app.genres_page.expansion.clear())
+        }
+        PendingExpand::Song { .. } => app.keep_rows_for_find::<SongsTarget>(|_| {}),
+    };
+    app.pending_expand.center_only = false;
+    if keeps {
+        app.pending_expand.target = Some(pending);
+        return true;
+    }
     match &pending {
         crate::state::PendingExpand::Album { .. } => {
             app.albums_page.common.search_input_focused = false;
@@ -106,8 +131,8 @@ pub(crate) fn prime_expand_target(app: &mut Nokkvi, pending: crate::state::Pendi
             app.library.songs.clear();
         }
     }
-    app.pending_expand.center_only = false;
     app.pending_expand.target = Some(pending);
+    false
 }
 
 /// What a view switch does about a view opened over the panes of a layout
@@ -1502,11 +1527,12 @@ impl Nokkvi {
             album_id,
             for_browsing_pane: false,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         // Clearing `library.albums` above flips `is_empty()` to true, so
         // handle_switch_view's Albums arm dispatches LoadAlbums for us.
         let switch_task = self.handle_switch_view(View::Albums);
-        Task::batch([switch_task, pending_expand_timeout_task(pending)])
+        let find = self.go_on_finding(kept, Task::none());
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Browsing-pane variant of `handle_navigate_and_expand_album` — switches
@@ -1520,15 +1546,12 @@ impl Nokkvi {
             album_id,
             for_browsing_pane: true,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         let switch_task = self.handle_browsing_panel_message(
             crate::views::BrowsingPanelMessage::SwitchView(crate::views::BrowsingView::Albums),
         );
-        Task::batch([
-            switch_task,
-            Task::done(Message::LoadAlbums),
-            pending_expand_timeout_task(pending),
-        ])
+        let find = self.go_on_finding(kept, Task::done(Message::LoadAlbums));
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Single source of truth for the navigate-and-expand priming step.
@@ -1536,8 +1559,39 @@ impl Nokkvi {
     /// drops the corresponding library buffer, clears the center-only flag,
     /// and installs `pending` as the active target. Thin wrapper around the
     /// free-function `prime_expand_target` so callers can stay method-chained.
-    fn prime_expand(&mut self, pending: crate::state::PendingExpand) {
-        prime_expand_target(self, pending);
+    fn prime_expand(&mut self, pending: crate::state::PendingExpand) -> bool {
+        prime_expand_target(self, pending)
+    }
+
+    /// Look for the primed target among the rows a list kept, or load on after
+    /// them; a load on its way looks when it lands. With no rows kept,
+    /// `fresh` loads them.
+    fn go_on_finding(&mut self, kept: bool, fresh: Task<Message>) -> Task<Message> {
+        if !kept {
+            return fresh;
+        }
+        let Some(target) = &self.pending_expand.target else {
+            return Task::none();
+        };
+        let found = match target {
+            crate::state::PendingExpand::Album { .. } if !self.library.albums.is_loading() => {
+                self.try_resolve_pending_expand_album()
+            }
+            crate::state::PendingExpand::Artist { .. } if !self.library.artists.is_loading() => {
+                self.try_resolve_pending_expand_artist()
+            }
+            crate::state::PendingExpand::Genre { .. } if !self.library.genres.is_loading() => {
+                self.try_resolve_pending_expand_genre()
+            }
+            crate::state::PendingExpand::Song { .. } if !self.library.songs.is_loading() => {
+                self.try_resolve_pending_expand_song()
+            }
+            crate::state::PendingExpand::Album { .. }
+            | crate::state::PendingExpand::Artist { .. }
+            | crate::state::PendingExpand::Genre { .. }
+            | crate::state::PendingExpand::Song { .. } => None,
+        };
+        found.unwrap_or_else(Task::none)
     }
 
     /// Drop the in-flight find-and-expand chain (whichever kind) plus any
@@ -1557,9 +1611,10 @@ impl Nokkvi {
             genre_name,
             for_browsing_pane: false,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         let switch_task = self.handle_switch_view(View::Genres);
-        Task::batch([switch_task, pending_expand_timeout_task(pending)])
+        let find = self.go_on_finding(kept, Task::none());
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Browsing-pane variant of `handle_navigate_and_expand_genre`.
@@ -1571,15 +1626,12 @@ impl Nokkvi {
             genre_name,
             for_browsing_pane: true,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         let switch_task = self.handle_browsing_panel_message(
             crate::views::BrowsingPanelMessage::SwitchView(crate::views::BrowsingView::Genres),
         );
-        Task::batch([
-            switch_task,
-            Task::done(Message::LoadGenres),
-            pending_expand_timeout_task(pending),
-        ])
+        let find = self.go_on_finding(kept, Task::done(Message::LoadGenres));
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Genre-side mirror of `try_resolve_pending_expand_album`. Single-shot:
@@ -1608,9 +1660,10 @@ impl Nokkvi {
             artist_id,
             for_browsing_pane: false,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         let switch_task = self.handle_switch_view(View::Artists);
-        Task::batch([switch_task, pending_expand_timeout_task(pending)])
+        let find = self.go_on_finding(kept, Task::none());
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Browsing-pane variant of `handle_navigate_and_expand_artist`.
@@ -1622,15 +1675,12 @@ impl Nokkvi {
             artist_id,
             for_browsing_pane: true,
         };
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         let switch_task = self.handle_browsing_panel_message(
             crate::views::BrowsingPanelMessage::SwitchView(crate::views::BrowsingView::Artists),
         );
-        Task::batch([
-            switch_task,
-            Task::done(Message::LoadArtists),
-            pending_expand_timeout_task(pending),
-        ])
+        let find = self.go_on_finding(kept, Task::done(Message::LoadArtists));
+        Task::batch([switch_task, find, pending_expand_timeout_task(pending)])
     }
 
     /// Artist-side mirror of `try_resolve_pending_expand_album`. After each
@@ -1687,9 +1737,10 @@ impl Nokkvi {
         pending: crate::state::PendingExpand,
     ) -> Task<Message> {
         let load = pending.load_message();
-        self.prime_expand(pending.clone());
+        let kept = self.prime_expand(pending.clone());
         self.pending_expand.center_only = true;
-        Task::batch([Task::done(load), pending_expand_timeout_task(pending)])
+        let find = self.go_on_finding(kept, Task::done(load));
+        Task::batch([find, pending_expand_timeout_task(pending)])
     }
 
     /// Handles cross-view navigation specifically intercepted from within the right-side browsing pane.

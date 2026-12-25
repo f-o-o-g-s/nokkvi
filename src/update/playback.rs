@@ -3580,6 +3580,7 @@ impl Nokkvi {
                     self.library.songs.set_loading(false);
                     self.library.genres.set_loading(false);
                     self.library.playlists.set_loading(false);
+                    self.list_rows_timed_out();
                     self.toast_warn(format!(
                         "Loading timed out for: {}. Please retry.",
                         stale_views.join(", ")

@@ -51,7 +51,7 @@ fn right_padding(heart: bool) -> f32 {
 
 /// The widest `label` can get with other digits in it, with a little room for
 /// the pixel grid.
-fn figures_width(label: &str, face: TextFace) -> f32 {
+pub(crate) fn figures_width(label: &str, face: TextFace) -> f32 {
     let widest = ('0'..='9')
         .map(|digit| {
             let label: String = label

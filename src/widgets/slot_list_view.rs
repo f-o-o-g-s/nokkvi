@@ -61,6 +61,8 @@ pub struct ListSource {
     pub search: String,
     pub metrics: ListMetrics,
     pub grouped: bool,
+    /// Rows past the loaded ones (`ListTarget::missing`).
+    pub missing: usize,
 }
 
 /// A scroll owed to a row. Handlers name the row while the layout may still
@@ -269,6 +271,7 @@ impl SlotListView {
                 // Other heights or headers push rows out at the edges: a
                 // cursor that showed stays on show, as through a resize.
                 let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
+                let was_missing = list.viewport.layout().missing();
                 let reshaped =
                     (list.source.metrics, list.source.grouped) != (source.metrics, source.grouped);
                 if reshaped {
@@ -278,8 +281,12 @@ impl SlotListView {
                         list.reveal = Some(ListReveal::Step(cursor));
                     }
                 }
+                let within = (was_missing + layout.missing() > 0).then(|| layout.item_count());
                 list.viewport.set_layout(layout);
                 list.source = source;
+                if let Some(rows) = within {
+                    self.keep_cursor_within(rows);
+                }
             } else {
                 self.list = Some(ListMode {
                     viewport: ListViewport::new(layout, height),
@@ -306,11 +313,29 @@ impl SlotListView {
 
     /// Show the rows as slots again, around the focused row.
     pub fn show_slots(&mut self) {
-        if self.list.take().is_some()
-            && let Some(cursor) = self.selected_offset
-        {
-            self.viewport_offset = cursor;
+        if let Some(list) = self.list.take() {
+            if let Some(cursor) = self.selected_offset {
+                self.viewport_offset = cursor;
+            }
+            // The slots show the loaded rows alone.
+            let layout = list.viewport.layout();
+            if layout.missing() > 0 {
+                self.keep_cursor_within(layout.item_count() - layout.missing());
+            }
         }
+    }
+
+    /// Bring a cursor back that was on a row a list no longer has: a missing
+    /// one, of a list that ended sooner than it said.
+    fn keep_cursor_within(&mut self, rows: usize) {
+        if self.cursor() < rows {
+            return;
+        }
+        self.selected_offset = None;
+        self.selected_offset_pinned = false;
+        self.selected_indices.retain(|row| *row < rows);
+        self.anchor_index = self.anchor_index.filter(|row| *row < rows);
+        self.viewport_offset = rows.saturating_sub(1);
     }
 
     /// Scroll the list by `pixels` (down is positive), leaving the cursor
@@ -361,7 +386,8 @@ impl SlotListView {
         self.reveal(ListReveal::Jump(0));
     }
 
-    /// The cursor's row on record: the marker, or the row the slots centre.
+    /// The cursor's row on record: the marker, or the row the slots centre. In a
+    /// list it can be one that is not loaded yet.
     pub fn cursor(&self) -> usize {
         self.selected_offset.unwrap_or(self.viewport_offset)
     }
@@ -449,7 +475,9 @@ impl SlotListView {
         }
         let items = match layout.rows().get(Self::list_row(list, slot_index))? {
             ListRow::Header(group) => layout.groups()[*group].items.clone(),
-            ListRow::Disc { item, .. } | ListRow::Song(item) => *item..item + 1,
+            ListRow::Disc { item, .. } | ListRow::Song(item) | ListRow::Missing(item) => {
+                *item..item + 1
+            }
         };
         (items.end <= total_items).then_some(items)
     }
@@ -461,6 +489,26 @@ impl SlotListView {
         if let Some(list) = &mut self.list {
             list.seeking = Some(self.scroll_generation_id);
         }
+    }
+
+    /// Whether the scrollbar is moving the list, or did so a moment ago.
+    pub fn list_is_sought(&self) -> bool {
+        self.list
+            .as_ref()
+            .is_some_and(|list| list.seeking == Some(self.scroll_generation_id))
+    }
+
+    /// How far the cursor goes in a view of `total_items` loaded rows: a list
+    /// shows the ones the server has beyond them too, and they take it.
+    pub fn reach(&self, total_items: usize) -> usize {
+        self.list.as_ref().map_or(total_items, |list| {
+            let layout = list.viewport.layout();
+            if layout.missing() > 0 {
+                total_items.max(layout.item_count())
+            } else {
+                total_items
+            }
+        })
     }
 
     /// The scrollbar rested: the rows it stopped on are to be covered.
@@ -508,6 +556,7 @@ impl SlotListView {
     /// Step the list's cursor by one row, from wherever it is, and bring it
     /// into view.
     fn step_list_cursor(&mut self, down: bool, total_items: usize) {
+        let total_items = self.reach(total_items);
         let from = self
             .get_effective_center_index(total_items)
             .unwrap_or(total_items - 1);
@@ -759,7 +808,7 @@ impl SlotListView {
     /// tick (`activation_batch`), which Ctrl+D would then remove off screen
     /// and Enter would play. Ticks and ranges stay.
     pub fn set_offset(&mut self, offset: usize, total_items: usize) {
-        if total_items > 0 && offset < total_items {
+        if offset < self.reach(total_items) {
             self.viewport_offset = offset;
             if self.selected_offset.take().is_some() && self.selected_indices.len() == 1 {
                 self.selected_indices.clear();
@@ -774,7 +823,7 @@ impl SlotListView {
     /// shows already: Center on Playing, a sort, the roulette's spin.
     pub fn centre_offset(&mut self, offset: usize, total_items: usize) {
         self.set_offset(offset, total_items);
-        if offset < total_items {
+        if offset < self.reach(total_items) {
             self.reveal(ListReveal::Centre(offset));
         }
     }
@@ -789,6 +838,7 @@ impl SlotListView {
     /// far end of a block that moved with it.
     pub fn step_offset_showing(&mut self, offset: usize, shown: usize, total_items: usize) {
         self.set_offset(offset, total_items);
+        let total_items = self.reach(total_items);
         if offset < total_items && shown < total_items {
             self.reveal(ListReveal::Step(shown));
         }
@@ -798,7 +848,7 @@ impl SlotListView {
     /// The selected item will receive "center" styling in the slot list render.
     /// Demotes any prior top-pin to a click-to-focus marker.
     pub fn set_selected(&mut self, offset: usize, total_items: usize) {
-        if total_items > 0 && offset < total_items {
+        if offset < self.reach(total_items) {
             self.selected_offset = Some(offset);
             self.selected_offset_pinned = false;
         }
@@ -809,7 +859,7 @@ impl SlotListView {
     /// click-to-focus snap on the next mouse-wheel / keyboard scroll so the
     /// viewport advances by 1 row instead of jumping backward to `offset`.
     pub fn pin_selected(&mut self, offset: usize, total_items: usize) {
-        if total_items > 0 && offset < total_items {
+        if offset < self.reach(total_items) {
             self.selected_offset = Some(offset);
             self.selected_offset_pinned = true;
         }
@@ -895,8 +945,12 @@ impl SlotListView {
     /// The focused row: `selected_offset` when a row is highlighted off the
     /// centre (a click under Stable Viewport, or a find-and-expand pin),
     /// otherwise the viewport's centre. It is the row the renderer draws as
-    /// focused, so every key and the artwork panel read this one.
+    /// focused, so every key and the artwork panel read this one. `None` while
+    /// a list's cursor is on a row that is not loaded yet.
     pub fn get_effective_center_index(&self, total_items: usize) -> Option<usize> {
+        if (total_items..self.reach(total_items)).contains(&self.cursor()) {
+            return None;
+        }
         self.selected_offset
             .filter(|&s| s < total_items)
             .or_else(|| self.viewport_center_index(total_items))

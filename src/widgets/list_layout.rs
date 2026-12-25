@@ -104,6 +104,9 @@ pub enum ListRow {
     /// The item at this index: a song, a parent open or closed, a row of the
     /// open one.
     Song(usize),
+    /// The item at this index, which the server has and the app does not yet
+    /// ([`ListLayout::with_missing`]).
+    Missing(usize),
 }
 
 /// A run of neighbouring songs from one album, or an open parent's own rows.
@@ -147,7 +150,9 @@ pub struct ListLayout {
     tops: Vec<f64>,
     item_rows: Vec<usize>,
     item_groups: Vec<Option<usize>>,
+    /// The loaded items': the missing ones after them have none.
     keys: Vec<u64>,
+    missing: usize,
     groups: Vec<ListGroup>,
     longest: u32,
     most_plays: u32,
@@ -171,6 +176,7 @@ impl ListLayout {
             item_rows: Vec::with_capacity(items.len()),
             item_groups: Vec::with_capacity(items.len()),
             keys: items.iter().map(|item| item.key).collect(),
+            missing: 0,
             groups: Vec::new(),
             longest: most(|item| item.seconds),
             most_plays: most(|item| item.plays),
@@ -223,6 +229,41 @@ impl ListLayout {
         }
         layout.tops.push(bottom);
         layout
+    }
+
+    /// The same list with `missing` more rows at its end: those the server has
+    /// after the loaded ones, so the list is as long from the first page on as
+    /// it will be with all of them. They have a place and take the cursor.
+    pub fn with_missing(mut self, missing: usize) -> Self {
+        let height = self.missing_height();
+        let mut bottom = self.tops.pop().unwrap_or(0.0);
+        self.rows.reserve(missing);
+        self.tops.reserve(missing + 1);
+        for item in self.keys.len()..self.keys.len() + missing {
+            self.item_rows.push(self.rows.len());
+            self.item_groups.push(None);
+            self.push_row(ListRow::Missing(item), height, &mut bottom);
+        }
+        self.tops.push(bottom);
+        self.missing = missing;
+        self
+    }
+
+    /// A missing row is as tall as the rows of its kind. Under album headers
+    /// that is the loaded songs' average, their headers and disc lines shared
+    /// out, for nobody knows yet where the next header goes.
+    fn missing_height(&self) -> f32 {
+        if !self.grouped || self.keys.is_empty() {
+            return self.metrics.song;
+        }
+        let pixel = f64::from(self.metrics.pixel);
+        let average = self.total_height() / self.keys.len() as f64;
+        ((average / pixel).round() * pixel) as f32
+    }
+
+    /// Rows at the end that are not loaded ([`Self::with_missing`]).
+    pub fn missing(&self) -> usize {
+        self.missing
     }
 
     /// The open parent `lead` and its own rows, `rows`, right under it.
@@ -283,8 +324,9 @@ impl ListLayout {
         &self.groups
     }
 
+    /// The missing ones among them.
     pub fn item_count(&self) -> usize {
-        self.keys.len()
+        self.keys.len() + self.missing
     }
 
     /// How far from a pointer over the rows a drag's drop line can be: it marks
@@ -351,6 +393,18 @@ impl ListLayout {
         item - above
     }
 
+    /// The row whose own number is `place`: [`Self::own_row`] the other way.
+    pub fn item_at_own_row(&self, place: usize) -> usize {
+        let opens = |group: &&ListGroup| group.lead.is_some_and(|lead| lead < place);
+        let below: usize = self
+            .groups
+            .iter()
+            .filter(opens)
+            .map(|group| group.items.len())
+            .sum();
+        place + below
+    }
+
     pub fn total_height(&self) -> f64 {
         self.tops.last().copied().unwrap_or(0.0)
     }
@@ -364,7 +418,9 @@ impl ListLayout {
     pub fn item_at_row(&self, row: usize) -> usize {
         match self.rows.get(row) {
             Some(ListRow::Header(group)) => self.groups[*group].items.start,
-            Some(ListRow::Disc { item, .. } | ListRow::Song(item)) => *item,
+            Some(ListRow::Disc { item, .. } | ListRow::Song(item) | ListRow::Missing(item)) => {
+                *item
+            }
             None => self.item_count(),
         }
     }
@@ -701,7 +757,7 @@ impl ListViewport {
         let row = self.visible_rows().start;
         let group = match self.layout.rows.get(row)? {
             ListRow::Header(group) => *group,
-            ListRow::Disc { item, .. } | ListRow::Song(item) => self
+            ListRow::Disc { item, .. } | ListRow::Song(item) | ListRow::Missing(item) => self
                 .layout
                 .group_of(*item)
                 .or_else(|| self.layout.group_headed_by(row))?,
@@ -729,7 +785,8 @@ impl ListViewport {
     /// the view past itself. With no such majority (a shuffle,
     /// another queue) it stays where it was, as it does at the very top, where
     /// a song added first should be seen. After a change of heights or
-    /// grouping, the first song on screen keeps its place.
+    /// grouping, the first song on screen keeps its place. Where only missing
+    /// rows show, the first of them does, by its number.
     pub fn set_layout(&mut self, layout: Arc<ListLayout>) {
         let reshaped =
             layout.metrics != self.layout.metrics || layout.grouped != self.layout.grouped;
@@ -744,14 +801,21 @@ impl ListViewport {
 
     fn shift_to(&self, next: &ListLayout, reshaped: bool) -> Option<f64> {
         let shown = self.visible_items();
+        let old_top = |item: usize| self.layout.tops[self.layout.item_rows[item]];
+        let first = shown.start;
         let old_tops: HashMap<u64, f64> = shown
-            .map(|item| {
-                (
-                    self.layout.keys[item],
-                    self.layout.tops[self.layout.item_rows[item]],
-                )
-            })
+            .filter_map(|item| Some((*self.layout.keys.get(item)?, old_top(item))))
             .collect();
+        // Nothing but missing rows on show: they have no key, only their
+        // number, and the rows that come land under the same ones.
+        if old_tops.is_empty() {
+            if first >= self.layout.item_count() {
+                return None;
+            }
+            let same = next.item_at_own_row(self.layout.own_row(first));
+            let row = *next.item_rows.get(same)?;
+            return Some(next.tops[row] - old_top(first));
+        }
         let shifts: Vec<f64> = next
             .keys
             .iter()
@@ -1360,5 +1424,96 @@ mod tests {
         };
         view.set_layout(Arc::new(ListLayout::new(&items(&spec), tall, true)));
         assert_eq!(view.row_y(10), 0.0);
+    }
+
+    /// Neighbours in pairs from one album, `count` songs.
+    fn pairs(count: u64) -> Vec<(u64, &'static str, Option<u32>)> {
+        const ALBUMS: [&str; 4] = ["a", "b", "c", "d"];
+        (0..count)
+            .map(|i| (i, ALBUMS[(i / 2 % 4) as usize], None))
+            .collect()
+    }
+
+    #[test]
+    fn missing_rows_make_the_list_as_long_as_the_server_says() {
+        let loaded = items(&[(1, "", None), (2, "", None)]);
+        let layout = ListLayout::new(&loaded, METRICS, false).with_missing(98);
+        assert_eq!(layout.item_count(), 100);
+        assert_eq!(layout.missing(), 98);
+        assert_eq!(layout.total_height(), 5000.0);
+        assert_eq!(layout.rows()[1], ListRow::Song(1));
+        assert_eq!(layout.rows()[2], ListRow::Missing(2));
+        assert_eq!(layout.item_at_row(99), 99);
+        assert_eq!(layout.own_row(99), 99);
+        assert_eq!(layout.longest(), 60);
+
+        let mut view = ListViewport::new(Arc::new(layout), 200.0);
+        view.seek(1.0);
+        assert_eq!(view.visible_items(), 96..100);
+        assert!(view.shows_song(99) && !view.shows_song(1));
+        assert!(view.reveal(50) && view.shows_song(50));
+        assert_eq!(view.sticky_header(), None);
+    }
+
+    #[test]
+    fn a_missing_row_under_headers_is_as_tall_as_a_loaded_song_with_its_share() {
+        // Two songs and their header: 60 + 40 + 40 is 70 a song.
+        let loaded = items(&pairs(8));
+        let layout = ListLayout::new(&loaded, METRICS, true).with_missing(2);
+        assert_eq!(layout.total_height(), 10.0 * 70.0);
+        let none: [ListItem<'_>; 0] = [];
+        let empty = ListLayout::new(&none, METRICS, true).with_missing(3);
+        assert_eq!(empty.total_height(), 150.0);
+    }
+
+    /// Loaded rows on show hold by what they are, missing ones by their number,
+    /// also where the rows that land are of other heights.
+    #[test]
+    fn a_page_that_lands_moves_nothing_on_show() {
+        let layout = |loaded: u64, total: usize| {
+            let rows = items(&pairs(loaded));
+            let built = ListLayout::new(&rows, METRICS, true);
+            Arc::new(built.with_missing(total - loaded as usize))
+        };
+        // Singles after the first eight: a page of other heights.
+        let mut uneven = pairs(8);
+        uneven.extend((8..60).map(|i| (i, "", None)));
+        let uneven = Arc::new(ListLayout::new(&items(&uneven), METRICS, true).with_missing(40));
+
+        for (next, name) in [(layout(60, 100), "alike"), (uneven, "uneven")] {
+            for at in [0.0, 130.0, 560.0, 2000.0, 3500.0, 6800.0] {
+                let mut view = ListViewport::new(layout(8, 100), 400.0);
+                view.scroll_by(at);
+                let first = view.visible_items().start;
+                let before = view.row_y(view.layout.item_rows[first]);
+                view.set_layout(Arc::clone(&next));
+                let after = view.row_y(view.layout.item_rows[first]);
+                // A list that turns out shorter can only end sooner.
+                let at_the_end = view.scroll() >= view.max_scroll() && after > before;
+                assert!(
+                    (before - after).abs() <= 1.0 || at_the_end,
+                    "{name} at {at}: row {first} went from {before} to {after}"
+                );
+            }
+        }
+    }
+
+    /// A parent that closes above the missing rows on show takes rows out over
+    /// them: they stay, by their number in the library.
+    #[test]
+    fn missing_rows_stay_when_a_parent_above_them_closes() {
+        let open = Arc::new((*tree(20, 5, 6)).clone().with_missing(200));
+        let closed = Arc::new((*tree(20, usize::MAX, 0)).clone().with_missing(200));
+        for place in 0..220 {
+            assert_eq!(open.own_row(open.item_at_own_row(place)), place);
+        }
+        let mut view = ListViewport::new(open, 400.0);
+        view.scroll_by(5000.0);
+        let first = view.visible_items().start;
+        let place = view.layout.own_row(first);
+        let before = view.row_y(view.layout.item_rows[first]);
+        view.set_layout(closed);
+        let after = view.row_y(view.layout.item_rows[place]);
+        assert!((before - after).abs() <= 1.0, "{before} to {after}");
     }
 }
