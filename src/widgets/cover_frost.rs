@@ -39,9 +39,10 @@ impl CardShape {
     const fn ground_size(self) -> (u32, u32) {
         match self {
             Self::Wide => (308, 86),
-            // The wide one drawn 14 times as wide as tall has every colour of
-            // the cover as a smear across a third of the window.
-            Self::Strip => (616, 44),
+            // As long as that card in a 1280 px window (1274 x 132), where the
+            // blur comes out as wide as it is high. A longer picture kept the
+            // cover's edges as blocks, `Wide`'s own drew them as streaks.
+            Self::Strip => (424, 44),
             Self::Square => (240, 240),
             Self::Tall => (172, 308),
         }

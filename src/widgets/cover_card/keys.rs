@@ -60,20 +60,24 @@ struct Tip {
 
 /// The dot on a key whose mode is on and does not do what it says: Bit-Perfect
 /// while the sound is resampled all the same. In the lit icon's ink, on the
-/// accent.
-fn fault_dot(key: Size, color: Color) -> Element<'static, PlayerBarMessage> {
-    let side = if key.height >= KEY_WIDTH { 6.0 } else { 4.0 };
+/// accent, with a ring of the accent that cuts it out of the icon beside it.
+fn fault_dot(key: Size, ink: Color, fill: Color) -> Element<'static, PlayerBarMessage> {
+    const RING: f32 = 1.5;
+    let dot = if key.height >= KEY_WIDTH { 5.0 } else { 4.0 };
+    let side = dot + 2.0 * RING;
     container(
         container(Space::new().width(side).height(side)).style(move |_: &Theme| container::Style {
-            background: Some(color.into()),
+            background: Some(ink.into()),
             border: Border {
                 radius: (side / 2.0).into(),
-                ..Default::default()
+                width: RING,
+                color: fill,
             },
             ..Default::default()
         }),
     )
-    .padding(side / 2.0)
+    // The ring runs over the key's edge, so the dot stands 2.5 px from it.
+    .padding(1.0)
     .width(Length::Fixed(key.width))
     .height(Length::Fixed(key.height))
     .align_x(Alignment::End)
@@ -111,7 +115,7 @@ fn mode_key(key: ModeKey, face: KeyFace, ink: Ink, tip: Tip) -> Element<'static,
     let glyph = fixed_centered(glyph.boxed(), size.width, size.height).boxed();
     let resampled = lit && key.output.as_ref().is_some_and(|output| output.resampled);
     let dot = if resampled {
-        fault_dot(size, on_fill)
+        fault_dot(size, on_fill, fill)
     } else {
         Space::new().boxed()
     };
