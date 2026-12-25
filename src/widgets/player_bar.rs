@@ -1080,8 +1080,9 @@ pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> Ca
             icon: d.face.icon(),
             tip: match (mode, d.active) {
                 // The menu's words are wider than the small cover the key's
-                // are read over. Nothing else says what the wheel does here.
-                (ModeId::Sfx, true) => "UI Sounds: On\nScroll for volume",
+                // are read over (14 letters fill it in a wide font).
+                // Nothing else says what the wheel does here.
+                (ModeId::Sfx, true) => "UI Sounds: On\nScroll: volume",
                 (ModeId::Sfx, false) => "UI Sounds: Off",
                 _ => d.kebab_label,
             },
@@ -3915,7 +3916,7 @@ pub(crate) mod mode_descriptor_tests {
                 "Bit-Perfect: Off",
                 "Equalizer: Off",
                 "Visualizer: Off",
-                "UI Sounds: On\nScroll for volume",
+                "UI Sounds: On\nScroll: volume",
                 "Lyrics: Off",
             ]
         );
