@@ -35,7 +35,19 @@ const SIDEBAR_HEADER_HEIGHT: f32 = 60.0;
 /// Height of the sidebar footer (version + Esc pill).
 const SIDEBAR_FOOTER_HEIGHT: f32 = 44.0;
 
-/// Below this window width the layout collapses to the narrow variant —
+/// The least height of a category's row in the sidebar: its 38 px icon chip,
+/// 14 px over and under it, and the 1 px line. The six rows share what the
+/// header and the footer leave.
+const SIDEBAR_ROW_MIN_HEIGHT: f32 = 67.0;
+
+/// The least height the wide variant's sidebar is whole in: under it the
+/// rows are squeezed and their names cut.
+const SIDEBAR_MIN_HEIGHT: f32 = SIDEBAR_HEADER_HEIGHT
+    + SettingsTab::ALL.len() as f32 * SIDEBAR_ROW_MIN_HEIGHT
+    + SIDEBAR_FOOTER_HEIGHT;
+
+/// Below this window width (or in a window too short for the sidebar,
+/// [`takes_narrow_form`]) the layout collapses to the narrow variant —
 /// the 340 px sidebar swaps for a horizontal chip strip
 /// above the detail pane. Tuned from a running-app review: at ~1320 px
 /// the wide sidebar still rendered but the detail pane felt
@@ -47,6 +59,43 @@ const NARROW_BREAKPOINT_WIDTH: f32 = 1400.0;
 /// design's `NarrowTabStrip` 12 px / 16 px padding around 32 px pills,
 /// plus a 1 px bottom border).
 const NARROW_STRIP_HEIGHT: f32 = 56.0;
+
+/// Height of the narrow variant's search header: the search input (its text
+/// in its own padding), 8 px over and under it, and the 1 px bottom border.
+const NARROW_SEARCH_HEIGHT: f32 = 49.0;
+
+/// The least of the detail pane worth opening Settings for: about three rows
+/// with their titles and subtitles.
+const LEAST_DETAIL_HEIGHT: f32 = 264.0;
+
+/// The least height the page is of use in, in its narrow variant: the search
+/// header, the chips, the section index and three rows. A player docked
+/// under it leaves it this (`Nokkvi::player_form`).
+pub(crate) const LEAST_PAGE_HEIGHT: f32 =
+    NARROW_SEARCH_HEIGHT + NARROW_STRIP_HEIGHT + MINI_INDEX_HEIGHT + LEAST_DETAIL_HEIGHT;
+
+/// Whether the page takes its narrow variant in a window this size: too
+/// narrow for a sidebar beside the rows, or too short for the whole of it.
+/// Short is measured with the tallest player, the docked Now Playing card,
+/// whatever is docked: another player picked while Settings is open must not
+/// turn the page, which would drop the search field's focus and the scroll.
+pub(crate) fn takes_narrow_form(window_width: f32, window_height: f32) -> bool {
+    use crate::{update::bar_over_cover::tallest_top_chrome, widgets::cover_card::DOCK_BAND};
+    window_width < NARROW_BREAKPOINT_WIDTH
+        || window_height - tallest_top_chrome() - DOCK_BAND < SIDEBAR_MIN_HEIGHT
+}
+
+/// Height of everything over and under the detail pane right now: the bars
+/// docked on the window's edges, and the search header and the chips of the
+/// narrow variant.
+fn chrome_around_detail(is_narrow: bool) -> f32 {
+    let page = if is_narrow {
+        NARROW_SEARCH_HEIGHT + NARROW_STRIP_HEIGHT
+    } else {
+        0.0
+    };
+    slot_list::top_chrome_height() + crate::widgets::player_bar::player_bar_reserve() + page
+}
 
 impl SettingsPage {
     /// Render the settings view — persistent two-pane layout.
@@ -68,7 +117,7 @@ impl SettingsPage {
         window_height: f32,
     ) -> Element<'_, SettingsMessage> {
         let font = theme::ui_font();
-        let is_narrow = window_width < NARROW_BREAKPOINT_WIDTH;
+        let is_narrow = takes_narrow_form(window_width, window_height);
 
         // Detail-pane entries render straight from the update-maintained
         // cache. An empty cache with an active search is the legitimate
@@ -77,7 +126,7 @@ impl SettingsPage {
         let entries: &[SettingsEntry] = &self.cached_entries;
 
         let right_pane = if let Some(sub) = &self.sub_list {
-            Self::render_sub_list(sub, window_height, font)
+            Self::render_sub_list(sub, window_height - chrome_around_detail(is_narrow), font)
         } else {
             self.render_detail_pane(entries, window_height)
         };

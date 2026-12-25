@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - A Harbour you dragged to the middle of a Navigation pane now shows there in the top bar and sidebar too, not at their end.
 - Tabs shown as icons in the sidebar, a Navigation pane or a top bar without One Strip now name themselves when pointed at.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
+- With a Now Playing Card pane in your layout, Settings and other full-window views keep the card along the bottom instead of the player bar.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.

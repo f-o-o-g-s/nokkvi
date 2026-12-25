@@ -660,7 +660,14 @@ pub(super) fn in_pane_with(pane: Size, app_menu: bool) -> (CardRoom, f32) {
     };
     let drawn = |whole: Size, form: PaneForm| {
         let scale = scale(whole);
-        let size = Size::new(pane.width / scale, pane.height / scale);
+        // Drawn larger, it has the whole of what it was fitted to: divided
+        // back, a hair of it is lost to rounding at some sizes, and the card
+        // took the compact rows there.
+        let own = |pane: f32, whole: f32| {
+            let own = pane / scale;
+            if scale > 1.0 { own.max(whole) } else { own }
+        };
+        let size = Size::new(own(pane.width, whole.width), own(pane.height, whole.height));
         (CardRoom::Pane { size, form }, scale)
     };
     // The cover goes above the rows where it would cost them a control beside
@@ -690,7 +697,8 @@ pub(super) fn in_pane_with(pane: Size, app_menu: bool) -> (CardRoom, f32) {
 pub(crate) struct RowsInPane {
     /// The empty space above the rows: what the card has over its padding
     /// there, the small cover of a stacked card included. 0 where the rows
-    /// fill the card, and it grows a pixel at a time from there.
+    /// fill the card, and it grows with the pane from there, up to where the
+    /// full rows fit and fill it again.
     pub spare: f32,
     /// The card's padding.
     pub padding: f32,

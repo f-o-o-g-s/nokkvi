@@ -26,7 +26,12 @@ impl Nokkvi {
         self.window.width = width;
         self.window.height = height;
         // The panes are read below: fit them to their minimums at this size.
+        // What the player is drawn as follows the window's height, and the
+        // lists keep their cursors' rows clear of it: settled after the fit,
+        // which its hosts are read through (a cover pane kept at its width
+        // read as too small for the lifted card, and brought it up).
         self.fit_panes();
+        self.sync_pane_hosts();
         // Anchored overlays (context menus, checkbox dropdowns) point at
         // pixel positions captured pre-resize; close them so they don't end
         // up in the wrong spot.
@@ -43,8 +48,19 @@ impl Nokkvi {
         // Recompute dynamic slot count for the new window size and sync it
         // to every view's SlotListView. Without this, prefetch_indices() uses
         // a stale slot_count (default 9) and under-fetches artwork for tall windows.
-        // A list keeps the cursor's row in view, as the slots do; one scrolled
-        // away from it stays where it is.
+        self.resync_slot_counts_on_the_cursors();
+
+        // Re-prefetch mini artwork for the views on screen since more slots
+        // may now be visible.
+        // The layout rules read the new size once it has stopped changing.
+        let ruled = self.auto_layout_timer();
+        Task::batch([self.prefetch_on_screen_artwork(), ruled])
+    }
+
+    /// [`Self::resync_slot_counts`] where the lists may have got shorter: a
+    /// list keeps its cursor's row in view, as the slots do; one scrolled
+    /// away from it stays where it is.
+    pub(crate) fn resync_slot_counts_on_the_cursors(&mut self) {
         let cursors = self
             .all_slot_list_commons_mut()
             .map(|common| common.slot_list.cursor_on_show());
@@ -62,12 +78,6 @@ impl Nokkvi {
             }
             self.resync_slot_counts();
         }
-
-        // Re-prefetch mini artwork for the views on screen since more slots
-        // may now be visible.
-        // The layout rules read the new size once it has stopped changing.
-        let ruled = self.auto_layout_timer();
-        Task::batch([self.prefetch_on_screen_artwork(), ruled])
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the

@@ -178,6 +178,13 @@ pub struct CardHold {
     pub(crate) keys: Option<crate::widgets::player_bar::HeldKeys>,
 }
 
+impl CardHold {
+    /// Whether the card was at `spot` at the last settle.
+    pub(crate) fn at(&self, spot: CardSpot) -> bool {
+        self.seat.is_some_and(|(at, _)| at == spot)
+    }
+}
+
 /// What the lifted bar's controls show: the transport, the modes and the
 /// volume. A change of any of them brings the bar up to show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
