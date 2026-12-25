@@ -826,6 +826,23 @@ impl PaneNode {
         }
     }
 
+    /// The pixels the nearest horizontal divider keeps the side with `kind` at:
+    /// what [`Self::keep_height`] sets. `None` where it keeps none.
+    fn kept_height(&self, kind: PanelKind) -> Option<f32> {
+        let PaneNode::Split {
+            axis, fixed, a, b, ..
+        } = self
+        else {
+            return None;
+        };
+        let mut held = Vec::new();
+        a.collect_leaves(&mut held);
+        let first = held.contains(&kind);
+        let inner = if first { a } else { b }.kept_height(kind);
+        let own = fixed.filter(|side| side.first == first && *axis == SplitAxis::Column);
+        inner.or_else(|| own.and_then(FixedSide::pixels))
+    }
+
     /// Put `to` into the pane whose own panel is `from` (a pane with tabs
     /// is left alone). Returns whether a pane took it.
     fn replace_pane(&mut self, from: PanelKind, to: PanelKind) -> bool {
@@ -1310,6 +1327,17 @@ impl PaneLayout {
             resized.root.keep_height(player, was, now);
         }
         resized
+    }
+
+    /// The pixels the player's pane is kept high, as
+    /// [`Self::with_player_height`] sets them; `None` where a share of the
+    /// window sets its height, or no pane holds the player.
+    pub fn player_height(&self) -> Option<f32> {
+        let player = self
+            .leaves()
+            .into_iter()
+            .find(|leaf| leaf.is_player_bar())?;
+        self.root.kept_height(player)
     }
 
     /// This layout with the player as a pane of its own, split in two
@@ -2134,9 +2162,55 @@ impl SavedLayouts {
             .position(|entry| Self::read(entry).is_some_and(|r| r.name.to_lowercase() == wanted))
     }
 
+    /// Why the layout under `name` in `entries` can't be read: what is wrong
+    /// with the first line of that name. `None` where a line of it can be, or
+    /// there is none.
+    pub fn error_of(entries: &[String], name: &str) -> Option<PaneLayoutError> {
+        if Self::entry_of(entries, name).is_some() {
+            return None;
+        }
+        let wanted = name.trim().to_lowercase();
+        entries.iter().find_map(|entry| {
+            let (named, spec) = entry.split_once(':')?;
+            (Self::tidy_name(named).to_lowercase() == wanted)
+                .then(|| PaneLayout::parse(spec).err())?
+        })
+    }
+
     /// The list to persist.
     pub fn entries(&self) -> Vec<String> {
         self.0.iter().map(SavedLayout::entry).collect()
+    }
+
+    /// The list to persist in the place of `typed`, the lines this one was read
+    /// from: a layout saved or deleted since changes its own line, and every
+    /// other one stays as it was typed, read or not (one that can't be, the
+    /// second of a name, one past the most that are kept). A layout saved under
+    /// the name of a line that can't be read takes its place.
+    pub fn entries_over(&self, typed: &[String]) -> Vec<String> {
+        let was = Self::from_entries(typed);
+        let mut left: Vec<&SavedLayout> = self.0.iter().collect();
+        let mut lines = Vec::with_capacity(typed.len().max(left.len()));
+        for line in typed {
+            let read = Self::read(line);
+            let name = line
+                .split_once(':')
+                .map(|(name, _)| Self::tidy_name(name).to_lowercase())
+                .filter(|name| read.is_some() || was.get(name).is_none());
+            let deleted = |name: &String| was.get(name).is_some() && self.get(name).is_none();
+            if name.as_ref().is_some_and(deleted) {
+                continue;
+            }
+            let at = left
+                .iter()
+                .position(|saved| Some(saved.name.to_lowercase()) == name);
+            lines.push(match at.map(|at| left.remove(at)) {
+                Some(saved) if read.as_ref() != Some(saved) => saved.entry(),
+                Some(_) | None => line.clone(),
+            });
+        }
+        lines.extend(left.into_iter().map(SavedLayout::entry));
+        lines
     }
 
     /// The name as it is stored: trimmed, inner runs of spaces single, cut
@@ -2407,6 +2481,33 @@ impl LayoutRules {
             .collect()
     }
 
+    /// The list to persist in the place of `typed`, the lines this one was read
+    /// from: a rule that is still there stays as it was typed, and so does a
+    /// line that is not read (one that can't be, where it was, and one past the
+    /// most that are kept).
+    pub fn entries_over(&self, typed: &[String]) -> Vec<String> {
+        let mut lines = self.entries();
+        let mut left: Vec<usize> = (0..lines.len()).collect();
+        let (mut slips, mut past, mut read) = (Vec::new(), Vec::new(), 0);
+        for (at, line) in typed.iter().enumerate() {
+            let Some(rule) = LayoutRule::parse(line) else {
+                slips.push((at, line));
+                continue;
+            };
+            read += 1;
+            if read > MAX_LAYOUT_RULES {
+                past.push(line.clone());
+            } else if let Some(same) = left.iter().position(|&kept| self.0[kept] == rule) {
+                lines[left.remove(same)].clone_from(line);
+            }
+        }
+        for (at, line) in slips {
+            lines.insert(at.min(lines.len()), line.clone());
+        }
+        lines.extend(past);
+        lines
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &LayoutRule> {
         self.0.iter()
     }
@@ -2427,6 +2528,24 @@ impl LayoutRules {
             .iter()
             .filter(|rule| rule.holds(width, height))
             .find_map(|rule| saved.get(&rule.layout))
+    }
+
+    /// Whether the window's size asks for `name` before any layout in `saved`,
+    /// for a `name` that has no layout there.
+    pub fn asks_first_for(
+        &self,
+        name: &str,
+        width: f32,
+        height: f32,
+        saved: &SavedLayouts,
+    ) -> bool {
+        let lower = name.trim().to_lowercase();
+        let named = |rule: &LayoutRule| rule.layout.to_lowercase() == lower;
+        self.0
+            .iter()
+            .filter(|rule| rule.holds(width, height))
+            .find(|rule| named(rule) || saved.get(&rule.layout).is_some())
+            .is_some_and(named)
     }
 
     /// The width at or under which `name` is used, when a rule of exactly
@@ -2944,6 +3063,80 @@ mod tests {
         let behind = PaneLayout::parse("row(50, albums, tabs(queue, lyrics))").unwrap();
         assert_eq!(behind.adopting(PanelKind::View(PaneView::Queue)), None);
         assert_eq!(behind.adopting(PanelKind::Lyrics), None);
+    }
+
+    /// A save changes the lines it is about and no other: what was typed stays
+    /// as it was typed, also a line that can't be read.
+    #[test]
+    fn a_save_leaves_the_other_lines_as_typed() {
+        let typed: Vec<String> = [
+            "Desk :  row( 50 , main, queue )",
+            "narrow: col(80, queue",
+            "no layout at all",
+            "Wide: row(60, main, queue)",
+            "wide: main",
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut saved = SavedLayouts::from_entries(&typed);
+        assert_eq!(saved.entries_over(&typed), typed, "read, not changed");
+        assert!(SavedLayouts::error_of(&typed, "Narrow").is_some());
+        assert_eq!(SavedLayouts::error_of(&typed, "desk"), None);
+        assert_eq!(SavedLayouts::error_of(&typed, "gone"), None);
+
+        let layout = |spec| PaneLayout::parse(spec).expect("a spec");
+        saved.put("wide", layout("main")).expect("a name");
+        saved.put("new", layout("queue")).expect("a name");
+        saved.remove("desk");
+        let lines = saved.entries_over(&typed);
+        assert_eq!(lines[..2], typed[1..3]);
+        // The second line of a name is not read, and no save's to drop.
+        assert_eq!(lines[2..], ["Wide: main", "wide: main", "new: queue"]);
+
+        saved.put("narrow", layout("queue")).expect("a name");
+        assert_eq!(saved.entries_over(&typed)[0], "narrow: queue");
+        assert_eq!(saved.entries_over(&typed).len(), 5);
+        // A layout deleted goes with every line of its name.
+        saved.remove("wide");
+        let lines = saved.entries_over(&typed);
+        assert_eq!(lines, ["narrow: queue", "no layout at all", "new: queue"]);
+
+        // Lines past the most that are read stay too.
+        let many: Vec<String> = (0..MAX_SAVED_LAYOUTS + 3)
+            .map(|n| format!("l{n}:  main"))
+            .collect();
+        let mut saved = SavedLayouts::from_entries(&many);
+        assert_eq!(saved.entries_over(&many), many);
+        saved.remove("l3");
+        assert_eq!(saved.entries_over(&many).len(), many.len() - 1);
+    }
+
+    /// The same for the size rules, whose order says which one wins.
+    #[test]
+    fn a_changed_rule_leaves_the_other_lines_as_typed() {
+        let typed: Vec<String> = [
+            "w <= 788 : narrow",
+            "w<=900 middle",
+            "h<600 & landscape: low",
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut rules = LayoutRules::from_entries(&typed);
+        assert_eq!(rules.entries_over(&typed), typed);
+        rules.set_width_limit("tiny", 400.0);
+        assert_eq!(
+            rules.entries_over(&typed),
+            ["w<=400: tiny", &typed[1], &typed[0], &typed[2]]
+        );
+        rules.clear("narrow");
+        rules.clear("tiny");
+        assert_eq!(rules.entries_over(&typed), [&*typed[2], &*typed[1]]);
+
+        let many: Vec<String> = (0..MAX_LAYOUT_RULES + 3)
+            .map(|n| format!("w <= {} : low", 300 + n / 2))
+            .collect();
+        let rules = LayoutRules::from_entries(&many);
+        assert_eq!(rules.entries_over(&many), many);
     }
 
     #[test]

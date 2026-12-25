@@ -16,14 +16,17 @@ use nokkvi_data::types::{
 use super::bar_over_cover::CardSite;
 use crate::{
     Nokkvi,
-    app_message::Message,
-    state::{LayoutPlace, PlayerTexts},
+    app_message::{LivePlayerSettings, Message},
+    state::{LayoutPlace, PlayerText, PlayerTexts},
     theme,
 };
 
 /// The Player Style row of Settings. The key is the one the bar's own style
 /// has always had: the card's half is a second one, written with it.
 pub(super) const PLAYER_STYLE_KEY: &str = "general.player_bar_style";
+
+/// The Over the Cover Style row of Settings.
+pub(super) const OVER_COVER_STYLE_KEY: &str = "general.player_bar_over_cover_style";
 
 /// The panel that is the player in `style`.
 const fn panel_of(style: PlayerStyle) -> PanelKind {
@@ -102,8 +105,9 @@ impl Nokkvi {
 
     /// What Over the Cover brings up over a cover: the Now Playing card
     /// wherever the player is one, else the user's Over the Cover Style. The
-    /// stored style is left as it is under the card, so a pick of a bar finds
-    /// it again.
+    /// card reads past the stored style and does not change it; what writes it
+    /// is a bar picked on a card's menu ([`Self::bar_over_cover_picked`]) and
+    /// the way back from there.
     pub(crate) fn effective_over_cover_style(&self) -> OverCoverStyle {
         match self.player_style() {
             PlayerStyle::Card => OverCoverStyle::Card,
@@ -143,8 +147,12 @@ impl Nokkvi {
         if changed {
             theme::set_player_bar_style(style.bar().unwrap_or_default());
         }
-        self.settings_page.config_dirty = true;
-        self.refresh_settings_entries_if_dirty();
+        // The rows of a player only tried would take the cursor and an edit
+        // off the one that is there.
+        if !self.layout.only_tried {
+            self.settings_page.config_dirty = true;
+            self.refresh_settings_entries_if_dirty();
+        }
         changed
     }
 
@@ -238,8 +246,23 @@ impl Nokkvi {
         if stored == OverCoverStyle::Bar {
             return Task::none();
         }
+        let written = self.write_over_cover_style(OverCoverStyle::Bar);
+        // After the write, which drops what an earlier pick kept.
         self.layout.over_cover_under_card = (from == PlayerStyle::Card).then_some(stored);
-        self.write_over_cover_style(OverCoverStyle::Bar)
+        written
+    }
+
+    /// A settings load brings `loaded`, before the app takes it: a key of the
+    /// player it changes was set by hand (a pick has changed the app's own copy
+    /// already), so nothing kept from under the card comes back over it.
+    pub(super) fn player_keys_loaded(&mut self, loaded: &LivePlayerSettings) {
+        let now = &self.settings;
+        if loaded.player_bar_over_cover_style != now.player_bar_over_cover_style {
+            self.layout.over_cover_under_card = None;
+        }
+        if loaded.player_keys() != now.player_keys() {
+            self.layout.bar_under_card = None;
+        }
     }
 
     /// The layouts the window switches between, each once: the one on screen,
@@ -316,8 +339,10 @@ impl Nokkvi {
     /// that was another under the stored keys `before`. A style that was there
     /// before, with the layout unchanged since: its text to the letter, or
     /// the panes another layout that read the same had (a saved one brought up
-    /// by its chip). Else the player at its own height. `ways_back` learns the
-    /// text it had.
+    /// by its chip). Else the player at its own height, put into the text a
+    /// person gave the layout where one is known: into one worked out, a height
+    /// that is no longer the player's would stay. `ways_back` learns the text it
+    /// had.
     fn with_player_picked(
         &mut self,
         kept: KeptLayout,
@@ -334,55 +359,99 @@ impl Nokkvi {
             return kept.unchanged();
         }
         let text = kept.text.clone().unwrap_or_else(|| kept.panes.to_spec());
-        let had = (was, text);
-        let known = ways_back
-            .iter()
-            .position(|way| way.place == kept.place && way.texts.contains(&had));
-        let back = known.and_then(|at| {
-            let (_, text) = ways_back[at].texts.iter().find(|(old, _)| *old == style)?;
-            Some((read_at(&kept.place, text)?, text.clone()))
-        });
-        let back = back.or_else(|| {
-            let now = kept.panes.to_spec();
-            let panes = ways_back.iter().find_map(|way| {
-                let panes_as = |wanted| {
-                    let mut texts = way.texts.iter();
-                    let (_, text) = texts.find(|(style, _)| *style == wanted)?;
-                    read_at(&way.place, text)
-                };
-                (panes_as(was)?.to_spec() == now).then(|| panes_as(style))?
-            })?;
-            let text = kept.write(&panes);
-            Some((panes, text))
-        });
-        let (panes, text) = back.unwrap_or_else(|| {
-            let now = self.settings.player_keys();
-            let least = self.player_pane_least(&kept.panes, before);
-            let mut panes = kept.panes.with_player(panel_of(style));
-            if let (Some(was), Some(now)) = (least, self.player_pane_least(&panes, now)) {
-                panes = panes.with_player_height(was, now);
+        let now = kept.panes.to_spec();
+        let panes_of = |way: &PlayerTexts| {
+            let had = way.of(was)?;
+            Some((had.worked_out, read_at(&way.place, &had.text)?))
+        };
+        let reads_the_same =
+            |way: &PlayerTexts| panes_of(way).is_some_and(|(_, panes)| panes.to_spec() == now);
+        let here = ways_back.iter().position(|way| way.place == kept.place);
+        let known = here.filter(|&at| reads_the_same(&ways_back[at]));
+        // Its height is still a pick's own where nokkvi wrote the text and the
+        // last pick, here or in the layout it reads as, left it as high: an
+        // edit of other panes since is no height a person gave the player.
+        let way = known.or_else(|| ways_back.iter().position(reads_the_same));
+        let as_high = |at: usize| {
+            panes_of(&ways_back[at]).is_some_and(|(worked_out, panes)| {
+                let height = panes.player_height();
+                worked_out && height.is_some() && height == kept.panes.player_height()
+            })
+        };
+        let had = PlayerText {
+            style: was,
+            worked_out: kept.write(&kept.panes) == text
+                && [way, here].into_iter().flatten().any(as_high),
+            text,
+        };
+        // Spelled another way by hand since, it is the person's own.
+        if let Some(at) = known {
+            ways_back[at].set(had.clone());
+        }
+        let way = way.map(|at| ways_back[at].clone());
+        let typed = |way: &PlayerTexts, wanted: &dyn Fn(PlayerStyle) -> bool| {
+            let mut texts = way.texts.iter();
+            let known = texts.find(|known| !known.worked_out && wanted(known.style))?;
+            Some((known.clone(), read_at(&way.place, &known.text)?))
+        };
+        let back = way
+            .as_ref()
+            .and_then(|way| typed(way, &|known| known == style));
+        let worked_out = back.is_none();
+        let (panes, text_now) = match back {
+            Some((had, panes)) if known.is_some() => (panes, had.text),
+            Some((_, panes)) => {
+                let text = kept.write(&panes);
+                (panes, text)
             }
-            let text = kept.write(&panes);
-            (panes, text)
-        });
+            None => {
+                let from = way.as_ref().and_then(|way| typed(way, &|_| true));
+                let (had, panes) = from.map_or_else(
+                    || (was, kept.panes.clone()),
+                    |(known, panes)| (known.style, panes),
+                );
+                let panes = self.with_player_at_its_height(&panes, had, before, style);
+                let text = kept.write(&panes);
+                (panes, text)
+            }
+        };
+        let new = PlayerText {
+            style,
+            text: text_now.clone(),
+            worked_out,
+        };
         match known {
-            Some(at) => {
-                let texts = &mut ways_back[at].texts;
-                texts.retain(|(old, _)| *old != style);
-                texts.push((style, text.clone()));
-            }
+            Some(at) => ways_back[at].set(new),
             None => {
                 ways_back.retain(|way| way.place != kept.place);
                 ways_back.push(PlayerTexts {
                     place: kept.place.clone(),
-                    texts: vec![had, (style, text.clone())],
+                    texts: vec![had, new],
                 });
             }
         }
         KeptLayout {
             place: kept.place,
             panes,
-            text: kept.text.map(|_| text),
+            text: kept.text.map(|_| text_now),
+        }
+    }
+
+    /// `panes`, whose player is `had`, with `style` in its place at its own
+    /// height. `before` are the stored keys from before the pick.
+    fn with_player_at_its_height(
+        &mut self,
+        panes: &PaneLayout,
+        had: PlayerStyle,
+        before: PlayerKeys,
+        style: PlayerStyle,
+    ) -> PaneLayout {
+        let now = self.settings.player_keys();
+        let least = self.player_pane_least(panes, had.keys(before.1));
+        let panes = panes.with_player(panel_of(style));
+        match (least, self.player_pane_least(&panes, now)) {
+            (Some(was), Some(now)) => panes.with_player_height(was, now),
+            _ => panes,
         }
     }
 
@@ -436,7 +505,7 @@ impl Nokkvi {
             }
         }
         let saved = (entries != self.settings.saved_layouts).then(|| {
-            self.settings.saved_layouts.clone_from(&entries);
+            self.take_as_saved_lines(entries.clone());
             entries
         });
         let Some(shell) = self.app_service.as_ref() else {
@@ -468,7 +537,7 @@ impl Nokkvi {
         let leave = self.exit_theater();
         self.open_menu = None;
         let key = if self.card_is_lifted() && self.player_style() != PlayerStyle::Card {
-            "general.player_bar_over_cover_style"
+            OVER_COVER_STYLE_KEY
         } else {
             PLAYER_STYLE_KEY
         };

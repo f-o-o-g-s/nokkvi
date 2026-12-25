@@ -3632,11 +3632,15 @@ impl Nokkvi {
     /// window, without applying it. Nothing on screen hears of it: the lifted
     /// player's motion and an open menu are set aside meanwhile, or a layout
     /// tried without its cover had the player drop out of sight, slide in
-    /// again and lose its menu.
+    /// again and lose its menu. The bar keeps the mode buttons it had folded,
+    /// and an open Settings page its rows (`LayoutState::only_tried`).
     pub(super) fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
-        let saved = self.layout.clone();
+        let mut saved = self.layout.clone();
         let lifted_bar = std::mem::take(&mut self.lifted_bar);
         let open_menu = self.open_menu.take();
+        let folded = self.player_bar_layout;
+        saved.only_tried = true;
+        self.layout.only_tried = true;
         self.layout.set_layout(layout);
         // With the bar its own player is drawn as; back with the panes.
         self.sync_pane_hosts();
@@ -3644,6 +3648,8 @@ impl Nokkvi {
         self.fit_panes();
         let fits = self.layout_fits();
         self.restore_layout(saved);
+        self.layout.only_tried = false;
+        self.player_bar_layout = folded;
         self.lifted_bar = lifted_bar;
         self.open_menu = open_menu;
         fits
@@ -3709,11 +3715,11 @@ impl Nokkvi {
 
     /// Keep `saved` as the list of saved layouts, here and in config.toml.
     fn store_saved_layouts(&mut self, saved: &SavedLayouts) {
-        let entries = saved.entries();
+        let entries = saved.entries_over(&self.settings.saved_layouts);
         if self.settings.saved_layouts == entries {
             return;
         }
-        self.settings.saved_layouts.clone_from(&entries);
+        self.take_as_saved_lines(entries.clone());
         self.shell_spawn("persist_saved_layouts", move |shell| async move {
             shell.settings().set_saved_layouts(entries).await
         });
@@ -3927,7 +3933,7 @@ impl Nokkvi {
 
     /// Keep `rules` as the layout rules, here and in config.toml.
     pub(crate) fn store_layout_rules(&mut self, rules: &LayoutRules) {
-        let entries = rules.entries();
+        let entries = rules.entries_over(&self.settings.layout_rules);
         if self.settings.layout_rules == entries {
             return;
         }
@@ -3994,10 +4000,17 @@ impl Nokkvi {
             return Task::none();
         }
         let saved = self.saved_layouts();
-        let target = self
-            .layout_rules()
-            .first_match(self.window.width, self.window.height, &saved)
-            .cloned();
+        let rules = self.layout_rules();
+        let (width, height) = (self.window.width, self.window.height);
+        // A slip in the line of the layout on screen is no layout deleted: the
+        // panes wait for it to be put right.
+        if self.line_in_force_error().is_some()
+            && let Some(name) = &self.layout.auto.active
+            && rules.asks_first_for(name, width, height, &saved)
+        {
+            return Task::none();
+        }
+        let target = rules.first_match(width, height, &saved).cloned();
         match target {
             Some(wanted) => {
                 let in_force = self
@@ -4019,19 +4032,24 @@ impl Nokkvi {
                 self.show_kept_layout(&wanted.layout)
             }
             None => {
-                if self.layout.auto.active.take().is_none() {
+                if self.layout.auto.active.is_none() {
                     return Task::none();
                 }
-                self.layout.auto.picked = false;
-                self.layout.auto.adopted = None;
-                match self.layout.auto.return_to.take() {
-                    Some(back) => {
-                        debug!(" [LAYOUT] no rule holds: back to the layout before them");
-                        self.show_kept_layout(&back)
-                    }
-                    None => Task::none(),
-                }
+                debug!(" [LAYOUT] no rule holds: back to the layout before them");
+                self.end_the_rule()
             }
+        }
+    }
+
+    /// The size rule in force lets go: the layout from before it comes back.
+    fn end_the_rule(&mut self) -> Task<Message> {
+        let auto = &mut self.layout.auto;
+        auto.active = None;
+        auto.picked = false;
+        auto.adopted = None;
+        match auto.return_to.take() {
+            Some(back) => self.show_kept_layout(&back),
+            None => Task::none(),
         }
     }
 
@@ -4442,12 +4460,20 @@ impl Nokkvi {
     /// `None` when they stay as they are.
     fn rule_layouts_to_save(&mut self) -> Option<Vec<String>> {
         let name = self.layout.auto.active.clone()?;
-        let entries = self.keep_under_rule(&name)?.entries();
+        let edited = self.keep_under_rule(&name)?;
+        let entries = edited.entries_over(&self.settings.saved_layouts);
         if entries == self.settings.saved_layouts {
             return None;
         }
-        self.settings.saved_layouts.clone_from(&entries);
+        self.take_as_saved_lines(entries.clone());
         Some(entries)
+    }
+
+    /// Take `lines` as the `saved_layouts` the store holds from here on, for
+    /// the caller to save.
+    pub(super) fn take_as_saved_lines(&mut self, lines: Vec<String>) {
+        let replaced = std::mem::replace(&mut self.settings.saved_layouts, lines);
+        self.layout.superseded_lines = Some((replaced, std::time::Instant::now()));
     }
 
     /// What [`Self::persist_pane_layout`] has to write, taken as written: the
@@ -4542,6 +4568,73 @@ impl Nokkvi {
                 None
             }
         }
+    }
+
+    /// What is wrong with the line of the size rule's layout in force; `None`
+    /// where it can be read or is gone, and with no rule in force.
+    fn line_in_force_error(&self) -> Option<nokkvi_data::types::pane_layout::PaneLayoutError> {
+        let name = self.layout.auto.active.as_deref()?;
+        SavedLayouts::error_of(&self.settings.saved_layouts, name)
+    }
+
+    /// A settings load brought `saved_layouts`, where the app held `before`.
+    /// The line of the rule's layout on screen edited by hand is put on screen
+    /// at once, as an edited `pane_layout` is: the next edit of the panes is
+    /// written into that line, and the panes from before would take the place
+    /// of what was typed. Nothing is written here. One that can't be read now
+    /// leaves the panes and says so ([`Self::settle_auto_layout`] waits for it,
+    /// and no edit is saved over it). For one the window has no room for the
+    /// rule lets go, as it passes over it at the next crossing.
+    pub(crate) fn saved_layouts_loaded(&mut self, before: Vec<String>) -> Task<Message> {
+        if before == self.settings.saved_layouts {
+            return Task::none();
+        }
+        if let Some((replaced, at)) = &self.layout.superseded_lines
+            && *replaced == self.settings.saved_layouts
+            && at.elapsed() < STALE_LOAD_WINDOW
+        {
+            debug!(" [LAYOUT] a load older than the last save carried the saved layouts; ignored");
+            self.settings.saved_layouts = before;
+            return Task::none();
+        }
+        self.layout.superseded_lines = None;
+        let auto = &self.layout.auto;
+        let Some(name) = auto.active.clone().filter(|_| !auto.picked) else {
+            return Task::none();
+        };
+        if let Some(error) = self.line_in_force_error() {
+            warn!(" [LAYOUT] the saved layout {name:?} can't be read: {error}");
+            self.toast_warn(format!("The layout \"{name}\" can't be read: {error}"));
+            return Task::none();
+        }
+        let line_in = |saved: SavedLayouts| saved.get(&name).map(|saved| saved.layout.clone());
+        // Deleted or renamed, the rule lets go at the next settle.
+        let Some(line) = line_in(self.saved_layouts()) else {
+            return Task::none();
+        };
+        // Panes an edit is still on its way from are not the line's to take.
+        if line_in(SavedLayouts::from_entries(&before)).as_ref() == Some(&line)
+            || line == self.rules_layout_as_kept()
+        {
+            return Task::none();
+        }
+        debug!(" [LAYOUT] the layout on screen, {name:?}, was edited by hand");
+        // Not under the editor or Theater Mode, where the rules have no say.
+        if !self.layout.editing
+            && !self.theater.active
+            && self.layout_fits()
+            && !self.layout_would_fit(&line)
+        {
+            self.toast_warn(format!("The window is too small for the layout \"{name}\""));
+            return self.end_the_rule();
+        }
+        // A view a nav tab opened stays, where its pane still is.
+        let adopted = self.layout.auto.adopted;
+        let panes = adopted.and_then(|view| line.adopting(view));
+        if panes.is_none() {
+            self.layout.auto.adopted = None;
+        }
+        self.show_kept_layout(panes.as_ref().unwrap_or(&line))
     }
 
     /// A settings load arrived carrying `spec` (a launch, a config.toml hot

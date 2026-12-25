@@ -142,7 +142,31 @@ pub(crate) enum LayoutPlace {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlayerTexts {
     pub place: LayoutPlace,
-    pub texts: Vec<(PlayerStyle, String)>,
+    pub texts: Vec<PlayerText>,
+}
+
+impl PlayerTexts {
+    /// The text the layout had with `style`.
+    pub(crate) fn of(&self, style: PlayerStyle) -> Option<&PlayerText> {
+        self.texts.iter().find(|known| known.style == style)
+    }
+
+    /// Keep `text` as the one of its style, in place of the last.
+    pub(crate) fn set(&mut self, text: PlayerText) {
+        self.texts.retain(|known| known.style != text.style);
+        self.texts.push(text);
+    }
+}
+
+/// A layout's text with the player as `style`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlayerText {
+    pub style: PlayerStyle,
+    pub text: String,
+    /// Whether a pick worked the player's height out. It is worked out again
+    /// for the next one: a setting in between can have made the player lower or
+    /// higher.
+    pub worked_out: bool,
 }
 
 /// What was on screen at one moment: the views drawn, and the panels that
@@ -342,6 +366,10 @@ pub(crate) struct LayoutState {
     /// The Over the Cover Style a bar picked on the card replaced, for the way
     /// back to the card (`Nokkvi::bar_over_cover_picked`).
     pub over_cover_under_card: Option<OverCoverStyle>,
+    /// Whether the panes are a layout that is only tried
+    /// (`Nokkvi::layout_would_fit`): an open Settings page hears nothing of its
+    /// player.
+    pub only_tried: bool,
     /// What was on screen when the last message ended: the one record a
     /// change is measured against (`Nokkvi::settle_pane_layout` diffs it
     /// after every message and loads what came on screen, by whatever
@@ -376,6 +404,9 @@ pub(crate) struct LayoutState {
     /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
     /// such a load and not for a hand edit back to it.
     pub superseded: Option<(String, std::time::Instant)>,
+    /// The same for `saved_layouts`: the lines the last save from here
+    /// replaced, and when.
+    pub superseded_lines: Option<(Vec<String>, std::time::Instant)>,
     /// What the Browsing Art pane showed when the panes were last settled
     /// (`Nokkvi::settle_pane_layout`); `None` while it is not drawn. A
     /// change is the edge that loads for the new subject. Not part of the
@@ -456,6 +487,7 @@ impl Default for LayoutState {
             player_texts: Vec::new(),
             bar_under_card: None,
             over_cover_under_card: None,
+            only_tried: false,
             shown: None,
             stacks: BTreeMap::new(),
             last_stack: None,
@@ -473,6 +505,7 @@ impl Default for LayoutState {
             carrying: None,
             saved_spec: String::new(),
             superseded: None,
+            superseded_lines: None,
             art_subject: None,
             player_style: PlayerStyle::Bar,
             player_in_pane: false,

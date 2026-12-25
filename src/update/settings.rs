@@ -877,6 +877,10 @@ impl Nokkvi {
                 }
             };
         }
+        // The lit choice too: the style is the user's own from here on.
+        if key == super::player_style::OVER_COVER_STYLE_KEY {
+            self.layout.over_cover_under_card = None;
+        }
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();
         };

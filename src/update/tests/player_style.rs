@@ -899,8 +899,8 @@ fn the_first_frame_has_the_player() {
 }
 
 /// Bar picked on the card where it sits over a cover makes the Over the Cover
-/// Style the bar too: the bar would come up as the same card. A pick on the
-/// card at its dock leaves that style alone. And the stored settings are what
+/// Style the bar too: the bar would come up as the same card. So does a pick on
+/// the card at its dock, for the next cover. And the stored settings are what
 /// the app shows, through the load that follows each save.
 #[test]
 fn a_bar_picked_on_the_lifted_card_comes_up_as_a_bar() {
@@ -1057,8 +1057,7 @@ fn a_bar_picked_on_a_standing_card_is_a_bar_over_the_cover() {
 }
 
 /// A pick that changes no player in a layout writes nothing of it: the lit
-/// choice, picked after the line in force was edited by hand (the panes keep
-/// what they show until the rule's next say), leaves the edit.
+/// choice leaves a line that is not what its panes are.
 #[test]
 fn the_lit_choice_leaves_a_line_edited_by_hand() {
     let _look = Look::take();
@@ -1481,4 +1480,488 @@ fn round_the_styles_and_back_leaves_the_keys_as_they_were() {
             assert_eq!(app.settings.player_bar_style, bar, "{walk:?}");
         }
     }
+}
+
+/// A settings load as config.toml saved by hand brings it: what the app holds,
+/// with `edit` in it.
+fn load(app: &mut Nokkvi, edit: impl FnOnce(&mut crate::app_message::LivePlayerSettings)) {
+    app.start_view_applied = true;
+    let mut settings = app.settings.clone();
+    settings.pane_layout.clone_from(&app.layout.saved_spec);
+    edit(&mut settings);
+    let _ = app.handle_player_settings_loaded(settings);
+    settle(app);
+}
+
+/// The divider of the first split dragged to `ratio`, let go and saved.
+fn drag_the_first_divider(app: &mut Nokkvi, ratio: f32) {
+    let split = *app.layout.grid.layout().splits().next().expect("a split");
+    drag_a_divider(app, split, ratio);
+}
+
+/// The divider of `split` dragged to `ratio`, let go and saved.
+fn drag_a_divider(app: &mut Nokkvi, split: iced::widget::pane_grid::Split, ratio: f32) {
+    use crate::app_message::LayoutMessage;
+    let moved = iced::widget::pane_grid::ResizeEvent { split, ratio };
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(moved)));
+    let generation = app.layout.resize_generation;
+    let _ = app.update(Message::Layout(LayoutMessage::ResizeSettled(generation)));
+}
+
+/// The owner's setup in a window where their size rule holds.
+fn in_the_narrow_window() -> Nokkvi {
+    let mut app = app_ruled(
+        OWN,
+        &OWN_SAVED,
+        &["w<=788: narrow"],
+        PlayerStyle::Card,
+        564.0,
+    );
+    app.start_view_applied = true;
+    app
+}
+
+/// The line of the layout a size rule has on screen, edited by hand: it is on
+/// screen at once, as an edited `pane_layout` is, so the next pick or divider
+/// starts from it. The old panes would be written over what was typed.
+#[test]
+fn a_line_edited_by_hand_under_its_rule_is_on_screen() {
+    let _look = Look::take();
+    let edited = "narrow: col( 80 , albums, now-playing-card, line )";
+    let panes = "col(80, albums, now-playing-card, line)";
+    let mut app = in_the_narrow_window();
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    assert_eq!(spec(&app), panes);
+    let typed = (OWN.to_string(), vec![OWN_SAVED[0].into(), edited.into()]);
+    assert_eq!(texts(&app), typed, "a load writes nothing");
+    for style in [PlayerStyle::Bar, PlayerStyle::MiniPlayer] {
+        pick(&mut app, style);
+        assert!(
+            app.settings.saved_layouts[1].contains("albums"),
+            "{style:?}"
+        );
+        pick(&mut app, PlayerStyle::Card);
+        assert_eq!(texts(&app), typed, "{style:?} and back");
+    }
+    // Over the limit and back, and a divider: an edit of what was typed.
+    cross(&mut app, 1852.0);
+    cross(&mut app, 564.0);
+    assert_eq!(texts(&app), typed);
+    drag_the_first_divider(&mut app, 0.6);
+    assert_eq!(
+        app.settings.saved_layouts[1],
+        "narrow: col(60, albums, now-playing-card, line)"
+    );
+}
+
+/// A line a pick wrote, spelled another way by hand, is the person's from there
+/// on: it comes back as they spelled it, and so does the one before it.
+#[test]
+fn a_line_spelled_another_way_comes_back_so() {
+    let _look = Look::take();
+    let mut app = in_the_narrow_window();
+    pick(&mut app, PlayerStyle::Bar);
+    let bar = app.settings.saved_layouts[1].replace(", ", " , ");
+    load(&mut app, |s| s.saved_layouts[1].clone_from(&bar));
+    pick(&mut app, PlayerStyle::MiniPlayer);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(app.settings.saved_layouts, OWN_SAVED);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(app.settings.saved_layouts[1], bar);
+}
+
+/// A line edited by hand to a layout this window has no room for: the rule
+/// lets go and a toast says why, so the window shows what it would after a
+/// crossing or a restart, and no edit of it is written into that line. A
+/// window with room has it.
+#[test]
+fn a_line_edited_past_the_windows_room_lets_the_rule_go() {
+    let _look = Look::take();
+    let own = PaneLayout::parse(OWN).expect("a spec").to_spec();
+    let edited =
+        "narrow: row(50, col(50, albums, queue), row(50, artists, row(50, songs, genres)))";
+    let mut app = in_the_narrow_window();
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    let said = app.toast.toasts.back().expect("a toast").message.clone();
+    assert!(
+        said.contains("too small") && said.contains("\"narrow\""),
+        "{said}"
+    );
+    assert_eq!(spec(&app), own);
+    pick(&mut app, PlayerStyle::Bar);
+    pick(&mut app, PlayerStyle::Card);
+    cross(&mut app, 1852.0);
+    cross(&mut app, 564.0);
+    assert_eq!(spec(&app), own);
+    assert_eq!(
+        texts(&app),
+        (OWN.to_string(), vec![OWN_SAVED[0].into(), edited.into()])
+    );
+    load(&mut app, |s| {
+        s.layout_rules = vec!["w<=1400: narrow".into()];
+    });
+    cross(&mut app, 1390.0);
+    assert_eq!(format!("narrow: {}", spec(&app)), edited);
+}
+
+/// In the middle of a divider's drag and in the open layout editor with a pane
+/// in hand, what was typed holds.
+#[test]
+fn a_line_edited_by_hand_in_the_middle_of_an_edit_holds() {
+    use crate::app_message::LayoutMessage;
+    let _look = Look::take();
+    let edited = "narrow: col(80, albums, now-playing-card, line)";
+
+    let mut app = in_the_narrow_window();
+    let split = *app.layout.grid.layout().splits().next().expect("a split");
+    let moved = iced::widget::pane_grid::ResizeEvent { split, ratio: 0.5 };
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(moved)));
+    let generation = app.layout.resize_generation;
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    let _ = app.update(Message::Layout(LayoutMessage::ResizeSettled(generation)));
+    assert_eq!(app.settings.saved_layouts[1], edited, "a divider held");
+
+    let mut app = in_the_narrow_window();
+    let _ = app.handle_toggle_layout_editor();
+    app.layout.dragging = app.layout.grid.iter().next().map(|(pane, _)| *pane);
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    assert_eq!(app.layout.dragging, None, "the pane in hand is gone");
+    assert!(app.layout.editing, "the editor stays open");
+    let _ = app.handle_toggle_layout_editor();
+    settle(&mut app);
+    assert_eq!(app.settings.saved_layouts[1], edited, "the editor closed");
+    assert_eq!(format!("narrow: {}", spec(&app)), edited);
+}
+
+/// A line that can't be read leaves the panes and the rule as they are and
+/// says so. Nothing is written over it: not by a pick, a divider or another
+/// layout saved. Put right, it is on screen.
+#[test]
+fn a_line_that_cannot_be_read_waits_to_be_put_right() {
+    let _look = Look::take();
+    let typo = "narrow: col(80, albums, now-playing-card";
+    let mut app = in_the_narrow_window();
+    let before = spec(&app);
+    load(&mut app, |s| s.saved_layouts[1] = typo.to_string());
+    let _ = app.settle_auto_layout();
+    settle(&mut app);
+    assert_eq!(spec(&app), before, "the panes stay");
+    let said = app.toast.toasts.back().expect("a toast").message.clone();
+    assert!(said.contains("\"narrow\""), "{said}");
+    let shown = app.toast.toasts.len();
+    load(&mut app, |s| s.sfx_volume = 0.3);
+    assert_eq!(app.toast.toasts.len(), shown, "said once");
+
+    pick(&mut app, PlayerStyle::Bar);
+    drag_the_first_divider(&mut app, 0.6);
+    assert_eq!(app.settings.saved_layouts[1], typo);
+    assert!(app.save_layout_as("desk").is_some());
+    assert!(app.delete_saved_layout("wide"));
+    assert_eq!(app.settings.saved_layouts[0], typo);
+    pick(&mut app, PlayerStyle::Card);
+
+    load(&mut app, |s| s.saved_layouts[0] = format!("{typo})"));
+    assert_eq!(spec(&app), "col(80, albums, now-playing-card)");
+    // One the rule names no more is let go of, typo or not.
+    load(&mut app, |s| s.saved_layouts[0] = typo.to_string());
+    cross(&mut app, 1852.0);
+    let own = PaneLayout::parse(OWN).expect("a spec").to_spec();
+    assert_eq!(spec(&app), own);
+}
+
+/// The layout renamed or deleted by hand, or its rule: the rule lets go when
+/// the rules are read next, the user's own layout is back and no text changes.
+#[test]
+fn a_layout_or_rule_gone_by_hand_lets_go() {
+    let _look = Look::take();
+    let own = PaneLayout::parse(OWN).expect("a spec").to_spec();
+    let wide = OWN_SAVED[0].to_string();
+    let renamed = OWN_SAVED[1].replace("narrow", "small");
+    let kept = OWN_SAVED.map(String::from).to_vec();
+    for (lines, rules) in [
+        (vec![wide.clone(), renamed.clone()], vec!["w<=788: narrow"]),
+        (vec![wide.clone()], vec!["w<=788: narrow"]),
+        (kept.clone(), vec![]),
+        (kept, vec!["w<=400: narrow"]),
+    ] {
+        let mut app = in_the_narrow_window();
+        load(&mut app, |s| {
+            s.saved_layouts.clone_from(&lines);
+            s.layout_rules = rules.iter().map(ToString::to_string).collect();
+        });
+        let _ = app.settle_auto_layout();
+        settle(&mut app);
+        assert_eq!(spec(&app), own, "{lines:?} {rules:?}");
+        assert_eq!(texts(&app), (OWN.to_string(), lines), "{rules:?}");
+    }
+    // Renamed in the rule too, it is the same layout.
+    let mut app = in_the_narrow_window();
+    let before = spec(&app);
+    load(&mut app, |s| {
+        s.saved_layouts[1].clone_from(&renamed);
+        s.layout_rules = vec!["w<=788: small".to_string()];
+    });
+    let _ = app.settle_auto_layout();
+    settle(&mut app);
+    assert_eq!(spec(&app), before);
+    cross(&mut app, 1852.0);
+    assert_eq!(texts(&app), (OWN.to_string(), vec![wide, renamed]));
+}
+
+/// A line that says what is on screen already, in other words, moves nothing;
+/// nor does one of a layout that is not on screen, or of the rule's own while
+/// the user has another layout up.
+#[test]
+fn a_line_edited_to_what_is_shown_moves_nothing() {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+    let _look = Look::take();
+    let same = "narrow:  col( 95.2 , queue, card, line )";
+    let mut app = in_the_narrow_window();
+    let menu = Some(OpenMenu::Context {
+        id: ContextMenuId::CoverCard,
+        position: iced::Point::ORIGIN,
+    });
+    app.open_menu.clone_from(&menu);
+    load(&mut app, |s| {
+        s.saved_layouts = vec!["wide: row(50, main, queue)".to_string(), same.to_string()];
+    });
+    assert_eq!(app.settings.saved_layouts[1], same);
+    assert_eq!(app.open_menu, menu, "the panes were left alone");
+
+    let picked = PaneLayout::parse("row(50, main, queue)").expect("a spec");
+    let _ = app.pick_pane_layout(&picked);
+    settle(&mut app);
+    let edited = "narrow: col(80, albums, now-playing-card, line)";
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    assert_eq!(spec(&app), picked.to_spec());
+    pick(&mut app, PlayerStyle::Bar);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(app.settings.saved_layouts[1], edited);
+}
+
+/// A settings load that left before the last save still carries the lines that
+/// save replaced: it takes no divider back, on screen or in the text. The same
+/// lines later are an edit by hand.
+#[test]
+fn a_load_older_than_the_last_save_takes_no_line_back() {
+    let _look = Look::take();
+    let mut app = in_the_narrow_window();
+    let before = app.settings.saved_layouts.clone();
+    drag_the_first_divider(&mut app, 0.6);
+    let (panes, saved) = (spec(&app), app.settings.saved_layouts.clone());
+    assert_ne!(saved, before);
+    load(&mut app, |s| s.saved_layouts.clone_from(&before));
+    assert_eq!(spec(&app), panes);
+    assert_eq!(app.settings.saved_layouts, saved);
+
+    let (_, at) = app.layout.superseded_lines.as_mut().expect("a save");
+    *at -= crate::state::STALE_LOAD_WINDOW * 2;
+    load(&mut app, |s| s.saved_layouts.clone_from(&before));
+    assert_eq!(app.settings.saved_layouts, before);
+    assert_eq!(format!("narrow: {}", spec(&app)), before[1]);
+}
+
+/// A view a nav tab opened in a pane of the rule's layout stays there through
+/// an edit of the line, where the edited layout has that pane.
+#[test]
+fn a_line_edited_by_hand_keeps_the_view_a_nav_tab_opened() {
+    let _look = Look::take();
+    let mut app = in_the_narrow_window();
+    let _ = app.handle_switch_view(View::Songs);
+    settle(&mut app);
+    assert_eq!(app.layout.main_view, View::Songs);
+    let edited = "narrow: col(80, queue, now-playing-card, line)";
+    load(&mut app, |s| s.saved_layouts[1] = edited.to_string());
+    assert_eq!(spec(&app), "col(80, main, now-playing-card, line)");
+    assert_eq!(app.layout.main_view, View::Songs);
+    pick(&mut app, PlayerStyle::Bar);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(app.settings.saved_layouts[1], edited);
+}
+
+/// The player at its own height is worked out for the look there is: Bar and
+/// back with the strip in the bar, then without it, is the bar without one.
+/// A height a person gave it is theirs.
+#[test]
+fn a_height_worked_out_is_worked_out_again() {
+    let _look = Look::take();
+    let bar_text = |strip| {
+        theme::set_track_info_display(strip);
+        let mut app = app_with("col(-135px, main, now-playing-card)", PlayerStyle::Card);
+        pick(&mut app, PlayerStyle::Bar);
+        spec(&app)
+    };
+    let (plain, with_strip) = (
+        bar_text(TrackInfoDisplay::Off),
+        bar_text(TrackInfoDisplay::PlayerBar),
+    );
+    assert_ne!(plain, with_strip);
+
+    let mut app = app_with("col(-135px, main, now-playing-card)", PlayerStyle::Card);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), with_strip);
+    theme::set_track_info_display(TrackInfoDisplay::Off);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(spec(&app), "col(-135px, main, now-playing-card)");
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), plain);
+    // By way of the third style as well.
+    theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::MiniPlayer);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), with_strip);
+    theme::set_track_info_display(TrackInfoDisplay::Off);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::MiniPlayer);
+    let mini = {
+        let mut app = app_with("col(-135px, main, now-playing-card)", PlayerStyle::Card);
+        pick(&mut app, PlayerStyle::MiniPlayer);
+        spec(&app)
+    };
+    assert_eq!(spec(&app), mini);
+
+    // Another divider moved in between makes the height no one's own.
+    theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
+    let mut app = app_with(
+        "col(-135px, row(50, main, queue), now-playing-card)",
+        PlayerStyle::Card,
+    );
+    pick(&mut app, PlayerStyle::Bar);
+    let inner = *app.layout.grid.layout().splits().nth(1).expect("a split");
+    drag_a_divider(&mut app, inner, 0.3);
+    pick(&mut app, PlayerStyle::Card);
+    theme::set_track_info_display(TrackInfoDisplay::Off);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), plain.replace("main,", "row(30, main, queue),"));
+
+    let typed = "col(-120px, main, player-bar)";
+    let mut app = app_with(typed, PlayerStyle::Bar);
+    pick(&mut app, PlayerStyle::Card);
+    theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::Bar);
+    assert_eq!(spec(&app), typed);
+    theme::set_track_info_display(TrackInfoDisplay::Off);
+}
+
+/// A layout that is only tried leaves an open Settings page alone: a size rule
+/// with no room tries its layout at every resize that comes to rest.
+#[test]
+fn a_layout_only_tried_leaves_settings_alone() {
+    use crate::views::settings::items::SettingsEntry;
+    let _look = Look::take();
+    let mut app = app_with("main", PlayerStyle::MiniPlayer);
+    app.current_view = View::Settings;
+    let search = crate::views::SettingsMessage::SearchChanged("volume".to_string());
+    let _ = app.handle_settings(search);
+    let controls = "__toggle_mini_player_controls";
+    let row = app
+        .settings_page
+        .cached_entries
+        .iter()
+        .position(|entry| matches!(entry, SettingsEntry::Item(item) if item.key == controls))
+        .expect("a row only the Mini Player has");
+    app.settings_page.slot_list.viewport_offset = row;
+    app.settings_page.toggle_cursor = Some(1);
+    let card = PaneLayout::parse("col(-135px, main, now-playing-card)").expect("a spec");
+    let _ = app.layout_would_fit(&card);
+    assert_eq!(app.settings_page.focused_detail_row(), Some(row));
+    assert_eq!(app.settings_page.toggle_cursor, Some(1));
+    assert_eq!(app.player_style(), PlayerStyle::MiniPlayer);
+    assert!(theme::is_mini_player());
+}
+
+/// Nor does it change which mode buttons the bar has folded into its menu, at
+/// any width, folded from the narrow side and from the wide one.
+#[test]
+fn a_layout_only_tried_folds_no_mode_button() {
+    use crate::widgets::player_bar::compute_layout;
+    let _look = Look::take();
+    let seek = PaneLayout::parse("col(80, main, seek-bar)").expect("a spec");
+    for shown in ["main", "col(80, main, seek-bar)"] {
+        let mut app = app_with(shown, PlayerStyle::Bar);
+        for width in (400..1500).step_by(20) {
+            for from in [300.0, 3000.0] {
+                let _ = app.handle_window_resized(width as f32, 900.0);
+                settle(&mut app);
+                let folded = compute_layout(from, app.player_bar_layout);
+                app.player_bar_layout = compute_layout(app.bar_fold_width(width as f32), folded);
+                let before = app.player_bar_layout;
+                for tried in [&seek, &PaneLayout::default()] {
+                    let _ = app.layout_would_fit(tried);
+                    assert_eq!(app.player_bar_layout, before, "{shown} at {width}");
+                }
+            }
+        }
+    }
+}
+
+/// The Over the Cover Style kept for the way back to the card is dropped once
+/// the user sets that style themselves, in its row or by hand in config.toml.
+#[test]
+fn a_style_over_the_cover_set_by_hand_outlives_the_card() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    use crate::{
+        app_message::LayoutMessage,
+        update::pane_settings::{
+            PaneSetting,
+            PaneSettingValue::{Choice, Toggle},
+        },
+    };
+    let _look = Look::take();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
+    let _entered = runtime.enter();
+    app.start_view_applied = true;
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let set = |app: &mut Nokkvi, setting, value| {
+        let _ = app.update(Message::Layout(LayoutMessage::SetPaneSetting(
+            setting, value,
+        )));
+        settle(app);
+    };
+    let style = PaneSetting::BarOverCoverStyle;
+    for by in ["the row", "the lit choice", "config.toml", "nobody"] {
+        set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+        set(&mut app, style, Choice("Card"));
+        set(&mut app, PaneSetting::BarOverCover, Toggle(true));
+        set(&mut app, PaneSetting::BarStyle, Choice("Bar"));
+        assert_eq!(
+            app.settings.player_bar_over_cover_style,
+            OverCoverStyle::Bar
+        );
+        match by {
+            "the row" => {
+                set(&mut app, style, Choice("Card"));
+                set(&mut app, style, Choice("Bar"));
+            }
+            "the lit choice" => set(&mut app, style, Choice("Bar")),
+            "config.toml" => {
+                for typed in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+                    load(&mut app, |s| s.player_bar_over_cover_style = typed);
+                }
+            }
+            _ => {}
+        }
+        set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+        let want = if by == "nobody" {
+            OverCoverStyle::Card
+        } else {
+            OverCoverStyle::Bar
+        };
+        assert_eq!(app.settings.player_bar_over_cover_style, want, "{by}");
+    }
+    // The test config as a fresh install has it, for the tests after this.
+    set(&mut app, PaneSetting::BarStyle, Choice("Card"));
+    set(&mut app, style, Choice("Card"));
+    set(&mut app, PaneSetting::BarOverCover, Toggle(false));
+    drop(app);
+    let _ = std::fs::remove_file(path);
 }

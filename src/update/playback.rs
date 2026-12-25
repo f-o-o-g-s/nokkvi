@@ -3273,6 +3273,8 @@ impl Nokkvi {
         let previous_rec_sources = self.rec_sources();
         let previous_ui_scale = self.ui_scale();
         let genres_were_a_list = self.settings.library_lists.has(LibraryList::Genres);
+        let previous_lines = std::mem::take(&mut self.settings.saved_layouts);
+        self.player_keys_loaded(&settings);
         self.settings = settings.clone();
         // A hand edit of `nav_hidden_items` can hide an item mid-use.
         self.settle_hidden_nav_items();
@@ -3406,7 +3408,9 @@ impl Nokkvi {
         // loads) another. And after the look: the nav layout, the strip and
         // rounded corners size the panes it measures. Whatever the load put
         // on screen loads in the settle after it. Also runs on a config hot
-        // reload.
+        // reload. The saved layouts first: the panes on screen can be one, and
+        // are saved into its line.
+        let saved_layouts_task = self.saved_layouts_loaded(previous_lines);
         let pane_layout_task =
             self.pane_layout_setting_loaded(&settings.pane_layout, session_start);
         self.sync_main_view();
@@ -3436,6 +3440,7 @@ impl Nokkvi {
 
         Task::batch([
             start_view_task,
+            saved_layouts_task,
             pane_layout_task,
             crossfade_task,
             active_playlist_cover_task,
