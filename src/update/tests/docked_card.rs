@@ -7,7 +7,8 @@
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeDock, ChromeEdge, PaneLayout, PanelKind, SHIPPED_LAYOUT},
     player_settings::{
-        CoverCardSurface, NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout, TrackInfoDisplay,
+        CoverCardSurface, NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout, RoundedMode,
+        TrackInfoDisplay,
     },
     playlist_edit::PlaylistEditState,
 };
@@ -31,6 +32,38 @@ use crate::{
         player_bar::{player_bar_height, player_bar_reserve},
     },
 };
+
+/// The look the heights here are measured in, whatever another test left:
+/// a flat top bar and no strip. Put back on drop, with what [`BarGuard`]
+/// keeps.
+struct Look {
+    nav: NavLayout,
+    rounded: RoundedMode,
+    _bar: BarGuard,
+}
+
+impl Look {
+    fn shipped() -> Self {
+        let bar = BarGuard::take();
+        let look = Self {
+            nav: theme::nav_layout(),
+            rounded: theme::rounded_mode(),
+            _bar: bar,
+        };
+        theme::set_nav_layout(NavLayout::Top);
+        theme::set_rounded_mode(RoundedMode::Off);
+        theme::set_track_info_display(TrackInfoDisplay::Off);
+        theme::set_player_bar_style(PlayerBarStyle::Standard);
+        look
+    }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) {
+        theme::set_nav_layout(self.nav);
+        theme::set_rounded_mode(self.rounded);
+    }
+}
 
 /// The card behind a tab while the panes are drawn.
 const COVERED: &str = "row(60, main, tabs(*lyrics, now-playing-card))";
@@ -106,7 +139,7 @@ fn assert_bar(app: &Nokkvi, on: &str) {
 /// bar would be, and it is back in its pane with the panes.
 #[test]
 fn the_card_is_docked_wherever_its_pane_is_not_drawn() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = at_home(View::Albums, SHIPPED_LAYOUT);
     assert!(matches!(app.card_site(), Some(CardSite::Pane(_))));
 
@@ -151,7 +184,7 @@ fn the_card_is_docked_wherever_its_pane_is_not_drawn() {
 /// rides on it stay to the pixel, as its pane there is the dock.
 #[test]
 fn settings_moves_nothing_where_the_pane_is_the_windows_bottom() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     for spec in [
         "col(48.2, queue, col(-24px, browsing-art, now-playing-card, line), line)",
         "col(-24px, main, now-playing-card, line)",
@@ -179,7 +212,7 @@ fn settings_moves_nothing_where_the_pane_is_the_windows_bottom() {
 /// pane, or with none for the player, keeps the bar everywhere.
 #[test]
 fn only_a_layout_with_a_card_pane_docks_the_card() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
         theme::set_player_bar_style(style);
         let mut app = at_home(View::Albums, SHIPPED_LAYOUT);
@@ -197,7 +230,7 @@ fn only_a_layout_with_a_card_pane_docks_the_card() {
 /// Theater Mode and the login screen draw a bar of their own, or none.
 #[test]
 fn theater_and_the_login_screen_never_dock_the_card() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
     assert_docked(&app, "before");
     app.theater.active = true;
@@ -216,7 +249,7 @@ fn theater_and_the_login_screen_never_dock_the_card() {
 /// Every other view, and Settings, docks it.
 #[test]
 fn over_the_cover_lifts_the_card_off_a_queue_that_fills_the_window() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let spec = "row(33, col(-24px, main, now-playing-card), row(50, songs, albums))";
     for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
         let mut app = styled_app(View::Queue, spec, true, style);
@@ -237,7 +270,7 @@ fn over_the_cover_lifts_the_card_off_a_queue_that_fills_the_window() {
 /// to itself. The gap to the page is on the page's side of the card.
 #[test]
 fn a_card_on_any_dock_is_measured_the_same_from_everywhere() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     for (dock, gap_above) in [
         (ChromeDock::Default, true),
         (ChromeDock::Window(ChromeEdge::Top), false),
@@ -293,8 +326,7 @@ fn limit(app: &mut Nokkvi, width: f32) -> f32 {
 /// a wider window never crosses it.
 #[test]
 fn a_short_window_keeps_the_bar() {
-    let _guard = BarGuard::take();
-    let saved = theme::nav_layout();
+    let _guard = Look::shipped();
     for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
         theme::set_nav_layout(nav);
         for strip in [TrackInfoDisplay::Off, TrackInfoDisplay::TopBarUnder] {
@@ -320,7 +352,6 @@ fn a_short_window_keeps_the_bar() {
             assert_bar(&app, "a pixel under it");
         }
     }
-    theme::set_nav_layout(saved);
 }
 
 fn assert_docked_height(app: &Nokkvi, nav: NavLayout) {
@@ -332,7 +363,7 @@ fn assert_docked_height(app: &Nokkvi, nav: NavLayout) {
 /// never does: three columns in a tall, narrow window dock the card.
 #[test]
 fn the_panes_least_height_counts_and_their_width_does_not() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut plain = at_home(View::Albums, SHIPPED_LAYOUT);
     let mut stacked = at_home(
         View::Albums,
@@ -349,7 +380,7 @@ fn the_panes_least_height_counts_and_their_width_does_not() {
 /// Under the least width of the card, with its margins, the bar.
 #[test]
 fn a_window_too_narrow_for_the_card_keeps_the_bar() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
     let least = PANE_MIN_CARD.width + 2.0 * PANE_MARGIN;
     for (width, face) in [
@@ -360,21 +391,19 @@ fn a_window_too_narrow_for_the_card_keeps_the_bar() {
         sized(&mut app, width, 900.0);
         assert_eq!(app.docked_face(), face, "{width}");
     }
-    let saved = theme::nav_layout();
     theme::set_nav_layout(NavLayout::Side);
     let sidebar = crate::widgets::side_nav_bar::side_nav_total_width();
     sized(&mut app, least + sidebar - 1.0, 900.0);
     assert_eq!(app.docked_face(), PlayerFace::Bar, "beside a sidebar");
     sized(&mut app, least + sidebar, 900.0);
     assert_eq!(app.docked_face(), PlayerFace::Card, "beside a sidebar");
-    theme::set_nav_layout(saved);
 }
 
 /// Docked on a pane, the card has at least its own width: the pane counts it,
 /// as a pane counts a card behind its tab.
 #[test]
 fn a_pane_the_card_is_docked_on_is_as_wide_as_the_card() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = at_home(
         View::Albums,
         "row(90, col(50, main, tabs(*queue, now-playing-card)), lyrics)",
@@ -394,7 +423,7 @@ fn a_pane_the_card_is_docked_on_is_as_wide_as_the_card() {
 /// bar's, and it is back with it under the limit.
 #[test]
 fn the_docked_card_carries_no_strip_and_the_bar_under_the_limit_does() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
     let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
     assert_docked(&app, "tall");
@@ -408,7 +437,7 @@ fn the_docked_card_carries_no_strip_and_the_bar_under_the_limit_does() {
 /// as the bar is, and what rides on it keeps to the same span.
 #[test]
 fn a_docked_card_beside_the_artwork_column_is_as_wide_as_the_list() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let spec = "col(-24px, songs, now-playing-card)";
     let mut app = queue_zoomed_over(spec);
     sized(&mut app, 1920.0, 1000.0);
@@ -430,7 +459,7 @@ fn a_docked_card_beside_the_artwork_column_is_as_wide_as_the_list() {
 #[test]
 fn a_list_too_narrow_for_the_card_leaves_it_the_window() {
     use nokkvi_data::types::player_settings::ArtworkColumnMode;
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = queue_zoomed_over("col(-24px, songs, now-playing-card)");
     theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysNative);
     let mut narrow = 0;
@@ -451,7 +480,7 @@ fn a_list_too_narrow_for_the_card_leaves_it_the_window() {
 /// room for the card's full rows and they spread out in it.
 #[test]
 fn nothing_jumps_while_a_card_panes_divider_is_dragged() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut was: Option<f32> = None;
     let mut spread = Vec::new();
     let mut app = at_home(View::Albums, "col(-24px, main, now-playing-card)");
@@ -479,7 +508,7 @@ fn nothing_jumps_while_a_card_panes_divider_is_dragged() {
 /// the pointer resting on the first says nothing about the second.
 #[test]
 fn the_hold_starts_over_as_the_card_goes_to_the_dock() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = card_app(View::Queue, "col(-24px, main, now-playing-card)", false);
     sized(&mut app, 564.0, 1406.0);
     let room = app.card_site().map(CardSite::room);
@@ -495,7 +524,7 @@ fn the_hold_starts_over_as_the_card_goes_to_the_dock() {
 /// The docked card's ground is made as a pane's is, on every surface.
 #[test]
 fn a_docked_card_makes_its_pictures() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     for surface in [
         CoverCardSurface::Tinted,
         CoverCardSurface::Theme,
@@ -515,7 +544,7 @@ fn a_docked_card_makes_its_pictures() {
 /// and the song's: they hang where that card was.
 #[test]
 fn opening_settings_closes_the_cards_menus() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     for id in [ContextMenuId::PlayerBar, ContextMenuId::CoverCardSong] {
         let mut app = at_home(View::Albums, SHIPPED_LAYOUT);
         app.open_menu = Some(OpenMenu::Context {
@@ -544,7 +573,7 @@ fn opening_settings_closes_the_cards_menus() {
 /// the pages draw.
 #[test]
 fn the_cursors_row_stays_in_view_as_the_card_docks() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let songs: Vec<_> = (0..200)
         .map(|n| make_queue_song(&format!("s{n}"), "Song", "Artist", "Album"))
         .collect();
@@ -589,7 +618,7 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
 /// draws: nothing is one message late.
 #[test]
 fn the_counts_are_right_the_moment_the_window_crosses_the_limit() {
-    let _guard = BarGuard::take();
+    let _guard = Look::shipped();
     let mut app = at_home(View::Albums, COVERED);
     let height = limit(&mut app, 1280.0);
     for height in [height - 1.0, height, height - 1.0, height + 40.0] {
@@ -601,5 +630,123 @@ fn the_counts_are_right_the_moment_the_window_crosses_the_limit() {
             app.albums_page.common.slot_list.slot_count, counted,
             "{height}"
         );
+    }
+}
+
+/// Settings beside the player that is docked: the form it takes, and what
+/// its colour list has of the page.
+mod settings_page {
+    use iced::{Point, Size, advanced::widget::Tree};
+
+    use super::*;
+    use crate::{
+        views::settings::{SubListState, takes_narrow_form},
+        widgets::slot_list::top_chrome_height,
+    };
+
+    /// The size and the place of everything under `tree` that draws.
+    fn boxes(tree: &Tree, origin: Point, out: &mut Vec<iced::Rectangle>) {
+        let here = origin + tree.translation;
+        if tree.children.is_empty() {
+            out.push(iced::Rectangle::new(here, tree.size));
+        }
+        for child in &tree.children {
+            boxes(child, here, out);
+        }
+    }
+
+    /// The page as the window draws it, mounted in the room the bars leave.
+    fn page_boxes(app: &Nokkvi, renderer: &iced::Renderer) -> (Vec<iced::Rectangle>, Size) {
+        let (width, height) = (app.window.width, app.window.height);
+        let room = Size::new(width, height - top_chrome_height() - player_bar_reserve());
+        let mut page = app.settings_page.view(width, width, height);
+        let tree = mount(renderer, &mut page, room);
+        let mut out = Vec::new();
+        boxes(&tree, Point::ORIGIN, &mut out);
+        (out, room)
+    }
+
+    /// The page's form follows the window alone: a pick of another player
+    /// while Settings is open never turns it, which would drop the search
+    /// field's focus and start the rows over.
+    #[test]
+    fn its_form_follows_the_window_and_never_the_player() {
+        let _guard = Look::shipped();
+        for spec in ["main", SHIPPED_LAYOUT] {
+            for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
+                theme::set_player_bar_style(style);
+                for (width, height, narrow) in [
+                    (1400.0, 683.0, false),
+                    (1400.0, 682.0, true),
+                    (2560.0, 600.0, true),
+                    (1399.0, 1400.0, true),
+                    (1920.0, 1007.0, false),
+                ] {
+                    let mut app = at_home(View::Settings, spec);
+                    sized(&mut app, width, height);
+                    assert_eq!(
+                        takes_narrow_form(app.window.width, app.window.height),
+                        narrow,
+                        "{style:?} {spec} at {width} x {height}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The least window for the wide form gives each category its whole row
+    /// beside the docked card, the footer under them.
+    #[tokio::test]
+    async fn the_wide_forms_sidebar_is_whole_beside_the_card() {
+        let renderer = software_renderer().await;
+        let _guard = Look::shipped();
+        let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
+        sized(&mut app, 1400.0, 683.0);
+        assert_eq!(app.layout.player_dock, PlayerDock::Card);
+        let (boxes, room) = page_boxes(&app, &renderer);
+        let icons: Vec<_> = boxes
+            .iter()
+            .filter(|b| b.x < 340.0 && b.size() == Size::new(18.0, 18.0))
+            .collect();
+        assert_eq!(icons.len(), 6, "a category each");
+        for pair in icons.windows(2) {
+            assert!(pair[1].y - pair[0].y >= 67.0 - 0.01, "{pair:?}");
+        }
+        let bottom = icons.last().map_or(0.0, |icon| icon.y);
+        assert!(bottom + 28.0 + 15.0 + 44.0 <= room.height + 0.5);
+    }
+
+    /// The colour list fits the page whatever is docked under it and in both
+    /// forms: its last row is never behind the player.
+    #[tokio::test]
+    async fn the_colour_list_ends_above_the_player() {
+        let renderer = software_renderer().await;
+        let _guard = Look::shipped();
+        for spec in ["main", SHIPPED_LAYOUT] {
+            for (width, height) in [(1280.0, 760.0), (1920.0, 1007.0), (564.0, 1406.0)] {
+                let mut app = at_home(View::Settings, spec);
+                app.settings_page.sub_list = Some(SubListState {
+                    key: "k".to_string(),
+                    label: "Colors".to_string(),
+                    colors: vec!["#83a598".to_string(); 60],
+                    slot_list: crate::widgets::SlotListView::new(),
+                    editing_color_index: None,
+                    hex_input: String::new(),
+                    parent_offset: 0,
+                });
+                sized(&mut app, width, height);
+                let (boxes, room) = page_boxes(&app, &renderer);
+                let lowest = boxes
+                    .iter()
+                    .filter(|b| b.height < room.height / 2.0)
+                    .map(|b| b.y + b.height)
+                    .fold(0.0, f32::max);
+                assert!(
+                    lowest <= room.height + 1.0,
+                    "{spec} at {width} x {height}: {lowest} of {}",
+                    room.height
+                );
+            }
+        }
     }
 }

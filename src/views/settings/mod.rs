@@ -46,7 +46,7 @@ pub(crate) use sub_lists::ThemePreviewColors;
 pub(crate) use sub_lists::{FontRow, FontSubListState, SubListState, ThemeRow, ThemeSubListState};
 pub(crate) use view::LEAST_PAGE_HEIGHT;
 #[cfg(test)]
-pub(crate) use view::chip_text_size;
+pub(crate) use view::{chip_text_size, takes_narrow_form};
 
 /// The Interface and Playback tabs' rows as the Settings view builds them,
 /// for a surface outside Settings that lists a setting under the row's own
@@ -631,11 +631,6 @@ pub(crate) struct SettingsViewData {
 // ============================================================================
 // Settings Page
 // ============================================================================
-
-/// Base chrome height for settings: nav_bar(30) + player_bar(56) + content_top_padding(10) = 96.
-/// Settings has no view header — the sidebar replaces it.
-/// Sub-lists add BREADCRUMB_HEIGHT and/or FONT_SEARCH_BAR_HEIGHT on top.
-pub(super) const SETTINGS_CHROME_HEIGHT: f32 = 96.0;
 
 /// Height of the breadcrumb bar (Fixed(28.0) in breadcrumb_header)
 pub(super) const BREADCRUMB_HEIGHT: f32 = 38.0;

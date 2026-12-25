@@ -10,8 +10,7 @@ use iced::{
 };
 
 use super::{
-    BREADCRUMB_HEIGHT, SETTINGS_CHROME_HEIGHT, SettingsAction, SettingsMessage, SettingsPage,
-    normalize_hex,
+    BREADCRUMB_HEIGHT, SettingsAction, SettingsMessage, SettingsPage, normalize_hex,
     rendering::{SlotRenderContext, render_color_slot, transparent_button_style},
 };
 use crate::{
@@ -536,10 +535,11 @@ impl SettingsPage {
     // Sub-list Rendering
     // ========================================================================
 
-    /// Render the color sub-list (gradient color editing)
+    /// Render the color sub-list (gradient color editing) in a pane
+    /// `pane_height` tall.
     pub(super) fn render_sub_list<'a>(
         sub: &'a SubListState,
-        window_height: f32,
+        pane_height: f32,
         _font: iced::Font,
     ) -> Element<'a, SettingsMessage> {
         if sub.colors.is_empty() {
@@ -555,11 +555,8 @@ impl SettingsPage {
             .boxed();
         }
 
-        let config = slot_list::SlotListConfig::with_dynamic_slots(
-            window_height,
-            SETTINGS_CHROME_HEIGHT + BREADCRUMB_HEIGHT,
-        )
-        .without_cards();
+        let config = slot_list::SlotListConfig::with_dynamic_slots(pane_height, BREADCRUMB_HEIGHT)
+            .without_cards();
         let colors_owned = sub.colors.clone();
         let label = sub.label.clone();
         let label_for_title = label.clone();
