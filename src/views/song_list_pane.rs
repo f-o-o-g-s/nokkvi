@@ -39,6 +39,8 @@ use crate::widgets::{
     slot_list::{
         RowChrome, SlotListConfig, SlotListRowContext, SlotListRowMetrics, SlotTextColumn,
     },
+    tail_row::TailRow,
+    text_measure::{TextFace, text_width},
 };
 
 /// Hide the queue stars column when the queue panel is narrower than this.
@@ -811,8 +813,23 @@ fn song_row_button<'a, M: Clone + 'static>(
     crate::widgets::slot_list::glow_overlay(slot_button, style, ctx)
 }
 
+/// The room an album header's name and artist need before its count gives way:
+/// their own width, and no more than a one-line song's title gets.
+fn header_text_least(album: &str, artist: &str, sizes: &SlotListRowMetrics) -> f32 {
+    let bold = crate::theme::weighted_ui_font(iced::font::Weight::Bold);
+    let album = text_width(album, TextFace::new(sizes.title_size_lg, bold));
+    let artist = text_width(
+        artist,
+        TextFace::new(sizes.subtitle_size, crate::theme::ui_font()),
+    );
+    album
+        .max(artist)
+        .min(OneLineSizes::title_least(sizes.title_size_lg))
+}
+
 /// An album's header: its cover, name and artist, with the songs' count and
-/// running time at the far end. The whole header is one button that selects
+/// running time at the far end. In a narrow list the time makes room for the
+/// name, then the count ([`header_text_least`]). The whole header is one button that selects
 /// the album; `links` are the album's and the artist's pages.
 fn album_header<'a, M: Clone + 'static>(
     heading: &AlbumHeading,
@@ -835,24 +852,32 @@ fn album_header<'a, M: Clone + 'static>(
     let type_size = SlotListRowMetrics::from_row(crate::theme::slot_row_height());
     let (album_link, artist_link) = links.map_or((None, None), |(a, b)| (Some(a), b));
 
-    let mut content = Row::new()
-        .spacing(SLOT_LIST_SLOT_PADDING)
-        .align_y(Alignment::Center);
-    if let Some(cover) = cover {
-        content = content.push(slot_list_artwork_column(
+    // Spacing the parts carry themselves: the row that lets the count give way
+    // sets them edge to edge.
+    let gap = |left: f32, right: f32| iced::Padding {
+        left,
+        right,
+        ..iced::Padding::ZERO
+    };
+    let lead: Element<'a, M> = match cover {
+        Some(cover) => container(slot_list_artwork_column(
             cover,
             (card - 12.0).max(32.0),
             true,
             false,
             1.0,
-        ));
-    }
+        ))
+        .padding(gap(0.0, SLOT_LIST_SLOT_PADDING))
+        .boxed(),
+        None => iced::widget::Space::new().boxed(),
+    };
     let title = if heading.album.is_empty() {
         "Unknown Album".to_string()
     } else {
         heading.album.clone()
     };
-    content = content.push(slot_list_text_column(
+    let least = header_text_least(&title, &heading.artist, &type_size);
+    let text = slot_list_text_column(
         SlotTextColumn {
             title,
             title_on_press: album_link,
@@ -864,18 +889,21 @@ fn album_header<'a, M: Clone + 'static>(
         },
         style,
         1,
-    ));
+    );
     let count = Noun::SONG.count(album.items.len());
     let time = nokkvi_data::utils::formatters::format_duration_short(album.seconds as f64);
-    content = content.push(
-        slot_list_text(
-            format!("{count} · {time}"),
+    let tail = |label: String| {
+        container(slot_list_text(
+            label,
             type_size.metadata_size,
             style.subtext_color,
-        )
-        .boxed(),
-    );
-    let body = container(content.height(Length::Fill))
+        ))
+        .padding(gap(SLOT_LIST_SLOT_PADDING, 0.0))
+        .boxed()
+    };
+    let content =
+        TailRow::new(lead, text, tail(format!("{count} · {time}")), least).short_tail(tail(count));
+    let body = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(iced::Padding {
@@ -893,6 +921,102 @@ mod tests {
     use super::*;
 
     const WIDE_PANEL: f32 = 1200.0;
+
+    /// Collects the texts a widget shows.
+    struct Texts(Vec<String>);
+
+    impl iced::advanced::widget::Operation for Texts {
+        fn traverse(
+            &mut self,
+            operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation),
+        ) {
+            operate(self);
+        }
+
+        fn text(
+            &mut self,
+            _id: Option<&iced::advanced::widget::Id>,
+            _bounds: iced::Rectangle,
+            text: &mut dyn iced::advanced::widget::operation::Text,
+        ) {
+            self.0.push(text.text().to_string());
+        }
+    }
+
+    /// What the header of a seven-song album says at `width`.
+    fn header_says(
+        renderer: &iced::Renderer,
+        album: &str,
+        artist: &str,
+        width: f32,
+    ) -> Vec<String> {
+        use iced::advanced::{Layout, Widget as _, layout::Limits, widget::Tree};
+        let heading = AlbumHeading {
+            album: album.to_string(),
+            artist: artist.to_string(),
+            numbered: true,
+        };
+        let songs: Vec<_> = (0..7)
+            .map(|key| crate::widgets::list_layout::ListItem {
+                key,
+                album_id: "a",
+                disc: None,
+                seconds: if key == 0 { 354 } else { 334 },
+                plays: 0,
+            })
+            .collect();
+        let metrics = crate::widgets::list_view::list_metrics(1.0, Default::default());
+        let layout = crate::widgets::list_layout::ListLayout::new(&songs, metrics, true);
+        let chrome = RowChrome::new(&SlotListConfig::default(), 56.0);
+        let group = &layout.groups()[0];
+        let mut header = album_header(&heading, group, Some(None), false, None, (), chrome);
+        let mut tree = Tree::new(&header);
+        tree.diff(&mut header);
+        let size = iced::Size::new(width, 56.0);
+        header.layout(&mut tree, renderer, &Limits::new(iced::Size::ZERO, size));
+        let layout = Layout::new(tree.size);
+        let mut texts = Texts(Vec::new());
+        header.operate(
+            &mut tree,
+            layout,
+            &iced::Rectangle::with_size(size),
+            renderer,
+            &mut texts,
+        );
+        texts.0
+    }
+
+    /// In a narrow list the album's name comes first: the running time makes
+    /// room for it, then the count. A name that fits beside both keeps both.
+    #[tokio::test]
+    async fn an_albums_name_outlasts_its_count() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let prior = crate::theme::slot_row_height_variant();
+        crate::theme::set_slot_row_height(
+            nokkvi_data::types::player_settings::SlotRowHeight::Compact,
+        );
+        let long = "Music for the Uninvited and a Few Friends";
+        let says = |album: &str, artist: &str, width: f32| {
+            header_says(&renderer, album, artist, width)
+                .into_iter()
+                .find(|text| text.starts_with("7 songs"))
+                .unwrap_or_default()
+        };
+        assert_eq!(says(long, "Leon Vynehall", 516.0), "7 songs · 39m 18s");
+        let forms: Vec<String> = (100..516)
+            .rev()
+            .map(|width| says(long, "Leon Vynehall", width as f32))
+            .collect();
+        let mut forms = forms;
+        forms.dedup();
+        assert_eq!(forms, ["7 songs · 39m 18s", "7 songs", ""]);
+        assert_eq!(says("Ys", "Björk", 260.0), "7 songs · 39m 18s");
+        assert_eq!(says(long, "Björk", 290.0), "7 songs");
+        // An artist the count would cut short counts as much as the name.
+        assert_eq!(says("Ys", long, 290.0), "7 songs");
+        crate::theme::set_slot_row_height(prior);
+    }
 
     #[test]
     fn rating_column_visible_for_all_sort_modes() {
