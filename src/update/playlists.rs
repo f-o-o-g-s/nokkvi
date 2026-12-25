@@ -369,7 +369,8 @@ impl Nokkvi {
     /// Load the artwork of the playlist rows on screen: the full collage
     /// for the playlist at `center_index` (an index into the playlist
     /// buffer, the row the artwork panel shows), a mini for every other
-    /// visible row, plus their quad tiles and custom covers.
+    /// visible row, plus their quad tiles and custom covers, and the covers of
+    /// the open playlist's songs on show ([`Self::playlist_songs_on_show`]).
     pub(crate) fn load_playlist_viewport_artwork(&mut self, center_index: usize) -> Task<Message> {
         use crate::services::collage_artwork::{self, CollageArtworkContext};
 

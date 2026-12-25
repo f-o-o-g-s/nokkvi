@@ -106,12 +106,17 @@ async fn an_open_playlist_reads_like_a_header() {
         let closed = shown(&app, &renderer);
         let name = at(&closed, "Pure House").expect("its name");
         let updated = at(&closed, "12/24/26").expect("its date");
-        assert!(at(&closed, "80 songs").is_some());
-        assert!(at(&closed, "7h 5m").is_some());
+        // Two Lines say them under the name, closed as open.
+        let under = at(&closed, "80 songs · 7h 5m");
+        assert_eq!(under.is_some(), height == ListRowHeight::TwoLines);
+        for alone in ["80 songs", "7h 5m"] {
+            assert_eq!(at(&closed, alone).is_none(), under.is_some());
+        }
 
         open(&mut app, 3);
         let shown = shown(&app, &renderer);
         let facts = at(&shown, "80 songs · 7h 5m").expect("its facts");
+        assert!(under.is_none_or(|under| (under.x, under.y) == (facts.x, facts.y)));
         let opened = at(&shown, "Pure House").expect("its name");
         // One line grows into a header, whose cover is larger.
         if height == ListRowHeight::OneLine {

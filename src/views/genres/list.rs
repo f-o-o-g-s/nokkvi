@@ -14,7 +14,7 @@ use super::{
             AlbumCells, BesideAlbum, ListChildAlbum, list_child_album_row, tiled_cover,
         },
         library_list::{ChildRows, LibraryListView, ListLines},
-        library_row::{LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks},
+        library_row::{FactsUnder, LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks},
         one_line_row::{LineCell, NameLink, RowCover, RowLead},
     },
     GenresMessage, GenresPage, GenresViewData,
@@ -42,7 +42,7 @@ impl GenresPage {
         data: &GenresViewData<'a>,
         viewport: &'a ListViewport,
         config: SlotListConfig,
-        ticks: RowTicks,
+        mut ticks: RowTicks,
     ) -> Element<'a, GenresMessage> {
         let genres = data.genres;
         let (minis, open_menu) = (data.genre_artwork, data.open_menu);
@@ -51,6 +51,8 @@ impl GenresPage {
             placeholders: data.placeholders,
         };
         let layout = viewport.layout();
+        let facts = [LibraryCell::AlbumCount, LibraryCell::SongCount];
+        let under = ticks.facts_under_names(&facts, &layout.metrics());
         // A genre's albums count from one too, and can be more than the genres.
         // Room for the most, so opening one moves nothing.
         let counted = genres.len().max(layout.most_albums() as usize);
@@ -71,7 +73,7 @@ impl GenresPage {
                     let tiles = resolve_quad_handles(&genre.artwork_album_ids, covers.minis);
                     let cover = tiled_cover(tiles, minis.get(&genre.id));
                     let number = layout.own_row(ctx.item_index) + 1;
-                    self.list_genre_row(genre, number, cover, lines, ctx)
+                    self.list_genre_row(genre, number, cover, under, lines, ctx)
                 }
                 SlotListEntry::Child(album, _) => {
                     let before =
@@ -100,13 +102,14 @@ impl GenresPage {
         )
     }
 
-    /// A genre's row, the `number`th of the view. Open, its counts are its
-    /// second line, and a click on them closes it.
+    /// A genre's row, the `number`th of the view. Its counts are its second
+    /// line, open or in Two Lines, and a click on them opens and closes it.
     fn list_genre_row<'a>(
         &self,
         genre: &GenreUIViewData,
         number: usize,
         cover: RowCover<'a>,
+        under: FactsUnder,
         lines: &ListLines,
         ctx: &SlotListRowContext,
     ) -> Element<'a, GenresMessage> {
@@ -114,8 +117,11 @@ impl GenresPage {
         let albums = Noun::ALBUM.count(genre.album_count);
         let songs = Noun::SONG.count(genre.song_count);
         let unfold = GenresMessage::FocusAndExpand(ctx.item_index);
-        let counts =
-            open.then(|| NameLink::to(format!("{albums} · {songs}"), Some(unfold.clone())));
+        let counts = [
+            (LibraryCell::AlbumCount, albums.as_str()),
+            (LibraryCell::SongCount, songs.as_str()),
+        ];
+        let counts = (under.line(open, counts)).map(|it| NameLink::to(it, Some(unfold.clone())));
         let row = LibraryRow {
             form: if open { RowForm::Open } else { RowForm::Closed },
             index: number.to_string(),

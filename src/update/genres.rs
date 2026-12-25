@@ -224,8 +224,9 @@ impl Nokkvi {
         )
     }
 
-    /// Load the collages of the genres the list shows, and the full one of the
-    /// focused genre (`center_index` in the library), for the panel.
+    /// Load the collages of the genres the list shows, the full one of the
+    /// focused genre (`center_index` in the library), for the panel, and the
+    /// covers of the open genre's albums on show ([`Self::genre_albums_on_show`]).
     pub(crate) fn load_genre_viewport_artwork(&mut self, center_index: usize) -> Task<Message> {
         use crate::services::collage_artwork::{self, CollageArtworkContext};
 

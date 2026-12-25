@@ -93,11 +93,13 @@ async fn an_open_genre_reads_like_a_header() {
         let mut app = app(height);
         let closed = shown(&app, &renderer);
         let name = at(&closed, "Electronic").expect("its name");
-        let albums = at(&closed, "690 albums").expect("its albums");
-        assert!(at(&closed, "6831 songs").is_some());
-        // The columns of figures line up on their right edges.
-        let others = at(&closed, "3 albums").expect("another's");
-        assert_eq!(others.x + others.width, albums.x + albums.width);
+        if height == ListRowHeight::OneLine {
+            let albums = at(&closed, "690 albums").expect("its albums");
+            assert!(at(&closed, "6831 songs").is_some());
+            // The columns of figures line up on their right edges.
+            let others = at(&closed, "3 albums").expect("another's");
+            assert_eq!(others.x + others.width, albums.x + albums.width);
+        }
 
         open(&mut app, 3);
         let shown = shown(&app, &renderer);
@@ -113,6 +115,53 @@ async fn an_open_genre_reads_like_a_header() {
         let (record, band) = (at(&shown, "Record 1"), at(&shown, "Band 1"));
         let (record, band) = (record.expect("an album"), band.expect("its artist"));
         assert!(band.x > record.x && (band.center_y() - record.center_y()).abs() < 4.0);
+    }
+}
+
+/// Two Lines say a genre's counts under its name, closed as open: opening one
+/// moves neither. Closed, they are the ticked ones.
+#[tokio::test]
+async fn two_lines_say_the_counts_under_the_name() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::TwoLines);
+    let both = "690 albums · 6831 songs";
+    let closed = shown(&app, &renderer);
+    let (name, counts) = (at(&closed, "Electronic"), at(&closed, both));
+    assert!(counts.expect("its counts").y > name.expect("its name").y);
+    assert!(at(&closed, "690 albums").is_none());
+    let columns = &mut app.genres_page.list_columns;
+    columns.set(GenresListColumn::SongCount, false);
+    let fewer = shown(&app, &renderer);
+    let albums = at(&fewer, "690 albums").expect("its albums");
+    assert_eq!(albums.x, counts.expect("its counts").x);
+    assert!(at(&fewer, both).is_none());
+
+    open(&mut app, 3);
+    let opened = shown(&app, &renderer);
+    let place = |text| at(&opened, text).map(|it| (it.x, it.y));
+    assert_eq!(place("Electronic"), name.map(|it| (it.x, it.y)));
+    assert_eq!(place(both), counts.map(|it| (it.x, it.y)));
+}
+
+/// The albums under a genre go in by a cover, though a genre shows none: it
+/// is how a list says where the open one ends.
+#[tokio::test]
+async fn its_albums_go_in_without_its_cover() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for height in [ListRowHeight::OneLine, ListRowHeight::TwoLines] {
+        let mut app = app(height);
+        open(&mut app, 3);
+        let x = |shown: &Shown, text: &str| at(shown, text).expect("a name").x;
+        let covered = shown(&app, &renderer);
+        let albums = &mut app.albums_page.list_columns;
+        albums.set(AlbumsListColumn::Thumbnail, false);
+        let bare = shown(&app, &renderer);
+        let genre = x(&bare, "Electronic");
+        let cover = x(&covered, "Record 1") - x(&bare, "Record 1");
+        assert!(cover > 20.0, "{height:?}");
+        assert!(x(&bare, "Record 1") - genre >= cover, "{height:?}");
     }
 }
 

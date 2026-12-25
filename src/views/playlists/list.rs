@@ -12,7 +12,9 @@ use super::{
         expansion::SlotListEntry,
         library_cells::{ListChildSong, SongCells, list_child_song_row, tiled_cover},
         library_list::{ChildRows, LibraryListView, ListLines},
-        library_row::{LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks, spoken_time},
+        library_row::{
+            FactsUnder, LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks, spoken_time,
+        },
         one_line_row::{LineCell, NameLink, RowCover, RowLead},
         song_cover_key,
     },
@@ -52,7 +54,7 @@ impl PlaylistsPage {
         let artwork = PlaylistRowArtwork::of(data);
         let (open_menu, session_user_id) = (data.open_menu, data.session_user_id);
         // A server that stars and rates no playlist has nothing to show there.
-        let ticks = if self.annotations {
+        let mut ticks = if self.annotations {
             ticks
         } else {
             ticks
@@ -61,6 +63,8 @@ impl PlaylistsPage {
         };
         let songs = &self.expansion.children;
         let layout = viewport.layout();
+        let facts = [LibraryCell::SongCount, LibraryCell::Time];
+        let under = ticks.facts_under_names(&facts, &layout.metrics());
         // A playlist's songs count from one too, and can be more than the
         // playlists. Room for the longest, so opening one moves nothing.
         let counted = playlists.len().max(layout.most_songs() as usize);
@@ -88,7 +92,7 @@ impl PlaylistsPage {
             move |entry, lines, ctx| match entry {
                 SlotListEntry::Parent(playlist) => {
                     let number = layout.own_row(ctx.item_index) + 1;
-                    self.list_playlist_row(playlist, number, artwork, lines, ctx)
+                    self.list_playlist_row(playlist, number, artwork, under, lines, ctx)
                 }
                 SlotListEntry::Child(song, _) => {
                     let before =
@@ -122,13 +126,15 @@ impl PlaylistsPage {
         )
     }
 
-    /// A playlist's row, the `number`th of the view. Open, its count and time
-    /// are its second line, and a click on them closes it.
+    /// A playlist's row, the `number`th of the view. Its count and time are its
+    /// second line, open or in Two Lines, and a click on them opens and closes
+    /// it.
     fn list_playlist_row<'a>(
         &self,
         playlist: &PlaylistUIViewData,
         number: usize,
         artwork: PlaylistRowArtwork<'a>,
+        under: FactsUnder,
         lines: &ListLines,
         ctx: &SlotListRowContext,
     ) -> Element<'a, PlaylistsMessage> {
@@ -137,7 +143,11 @@ impl PlaylistsPage {
         let songs = Noun::SONG.count(playlist.song_count);
         let time = spoken_time(playlist.duration as u32);
         let unfold = PlaylistsMessage::FocusAndExpand(item);
-        let facts = open.then(|| NameLink::to(format!("{songs} · {time}"), Some(unfold.clone())));
+        let facts = [
+            (LibraryCell::SongCount, songs.as_str()),
+            (LibraryCell::Time, time.as_str()),
+        ];
+        let facts = (under.line(open, facts)).map(|it| NameLink::to(it, Some(unfold.clone())));
         let mut names = RowNames::new(
             NameLink::to(
                 playlist.name.clone(),
