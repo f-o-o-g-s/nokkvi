@@ -85,8 +85,9 @@ mod ipc;
 pub(crate) mod layout;
 mod library_filter;
 mod library_refresh;
+pub(crate) mod list_loading;
 mod list_target;
-mod loader_target;
+pub(crate) mod loader_target;
 mod lyrics;
 mod menus;
 pub(crate) mod milkdrop;
@@ -195,7 +196,8 @@ impl Nokkvi {
             self.settle_open_menu();
             self.resync_slot_counts();
         }
-        let shown = self.lists_show_more();
+        let mut shown = self.lists_show_more();
+        shown.extend(self.lists_load());
         if !shown.is_empty() {
             task = Task::batch(std::iter::once(task).chain(shown));
         }
@@ -205,6 +207,9 @@ impl Nokkvi {
 
     /// Route a message to the handler for its domain.
     fn dispatch_message(&mut self, message: Message) -> Task<Message> {
+        if let Some(task) = self.await_missing_row(&message) {
+            return task;
+        }
         match message {
             // -----------------------------------------------------------------
             // Navigation

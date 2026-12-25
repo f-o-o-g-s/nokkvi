@@ -14,7 +14,9 @@ use crate::{
     update::{
         AlbumsTarget, PagedLoad, Reload,
         components::RowItems,
+        list_loading::missing_rows,
         list_target::{ListTarget, tree_items},
+        loader_target::LoaderTarget,
     },
     views::{self, AlbumsAction, AlbumsMessage},
     widgets::{
@@ -56,6 +58,10 @@ impl ListTarget for AlbumsTarget {
         )
     }
 
+    fn missing(app: &Nokkvi) -> usize {
+        missing_rows::<Self>(app)
+    }
+
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
         tree_items(
             &app.library.albums,
@@ -81,7 +87,7 @@ impl ListTarget for AlbumsTarget {
     }
 
     fn on_show(app: &mut Nokkvi) -> Task<Message> {
-        Task::batch(app.prefetch_and_maybe_load_next_page::<Self>(Nokkvi::handle_albums_load_page))
+        Task::batch(Self::prefetch_artwork_tasks(app))
     }
 }
 
@@ -336,9 +342,14 @@ impl Nokkvi {
 
     /// Load a subsequent page of albums (triggered by scroll near edge of loaded data)
     pub(crate) fn handle_albums_load_page(&mut self, offset: usize) -> Task<Message> {
-        let slot = self.library.albums.page_slot(offset);
+        self.load_albums_rows(PagedLoad::Page(offset))
+    }
+
+    /// Fetch rows that follow the loaded ones.
+    pub(crate) fn load_albums_rows(&mut self, load: PagedLoad) -> Task<Message> {
+        let slot = self.library.albums.page_slot(load.offset());
         self.load_paged::<AlbumsTarget, _, _, _>(
-            PagedLoad::Page(offset),
+            load,
             move |outcome| {
                 Message::AlbumsLoader(crate::app_message::AlbumsLoaderMessage::PageLoaded {
                     slot,
@@ -355,18 +366,7 @@ impl Nokkvi {
     /// library while the viewport stays at 0 (the user hasn't scrolled
     /// because they're waiting for the target to appear).
     pub(crate) fn force_load_albums_page(&mut self, offset: usize) -> Task<Message> {
-        let slot = self.library.albums.page_slot(offset);
-        self.load_paged::<AlbumsTarget, _, _, _>(
-            PagedLoad::ForcedPage(offset),
-            move |outcome| {
-                Message::AlbumsLoader(crate::app_message::AlbumsLoaderMessage::PageLoaded {
-                    slot,
-                    result: outcome.result,
-                    total_count: outcome.total_count,
-                })
-            },
-            Self::fetch_albums_page,
-        )
+        self.load_albums_rows(PagedLoad::ForcedPage(offset))
     }
 
     pub(crate) fn handle_albums_page_loaded(

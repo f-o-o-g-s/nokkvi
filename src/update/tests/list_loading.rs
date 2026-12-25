@@ -1,0 +1,871 @@
+//! Loading for a paged view shown as a list (`update/list_loading.rs`): the
+//! list is as long as the server says, asks for the rows on show, and lets
+//! what is done to a row that is not here wait for it.
+
+use iced::keyboard::Modifiers;
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{paged_buffer::PageSlot, player_settings::QueueRowHeight},
+};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{HotkeyMessage, Message, SlotListMessage, SongsLoaderMessage},
+    state::PendingExpand,
+    test_helpers::*,
+    update::{
+        AlbumsTarget, GenresTarget, SongsTarget,
+        list_loading::{RowsAsk, missing_rows},
+        list_target::ListTarget,
+    },
+    views::{AlbumsMessage, SongsMessage},
+    widgets::{
+        SlotListPageMessage::{self, NavigateDown, ScrollListBy, ScrollListTo, SetOffset},
+        list_layout::{ListLayout, ListRow, ListShape, ListViewport},
+        list_view::list_metrics,
+        view_header::SortMode,
+    },
+};
+
+const PAGE: usize = 500;
+const TOTAL: usize = 18_291;
+const NONE: Modifiers = Modifiers::empty();
+
+fn shape() -> ListShape {
+    ListShape {
+        metrics: list_metrics(1.0, QueueRowHeight::TwoLines),
+        albums: false,
+    }
+}
+
+/// Song `i` of the server's list, in the order numbered `order`.
+fn songs(order: usize, rows: std::ops::Range<usize>) -> Vec<SongUIViewData> {
+    rows.map(|i| make_song(&format!("o{order}s{i}"), &format!("Song {i}"), "Artist"))
+        .collect()
+}
+
+/// The Songs view as a list with its first page loaded.
+fn songs_list(total: usize) -> Nokkvi {
+    let mut app = home_app();
+    app.current_view = View::Songs;
+    app.window.width = 1000.0;
+    app.window.height = 800.0;
+    (app.library.songs).set_first_page(songs(0, 0..PAGE.min(total)), total);
+    app.songs_page.common.slot_list.list_for_test = Some(shape());
+    app.resync_slot_counts();
+    app
+}
+
+fn slot(message: SlotListPageMessage) -> Message {
+    Message::Songs(SongsMessage::SlotList(message))
+}
+
+fn send(app: &mut Nokkvi, message: SlotListPageMessage) {
+    let _ = app.update(slot(message));
+}
+
+fn view(app: &Nokkvi) -> &ListViewport {
+    let list = app.songs_page.common.slot_list.list();
+    list.expect("a list").viewport()
+}
+
+/// The bar comes to rest.
+fn rest(app: &mut Nokkvi) {
+    let drag = app.songs_page.common.slot_list.scroll_generation_id;
+    let rests = SlotListMessage::ListRests(Some(View::Songs), drag);
+    let _ = app.update(Message::SlotList(rests));
+}
+
+/// What the request that is out asked for, `None` when none is.
+fn asked(app: &mut Nokkvi) -> Option<RowsAsk> {
+    if !app.library.songs.is_loading() {
+        return None;
+    }
+    app.library.songs.set_loading(false);
+    let ask = app.list_ask::<SongsTarget>();
+    app.library.songs.set_loading_quiet();
+    ask
+}
+
+fn page(slot: PageSlot, result: Result<Vec<SongUIViewData>, String>, total: usize) -> Message {
+    Message::SongsLoader(SongsLoaderMessage::PageLoaded {
+        slot,
+        result,
+        total_count: total,
+    })
+}
+
+/// The answer to the request that is out: `rows` rows of the list in `order`.
+fn lands(app: &mut Nokkvi, order: usize, rows: usize) {
+    let library = &app.library.songs;
+    let (loaded, total) = (library.len(), library.total_count());
+    let slot = library.page_slot(loaded);
+    let rows = songs(order, loaded..(loaded + rows).min(total));
+    let _ = app.update(page(slot, Ok(rows), total));
+}
+
+fn starred(app: &Nokkvi) -> Vec<usize> {
+    let songs = app.library.songs.iter().enumerate();
+    songs
+        .filter(|(_, s)| s.is_starred)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn ticks(app: &Nokkvi) -> Vec<usize> {
+    let slots = &app.songs_page.common.slot_list;
+    slots.selected_indices.iter().copied().collect()
+}
+
+// L1, L2
+
+#[test]
+fn a_list_is_as_long_as_the_server_says() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let app = songs_list(TOTAL);
+    let layout = view(&app).layout();
+    assert_eq!(layout.item_count(), TOTAL);
+    assert_eq!(layout.missing(), TOTAL - PAGE);
+    assert_eq!(layout.rows()[PAGE], ListRow::Missing(PAGE));
+    assert_eq!(missing_rows::<SongsTarget>(&app), TOTAL - PAGE);
+}
+
+#[test]
+fn a_missing_row_takes_the_cursor() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(9_000, NONE));
+    let slots = &app.songs_page.common.slot_list;
+    assert_eq!(slots.cursor(), 9_000);
+    assert_eq!(slots.get_effective_center_index(PAGE), None);
+    send(&mut app, NavigateDown);
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 9_001);
+
+    // The slots show the loaded rows alone.
+    app.songs_page.common.slot_list.list_for_test = None;
+    app.resync_slot_counts();
+    assert_eq!(app.songs_page.common.slot_list.cursor(), PAGE - 1);
+}
+
+#[test]
+fn the_slots_have_no_missing_rows() {
+    let mut app = songs_list(TOTAL);
+    app.songs_page.common.slot_list.list_for_test = None;
+    app.resync_slot_counts();
+    send(&mut app, SetOffset(9_000, NONE));
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
+    let _ = app.update(Message::NoOp);
+    assert!(!app.library.songs.is_loading());
+}
+
+// L3
+
+#[test]
+fn a_drop_far_down_asks_for_all_of_it_once_the_bar_rests() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.5));
+    assert!(!app.library.songs.is_loading(), "asked under the bar");
+    rest(&mut app);
+    let through = view(&app).visible_items().end;
+    let ask = asked(&mut app).expect("a request");
+    assert_eq!(ask.from, PAGE);
+    assert_eq!(ask.rows % PAGE, 0);
+    assert!(ask.from + ask.rows >= through + 100);
+    assert!(ask.from + ask.rows < through + 100 + 2 * PAGE);
+}
+
+#[test]
+fn the_rows_on_show_ask_and_not_the_cursor() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    let row = f64::from(shape().metrics.song);
+    send(&mut app, ScrollListBy((row * 200.0) as f32));
+    assert!(!app.library.songs.is_loading());
+    send(&mut app, ScrollListBy((row * 190.0) as f32));
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
+    let next = RowsAsk {
+        from: PAGE,
+        rows: PAGE,
+    };
+    assert_eq!(asked(&mut app), Some(next));
+}
+
+/// A page that is not enough is followed by the next request, and rows that
+/// are loaded ask for nothing.
+#[test]
+fn one_request_at_a_time_until_the_rows_are_here() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    let first = view(&app).visible_items();
+    let slot = app.list_loading.songs.out;
+    send(&mut app, ScrollListBy(40.0));
+    assert_eq!(app.list_loading.songs.out, slot, "asked twice");
+    lands(&mut app, 0, PAGE);
+    assert_eq!(asked(&mut app).map(|ask| ask.from), Some(2 * PAGE));
+    lands(&mut app, 0, 8 * PAGE);
+    assert!(!app.library.songs.is_loading());
+    assert!(app.library.songs.len() > first.end);
+}
+
+#[test]
+fn a_view_that_is_not_on_screen_asks_for_nothing() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.5));
+    app.current_view = View::Queue;
+    rest(&mut app);
+    assert!(!app.library.songs.is_loading());
+}
+
+/// The server counts more rows than it sends: the list ends where they do.
+#[test]
+fn an_empty_page_ends_the_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(9_000, NONE));
+    send(&mut app, ScrollListTo(1.0));
+    rest(&mut app);
+    lands(&mut app, 0, 0);
+    assert!(!app.library.songs.is_loading());
+    assert_eq!(view(&app).layout().item_count(), PAGE);
+    assert_eq!(app.songs_page.common.slot_list.cursor(), PAGE - 1);
+}
+
+// L4
+
+#[test]
+fn a_key_on_a_missing_row_waits_for_it_and_runs_once() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(900, NONE));
+    let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+    assert!(app.list_loading.awaited.is_some());
+    assert_eq!(app.toast.toasts.len(), 0, "nothing said, nothing done");
+    let ask = asked(&mut app).expect("its rows are asked for");
+    assert!(ask.from + ask.rows > 900);
+
+    lands(&mut app, 0, ask.rows);
+    assert!(app.list_loading.awaited.is_none());
+    assert_eq!(app.toast.toasts.len(), 1, "it ran");
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.toast.toasts.len(), 1, "it ran once");
+}
+
+/// Enter plays the row it was pressed on, not whatever the cursor finds.
+#[test]
+fn enter_on_a_missing_row_plays_that_row() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    seed_radio_playback(&mut app);
+    send(&mut app, SetOffset(900, NONE));
+    send(&mut app, SlotListPageMessage::ActivateCenter(false));
+    assert!(app.active_playback.is_radio(), "played before it was here");
+    lands(&mut app, 0, 2 * PAGE);
+    assert!(!app.active_playback.is_radio());
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 900);
+}
+
+#[test]
+fn a_click_that_plays_waits_with_the_cursor_on_its_row() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    app.settings.stable_viewport = false;
+    seed_radio_playback(&mut app);
+    send(&mut app, SlotListPageMessage::ClickPlay(900));
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 900);
+    assert!(app.active_playback.is_radio());
+    lands(&mut app, 0, PAGE);
+    assert!(!app.active_playback.is_radio());
+}
+
+#[test]
+fn a_shift_click_across_missing_rows_waits_for_all_of_them() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(490, NONE));
+    send(&mut app, SetOffset(1_200, Modifiers::SHIFT));
+    assert_eq!(ticks(&app), [490]);
+    lands(&mut app, 0, PAGE);
+    assert_eq!(ticks(&app), [490], "half of them are here");
+    lands(&mut app, 0, PAGE);
+    assert_eq!(ticks(&app), (490..=1_200).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_ctrl_click_on_a_missing_row_ticks_it_when_it_is_here() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(3, NONE));
+    send(&mut app, SetOffset(700, Modifiers::CTRL));
+    assert_eq!(ticks(&app), [3]);
+    lands(&mut app, 0, PAGE);
+    assert_eq!(ticks(&app), [3, 700]);
+}
+
+#[test]
+fn the_wait_ends_when_the_user_moves_on() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let star = |app: &mut Nokkvi| {
+        send(app, SetOffset(900, NONE));
+        let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+        assert!(app.list_loading.awaited.is_some());
+    };
+    let gone = |app: &mut Nokkvi, how: &str| {
+        assert!(app.list_loading.awaited.is_none(), "{how}");
+        assert!(
+            starred(app).is_empty() && app.toast.toasts.is_empty(),
+            "{how}"
+        );
+    };
+
+    let mut app = songs_list(TOTAL);
+    star(&mut app);
+    send(&mut app, NavigateDown);
+    gone(&mut app, "the cursor moved");
+
+    let mut app = songs_list(TOTAL);
+    star(&mut app);
+    app.current_view = View::Queue;
+    let _ = app.update(Message::NoOp);
+    gone(&mut app, "the view was left");
+
+    let mut app = songs_list(TOTAL);
+    star(&mut app);
+    send(
+        &mut app,
+        SlotListPageMessage::SortModeSelected(SortMode::Title),
+    );
+    let _ = app.update(Message::LoadSongs);
+    gone(&mut app, "another sort");
+
+    // Its rows failed: one word from the request, none from the key.
+    let mut app = songs_list(TOTAL);
+    star(&mut app);
+    let slot = app.library.songs.page_slot(PAGE);
+    let _ = app.update(page(slot, Err("no answer".into()), 0));
+    assert!(app.list_loading.awaited.is_none());
+    assert_eq!(app.toast.toasts.len(), 1);
+}
+
+#[test]
+fn a_loaded_row_never_waits() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(12, NONE));
+    let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+    assert!(app.list_loading.awaited.is_none());
+    assert_eq!(app.toast.toasts.len(), 1);
+}
+
+#[test]
+fn select_all_takes_the_loaded_rows() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SlotListPageMessage::SelectAllToggle);
+    assert_eq!(ticks(&app).len(), PAGE);
+}
+
+/// An album asked to open before it is here opens once it is.
+#[test]
+fn an_album_opens_when_it_is_here() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = home_app();
+    app.current_view = View::Albums;
+    app.window.width = 1000.0;
+    app.window.height = 800.0;
+    let all = albums_indexed(2 * PAGE);
+    (app.library.albums).set_first_page(all[..PAGE].to_vec(), 2 * PAGE);
+    app.albums_page.common.slot_list.list_for_test = Some(shape());
+    app.resync_slot_counts();
+    let click = SetOffset(800, NONE);
+    let _ = app.update(Message::Albums(AlbumsMessage::SlotList(click)));
+    let _ = app.update(Message::Albums(AlbumsMessage::ExpandCenter));
+    assert!(app.list_loading.awaited.is_some());
+    let slot = app.library.albums.page_slot(PAGE);
+    let _ = app.update(Message::AlbumsLoader(
+        crate::app_message::AlbumsLoaderMessage::PageLoaded {
+            slot,
+            result: Ok(all[PAGE..].to_vec()),
+            total_count: 2 * PAGE,
+        },
+    ));
+    assert!(app.list_loading.awaited.is_none());
+    assert!(app.albums_page.expansion.takes_children("a800"));
+}
+
+// L5
+
+fn first_page(app: &mut Nokkvi, order: usize, rows: usize, total: usize, background: bool) {
+    let message = SongsLoaderMessage::Loaded {
+        result: Ok(songs(order, 0..rows)),
+        total_count: total,
+        background,
+        anchor_id: None,
+        replace: None,
+    };
+    let _ = app.update(Message::SongsLoader(message));
+}
+
+#[test]
+fn a_new_sort_starts_at_the_top_and_a_reload_keeps_its_rows() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, SetOffset(5, NONE));
+    send(&mut app, ScrollListBy(8_000.0));
+    let at = view(&app).scroll();
+    first_page(&mut app, 0, PAGE, TOTAL, true);
+    assert_eq!(view(&app).scroll(), at, "a reload moved the list");
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 5);
+    first_page(&mut app, 1, PAGE, TOTAL, false);
+    assert_eq!(view(&app).scroll(), 0.0);
+    assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
+}
+
+/// A server event while a big request is out: a reload now would cut the list
+/// back to the rows it had, so it waits and then covers all of them.
+#[test]
+fn a_reload_waits_for_the_request_that_is_out() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    let ask = asked(&mut app).expect("a request");
+    assert_eq!(app.background_reload::<SongsTarget>(), None);
+    lands(&mut app, 0, ask.rows);
+    assert!(app.list_loading.songs.reload_waits.is_none(), "not sent");
+    assert!(app.library.songs.is_loading(), "not sent");
+
+    app.library.songs.set_loading(false);
+    let reload = app.background_reload::<SongsTarget>().expect("a reload");
+    assert!(reload.rows > view(&app).visible_items().end);
+}
+
+/// It covers the rows on show, wherever the cursor is, and too many rows are
+/// not asked for again at all.
+#[test]
+fn a_reload_covers_the_rows_on_show() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    app.library.songs.set_first_page(songs(0, 0..TOTAL), TOTAL);
+    app.resync_slot_counts();
+    send(&mut app, ScrollListTo(0.3));
+    let through = view(&app).visible_items().end;
+    let rows = |app: &mut Nokkvi| Some(app.background_reload::<SongsTarget>()?.rows);
+    let covers = rows(&mut app).expect("a reload");
+    assert!((through..through + 2 * PAGE).contains(&covers), "{covers}");
+    send(&mut app, ScrollListTo(1.0));
+    assert_eq!(rows(&mut app), None);
+}
+
+/// The Genres come whole. A server event reloads a list's behind its back.
+#[test]
+fn a_genres_list_stays_on_its_rows_through_a_reload() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let genres = |range: std::ops::Range<usize>| -> Vec<_> {
+        range
+            .map(|i| make_genre(&format!("g{i}"), &format!("Genre {i}")))
+            .collect()
+    };
+    for as_list in [true, false] {
+        let mut app = home_app();
+        app.current_view = View::Genres;
+        app.window.width = 1000.0;
+        app.window.height = 800.0;
+        seed_genres(&mut app, genres(0..200));
+        app.genres_page.common.slot_list.list_for_test = as_list.then(shape);
+        app.resync_slot_counts();
+        let slots = &mut app.genres_page.common.slot_list;
+        slots.set_offset(20, 200);
+        slots.scroll_list_by(1_000.0);
+        let at = slots.list().map(|list| list.viewport().scroll());
+
+        let _ = app.reload_genres_in_background();
+        assert_eq!(app.library.genres.shows_loading(), !as_list);
+        // Three genres are gone from the top.
+        let _ = app.handle_genres_loaded(Ok(genres(3..200)), 197, None, as_list);
+        let _ = app.update(Message::NoOp);
+        let slots = &app.genres_page.common.slot_list;
+        assert_eq!(slots.cursor(), if as_list { 17 } else { 0 });
+        if let (Some(at), Some(list)) = (at, slots.list()) {
+            let gone = f64::from(3.0 * shape().metrics.song);
+            assert!((list.viewport().scroll() - (at - gone)).abs() < 1.0);
+        }
+        assert_eq!(missing_rows::<GenresTarget>(&app), 0);
+    }
+}
+
+// L6
+
+#[test]
+fn a_find_keeps_the_rows_and_doubles_them() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListBy(2_000.0));
+    let at = view(&app).scroll();
+    let find = PendingExpand::Song {
+        song_id: "o0s1700".into(),
+        for_browsing_pane: false,
+    };
+    let _ = app.start_center_on_playing_chain(find);
+    assert!(!app.library.songs.shows_loading(), "\"Loading...\"");
+    assert_eq!(app.library.songs.len(), PAGE);
+    assert_eq!(view(&app).scroll(), at, "jumped on the way");
+
+    for rows in [PAGE, 2 * PAGE] {
+        assert!(app.library.songs.is_loading());
+        let loaded = app.library.songs.len();
+        assert_eq!(app.find_chain_rows::<SongsTarget>(loaded), rows);
+        assert_eq!(view(&app).scroll(), at, "jumped on the way");
+        lands(&mut app, 0, rows);
+    }
+    let slots = &app.songs_page.common.slot_list;
+    assert_eq!(slots.cursor(), 1_700);
+    assert!(view(&app).shows_song(1_700));
+    assert!(app.pending_expand.target.is_none());
+}
+
+/// A row that is here already is gone to without asking the server.
+#[test]
+fn a_find_among_the_loaded_rows_loads_nothing() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    let find = PendingExpand::Song {
+        song_id: "o0s300".into(),
+        for_browsing_pane: false,
+    };
+    let _ = app.start_center_on_playing_chain(find);
+    app.resync_slot_counts();
+    assert!(view(&app).shows_song(300));
+    assert!(!app.library.songs.is_loading());
+}
+
+// L8
+
+#[test]
+fn the_toolbar_counts_the_whole_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    app.library.counts.songs = TOTAL;
+    let room = crate::widgets::view_header::ToolbarRoom::header(900.0, false);
+    let data = app.songs_toolbar_data(room);
+    assert_eq!((data.shown, data.total), (TOTAL, TOTAL));
+    assert_eq!(data.duration_secs, None, "of the loaded rows alone");
+
+    app.songs_page.common.slot_list.list_for_test = None;
+    app.resync_slot_counts();
+    let data = app.songs_toolbar_data(room);
+    assert_eq!((data.shown, data.total), (PAGE, TOTAL));
+    assert!(data.duration_secs.is_some());
+}
+
+// L9
+
+#[test]
+fn a_failed_request_is_told_once_and_asked_again_by_the_next_scroll() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.5));
+    rest(&mut app);
+    let slot = app.library.songs.page_slot(PAGE);
+    let _ = app.update(page(slot, Err("no answer".into()), 0));
+    for _ in 0..5 {
+        let _ = app.update(Message::NoOp);
+    }
+    assert!(!app.library.songs.is_loading(), "asks for ever");
+    assert_eq!(app.toast.toasts.len(), 1);
+    assert_eq!(view(&app).layout().item_count(), TOTAL);
+    assert!(view(&app).visible_items().start > PAGE, "the numbers stay");
+
+    send(&mut app, ScrollListBy(60.0));
+    assert!(app.library.songs.is_loading());
+}
+
+/// A server that takes longer than the watchdog waits: no second request on
+/// top of the first, and the late rows still land.
+#[test]
+fn a_request_that_timed_out_is_not_sent_again_at_once() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    app.library.songs.set_loading(false);
+    app.list_rows_timed_out();
+    let _ = app.update(Message::NoOp);
+    assert!(!app.library.songs.is_loading());
+    lands(&mut app, 0, PAGE);
+    assert_eq!(app.library.songs.len(), 2 * PAGE);
+    assert!(app.library.songs.is_loading(), "goes on once rows come");
+}
+
+/// Rows asked for in the order before land while the new order loads.
+#[test]
+fn rows_of_the_order_before_are_dropped() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    app.library.songs.set_loading(true);
+    lands(&mut app, 0, PAGE);
+    assert_eq!(app.library.songs.len(), PAGE);
+    assert!(app.library.songs.shows_loading());
+}
+
+/// splitmix64: random enough, and the same on every run.
+struct Dice(u64);
+
+impl Dice {
+    /// A number below `n` (0 for an empty range).
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % n.max(1) as u64) as usize
+    }
+}
+
+/// A server with one list of songs in some order, and the answers it still
+/// owes, which arrive late and in any order.
+struct Server {
+    order: usize,
+    total: usize,
+    owes: Vec<Message>,
+}
+
+impl Server {
+    /// Take the request the app has out, if it has one the server has not
+    /// seen.
+    fn hears(&mut self, app: &mut Nokkvi, seen: &mut Option<PageSlot>, trail: &str) {
+        let out = app.list_loading.songs.out;
+        let library = &app.library.songs;
+        if !library.is_loading() || library.shows_loading() || out == *seen {
+            return;
+        }
+        let Some(slot) = out.filter(|slot| library.takes_page(*slot)) else {
+            return;
+        };
+        *seen = out;
+        let loaded = library.len();
+        assert!(loaded < self.total, "asked past the end: {trail}");
+        let rows = asked(app).map_or(PAGE, |ask| ask.rows);
+        let rows = songs(self.order, loaded..(loaded + rows).min(self.total));
+        self.owes.push(page(slot, Ok(rows), self.total));
+    }
+}
+
+/// What must hold after any message, whatever came before it.
+fn check(app: &Nokkvi, server: &Server, trail: &str) {
+    let library = &app.library.songs;
+    let loaded = library.len();
+    // One run from the top, in one order, nothing twice and nothing skipped.
+    let order = library.first().map(|s| s.id.split_once('s').map(|p| p.0));
+    for (i, song) in library.iter().enumerate() {
+        let (of, place) = song.id.split_once('s').expect("an id");
+        assert_eq!(place, i.to_string(), "row {i} is another: {trail}");
+        assert_eq!(Some(Some(of)), order, "two orders: {trail}");
+    }
+    let slots = &app.songs_page.common.slot_list;
+    let Some(list) = slots.list() else {
+        assert!(app.list_loading.awaited.is_none(), "{trail}");
+        assert!(slots.viewport_offset < loaded.max(1), "{trail}");
+        return;
+    };
+    let view = list.viewport();
+    let layout = view.layout();
+    let missing = missing_rows::<SongsTarget>(app);
+    let fresh = ListLayout::new(&SongsTarget::items(app), layout.metrics(), layout.grouped())
+        .with_missing(missing);
+    assert_eq!(layout.rows(), fresh.rows(), "stale rows: {trail}");
+    assert_eq!(layout.item_count(), loaded + missing, "{trail}");
+    assert!(
+        slots.cursor() < layout.item_count().max(1),
+        "cursor {}: {trail}",
+        slots.cursor()
+    );
+    let only_marker = slots
+        .selected_offset
+        .filter(|_| slots.selected_indices.len() == 1);
+    for row in &slots.selected_indices {
+        assert!(*row < loaded || Some(*row) == only_marker, "{row}: {trail}");
+    }
+    let pixel = f64::from(layout.metrics().pixel);
+    assert!(
+        view.scroll() >= 0.0 && view.scroll() < view.max_scroll() + pixel,
+        "{trail}"
+    );
+    if layout.item_count() > 0 && view.height() > 0.0 {
+        assert!(!view.visible_rows().is_empty(), "a blank list: {trail}");
+    }
+    // Rows on show that are not here are on their way, but under a moving bar
+    // and until the next scroll after a failure.
+    let shown = view.visible_items();
+    let failed = app.list_loading.songs.failed.is_some();
+    if shown.end > loaded && !slots.list_is_sought() && !failed && loaded > 0 {
+        assert!(library.is_loading(), "nobody asks for {shown:?}: {trail}");
+    }
+    if let Some(awaited) = &app.list_loading.awaited {
+        assert!(awaited.row >= loaded, "kept waiting: {trail}");
+        assert!(library.is_loading() || slots.list_is_sought(), "{trail}");
+    }
+    assert!(loaded <= server.total.max(loaded), "{trail}");
+}
+
+/// Thousands of random moves over a list that is still loading: scrolled,
+/// dragged, clicked, waited on, sorted and reloaded, with pages that land late,
+/// twice, out of turn or not at all. A failure prints its seed and the moves
+/// that led there.
+#[test]
+fn random_moves_never_leave_a_loading_list_broken() {
+    const KEYS: [Modifiers; 4] = [NONE, NONE, Modifiers::CTRL, Modifiers::SHIFT];
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let heights = [QueueRowHeight::OneLine, QueueRowHeight::TwoLines];
+    // What the moves got to, so that a passing run says something.
+    let (mut waits, mut ran, mut dropped) = (0, 0, 0);
+
+    for seed in 0..60 {
+        let mut dice = Dice(seed);
+        let mut server = Server {
+            order: 0,
+            total: [40, 700, 3_333][dice.below(3)],
+            owes: Vec::new(),
+        };
+        let mut app = songs_list(server.total);
+        let albums = dice.below(2) == 0;
+        let list = ListShape {
+            metrics: list_metrics(1.0, heights[dice.below(2)]),
+            albums,
+        };
+        app.songs_page.common.slot_list.list_for_test = Some(list);
+        app.resync_slot_counts();
+        let mut seen = None;
+        let mut trail = format!("seed {seed}");
+        for _ in 0..120 {
+            let slots = &app.songs_page.common.slot_list;
+            let shown = slots.reach(app.library.songs.len());
+            let row = dice.below(shown);
+            let step = dice.below(22);
+            trail.push_str(&format!(" | {step}:{row}"));
+            let waited = app.list_loading.awaited.as_ref().map(|awaited| awaited.row);
+            match step {
+                0 => send(&mut app, SlotListPageMessage::NavigateUp),
+                1 => send(&mut app, NavigateDown),
+                2 | 3 => {
+                    let pixels = dice.below(9_000) as f32 - 4_500.0;
+                    send(&mut app, ScrollListBy(pixels));
+                }
+                4 | 5 => {
+                    let share = dice.below(101) as f32 / 100.0;
+                    send(&mut app, ScrollListTo(share));
+                }
+                6 | 7 => rest(&mut app),
+                8 => send(&mut app, SetOffset(row, KEYS[dice.below(4)])),
+                9 => send(&mut app, SlotListPageMessage::ActivateCenter(false)),
+                10 => {
+                    let key = [HotkeyMessage::ToggleStar, HotkeyMessage::AddToQueue];
+                    let _ = app.update(Message::Hotkey(key[dice.below(2)].clone()));
+                }
+                11 => send(&mut app, SlotListPageMessage::SelectAllToggle),
+                // Another order: covered until its first page is here, and a
+                // page of the one before may still come.
+                12 => {
+                    server.order += 1;
+                    app.library.songs.set_loading(true);
+                    let _ = app.update(Message::NoOp);
+                    if dice.below(2) == 0 && !server.owes.is_empty() {
+                        let late = server.owes.remove(dice.below(server.owes.len()));
+                        let _ = app.update(late);
+                    }
+                    let rows = PAGE.min(server.total);
+                    first_page(&mut app, server.order, rows, server.total, false);
+                }
+                // A server event.
+                13 => {
+                    let Some(reload) = app.background_reload::<SongsTarget>() else {
+                        continue;
+                    };
+                    let rows = reload.rows.min(server.total);
+                    first_page(&mut app, server.order, rows, server.total, true);
+                }
+                14 => {
+                    let width = 700.0 + dice.below(1_500) as f32;
+                    let height = 200.0 + dice.below(1_300) as f32;
+                    let _ = app.handle_window_resized(width, height);
+                    let _ = app.update(Message::NoOp);
+                }
+                15 => {
+                    let slots = &mut app.songs_page.common.slot_list;
+                    slots.list_for_test = (dice.below(3) > 0).then_some(list);
+                    app.resync_slot_counts();
+                    let _ = app.update(Message::NoOp);
+                }
+                16 => {
+                    let library = &app.library.songs;
+                    if library.is_loading() && !library.shows_loading() {
+                        let slot = library.page_slot(library.len());
+                        let _ = app.update(page(slot, Err("no answer".into()), 0));
+                    }
+                }
+                // Go to a row that is not here and do something to it.
+                20 | 21 => {
+                    let loaded = app.library.songs.len();
+                    if loaded < shown {
+                        let far = loaded + dice.below(shown - loaded);
+                        send(&mut app, SetOffset(far, NONE));
+                        let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+                    }
+                }
+                _ if server.owes.is_empty() => {}
+                // Sometimes the same answer again later.
+                _ => {
+                    let answer = server.owes.remove(dice.below(server.owes.len()));
+                    if dice.below(8) == 0 {
+                        server.owes.push(answer.clone());
+                    }
+                    let _ = app.update(answer);
+                }
+            }
+            let waiting = app.list_loading.awaited.as_ref().map(|awaited| awaited.row);
+            match (waited, waiting) {
+                (None, Some(_)) => waits += 1,
+                (Some(row), None) if row < app.library.songs.len() => ran += 1,
+                (Some(_), None) => dropped += 1,
+                (None, None) | (Some(_), Some(_)) => {}
+            }
+            server.hears(&mut app, &mut seen, &trail);
+            check(&app, &server, &trail);
+        }
+
+        // Left alone, every row on show comes.
+        let slots = &app.songs_page.common.slot_list;
+        if slots.list().is_none() {
+            continue;
+        }
+        send(&mut app, ScrollListBy(30.0));
+        rest(&mut app);
+        for _ in 0..40 {
+            let library = &app.library.songs;
+            if !library.is_loading() {
+                break;
+            }
+            let ask = asked(&mut app).map_or(PAGE, |ask| ask.rows);
+            lands(&mut app, server.order, ask);
+        }
+        let end = view(&app).visible_items().end;
+        assert!(end <= app.library.songs.len(), "rows never came: {trail}");
+        assert!(app.list_loading.awaited.is_none(), "still waits: {trail}");
+    }
+    assert!(
+        waits > 100 && ran > 20 && dropped > 20,
+        "{waits} waits, {ran} ran, {dropped} dropped"
+    );
+}
+
+#[test]
+fn an_album_list_counts_its_missing_rows_too() {
+    let mut app = home_app();
+    app.library.albums.set_first_page(albums_indexed(10), 25);
+    assert_eq!(AlbumsTarget::missing(&app), 15);
+}

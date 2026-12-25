@@ -107,7 +107,7 @@ fn genres_loaded_error_clears_loading() {
     app.library.genres.set_loading(true);
     assert!(app.library.genres.is_loading());
 
-    let _ = app.handle_genres_loaded(Err("network error".to_string()), 0, None);
+    let _ = app.handle_genres_loaded(Err("network error".to_string()), 0, None, false);
     assert!(
         !app.library.genres.is_loading(),
         "loading flag should be cleared on error"

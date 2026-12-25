@@ -54,9 +54,15 @@ pub(crate) trait ListTarget {
     /// for only when the layout is to be built again.
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>>;
 
-    /// Fetch what the rows now on screen need: their covers, and the next page
-    /// where the loaded rows end soon. Called when other rows show, and when a
-    /// page or a reload brought new ones.
+    /// How many more rows the server has after [`Self::items`]: they show as
+    /// their numbers until they are loaded. 0 for a view that loads whole.
+    fn missing(_app: &Nokkvi) -> usize {
+        0
+    }
+
+    /// Fetch what the rows now on screen need: their covers. (A paged view's
+    /// next rows are `Nokkvi::lists_load`'s.) Called when other rows show, and
+    /// when a page or a reload brought new ones.
     fn on_show(app: &mut Nokkvi) -> Task<Message>;
 }
 
@@ -209,11 +215,13 @@ impl Nokkvi {
                 },
                 metrics,
                 grouped: albums,
+                missing: T::missing(self),
             };
             if common.slot_list.list_is_current(&source) {
                 return None;
             }
-            let layout = ListLayout::new(&T::items(self), metrics, albums);
+            let layout =
+                ListLayout::new(&T::items(self), metrics, albums).with_missing(source.missing);
             Some((source, layout))
         });
         let Some(common) = T::common_mut(self) else {
@@ -306,7 +314,7 @@ impl Nokkvi {
 
     /// Whether the list of `view` (`None`: the Similar tab) is drawn right
     /// now: as the view itself or as a tab of the browsing panel.
-    fn list_on_screen(&self, view: Option<View>) -> bool {
+    pub(super) fn list_on_screen(&self, view: Option<View>) -> bool {
         view.is_some_and(|view| self.view_on_screen(view)) || self.browsing_tab_shows(view)
     }
 }

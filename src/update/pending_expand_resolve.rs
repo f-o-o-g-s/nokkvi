@@ -286,18 +286,25 @@ impl Nokkvi {
             self.pending_expand.center_only = false;
             let total = S::library(&self.library).len();
             let page = S::page_mut(self);
+            // A list has no centre slot to count from: the row is the cursor,
+            // brought in where it shows with what comes after it.
+            let as_list = page.list().is_some();
             // Click chain pins to slot 0 (so the expanded children fill the
             // viewport below); CenterOnPlaying centers the row and skips
             // expansion. viewport_offset is the index rendered at the
             // *center slot*, so `idx + center_slot` shifts the window down
             // by `center_slot`, leaving the target at slot 0.
-            let target_offset = if effective_center_only {
+            let target_offset = if effective_center_only || as_list {
                 idx
             } else {
                 let center_slot = page.slot_count.max(2) / 2;
                 idx.saturating_add(center_slot).min(total.saturating_sub(1))
             };
-            page.set_offset(target_offset, total);
+            if effective_center_only {
+                page.centre_offset(target_offset, total);
+            } else {
+                page.set_offset(target_offset, total);
+            }
             // set_offset clears selected_offset; re-set as a top-pin so the
             // target keeps the highlight styling (effective center derives
             // from selected_offset before falling back to viewport_offset)

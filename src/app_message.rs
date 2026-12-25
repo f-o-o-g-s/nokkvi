@@ -1838,14 +1838,15 @@ pub enum SongsLoaderMessage {
 // --- Genres Loader ---------------------------------------------------------
 
 /// Genres loader results — single-shot full-list response (genres are not
-/// paged). `(result, total_count, replace)`; `replace` as on
-/// `AlbumsLoaderMessage::Loaded`.
+/// paged). `(result, total_count, replace, background)`, the last two as on
+/// `PlaylistsLoaderMessage::Loaded`.
 #[derive(Debug, Clone)]
 pub enum GenresLoaderMessage {
     Loaded(
         Result<Vec<nokkvi_data::backend::genres::GenreUIViewData>, String>,
         usize,
         Option<nokkvi_data::types::paged_buffer::ReplaceTicket>,
+        bool,
     ),
 }
 

@@ -52,6 +52,7 @@ mod ipc;
 mod layout;
 mod library;
 mod library_refresh;
+mod list_loading;
 mod list_target;
 mod login_accounts;
 mod lyrics;

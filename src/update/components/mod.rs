@@ -1814,6 +1814,7 @@ impl Nokkvi {
             queue_current: _,
             playlist_editor: _,
             pending_expand: _,
+            list_loading: _,
             roulette: _,
             theater: _,
             // Its holds and motion; the next session's bar starts hidden.
@@ -2113,6 +2114,7 @@ impl Nokkvi {
         self.queue_current = crate::state::QueueCurrent::default();
         self.playlist_editor = None;
         self.pending_expand = crate::state::PendingExpandState::default();
+        self.list_loading = crate::state::ListLoading::default();
         self.playlist_appends.reset_for_session();
         self.roulette = None;
         self.playback.reset_for_session();

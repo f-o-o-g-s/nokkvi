@@ -489,6 +489,8 @@ pub struct Nokkvi {
     /// Find-and-expand chain cluster: in-flight target + center-only flag +
     /// post-load top pin (per-field docs on `PendingExpandState`).
     pub pending_expand: crate::state::PendingExpandState,
+    /// What the paged views' lists wait for from the server.
+    pub list_loading: crate::state::ListLoading,
     /// Extracted backend server version (e.g. from Navidrome)
     pub server_version: Option<String>,
     /// What nokkvi's own player row on the server forces on its streams (a
@@ -634,6 +636,7 @@ impl Default for Nokkvi {
             pending_mode_commits: 0,
             playlist_appends: crate::state::PlaylistAppendQueue::default(),
             pending_expand: crate::state::PendingExpandState::default(),
+            list_loading: crate::state::ListLoading::default(),
             server_version: None,
             server_player_override: None,
             open_subsonic_extensions: None,
