@@ -68,6 +68,7 @@ mod ipc;
 pub(crate) mod layout;
 mod library_filter;
 mod library_refresh;
+mod list_target;
 mod loader_target;
 mod lyrics;
 mod menus;
@@ -122,6 +123,7 @@ pub(crate) use ipc::{
     CLI_ARGS as IPC_CLI_ARGS, CLI_HELP as IPC_CLI_HELP, KNOWN_COMMANDS as IPC_KNOWN_COMMANDS,
     switchable_view_names as ipc_switchable_view_names,
 };
+use list_target::QueueTarget;
 pub(crate) use loader_target::{
     AlbumsTarget, ArtistsTarget, GenresTarget, PagedLoad, PlaylistsTarget, Reload, SongsTarget,
 };
@@ -177,7 +179,7 @@ impl Nokkvi {
             self.settle_open_menu();
             self.resync_slot_counts();
         }
-        if let Some(covers) = self.cover_new_queue_rows() {
+        if let Some(covers) = self.list_shows_more::<QueueTarget>() {
             task = Task::batch([task, covers]);
         }
         self.sync_harbour_feed();
