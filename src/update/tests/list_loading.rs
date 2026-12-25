@@ -25,6 +25,7 @@ use crate::{
     },
     views::{AlbumsMessage, SongsMessage},
     widgets::{
+        HoveredSlot,
         SlotListPageMessage::{self, NavigateDown, ScrollListBy, ScrollListTo, SetOffset},
         list_layout::{ListLayout, ListRow, ListShape, ListViewport},
         list_view::list_metrics,
@@ -462,6 +463,7 @@ fn a_reload_does_not_end_a_wait() {
 fn a_missing_row_dropped_on_the_queue_keeps_its_place() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let drop_row = |app: &mut Nokkvi| {
+        app.library.queue_songs = make_queue_songs_with_art(10).into();
         send(app, SetOffset(900, NONE));
         app.cross_pane_drag.pending_queue_insert_position = Some(4);
         send(app, SlotListPageMessage::AddCenterToQueue);
@@ -480,6 +482,186 @@ fn a_missing_row_dropped_on_the_queue_keeps_its_place() {
     lands(&mut app, 0, PAGE);
     assert_eq!(app.queue_page.dropped_at, None);
     assert_eq!(app.cross_pane_drag.pending_queue_insert_position, None);
+}
+
+/// The queue beside the browsing panel on Songs.
+fn songs_beside_a_queue() -> Nokkvi {
+    let mut app = songs_list(TOTAL);
+    app.current_view = View::Queue;
+    let mut panel = crate::views::BrowsingPanel::new();
+    panel.active_view = crate::views::BrowsingView::Songs;
+    app.browsing_panel = Some(panel);
+    app.library.queue_songs = (0..10)
+        .map(|i| make_queue_song(&format!("q{i}"), &format!("Queued {i}"), "Band", "Album"))
+        .collect::<Vec<_>>()
+        .into();
+    app.resync_slot_counts();
+    app
+}
+
+/// Press on the row `slot` of the Songs list and carry it off.
+fn carry(app: &mut Nokkvi, slot_index: usize, item_index: usize) {
+    let items_len = app.library.songs.len();
+    app.songs_page.common.slot_list.hovered_slot = Some(HoveredSlot::Item {
+        slot_index,
+        item_index,
+        items_len,
+    });
+    app.cross_pane_drag.last_cursor_position = iced::Point::new(800.0, 300.0);
+    let _ = app.handle_cross_pane_drag_pressed();
+    let _ = app.handle_cross_pane_drag_moved(iced::Point::new(700.0, 300.0));
+    assert!(app.cross_pane_drag.active.is_some());
+    app.songs_page.common.slot_list.hovered_slot = None;
+}
+
+/// Let go above the queue's row `row`, or past its last.
+fn let_go(app: &mut Nokkvi, row: usize) {
+    let items_len = app.library.queue_songs.len();
+    app.queue_page.common.slot_list.hovered_slot = Some(if row < items_len {
+        HoveredSlot::Item {
+            slot_index: row,
+            item_index: row,
+            items_len,
+        }
+    } else {
+        HoveredSlot::Empty {
+            slot_index: row,
+            items_len,
+        }
+    });
+    let _ = app.handle_cross_pane_drag_released();
+    app.queue_page.common.slot_list.hovered_slot = None;
+    send(app, SlotListPageMessage::AddCenterToQueue);
+}
+
+/// A row that is not loaded, dropped above the queue's row `row`.
+fn missing_row_dropped(row: usize) -> Nokkvi {
+    let mut app = songs_beside_a_queue();
+    app.library.songs.set_loading_quiet();
+    send(&mut app, ScrollListTo(0.05));
+    let first = view(&app).visible_items().start;
+    assert!(first > PAGE);
+    carry(&mut app, first + 2, first + 2);
+    assert_eq!(ticks(&app), Vec::<usize>::new(), "ticks are loaded rows");
+    let_go(&mut app, row);
+    assert_eq!(app.songs_page.common.slot_list.cursor(), first + 2);
+    assert!(app.list_loading.awaited.is_some());
+    assert_eq!(app.cross_pane_drag.pending_queue_insert_position, None);
+    app
+}
+
+/// Seconds can pass before the row is here, and the queue moves on: the drop
+/// stays above the row it was let go on, or the next one that is left.
+#[test]
+fn a_waiting_drop_stays_above_the_row_under_the_line() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let landed = |row: usize, meanwhile: fn(&mut Nokkvi)| {
+        let mut app = missing_row_dropped(row);
+        meanwhile(&mut app);
+        let _ = app.update(Message::NoOp);
+        lands(&mut app, 0, 2 * PAGE);
+        assert!(app.list_loading.awaited.is_none(), "it ran");
+        assert_eq!(app.cross_pane_drag.pending_queue_insert_position, None);
+        app.queue_page.dropped_at
+    };
+    assert_eq!(landed(4, |_| {}), Some(4));
+    // Consume plays on: the first two are gone.
+    let consumed = |app: &mut Nokkvi| drop(app.library.queue_songs.drain(..2));
+    assert_eq!(landed(4, consumed), Some(2));
+    assert_eq!(landed(1, consumed), Some(0));
+    // Its row was removed.
+    let removed = |app: &mut Nokkvi| drop(app.library.queue_songs.remove(4));
+    assert_eq!(landed(4, removed), Some(4));
+    // It was moved.
+    let moved = |app: &mut Nokkvi| {
+        let row = app.library.queue_songs.remove(4);
+        app.library.queue_songs.insert(7, row);
+    };
+    assert_eq!(landed(4, moved), Some(7));
+    // Past the last row, and rows were added.
+    let longer = |app: &mut Nokkvi| {
+        let row = make_queue_song("new", "New", "Band", "Album");
+        app.library.queue_songs.push(row);
+    };
+    assert_eq!(landed(10, longer), Some(11));
+    // Another queue has none of its rows.
+    let another = |app: &mut Nokkvi| {
+        app.library.queue_songs = (0..3)
+            .map(|i| make_queue_song(&format!("n{i}"), "Another", "Band", "Album"))
+            .collect::<Vec<_>>()
+            .into();
+    };
+    assert_eq!(landed(1, another), Some(3));
+}
+
+/// Dropped on the queue is not dropped on a playlist.
+#[test]
+fn a_waiting_drop_never_lands_in_a_playlist_opened_since() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = missing_row_dropped(4);
+    app.playlist_editor = Some(crate::state::PlaylistEditorState::new(
+        nokkvi_data::types::playlist_edit::PlaylistEditState::new(
+            "p1".into(),
+            "Playlist".into(),
+            String::new(),
+            true,
+            Vec::new(),
+        ),
+    ));
+    let _ = app.update(Message::NoOp);
+    assert!(app.list_loading.awaited.is_none());
+}
+
+/// A loaded row is ticked and added as ever, also beside missing ones.
+#[test]
+fn a_loaded_row_is_dragged_as_ever() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_beside_a_queue();
+    carry(&mut app, 3, 3);
+    assert_eq!(ticks(&app), [3]);
+    let_go(&mut app, 4);
+    assert_eq!(app.queue_page.dropped_at, Some(4));
+}
+
+/// The place of a drop is for the add it sends: one that finds no row leaves
+/// nothing for the next.
+#[test]
+fn a_drop_that_adds_nothing_leaves_no_place_behind() {
+    use crate::views::{AlbumsMessage, ArtistsMessage, GenresMessage, SimilarMessage};
+    let add = || SlotListPageMessage::AddCenterToQueue;
+    let with_a_row = |app: &mut Nokkvi| {
+        app.library
+            .albums
+            .set_from_vec(vec![make_album("a", "Album", "Band")]);
+        app.library
+            .artists
+            .set_from_vec(vec![make_artist("b", "Band")]);
+        app.library.genres.set_from_vec(genres_indexed(1));
+        app.library.songs.set_from_vec(songs(0, 0..1));
+    };
+    for message in [
+        Message::Albums(AlbumsMessage::SlotList(add())),
+        Message::Artists(ArtistsMessage::SlotList(add())),
+        Message::Genres(GenresMessage::SlotList(add())),
+        Message::Songs(SongsMessage::SlotList(add())),
+        Message::Similar(SimilarMessage::SlotList(add())),
+    ] {
+        let mut app = home_app();
+        app.cross_pane_drag.pending_queue_insert_position = Some(4);
+        let _ = app.update(message.clone());
+        let left = app.cross_pane_drag.pending_queue_insert_position;
+        assert_eq!(left, None, "{message:?}");
+        assert_eq!(app.queue_page.dropped_at, None, "{message:?}");
+
+        // With a row it lands there.
+        if matches!(message, Message::Similar(_)) {
+            continue;
+        }
+        with_a_row(&mut app);
+        app.cross_pane_drag.pending_queue_insert_position = Some(4);
+        let _ = app.update(message.clone());
+        assert_eq!(app.queue_page.dropped_at, Some(4), "{message:?}");
+    }
 }
 
 /// The header's box says so when rows are left that are not ticked. A second

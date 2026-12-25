@@ -166,7 +166,13 @@ impl Nokkvi {
         // theater, so no mouse or async route changes the view invisibly.
         let theater_route = self.theater.active.then(|| self.theater_route_snapshot());
         let centred_asks = self.centred_asks_wanted();
+        let adds_dropped = message.adds_dropped_rows();
         let mut task = self.dispatch_message(message);
+        if adds_dropped {
+            // An add that found no row has not used its place: the next add,
+            // whatever it is, would go there.
+            self.cross_pane_drag.pending_queue_insert_position = None;
+        }
         if self.theater.active
             && theater_route.is_some_and(|before| before != self.theater_route_snapshot())
         {

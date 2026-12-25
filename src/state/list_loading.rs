@@ -34,6 +34,17 @@ pub struct ListPlace {
     pub under: usize,
 }
 
+/// Where rows were dropped on the Queue, or in the playlist being edited, by
+/// what no change to it renumbers. The rows can come seconds later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropPlace {
+    /// The `entry_id`s from the row under the line on, none for a drop past
+    /// the last one. The first that is still there has the rows above it.
+    pub under: Vec<u64>,
+    /// Dropped in the playlist being edited.
+    pub in_editor: bool,
+}
+
 /// Something done to a row that is not loaded yet: it runs once, when the row
 /// is here.
 #[derive(Debug, Clone)]
@@ -46,9 +57,9 @@ pub struct AwaitedAct {
     pub clicked: Option<ListPlace>,
     /// Where a Shift click's range starts.
     pub anchor: Option<usize>,
-    /// Where on the Queue the row was dropped
+    /// Where the row was dropped
     /// (`CrossPaneDragUi::pending_queue_insert_position`).
-    pub insert_at: Option<usize>,
+    pub insert_at: Option<DropPlace>,
 }
 
 /// What was done to rows of one list that are not loaded yet, in order, and

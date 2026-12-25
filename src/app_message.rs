@@ -2594,6 +2594,20 @@ pub enum Message {
 }
 
 impl Message {
+    /// The add a drag from the browsing panel or a library pane sends when it
+    /// is let go (`handle_cross_pane_drag_released`).
+    pub fn adds_dropped_rows(&self) -> bool {
+        use crate::widgets::SlotListPageMessage::AddCenterToQueue;
+        matches!(
+            self,
+            Self::Albums(views::AlbumsMessage::SlotList(AddCenterToQueue))
+                | Self::Artists(views::ArtistsMessage::SlotList(AddCenterToQueue))
+                | Self::Genres(views::GenresMessage::SlotList(AddCenterToQueue))
+                | Self::Songs(views::SongsMessage::SlotList(AddCenterToQueue))
+                | Self::Similar(views::SimilarMessage::SlotList(AddCenterToQueue))
+        )
+    }
+
     /// The app's own polling while it idles: the position tick, a frame, and
     /// the tick's engine snapshot coming back. Every other message is
     /// activity that keeps the tick fast (`Nokkvi::tick_interval`).
