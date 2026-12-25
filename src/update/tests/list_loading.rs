@@ -10,22 +10,24 @@ use nokkvi_data::{
     types::{
         paged_buffer::PageSlot,
         player_settings::{ListRowHeight, ListSpacing},
+        trawl::TrawlSeed,
     },
 };
 
 use crate::{
     Nokkvi, View,
     app_message::{
-        GenresLoaderMessage, HotkeyMessage, Message, SlotListMessage, SongsLoaderMessage,
+        GenresLoaderMessage, HotkeyMessage, InstantMixMessage, Message, MixOutcome, MixRequest,
+        SlotListMessage, SongsLoaderMessage,
     },
     state::{CrossPaneDragState, PendingExpand},
     test_helpers::*,
     update::{
-        AlbumsTarget, GenresTarget, SongsTarget,
+        AlbumsTarget, GenresTarget, Reload, SongsTarget,
         list_loading::{RowsAsk, missing_rows},
         list_target::ListTarget,
     },
-    views::{AlbumsMessage, SongsMessage},
+    views::{AlbumsMessage, QueueMessage, SongsMessage},
     widgets::{
         HoveredSlot,
         SlotListPageMessage::{self, NavigateDown, ScrollListBy, ScrollListTo, SetOffset},
@@ -277,6 +279,83 @@ fn enter_on_a_missing_row_plays_that_row() {
     assert_eq!(app.songs_page.common.slot_list.cursor(), 900);
 }
 
+fn mix_request() -> MixRequest {
+    let seed = TrawlSeed::from_album("al1", "Blue Train", "Coltrane");
+    MixRequest::from_seeds(vec![seed]).expect("one seed")
+}
+
+/// Enter waits for its row, and meanwhile the user plays something else in
+/// another pane. The row came, the Enter ran and took that queue away. A star
+/// given to the same row still waits.
+#[test]
+fn something_played_since_ends_the_wait_of_an_enter() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let enter = SlotListPageMessage::ActivateCenter(false);
+    let play = |app: &mut Nokkvi, what| match what {
+        "an album" => app.update(Message::Albums(AlbumsMessage::SlotList(enter.clone()))),
+        "a queued song" => app.update(Message::Queue(QueueMessage::SlotList(enter.clone()))),
+        "a station" => {
+            seed_radio_playback(app);
+            let station = app.active_playback.radio_station().expect("one").clone();
+            app.start_station(station, "play station")
+        }
+        _ => app.start_instant_mix(mix_request()),
+    };
+    for what in ["an album", "a queued song", "a station", "a mix"] {
+        let mut app = songs_list(TOTAL);
+        app.library.albums.set_first_page(albums_indexed(10), 10);
+        app.library.queue_songs = make_queue_songs_with_art(10).into();
+        send(&mut app, SetOffset(900, NONE));
+        send(&mut app, enter.clone());
+        let _ = app.update(Message::Hotkey(HotkeyMessage::InstantMix));
+        let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+        let _ = play(&mut app, what);
+        let since = app.playback.play_attempt.current();
+        let toasts = app.toast.toasts.len();
+        lands(&mut app, 0, PAGE);
+        assert_eq!(app.playback.play_attempt.current(), since, "after {what}");
+        assert_eq!(app.toast.toasts.len(), toasts + 1, "no star after {what}");
+    }
+}
+
+/// From the split view's library Enter adds to the queue: a song played there
+/// takes nothing from it.
+#[test]
+fn an_enter_that_adds_waits_on_through_a_play() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_beside_a_queue();
+    send(&mut app, SetOffset(900, NONE));
+    send(&mut app, SlotListPageMessage::ActivateCenter(false));
+    let enter = QueueMessage::SlotList(SlotListPageMessage::ActivateCenter(false));
+    let _ = app.update(Message::Queue(enter));
+    assert!(app.list_loading.awaited.is_some());
+}
+
+/// A mix is built for seconds. One that is done while an Enter pressed since
+/// waits for its row is outrun by it, as by one that did not have to wait.
+#[test]
+fn a_waiting_enter_outruns_the_mix_asked_for_before_it() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    seed_radio_playback(&mut app);
+    let ticket = app.mix_ticket(&mix_request());
+    let _ = app.start_instant_mix(mix_request());
+    send(&mut app, SetOffset(900, NONE));
+    send(&mut app, SlotListPageMessage::ActivateCenter(false));
+    let mix = MixOutcome::Songs {
+        lead: None,
+        songs: songs(0, 0..3).into_iter().map(Into::into).collect(),
+    };
+    let done = InstantMixMessage::Resolved {
+        ticket,
+        outcome: mix,
+    };
+    let _ = app.update(Message::InstantMix(done));
+    assert!(app.active_playback.is_radio(), "the mix plays");
+    lands(&mut app, 0, PAGE);
+    assert!(!app.active_playback.is_radio(), "the row does not");
+}
+
 #[test]
 fn a_click_that_plays_waits_with_the_cursor_on_its_row() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
@@ -449,10 +528,11 @@ fn a_missing_row_never_becomes_a_tick() {
 fn a_reload_does_not_end_a_wait() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = songs_list(TOTAL);
-    app.library.songs.set_loading_quiet();
+    send(&mut app, SetOffset(5, NONE));
+    let reload = reload_goes_out(&mut app);
     send(&mut app, SetOffset(900, NONE));
     let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
-    first_page(&mut app, 0, PAGE, TOTAL, true);
+    let _ = app.update(reload);
     assert_eq!(app.songs_page.common.slot_list.cursor(), 900);
     assert!(app.list_loading.awaited.is_some());
     lands(&mut app, 0, PAGE);
@@ -788,6 +868,46 @@ fn first_page(app: &mut Nokkvi, order: usize, rows: usize, total: usize, backgro
     let _ = app.update(Message::SongsLoader(message));
 }
 
+/// A server event sends a reload. Its answer, the rows as they were in order 0,
+/// is to land later, after whatever the user does meanwhile.
+fn reload_goes_out(app: &mut Nokkvi) -> Message {
+    let reload = app.background_reload::<SongsTarget>().expect("a reload");
+    let _ = app.handle_load_songs(Some(reload.clone()));
+    reload_answer(app, 0, reload)
+}
+
+/// The server's answer to the `reload` that is out.
+fn reload_answer(app: &mut Nokkvi, order: usize, reload: Reload) -> Message {
+    let total = app.library.songs.total_count();
+    Message::SongsLoader(SongsLoaderMessage::Loaded {
+        result: Ok(songs(order, 0..reload.rows.min(total))),
+        total_count: total,
+        background: true,
+        anchor_id: reload.anchor_id,
+        // In place of the one `load_paged` drew, which no test can see.
+        replace: Some(app.library.songs.begin_replace()),
+    })
+}
+
+/// The user goes on while a reload is on its way: to a row that is not loaded,
+/// or to one the reload does not reach. It put the cursor back on the row it
+/// was on when the reload was sent, far out of sight, and the next Enter played
+/// that one.
+#[test]
+fn a_late_reload_leaves_the_cursor_where_it_went() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for (loaded, row) in [(PAGE, 9_141), (4 * PAGE, 1_500)] {
+        let mut app = songs_list(TOTAL);
+        (app.library.songs).set_first_page(songs(0, 0..loaded), TOTAL);
+        send(&mut app, SetOffset(5, NONE));
+        let reload = reload_goes_out(&mut app);
+        send(&mut app, SetOffset(row, NONE));
+        let _ = app.update(reload);
+        assert_eq!(app.library.songs.len(), PAGE, "it landed");
+        assert_eq!(app.songs_page.common.slot_list.cursor(), row);
+    }
+}
+
 #[test]
 fn a_new_sort_starts_at_the_top_and_a_reload_keeps_its_rows() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
@@ -801,6 +921,139 @@ fn a_new_sort_starts_at_the_top_and_a_reload_keeps_its_rows() {
     first_page(&mut app, 1, PAGE, TOTAL, false);
     assert_eq!(view(&app).scroll(), 0.0);
     assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
+}
+
+/// The user scrolls on through loaded rows while a reload from the top is on
+/// its way. Landed as it is, it cut the list down to its few rows and turned
+/// those on show into bare numbers. It is asked for again, as far down as the
+/// list is now, once: a user who never rests would else wait for ever.
+#[test]
+fn a_reload_that_falls_short_is_asked_for_again_once() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let scroll_to = |app: &mut Nokkvi, row: usize| {
+        let layout = view(app).layout();
+        let y = layout.total_height() * row as f64 / layout.item_count() as f64;
+        send(app, ScrollListBy((y - view(app).scroll()) as f32));
+    };
+    let scrolled = |loaded: usize| {
+        let mut app = songs_list(TOTAL);
+        (app.library.songs).set_first_page(songs(0, 0..loaded), TOTAL);
+        app.resync_slot_counts();
+        app
+    };
+    let mut app = scrolled(8 * PAGE);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 1_500);
+    let at = view(&app).scroll();
+    let _ = app.update(first);
+    assert_eq!(app.library.songs.len(), 8 * PAGE, "it landed");
+    assert_eq!(view(&app).scroll(), at);
+    assert!(app.library.songs.is_loading(), "not asked for again");
+    app.library.songs.set_loading(false);
+    let second = reload_goes_out(&mut app);
+    scroll_to(&mut app, 3_000);
+    let _ = app.update(second);
+    assert_eq!(app.library.songs.len(), 4 * PAGE, "again and again");
+
+    // Its next one has its own second chance.
+    let mut app = scrolled(8 * PAGE);
+    for _ in 0..2 {
+        send(&mut app, ScrollListTo(0.0));
+        rest(&mut app);
+        app.library.songs.set_loading(false);
+        let first = reload_goes_out(&mut app);
+        scroll_to(&mut app, 1_500);
+        let _ = app.update(first);
+        assert_eq!(app.library.songs.len(), 8 * PAGE, "it landed");
+        app.library.songs.set_loading(false);
+        let second = reload_goes_out(&mut app);
+        let _ = app.update(second);
+        assert_eq!(app.library.songs.len(), 4 * PAGE);
+        (app.library.songs).set_first_page(songs(0, 0..8 * PAGE), TOTAL);
+        app.resync_slot_counts();
+    }
+
+    // Too far down for a reload: the list keeps its rows, as for any event.
+    let mut app = scrolled(12_000);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 11_000);
+    let _ = app.update(first);
+    assert_eq!(app.library.songs.len(), 12_000);
+    assert!(!app.library.songs.is_loading());
+    assert_eq!(app.list_loading.songs.asked_again, None);
+
+    // Nothing is lost: the rows on show were not here, or are gone from the
+    // server too.
+    let mut app = scrolled(PAGE);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 3_000);
+    let _ = app.update(first);
+    assert_eq!(app.list_loading.songs.asked_again, None);
+    let mut app = scrolled(8 * PAGE);
+    scroll_to(&mut app, 1_500);
+    first_page(&mut app, 0, 40, 40, true);
+    assert_eq!(app.library.songs.len(), 40);
+}
+
+/// The same for an album opened while the reload was out: it would close.
+#[test]
+fn a_reload_that_lacks_the_open_album_is_asked_for_again() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = albums_list();
+    let total = 4 * PAGE;
+    (app.library.albums).set_first_page(albums_indexed(total), total);
+    app.resync_slot_counts();
+    let _ = app.update(Message::Albums(AlbumsMessage::FocusAndExpand(900)));
+    app.albums_page.common.slot_list.set_offset(3, total);
+    let message = crate::app_message::AlbumsLoaderMessage::Loaded {
+        result: Ok(albums_indexed(PAGE)),
+        total_count: total,
+        background: true,
+        anchor_id: None,
+        replace: None,
+    };
+    let _ = app.update(Message::AlbumsLoader(message));
+    assert_eq!(app.library.albums.len(), total, "it landed");
+    assert!(app.library.albums.is_loading(), "not asked for again");
+    let id = app.library.albums[900].id.clone();
+    assert!(app.albums_page.expansion.takes_children(&id), "closed");
+}
+
+/// A server event while a sort or a search loads: its reload outranks that and
+/// brings the rows the user waits for, so they start at the top as well, in the
+/// slots too. They came up scrolled to where the order before was left.
+#[test]
+fn an_event_during_a_sort_still_starts_at_the_top() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for as_list in [true, false] {
+        let mut app = songs_list(TOTAL);
+        app.songs_page.common.slot_list.list_for_test = as_list.then(shape);
+        app.resync_slot_counts();
+        send(&mut app, SetOffset(300, NONE));
+        send(&mut app, ScrollListBy(8_000.0));
+        let _ = app.handle_load_songs(None);
+        let reload = app.background_reload::<SongsTarget>().expect("a reload");
+        let _ = app.handle_load_songs(Some(reload.clone()));
+        let answer = reload_answer(&mut app, 1, reload);
+        let _ = app.update(answer);
+        assert_eq!(app.library.songs[0].id, "o1s0", "it landed");
+        assert_eq!(app.songs_page.common.slot_list.cursor(), 0, "{as_list}");
+        if as_list {
+            assert_eq!(view(&app).scroll(), 0.0);
+        }
+
+        // It fails: the rows are still those of the order before.
+        let _ = app.handle_load_songs(None);
+        let ticket = app.library.songs.begin_replace();
+        let _ = app.update(Message::SongsLoader(SongsLoaderMessage::Loaded {
+            result: Err("no answer".into()),
+            total_count: 0,
+            background: true,
+            anchor_id: None,
+            replace: Some(ticket),
+        }));
+        assert!(app.list_loading.songs.outdated.is_some(), "{as_list}");
+    }
 }
 
 /// A server event while a big request is out: a reload now would cut the list
@@ -842,6 +1095,24 @@ fn a_reload_waits_for_the_request_that_is_out() {
     assert!(reload.rows > view(&app).visible_items().end);
 }
 
+/// A page failed, then two server events come, one after the other. The second
+/// took the first one's reload for that page, waited for it, and was forgotten
+/// when the reload landed: what it was about never showed.
+#[test]
+fn an_event_after_a_failed_page_is_not_lost() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    let slot = app.library.songs.page_slot(PAGE);
+    let _ = app.update(page(slot, Err("no answer".into()), 0));
+    assert!(!app.library.songs.is_loading(), "it failed");
+    let _late = reload_goes_out(&mut app);
+    let second = app.background_reload::<SongsTarget>();
+    assert!(second.is_some(), "nothing is on its way but a reload");
+    assert_eq!(app.list_loading.songs.reload_waits, None);
+}
+
 /// It covers the rows on show, wherever the cursor is, and too many rows are
 /// not asked for again at all.
 #[test]
@@ -857,6 +1128,51 @@ fn a_reload_covers_the_rows_on_show() {
     assert!((through..through + 2 * PAGE).contains(&covers), "{covers}");
     send(&mut app, ScrollListTo(1.0));
     assert_eq!(rows(&mut app), None);
+}
+
+/// An album is open far down and the user is back at the top. The reload of a
+/// server event did not reach the album, which closed as one the server lost,
+/// in the slots too. One whose songs are still on their way counts as open.
+#[test]
+fn a_reload_reaches_the_open_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let album = |app: &mut Nokkvi, message| {
+        let _ = app.update(Message::Albums(message));
+    };
+    for (as_list, songs_here) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = albums_list();
+        let total = 4 * PAGE;
+        (app.library.albums).set_first_page(albums_indexed(total), total);
+        app.albums_page.common.slot_list.list_for_test = as_list.then(shape);
+        app.resync_slot_counts();
+        album(&mut app, AlbumsMessage::FocusAndExpand(900));
+        let id = app.library.albums[900].id.clone();
+        let tracks = AlbumsMessage::TracksLoaded(id.clone(), songs(0, 0..12));
+        if songs_here {
+            album(&mut app, tracks.clone());
+        }
+        app.albums_page.common.slot_list.set_offset(3, total);
+        app.resync_slot_counts();
+
+        let reload = app.background_reload::<AlbumsTarget>().expect("a reload");
+        assert_eq!(reload.rows, 2 * PAGE, "as far as the album");
+        let message = crate::app_message::AlbumsLoaderMessage::Loaded {
+            result: Ok(albums_indexed(reload.rows)),
+            total_count: total,
+            background: true,
+            anchor_id: reload.anchor_id,
+            replace: None,
+        };
+        let _ = app.update(Message::AlbumsLoader(message));
+        if !songs_here {
+            album(&mut app, tracks);
+        }
+        assert!(
+            app.albums_page.expansion.is_expanded_parent(&id),
+            "closed: list {as_list}, songs here {songs_here}"
+        );
+        assert_eq!(app.albums_page.common.slot_list.cursor(), 3);
+    }
 }
 
 /// The Genres come whole. A server event reloads a list's behind its back.
@@ -1144,12 +1460,36 @@ struct Server {
 }
 
 impl Server {
+    /// A server event: the reload it sends is answered later.
+    fn has_news(&mut self, app: &mut Nokkvi) {
+        if let Some(reload) = app.background_reload::<SongsTarget>() {
+            let _ = app.handle_load_songs(Some(reload.clone()));
+            let answer = reload_answer(app, self.order, reload);
+            self.owes.push(answer);
+        }
+    }
+
     /// Take the request the app has out, if it has one the server has not
     /// seen.
     fn hears(&mut self, app: &mut Nokkvi, seen: &mut Option<PageSlot>, trail: &str) {
         let out = app.list_loading.songs.out;
         let library = &app.library.songs;
-        if !library.is_loading() || library.shows_loading() || out == *seen {
+        if !library.is_loading() || library.shows_loading() {
+            return;
+        }
+        // An event that waited for rows sends its reload as they land.
+        let is_reload = |owed: &Message| {
+            matches!(
+                owed,
+                Message::SongsLoader(SongsLoaderMessage::Loaded { .. })
+            )
+        };
+        if out.is_none() && !self.owes.iter().any(is_reload) {
+            app.library.songs.set_loading(false);
+            self.has_news(app);
+            return;
+        }
+        if out == *seen {
             return;
         }
         let Some(slot) = out.filter(|slot| library.takes_page(*slot)) else {
@@ -1237,7 +1577,7 @@ fn random_moves_never_leave_a_loading_list_broken() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let heights = [ListRowHeight::OneLine, ListRowHeight::TwoLines];
     // What the moves got to, so that a passing run says something.
-    let (mut waits, mut ran, mut dropped, mut again) = (0, 0, 0, 0);
+    let (mut waits, mut ran, mut dropped, mut again, mut reloads) = (0, 0, 0, 0, 0);
 
     for seed in 0..60 {
         let mut dice = Dice(seed);
@@ -1286,6 +1626,7 @@ fn random_moves_never_leave_a_loading_list_broken() {
                 // page of the one before may still come.
                 12 => {
                     server.order += 1;
+                    let _sort = app.library.songs.begin_replace();
                     app.library.songs.set_loading(true);
                     let _ = app.update(Message::NoOp);
                     if dice.below(2) == 0 && !server.owes.is_empty() {
@@ -1300,7 +1641,8 @@ fn random_moves_never_leave_a_loading_list_broken() {
                     }
                 }
                 19 => send(&mut app, SlotListPageMessage::SelectionToggle(row)),
-                // A server event.
+                // A server event, answered at once or after more moves.
+                13 if dice.below(2) == 0 => server.has_news(&mut app),
                 13 => {
                     let Some(reload) = app.background_reload::<SongsTarget>() else {
                         continue;
@@ -1343,7 +1685,29 @@ fn random_moves_never_leave_a_loading_list_broken() {
                     if dice.below(8) == 0 {
                         server.owes.push(answer.clone());
                     }
+                    let is_reload = matches!(
+                        &answer,
+                        Message::SongsLoader(SongsLoaderMessage::Loaded { .. })
+                    );
+                    let cursor = app.songs_page.common.slot_list.cursor();
+                    let shows_rows = |app: &Nokkvi| {
+                        let list = app.songs_page.common.slot_list.list()?;
+                        let shown = list.viewport().visible_items();
+                        Some(shown.end <= app.library.songs.len())
+                    };
+                    let showed = shows_rows(&app) == Some(true);
+                    let first = app.list_loading.songs.asked_again.is_none();
                     let _ = app.update(answer);
+                    if is_reload && showed && first && !list.albums {
+                        assert_eq!(shows_rows(&app), Some(true), "rows lost: {trail}");
+                    }
+                    // What waited for a row can move it, as it runs.
+                    let list = app.songs_page.common.slot_list.list().is_some();
+                    if is_reload && list && waited.is_none() {
+                        reloads += 1;
+                        let now = app.songs_page.common.slot_list.cursor();
+                        assert_eq!(now, cursor, "a reload moved the cursor: {trail}");
+                    }
                 }
             }
             let waiting = waits_for(&app);
@@ -1388,8 +1752,8 @@ fn random_moves_never_leave_a_loading_list_broken() {
         assert!(app.list_loading.awaited.is_none(), "still waits: {trail}");
     }
     assert!(
-        waits > 100 && ran > 20 && dropped > 20 && again > 5,
-        "{waits} waits, {ran} ran, {dropped} dropped, {again} asked again"
+        waits > 100 && ran > 20 && dropped > 20 && again > 5 && reloads > 50,
+        "{waits} waits, {ran} ran, {dropped} dropped, {again} asked again, {reloads} reloads"
     );
 }
 

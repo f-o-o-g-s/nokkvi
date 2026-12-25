@@ -381,6 +381,39 @@ impl Nokkvi {
         }
     }
 
+    /// Whether `message`, done to a row of `view`, plays something else in place
+    /// of what plays.
+    fn takes_the_playback(&self, view: View, message: &Message) -> bool {
+        match message {
+            Message::Songs(SongsMessage::SlotList(SlotListPageMessage::ActivateCenter(_)))
+            | Message::Albums(AlbumsMessage::SlotList(SlotListPageMessage::ActivateCenter(_)))
+            | Message::Artists(ArtistsMessage::SlotList(SlotListPageMessage::ActivateCenter(_))) => {
+                !self.library_play_adds_to_queue(view)
+            }
+            Message::Hotkey(HotkeyMessage::InstantMix) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether a play waits for its row.
+    pub(crate) fn a_play_waits(&self) -> bool {
+        (self.list_loading.awaited.as_ref()).is_some_and(|waits| {
+            (waits.acts.iter()).any(|act| self.takes_the_playback(waits.view, &act.message))
+        })
+    }
+
+    /// The user plays something else: a play that still waits for its row would
+    /// take that away again. A star, a tick or an add waits on.
+    pub(crate) fn forget_waiting_plays(&mut self) {
+        // A play that waited is not among them while it runs
+        // (`settle_awaited_rows`).
+        if let Some(mut waits) = self.list_loading.awaited.take() {
+            let view = waits.view;
+            (waits.acts).retain(|act| !self.takes_the_playback(view, &act.message));
+            self.list_loading.awaited = Some(waits).filter(|waits| !waits.acts.is_empty());
+        }
+    }
+
     /// Run what waited for rows that are here now, in the order it was done,
     /// or forget it all: the cursor moved on, the view was left, or another
     /// list took this one's place.
@@ -591,8 +624,46 @@ impl Nokkvi {
         if waits != Some(now) || T::page_common(self).current_sort_mode == SortMode::Random {
             return None;
         }
-        let reload = self.background_reload::<T>()?;
-        Some(T::load_list(self, Some(reload)))
+        let reload = self.background_reload::<T>();
+        if reload.is_none() {
+            // Too far down for one by now: the list keeps its rows.
+            T::asks(&mut self.list_loading).asked_again = None;
+        }
+        Some(T::load_list(self, Some(reload?)))
+    }
+
+    /// Whether the `rows` rows a background reload brings, of `total`, lack
+    /// some of the loaded ones a list has on show by now, or its open row: the
+    /// user went on while it was out. Landed, it would turn them into bare
+    /// numbers. It is sent again instead, as far down as the list is now
+    /// ([`Self::list_loads`]), once: the answer to that one lands.
+    pub(super) fn reload_falls_short<T: LoaderTarget + ListTarget>(
+        &mut self,
+        rows: usize,
+        total: usize,
+    ) -> bool {
+        let library = T::library(self);
+        let (now, loaded) = (library.page_slot(0), library.loaded_count());
+        let Some(list) = T::page_common(self).slot_list.list() else {
+            return false;
+        };
+        let view = list.viewport();
+        let shown = view.visible_items();
+        let own = |item: usize| view.layout().own_row(item);
+        let on_show = !shown.is_empty()
+            && own(shown.start) < loaded
+            && own(shown.end - 1).min(loaded.saturating_sub(1)) >= rows;
+        let lacks = rows < total && (on_show || T::last_open(self) >= Some(rows));
+        let Some(asks) = self.list_loading.asks_of(T::VIEW) else {
+            return false;
+        };
+        if asks.asked_again.take() == Some(now) || !lacks {
+            return false;
+        }
+        asks.asked_again = Some(now);
+        asks.reload_waits = Some(now);
+        T::library_mut(self).set_loading(false);
+        true
     }
 
     /// The end of every update: run what waited for a row, then ask the server
