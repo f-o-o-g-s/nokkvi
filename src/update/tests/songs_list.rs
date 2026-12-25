@@ -300,6 +300,37 @@ fn a_headers_menu_waits_for_the_rest_of_its_album() {
     assert_eq!(mixed(&app), 5);
 }
 
+/// A header's Shuffle Play waits for the rest of its album too. Something else
+/// played since ends that, and leaves an add from the same menu waiting.
+#[test]
+fn something_played_since_ends_a_headers_waiting_play() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for (entry, waits) in [
+        (LibraryContextEntry::ShufflePlay, false),
+        (LibraryContextEntry::InstantMix, false),
+        (LibraryContextEntry::AddToQueue, true),
+    ] {
+        let mut app = app(ListRowHeight::OneLine);
+        let mut rows = songs_indexed(4);
+        for song in &mut rows {
+            song.album = "Thief".to_string();
+            song.album_id = Some("thief".to_string());
+        }
+        app.library.songs.set_first_page(rows, 14);
+        app.resync_slot_counts();
+        let items = layout(&app)
+            .groups()
+            .last()
+            .expect("a header")
+            .items
+            .clone();
+        let _ = app.update(Message::Songs(SongsMessage::AlbumMenuAction(items, entry)));
+        assert!(app.list_loading.awaited.is_some(), "{entry:?} waits");
+        app.guard_play_action();
+        assert_eq!(app.list_loading.awaited.is_some(), waits, "{entry:?}");
+    }
+}
+
 /// A click on a header ticks the album; Enter then plays those, and not the
 /// whole library from the first of them on.
 #[test]

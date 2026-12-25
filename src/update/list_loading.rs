@@ -24,7 +24,10 @@ use crate::{
     app_message::{HotkeyMessage, Message},
     state::{AwaitedAct, AwaitedRows, ListAsks, ListLoading, ListPlace},
     views::{AlbumsMessage, ArtistsMessage, SongsMessage},
-    widgets::{SlotListPageMessage, list_layout::ListLayout, view_header::SortMode},
+    widgets::{
+        SlotListPageMessage, context_menu::LibraryContextEntry, list_layout::ListLayout,
+        view_header::SortMode,
+    },
 };
 
 /// Rows a list keeps loaded below the last one on show, or three screens of
@@ -406,7 +409,11 @@ impl Nokkvi {
             | Message::Artists(ArtistsMessage::SlotList(SlotListPageMessage::ActivateCenter(_))) => {
                 !self.library_play_adds_to_queue(view)
             }
-            Message::Hotkey(HotkeyMessage::InstantMix) => true,
+            Message::Hotkey(HotkeyMessage::InstantMix)
+            | Message::Songs(SongsMessage::AlbumMenuAction(
+                _,
+                LibraryContextEntry::ShufflePlay | LibraryContextEntry::InstantMix,
+            )) => true,
             _ => false,
         }
     }
