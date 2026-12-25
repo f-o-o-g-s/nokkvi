@@ -6,9 +6,10 @@
 //! menu, which is what enforces mutual exclusion.
 
 use iced::Task;
+use nokkvi_data::types::library_lists::LibraryList;
 
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::{ContextMenuId, Message, OpenMenu},
 };
 
@@ -63,6 +64,11 @@ impl Nokkvi {
             }
             Some(OpenMenu::LibrarySelector { host, .. }) => !self.draws_library_picker(*host),
             Some(OpenMenu::ToolbarMore { view, .. }) => !self.line_tools_folded(*view),
+            // Radios have this menu in a list alone, which a config reload
+            // can end.
+            Some(OpenMenu::CheckboxDropdown {
+                view: View::Radios, ..
+            }) if !self.settings.library_lists.has(LibraryList::Radios) => true,
             // Rows of the "more" menu, opened at its button.
             Some(
                 menu @ (OpenMenu::CheckboxDropdown { .. }

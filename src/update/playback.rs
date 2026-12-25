@@ -2,7 +2,9 @@
 
 use iced::Task;
 use nokkvi_data::{
-    audio::StreamFacts, services::playback::StreamSession, types::queue::RepeatMode,
+    audio::StreamFacts,
+    services::playback::StreamSession,
+    types::{library_lists::LibraryList, queue::RepeatMode},
     utils::noun::Noun,
 };
 use tracing::{debug, trace, warn};
@@ -3266,6 +3268,7 @@ impl Nokkvi {
         let previous_track_artwork = self.settings.track_artwork;
         let previous_rec_sources = self.rec_sources();
         let previous_ui_scale = self.ui_scale();
+        let genres_were_a_list = self.settings.library_lists.has(LibraryList::Genres);
         self.settings = settings.clone();
         // A hand edit of `nav_hidden_items` can hide an item mid-use.
         self.settle_hidden_nav_items();
@@ -3284,6 +3287,12 @@ impl Nokkvi {
             Task::none()
         } else {
             self.track_artwork_changed()
+        };
+        // A hand edit can put Genres back in slots, as its layout button does.
+        let slot_covers_task = if genres_were_a_list {
+            self.covers_for_slots(LibraryList::Genres)
+        } else {
+            Task::none()
         };
         // Lyrics switched from the Settings row or config.toml take the
         // player-bar toggle's edges (clear on off, resolve on on). The first
@@ -3428,6 +3437,7 @@ impl Nokkvi {
             lyrics_task,
             shelf_task,
             track_artwork_task,
+            slot_covers_task,
             rec_sources_task,
             zoom_task,
         ])

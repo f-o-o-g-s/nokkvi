@@ -4,13 +4,13 @@
 use nokkvi_data::types::{
     library_lists::LibraryList,
     list_columns::{ListColumn as _, SongsListColumn},
-    name_set::Named as _,
+    name_set::{NameSet, Named as _},
     player_settings::{ListRowHeight, ListSpacing, QueueLayout},
 };
 
 use crate::{
     Nokkvi, View,
-    app_message::{Message, OpenMenu},
+    app_message::{Message, OpenMenu, PlaybackMessage},
     test_helpers::test_app,
     views::{
         self, SettingsMessage,
@@ -322,6 +322,30 @@ fn radios_have_a_menu_for_the_rows_alone() {
     assert_eq!(shown.menu, Some("Row height and spacing"));
     assert_eq!(shown.choices.len(), 2);
     assert!(shown.ticks.is_empty());
+}
+
+/// Radios' menu closes when its button goes: a config.toml read again can take
+/// Radios out of the lists. It would come back up by itself with the next list.
+#[test]
+fn radios_menu_closes_when_a_reload_ends_their_list() {
+    let _look = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = test_app();
+    app.start_view_applied = true;
+    app.current_view = View::Radios;
+    // What is open after a load, with the menu open before it.
+    let mut load = |lists: &[LibraryList]| {
+        let mut settings = nokkvi_data::services::settings_tables::shipped_live_settings();
+        settings.library_lists = NameSet::of(lists.iter().copied());
+        app.open_menu = Some(columns_menu_of(View::Radios));
+        let loaded = PlaybackMessage::PlayerSettingsLoaded(Box::new(settings));
+        let _ = app.update(Message::Playback(loaded));
+        app.open_menu.clone()
+    };
+    let menu = Some(columns_menu_of(View::Radios));
+    // The first load brings the panes, which closes any menu.
+    load(&[LibraryList::Radios]);
+    assert_eq!(load(&[LibraryList::Radios]), menu);
+    assert_eq!(load(&[LibraryList::Songs]), None);
 }
 
 /// The select-all bar stands over a view whose Select column is ticked in the
