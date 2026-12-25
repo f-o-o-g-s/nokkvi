@@ -958,10 +958,8 @@ impl Nokkvi {
             | PagedLoad::ForcedPage(_)
             | PagedLoad::Rows(_) => buffer.set_loading_quiet(),
         }
-        if offset > 0 {
-            let slot = buffer.page_slot(offset);
-            T::asks(&mut self.list_loading).out = Some(slot);
-        }
+        let slot = (offset > 0).then(|| buffer.page_slot(offset));
+        T::asks(&mut self.list_loading).out = slot;
 
         self.shell_task(
             move |shell| fetch(shell, params),

@@ -920,6 +920,24 @@ fn a_reload_waits_for_the_request_that_is_out() {
     assert!(reload.rows > view(&app).visible_items().end);
 }
 
+/// A page failed, then two server events come, one after the other. The second
+/// took the first one's reload for that page, waited for it, and was forgotten
+/// when the reload landed: what it was about never showed.
+#[test]
+fn an_event_after_a_failed_page_is_not_lost() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    send(&mut app, ScrollListTo(0.2));
+    rest(&mut app);
+    let slot = app.library.songs.page_slot(PAGE);
+    let _ = app.update(page(slot, Err("no answer".into()), 0));
+    assert!(!app.library.songs.is_loading(), "it failed");
+    let _late = reload_goes_out(&mut app);
+    let second = app.background_reload::<SongsTarget>();
+    assert!(second.is_some(), "nothing is on its way but a reload");
+    assert_eq!(app.list_loading.songs.reload_waits, None);
+}
+
 /// It covers the rows on show, wherever the cursor is, and too many rows are
 /// not asked for again at all.
 #[test]
@@ -1250,7 +1268,22 @@ impl Server {
     fn hears(&mut self, app: &mut Nokkvi, seen: &mut Option<PageSlot>, trail: &str) {
         let out = app.list_loading.songs.out;
         let library = &app.library.songs;
-        if !library.is_loading() || library.shows_loading() || out == *seen {
+        if !library.is_loading() || library.shows_loading() {
+            return;
+        }
+        // An event that waited for rows sends its reload as they land.
+        let is_reload = |owed: &Message| {
+            matches!(
+                owed,
+                Message::SongsLoader(SongsLoaderMessage::Loaded { .. })
+            )
+        };
+        if out.is_none() && !self.owes.iter().any(is_reload) {
+            app.library.songs.set_loading(false);
+            self.has_news(app);
+            return;
+        }
+        if out == *seen {
             return;
         }
         let Some(slot) = out.filter(|slot| library.takes_page(*slot)) else {
