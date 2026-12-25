@@ -75,6 +75,40 @@ const FROSTED_TRACK: f32 = 0.20;
 /// not the accent ([`Ink::played`]): the track can be plainer beside that.
 const FROSTED_TRACK_LIGHT: f32 = 0.30;
 
+/// The seek bar's unplayed part on Tinted and Theme under light text.
+const PLAIN_TRACK: f32 = 0.38;
+/// ... and under dark, where the played part is the accent and a light theme's
+/// accent can be a mid tone as dark as the track, or a light one: the two
+/// shares to pick from ([`light_track`]).
+const PLAIN_TRACKS_LIGHT: [f32; 2] = [0.20, 0.32];
+
+/// What `ink` comes out as on `ground`, by its alpha.
+pub(super) fn drawn_on(ground: Color, ink: Color) -> Color {
+    let mix = |g: f32, i: f32| g + (i - g) * ink.a;
+    Color::from_rgb(
+        mix(ground.r, ink.r),
+        mix(ground.g, ink.g),
+        mix(ground.b, ink.b),
+    )
+}
+
+/// The share of `main`, the dark text, that a light card's unplayed track
+/// takes: the one further from `played`, so the playhead shows on every theme
+/// (at 32 % alone it was 1.04:1 on Adwaita, at 20 % alone 1.01:1 on
+/// Bio-Luminal Swamplab).
+pub(super) fn light_track(played: Color, main: Color, ground: Color) -> f32 {
+    let apart = |share: f32| {
+        let track = drawn_on(ground, Color { a: share, ..main });
+        theme::contrast_ratio(played, track)
+    };
+    let [light, dark] = PLAIN_TRACKS_LIGHT;
+    if apart(light) >= apart(dark) {
+        light
+    } else {
+        dark
+    }
+}
+
 /// The colours the card's text, icons and tracks are drawn in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Ink {
@@ -115,7 +149,11 @@ impl Ink {
                     small: theme::fg2(),
                     dimmed: theme::fg4(),
                     played: None,
-                    unplayed: by_ground(0.38, 0.32),
+                    unplayed: at(if on_dark {
+                        PLAIN_TRACK
+                    } else {
+                        light_track(theme::accent_fill(), main, theme::bg1())
+                    }),
                     rail: by_ground(0.18, 0.14),
                     line: at(0.20),
                 }

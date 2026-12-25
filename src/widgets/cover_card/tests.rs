@@ -2263,20 +2263,40 @@ fn the_played_part_shows_on_every_frost() {
         };
         dark_text += 1;
         let ground = cover_frost::brightest_ground(ink.small);
-        let over = |ink: Color| {
-            let mix = |g: f32, i: f32| g + (i - g) * ink.a;
-            Color::from_rgb(
-                mix(ground.r, ink.r),
-                mix(ground.g, ink.g),
-                mix(ground.b, ink.b),
-            )
-        };
+        let over = |ink: Color| ground::drawn_on(ground, ink);
         let reads = theme::contrast_ratio(over(played), ground);
         assert!(reads >= 4.5, "{name}/{mode}: {reads:.2} on the ground");
         let apart = theme::contrast_ratio(over(played), over(ink.unplayed));
         assert!(apart >= 2.5, "{name}/{mode}: {apart:.2} from the track");
     }
     assert!(dark_text > 10, "{dark_text} palettes");
+}
+
+/// ... and on the plain light card, whose played part is the theme's accent:
+/// the unplayed track is the share of the text's colour that stands further
+/// from it, on every shipped light palette. (One fixed share lost it on some:
+/// 1.04:1 on Adwaita at 32 %.)
+#[test]
+fn the_played_part_shows_on_every_light_card() {
+    let mut palettes = 0;
+    for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
+        if cover_frost::ink_is_light(theme.fg0) {
+            continue;
+        }
+        palettes += 1;
+        let played = theme.accent_bright;
+        let share = ground::light_track(played, theme.fg0, theme.bg1);
+        let track = ground::drawn_on(
+            theme.bg1,
+            Color {
+                a: share,
+                ..theme.fg0
+            },
+        );
+        let apart = theme::contrast_ratio(played, track);
+        assert!(apart >= 1.35, "{name}/{mode}: {apart:.2} at {share}");
+    }
+    assert!(palettes > 10, "{palettes} palettes");
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it
