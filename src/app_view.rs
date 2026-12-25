@@ -1347,9 +1347,12 @@ impl Nokkvi {
         );
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_site {
-            Some(CardSite::Cover(place)) => {
-                Self::cover_card_layer(lifted_bar, place, &self.lifted_bar)
-            }
+            Some(CardSite::Cover(place)) => Self::cover_card_layer(
+                lifted_bar,
+                place.clip,
+                |out| place.slid(out),
+                &self.lifted_bar,
+            ),
             Some(CardSite::Pane(_) | CardSite::Dock(_) | CardSite::Theater(_)) | None => {
                 self.lifted_bar_layer(lifted_bar, lifted_box)
             }
@@ -1468,17 +1471,18 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// The Now Playing card at `place`, or the docked placeholder: the
-    /// lifted bar's layer for the Card style. The box is the card's clip
-    /// (`place.clip`: the cover, or the card's own slot in the middle), so
+    /// The Now Playing card at `slid(offset)` as `chrome` slides (the lifted
+    /// bar's, or Theater Mode's), or the docked placeholder: the lifted bar's
+    /// layer for the Card style. The box is the card's `clip`
+    /// (`CardPlace::clip`: the cover, or the card's own slot in the middle), so
     /// its `OverflowPin` scissors the card to it and its `PointerGate` takes
     /// the pointer only inside it, and the card rises into place from past
     /// the cover's edge or from under its slot
-    /// ([`crate::widgets::cover_card::card_slid_rect`]) as `chrome` slides:
-    /// the lifted bar's, or Theater Mode's.
+    /// ([`crate::widgets::cover_card::card_slid_rect`]).
     fn cover_card_layer<'a>(
         card: Option<Element<'a, Message>>,
-        place: crate::update::bar_over_cover::CardPlace,
+        clip: iced::Rectangle,
+        slid: impl Fn(f32) -> iced::Rectangle,
         chrome: &impl crate::state::TransientChrome,
     ) -> Element<'a, Message> {
         use crate::widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate};
@@ -1488,8 +1492,7 @@ impl Nokkvi {
                 .height(Length::Fill)
                 .boxed();
         };
-        let clip = place.clip;
-        let card_at = place.slid(chrome.offset(std::time::Instant::now()));
+        let card_at = slid(chrome.offset(std::time::Instant::now()));
         let in_clip = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(card))
                 .position(iced::Point::new(card_at.x - clip.x, card_at.y - clip.y)),
@@ -1813,7 +1816,7 @@ impl Nokkvi {
             None => iced::widget::Space::new().boxed(),
         };
         let card = Scaled::new(
-            Self::cover_card_layer(Some(card), at.place, &self.theater),
+            Self::cover_card_layer(Some(card), at.area, |out| at.slid(out), &self.theater),
             at.scale,
         );
         Stack::new()

@@ -72,6 +72,11 @@ fn edit_layout_shows_the_editor_theater_covers() {
     let _ = app.handle_toggle_layout_editor();
     assert!(!app.theater.active);
     assert!(app.layout.editing, "open before Theater Mode: {was_open}");
+    // The key too: it leaves first and then runs, which would close it.
+    let _ = app.enter_theater();
+    press(&mut app, char_key("l"), Modifiers::CTRL);
+    assert!(!app.theater.active);
+    assert!(app.layout.editing, "Ctrl+L");
 }
 
 #[test]
@@ -697,19 +702,11 @@ mod transient {
         );
         assert!(
             chrome_target(&s, later, true, auto),
-            "an open menu holds it"
-        );
-
-        let mut hovered = active_state(now);
-        hovered.bar_hovered = true;
-        assert!(
-            chrome_target(&hovered, later, false, auto),
-            "hover holds it"
+            "an open menu or the pointer holds it"
         );
 
         let mut unfocused = active_state(now);
         unfocused.window_focused = false;
-        unfocused.bar_hovered = true;
         assert!(
             !chrome_target(&unfocused, now, true, auto),
             "an unfocused window never shows the bar"
@@ -1098,12 +1095,10 @@ mod cover_art {
 mod corner {
     use std::time::{Duration, Instant};
 
-    use nokkvi_data::types::player_settings::TheaterControls;
-
     use super::home_app;
     use crate::{
         app_message::{Message, TheaterMessage},
-        update::theater::{HIDE_DELAY, chrome_target},
+        update::theater::HIDE_DELAY,
         views::QueueMessage,
         widgets::context_menu::PanelMenuEntry,
     };
@@ -1135,12 +1130,7 @@ mod corner {
         let _ = app.update(Message::Theater(TheaterMessage::CornerHover(true)));
         assert!(app.theater.corner_hovered);
         let later = Instant::now() + HIDE_DELAY + Duration::from_millis(5);
-        assert!(chrome_target(
-            &app.theater,
-            later,
-            false,
-            TheaterControls::AutoHide
-        ));
+        assert!(app.theater_chrome_target(later));
 
         let _ = app.update(Message::WindowUnfocused);
         assert!(!app.theater.corner_hovered);

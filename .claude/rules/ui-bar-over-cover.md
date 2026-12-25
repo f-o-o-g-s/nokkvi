@@ -7,7 +7,7 @@ paths:
 
 # Over the Cover: the player bar lifted onto a cover
 
-`settings.player_bar_over_cover` (Settings > Interface > Player Bar, default off). While the layout holds a cover, the player bar leaves its dock and takes no room, and what `player_bar_over_cover_style` picks slides over that cover when the pointer moves over it or the controls change, then slides away: the Now Playing card (`Card`, the default; ui-cover-card.md and its siblings hold everything the card changes) or the bar itself (`Bar`). This file is where it goes, for both styles, and how the Bar style is drawn; when it shows is ui-bar-over-cover-motion.md. A layout with no cover keeps the bar docked exactly as before. Theater Mode keeps its own bar (ui-theater.md) and is never asked.
+`settings.player_bar_over_cover` (Settings > Interface > Player Bar, default off). While the layout holds a cover, the player bar leaves its dock and takes no room, and what `player_bar_over_cover_style` picks slides over that cover when the pointer moves over it or the controls change, then slides away: the Now Playing card (`Card`, the default; ui-cover-card.md and its siblings hold everything the card changes) or the bar itself (`Bar`). This file is where it goes, for both styles, and how the Bar style is drawn; when it shows is ui-bar-over-cover-motion.md. A layout with no cover keeps the bar docked exactly as before. Theater Mode has a player of its own (ui-theater.md) and is never asked.
 
 ## Where the bar goes
 

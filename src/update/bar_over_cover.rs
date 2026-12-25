@@ -106,9 +106,6 @@ pub(crate) struct CardPlace {
     /// the Card Position setting, Bottom hung from the top edge on Browsing
     /// Art following a view, Bottom while floating.
     pub position: CoverCardPosition,
-    /// How far off that edge it sits
-    /// ([`card_gutter`](crate::widgets::cover_card::card_gutter) on a cover).
-    pub gutter: f32,
     /// What it is clipped to and takes the pointer inside
     /// ([`card_clip`](crate::widgets::cover_card::card_clip)): `area` on an
     /// edge, the card's own slot in the middle.
@@ -126,7 +123,13 @@ impl CardPlace {
     /// pointer's tests both read it
     /// ([`card_slid_rect`](crate::widgets::cover_card::card_slid_rect)).
     pub(crate) fn slid(&self, offset: f32) -> Rectangle {
-        crate::widgets::cover_card::card_slid_rect(self.area, self.position, self.gutter, offset)
+        use crate::widgets::cover_card::{card_gutter, card_slid_rect};
+        card_slid_rect(
+            self.area,
+            self.position,
+            card_gutter(self.area.size()),
+            offset,
+        )
     }
 
     /// Whether the card sits along the top of its cover, by the position in
@@ -174,9 +177,8 @@ impl CardSite {
     /// the card of a pane as big.
     pub(crate) fn room(self) -> CardRoom {
         match self {
-            Self::Theater(TheaterCard { place, .. }) | Self::Cover(place) => {
-                CardRoom::Cover(place.area.size())
-            }
+            Self::Theater(card) => CardRoom::Cover(card.area.size()),
+            Self::Cover(place) => CardRoom::Cover(place.area.size()),
             Self::Pane(card) | Self::Dock(card) => {
                 crate::widgets::cover_card::in_pane(card.size()).0
             }
@@ -697,7 +699,6 @@ impl Nokkvi {
             host,
             area,
             position,
-            gutter: crate::widgets::cover_card::card_gutter(area.size()),
             clip: crate::widgets::cover_card::card_clip(area, position),
         }
     }
@@ -927,6 +928,10 @@ impl Nokkvi {
         };
         if !same_widget {
             self.card_hold = crate::state::CardHold::default();
+            // Theater Mode's bar sends no leave either as a card takes its
+            // place, or a card's exit icon as the bar does.
+            self.theater.bar_hovered = false;
+            self.theater.corner_hovered = false;
         } else if seat.map(|(_, room)| room) != was.map(|(_, room)| room) {
             self.card_hold.keys = None;
         }

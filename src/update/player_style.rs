@@ -33,7 +33,7 @@ impl Nokkvi {
     /// the menus, the seek bar's look and `nokkvi status` follow. The kind of
     /// the pane that holds the player (behind a tab too), and the user's pick
     /// where none does. Never what is drawn right now: the bar standing in for
-    /// a card with no room, or Theater Mode's, leaves the player a card.
+    /// a card with no room leaves the player a card.
     pub(crate) fn player_style(&self) -> PlayerStyle {
         match self.layout.bar_panel() {
             Some((_, PanelKind::NowPlayingCard)) => PlayerStyle::Card,

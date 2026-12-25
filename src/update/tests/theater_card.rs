@@ -10,6 +10,7 @@ use iced::{
     mouse,
 };
 use nokkvi_data::types::{
+    hotkey_config::HotkeyAction,
     pane_layout::{PanelKind, SHIPPED_LAYOUT},
     player_settings::{
         CoverCardPosition, CoverCardSurface, OverCoverStyle, PlayerBarStyle, PlayerStyle,
@@ -32,7 +33,7 @@ use crate::{
     theme::{self, PlayerDock},
     update::{
         bar_over_cover::CardSite,
-        theater::{HIDE_DELAY, cursor_hidden, tick},
+        theater::{HIDE_DELAY, TheaterKeyPolicy, cursor_hidden, tick},
         theater_card::TheaterCard,
     },
     widgets::{
@@ -159,7 +160,7 @@ fn it_sits_bottom_centre_and_grows_with_the_window() {
         );
         assert!(rest.width <= 616.0 * scale + 0.01, "{rest:?}");
         // Out of sight it is under the window's edge, whole.
-        assert!(at.place.slid(1.0).y * at.scale >= height - 0.01);
+        assert!(at.slid(1.0).y * at.scale >= height - 0.01);
     }
 }
 
@@ -294,6 +295,72 @@ fn a_drag_that_leaves_the_card_holds_it() {
     assert!(app.theater_chrome_target(later()), "held");
     let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
     assert!(!app.theater_chrome_target(later()), "let go");
+}
+
+/// The volume keys reach the card in a layout that shows no view: with no list
+/// for them the arrows were dropped, as they are at home there.
+#[test]
+fn the_volume_keys_need_no_list() {
+    let _guard = BarGuard::take();
+    let mut app = theater("row(60, now-playing, now-playing-card)", 1920.0, 1080.0);
+    let arrows = [HotkeyAction::EditUp, HotkeyAction::EditDown];
+    for key in arrows {
+        assert_eq!(
+            app.theater_key_policy_here(key),
+            TheaterKeyPolicy::Passthrough
+        );
+        assert!(!app.lacks_its_list(key), "{key:?} is the volume");
+    }
+    let _ = app.exit_theater();
+    for key in arrows {
+        assert!(app.lacks_its_list(key), "{key:?} has no list at home");
+    }
+}
+
+/// The exit icon can come up under a pointer that never moved, as the card
+/// can: neither holds the chrome then.
+#[test]
+fn a_parked_pointer_under_the_exit_icon_holds_nothing() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    hidden(&mut app);
+    app.stamp_lifted_bar_activity();
+    tick(&mut app, Instant::now());
+    send(&mut app, TheaterMessage::CornerHover(true));
+    assert!(!app.theater_chrome_target(later()), "parked there");
+    send(&mut app, TheaterMessage::Activity);
+    assert!(app.theater_chrome_target(later()), "it moved there");
+    // The bar and its icon hold the bar as they always have.
+    for on in [TheaterMessage::CornerHover, TheaterMessage::BarHover] {
+        let mut app = theater("row(60, main, lyrics)", 1920.0, 1080.0);
+        send(&mut app, on(true));
+        assert!(app.theater_chrome_target(later()));
+        send(&mut app, on(false));
+        assert!(!app.theater_chrome_target(later()));
+    }
+}
+
+/// A move over a window without the focus brings no card up, and aims at none.
+#[test]
+fn a_move_over_an_unfocused_window_is_no_aim() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let _ = app.update(Message::WindowUnfocused);
+    send(&mut app, TheaterMessage::Activity);
+    assert!(!app.theater.pointer_aims);
+}
+
+/// A player that turns into the card in Theater Mode (a layout picked from
+/// outside) sends no leave for the bar the pointer was on.
+#[test]
+fn a_bar_that_turns_into_the_card_leaves_no_hover() {
+    let _guard = BarGuard::take();
+    let mut app = theater("row(60, main, lyrics)", 1920.0, 1080.0);
+    send(&mut app, TheaterMessage::BarHover(true));
+    app.settings.pick_player_style(PlayerStyle::Card);
+    settle(&mut app);
+    assert!(app.theater_card().is_some());
+    assert!(!app.theater_chrome_target(later()));
 }
 
 /// Let go after longer than the hide delay, it stays for a moment: what the

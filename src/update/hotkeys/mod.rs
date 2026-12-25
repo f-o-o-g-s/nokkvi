@@ -1017,10 +1017,9 @@ impl Nokkvi {
 
         // The panes are up and none shows the focused view (a layout without
         // a main pane): a key aimed at that view's list does nothing. A
-        // modal on top keeps its own keys (the gate above).
-        if top_modal.is_none()
-            && resolved_action.is_some_and(crate::update::layout::needs_a_drawn_list)
-            && !self.keyboard_has_list()
+        // modal on top keeps its own keys (the gate above), and Theater Mode
+        // has sorted its own (its card's volume keys need no list).
+        if top_modal.is_none() && resolved_action.is_some_and(|action| self.lacks_its_list(action))
         {
             return Task::none();
         }

@@ -11,9 +11,9 @@
 //! the window's origin), which is what lets an overlay keep itself inside the
 //! window: it is handed `window / scale`.
 //!
-//! The player bar in a pane of its own is the one user (`player_bar_pane`):
-//! every size in the bar is a constant, and a tall pane left it a thin row
-//! in the middle.
+//! Two users: the player bar in a pane of its own (`player_bar_pane`; every
+//! size in the bar is a constant, and a tall pane left it a thin row in the
+//! middle) and Theater Mode's Now Playing card.
 
 use iced::{
     Event, Length, Point, Rectangle, Size, Transformation, Vector,

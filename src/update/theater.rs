@@ -51,10 +51,10 @@ pub(crate) fn effective_prior_mode(
 }
 
 /// Where the chrome should be right now. `AutoHide` shows it while the
-/// window has focus and the cursor is on the bar, something else holds it (an
-/// open overlay menu, what holds the Now Playing card:
-/// `Nokkvi::theater_chrome_target`), or
-/// there was activity within [`HIDE_DELAY`].
+/// window has focus and something holds it (the pointer on the bar or the exit
+/// icon, an open overlay menu, what holds the Now Playing card:
+/// `Nokkvi::theater_chrome_target`), or there was activity within
+/// [`HIDE_DELAY`].
 pub(crate) fn chrome_target(
     state: &TheaterState,
     now: Instant,
@@ -64,13 +64,7 @@ pub(crate) fn chrome_target(
     match setting {
         TheaterControls::AlwaysShown => true,
         TheaterControls::AlwaysHidden => false,
-        TheaterControls::AutoHide => {
-            state.window_focused
-                && (state.bar_hovered
-                    || state.corner_hovered
-                    || held
-                    || activity_recent(state, now))
-        }
+        TheaterControls::AutoHide => state.window_focused && (held || activity_recent(state, now)),
     }
 }
 
@@ -259,7 +253,7 @@ impl Nokkvi {
             TheaterMessage::Exit => self.exit_theater(),
             TheaterMessage::Activity => {
                 self.stamp_theater_activity();
-                self.theater.pointer_aims = self.theater.active;
+                self.theater.pointer_aims = self.theater.active && self.theater.window_focused;
                 Task::none()
             }
             TheaterMessage::Wheel => {
@@ -433,12 +427,13 @@ impl Nokkvi {
 
     /// [`theater_key_policy`] refined by the hidden state: a toggle whose
     /// target is already on behind theater (Settings' key over a hidden
-    /// Settings view, the split-view key with the split view open) only
-    /// leaves, which reveals that target instead of toggling it away unseen.
+    /// Settings view, the split-view key with the split view open, the layout
+    /// editor's with the editor open) only leaves, which reveals that target instead of toggling it away unseen.
     pub(crate) fn theater_key_policy_here(&self, action: HotkeyAction) -> TheaterKeyPolicy {
         let already_on = match action {
             HotkeyAction::SwitchToSettings => self.current_view == crate::View::Settings,
             HotkeyAction::ToggleBrowsingPanel => self.browsing_panel.is_some(),
+            HotkeyAction::EditLayout => self.layout.editing,
             _ => false,
         };
         // Up and Down set the volume there (`theater_volume_key`).

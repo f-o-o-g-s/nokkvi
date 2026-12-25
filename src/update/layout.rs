@@ -347,6 +347,14 @@ impl Nokkvi {
             && !self.layout.is_pinned(self.current_view)
     }
 
+    /// Whether `action` acts on the focused list ([`needs_a_drawn_list`]) with
+    /// none on screen for it. Theater Mode, which hides every list, has sorted
+    /// its keys already (`theater_key_policy_here`): the arrows it lets through
+    /// are its card's volume, whatever the layout behind it shows.
+    pub(crate) fn lacks_its_list(&self, action: HotkeyAction) -> bool {
+        !self.theater.active && needs_a_drawn_list(action) && !self.keyboard_has_list()
+    }
+
     /// Whether the keys that act on a list have one to act on: the focused
     /// view is drawn. False only while the panes are up and none of them
     /// shows the focused view, which a layout without a main pane allows

@@ -17,7 +17,7 @@ use nokkvi_data::types::player_settings::{CoverCardPosition, PlayerStyle};
 use crate::{
     Nokkvi,
     app_message::Message,
-    update::bar_over_cover::{CardPlace, TOAST_HEIGHT},
+    update::bar_over_cover::TOAST_HEIGHT,
     widgets::{
         PlayerBarMessage, cover_card,
         theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
@@ -35,9 +35,11 @@ const GAP: f32 = 32.0;
 /// The Now Playing card in Theater Mode ([`Nokkvi::theater_card`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TheaterCard {
-    /// Where it sits, in the card's own pixels: the window's size divided by
-    /// `scale`.
-    pub place: CardPlace,
+    /// The window in the card's own pixels: its size divided by `scale`. The
+    /// card is that of a cover as large, and is clipped to it.
+    pub area: Rectangle,
+    /// The gap under the card, in the same pixels.
+    gutter: f32,
     /// How many times its own size it is drawn.
     pub scale: f32,
 }
@@ -51,20 +53,22 @@ impl TheaterCard {
             Size::new(window.width / scale, window.height / scale),
         );
         Self {
-            place: CardPlace {
-                host: None,
-                area,
-                position: CoverCardPosition::Bottom,
-                gutter: cover_card::gutter_within(area.size(), GAP / scale),
-                clip: area,
-            },
+            area,
+            gutter: cover_card::gutter_within(area.size(), GAP / scale),
             scale,
         }
     }
 
+    /// The card `offset` of the way out of sight, in its own pixels: at the
+    /// bottom whatever Card Position says, which is the cover's (the lyrics
+    /// have the middle here).
+    pub(crate) fn slid(&self, offset: f32) -> Rectangle {
+        cover_card::card_slid_rect(self.area, CoverCardPosition::Bottom, self.gutter, offset)
+    }
+
     /// The card at rest, in window coordinates.
     pub(crate) fn rest(&self) -> Rectangle {
-        self.place.rest() * self.scale
+        self.slid(0.0) * self.scale
     }
 
     /// The exit icon with the chrome `offset` of the way out of sight, in
@@ -73,7 +77,7 @@ impl TheaterCard {
     /// bottom edge as the card goes. `None` where a low window leaves no room
     /// above the card.
     pub(crate) fn corner(&self, offset: f32) -> Option<Rectangle> {
-        let window = self.place.area * self.scale;
+        let window = self.area * self.scale;
         let icon = Rectangle::new(
             Point::new(
                 window.width - CORNER_INSET - CORNER_BUTTON_SIZE,
@@ -97,7 +101,7 @@ impl TheaterCard {
     /// `offset` of the way out of sight: on the edge, in the gap under the
     /// card, and on the card where that gap is too low for it.
     pub(crate) fn toast_reserve(&self, offset: f32) -> f32 {
-        let window = self.place.area.height * self.scale;
+        let window = self.area.height * self.scale;
         let card = self.rest();
         if window - (card.y + card.height) >= TOAST_HEIGHT {
             return 0.0;
@@ -115,28 +119,32 @@ impl Nokkvi {
             return None;
         }
         let card = TheaterCard::in_window(Size::new(self.window.width, self.window.height));
-        Self::cover_fits_card(card.place.area).then_some(card)
+        Self::cover_fits_card(card.area).then_some(card)
     }
 
     /// Whether Theater Mode's chrome should be on screen at `now`: the one
     /// answer its step (`theater::tick`) and its frame demand read.
     pub(crate) fn theater_chrome_target(&self, now: Instant) -> bool {
         let held = self.open_menu.is_some()
-            || (self.theater_card().is_some() && self.theater_card_held(now));
+            || if self.theater_card().is_some() {
+                self.theater_card_held(now)
+            } else {
+                self.theater.bar_hovered || self.theater.corner_hovered
+            };
         super::theater::chrome_target(&self.theater, now, held, self.theater_controls())
     }
 
     /// Whether something holds the card up besides the pointer's last move: a
     /// press that began on it (a seek or volume drag that left it), the
-    /// pointer resting on it, or a new song, a play or pause, a mode or the
+    /// pointer resting on it or on the exit icon, or a new song, a play or pause, a mode or the
     /// volume, which it shows for a moment by whatever route it came
     /// ([`Nokkvi::note_bar_changes`]) with the cursor left hidden.
     ///
-    /// A pointer parked long ago is no aim at a card that slid in under it: it
-    /// would keep every new song's card up for good.
+    /// A pointer parked long ago is no aim at a card or an icon that slid in
+    /// under it: it would keep every new song's card up for good.
     fn theater_card_held(&self, now: Instant) -> bool {
         self.card_hold.pressed
-            || (self.card_hold.over && self.theater.pointer_aims)
+            || ((self.card_hold.over || self.theater.corner_hovered) && self.theater.pointer_aims)
             || self
                 .lifted_bar
                 .activity_until
