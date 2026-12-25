@@ -158,6 +158,11 @@ async fn an_artist_s_albums_stand_under_the_lines_of_their_types() {
     assert!(live.contains(&"2001".to_string()) && live.contains(&"Live".to_string()));
     let guest = row_of(&shown, "A Compilation");
     assert_eq!(guest, ["A Compilation", "Someone Else"]);
+    // Nothing else in the row or over it says whose it is, so it does without
+    // Albums' Artist column too.
+    (app.albums_page.list_columns).set(AlbumsListColumn::Artist, false);
+    let without = self::shown(&app, &renderer);
+    assert_eq!(row_of(&without, "A Compilation"), guest);
     assert_eq!(row_of(&shown, "EPs"), ["EPs", "1 release · 2001"]);
     assert_eq!(row_of(&shown, "Appears On").len(), 2);
     // Its own albums say Radiohead no more than the open row.

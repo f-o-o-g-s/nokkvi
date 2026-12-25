@@ -204,7 +204,7 @@ impl ArtistsPage {
             // Appears On lists other artists' albums, so each names its own.
             beside: if section == Some(DiscographyGroup::AppearsOn) {
                 let artist = ArtistsMessage::NavigateAndExpandArtist(album.artist_id.clone());
-                BesideAlbum::Artist(Some(artist))
+                BesideAlbum::Guest(Some(artist))
             } else {
                 BesideAlbum::Year
             },
