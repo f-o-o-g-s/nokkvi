@@ -37,6 +37,7 @@ mod sub_lists;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod view;
+mod words;
 
 use items::{ActivateKind, SettingValue, SettingsEntry};
 // Only named by the theme-picker handler tests; the render path reads
