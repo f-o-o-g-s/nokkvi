@@ -276,8 +276,8 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
         .as_ref()
         .and_then(|viz| Some((viz, viz.spot(tile)?)));
     let ink = match visualizer {
-        Some((_, Spot::Behind)) => Ink::on(data.surface).over_bars(data.ground),
-        Some((_, Spot::OverCover)) | None => Ink::on(data.surface),
+        Some((_, Spot::Behind)) => Ink::on(data.surface, data.ground).over_bars(data.ground),
+        Some((_, Spot::OverCover)) | None => Ink::on(data.surface, data.ground),
     };
     let rim = Rim::on(data.surface);
     // The controls, the small cover and the mode keys beside it, each a layer

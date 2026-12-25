@@ -2831,9 +2831,12 @@ fn a_new_cover_fades_in_over_the_last_one() {
 #[test]
 fn the_small_text_is_brighter_on_a_picture() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    assert_eq!(Ink::on(TINTED).small, theme::fg2());
-    assert_eq!(Ink::on(CoverCardSurface::Theme).dimmed, theme::fg4());
-    let frosted = Ink::on(CoverCardSurface::Frosted);
+    assert_eq!(Ink::on(TINTED, CardGround::Theme).small, theme::fg2());
+    assert_eq!(
+        Ink::on(CoverCardSurface::Theme, CardGround::Theme).dimmed,
+        theme::fg4()
+    );
+    let frosted = Ink::on(CoverCardSurface::Frosted, CardGround::Frosted);
     assert_eq!(frosted.small, cover_frost::small_ink(theme::fg0()));
     assert_eq!(frosted.main, theme::fg0());
 }
@@ -2865,31 +2868,75 @@ fn the_played_part_shows_on_every_frost() {
 }
 
 /// ... and on the plain card, whose played part is the accent: with every
-/// shipped light palette, and on a dark card with the grey accent of a grey
-/// cover. A dark card keeps its usual track under an accent with a hue.
+/// shipped palette's own on the theme's surface and on a cover's tint, and with
+/// the grey one of a grey cover. The usual track stays wherever the accent
+/// stands clear of it.
 #[test]
 fn the_played_part_shows_on_every_plain_card() {
-    let mut light = 0;
+    let tint = |ink: Color, rgb: [u8; 3]| {
+        let cover = ::image::RgbImage::from_pixel(64, 64, ::image::Rgb(rgb));
+        crate::update::cover_card::frost_toward(&cover.into(), ink)
+    };
+    let (mut usual, mut fallback) = (0, 0);
     for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
-        let on = |played: Color| {
-            let a = ground::plain_track(played, theme.fg0, theme.bg1);
-            let track = ground::drawn_on(theme.bg1, Color { a, ..theme.fg0 });
-            (a, theme::contrast_ratio(played, track))
-        };
-        if cover_frost::ink_is_light(theme.fg0) {
-            let red = Color::from_rgb8(237, 70, 70);
-            assert_eq!(on(red).0, 0.38, "{name}/{mode}");
-            if name == "svalbard" {
-                let (share, by) = on(Color::from_rgb8(132, 132, 132));
-                assert!(by >= 2.0, "a grey cover's accent: {by:.2} at {share}");
+        let on_dark = cover_frost::ink_is_light(theme.fg0);
+        // The least the played part has, on a dark card and on a light one.
+        let least = if on_dark { 1.5 } else { 1.25 };
+        let mut grounds = vec![("the theme's", theme.bg1)];
+        for (cover, rgb) in [
+            ("a grey cover's", [128, 128, 128]),
+            ("a muted green one's", [96, 110, 90]),
+            ("a teal one's", [30, 160, 150]),
+            ("a red one's", [200, 30, 40]),
+        ] {
+            grounds.push((cover, tint(theme.fg0, rgb)));
+        }
+        for (whose, ground) in grounds {
+            for played in [theme.accent_bright, Color::from_rgb8(132, 132, 132)] {
+                let a = ground::plain_track(played, theme.fg0, ground);
+                let apart = |a: f32| {
+                    let track = ground::drawn_on(ground, Color { a, ..theme.fg0 });
+                    theme::contrast_ratio(played, track)
+                };
+                let at = format!("{name}/{mode} on {whose}: {:.2} at {a}", apart(a));
+                let first = if on_dark { 0.38 } else { 0.20 };
+                assert_eq!(
+                    a == first,
+                    apart(first) >= 1.5 || apart(a) == apart(first),
+                    "{at}"
+                );
+                if played == theme.accent_bright {
+                    assert!(apart(a) >= least, "{at}");
+                }
+                usual += usize::from(a == first);
+                fallback += usize::from(a != first);
             }
-        } else {
-            light += 1;
-            let (share, by) = on(theme.accent_bright);
-            assert!(by >= 1.35, "{name}/{mode}: {by:.2} at {share}");
         }
     }
-    assert!(light > 10, "{light} light palettes");
+    assert!(
+        usual > 100 && fallback > 20,
+        "{usual} usual, {fallback} not"
+    );
+}
+
+/// The card's own colours go by the ground it is drawn on: a Tinted card's is
+/// the cover's colour, not the theme's.
+#[test]
+fn the_track_goes_by_the_ground_under_it() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    crate::theme::wear_builtin_theme("catppuccin_frappe");
+    let main = theme::fg0();
+    let color = Color::from_rgb8(16, 44, 42);
+    let tinted = CardGround::Tinted { color, shown: 1.0 };
+    let on = |ground| Ink::on(TINTED, ground).unplayed.a;
+    let of = |ground| ground::plain_track(theme::accent_fill(), main, ground);
+    let same = [
+        on(tinted) == of(color),
+        on(CardGround::Theme) == of(theme::bg1()),
+    ];
+    let apart = on(tinted) != on(CardGround::Theme);
+    crate::theme::reload_theme();
+    assert_eq!((same, apart), ([true; 2], true));
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it
@@ -2906,7 +2953,7 @@ fn the_remaining_time_counts_down_a_song_and_reads_0_00_with_none() {
 fn the_skip_buttons_are_lit_by_the_bars_rule() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut bar = widgets::player_bar::mode_descriptor_tests::sample_data();
-    let ink = Ink::on(TINTED);
+    let ink = Ink::on(TINTED, CardGround::Theme);
     assert!(!widgets::player_bar::skip_buttons_lit(&bar));
     assert_eq!(skip_color(&bar, ink), theme::fg4(), "dimmed");
     bar.has_queue = true;
