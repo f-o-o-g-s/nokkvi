@@ -702,13 +702,14 @@ impl Sides {
         }
         let side = (body.rows() - body.m.transport_width()) / 2.0;
         let right = side - keys;
-        // The slider gives way first, down to its least; then the clear
-        // space round the volume's icon, which is only drawn, not pressed.
+        // The slider gives way first, down to its least; then the clear space
+        // before the volume's icon, then the air in its box: the icon is only
+        // drawn, not pressed.
         let (volume_icon, slider) = match body.slider {
             None => (right.min(SMALL_BUTTON), None),
             Some(longest) => {
                 let room = right - VOLUME_GAP - BUTTON_INSET;
-                let length = (room - SMALL_BUTTON - VOLUME_CLEAR)
+                let length = (room - SMALL_BUTTON - SIDE_CLEAR)
                     .floor()
                     .clamp(VOLUME_MIN, longest);
                 ((room - length).min(SMALL_BUTTON), Some(length))

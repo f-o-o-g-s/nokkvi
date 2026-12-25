@@ -140,9 +140,6 @@ const KEYS_TO_COVER: f32 = 4.0;
 /// The least volume slider beside mode keys: enough under its 14 px handle to
 /// drag.
 const VOLUME_MIN: f32 = 36.0;
-/// Between the transport and the volume's icon beside mode keys, while there
-/// is room for it: the icon's own box adds 6 px of air.
-const VOLUME_CLEAR: f32 = 4.0;
 /// A key on the artist's line, its least width on the narrowest cards, and
 /// the gap between two.
 const SMALL_KEY: Size = Size::new(18.0, 16.0);

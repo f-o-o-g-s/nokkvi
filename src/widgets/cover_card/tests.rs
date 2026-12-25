@@ -608,6 +608,12 @@ fn the_mode_keys_move_no_transport_button_and_keep_the_volume_slider() {
                         "{room:?}: {sides:?}"
                     );
                     assert!(sides.slider.is_none_or(|length| length >= VOLUME_MIN));
+                    // The speaker reads as one more transport button without
+                    // the clear space repeat has: the slider gives that first.
+                    if sides.slider.is_some_and(|length| length > VOLUME_MIN) {
+                        let clear = today - keys - volume;
+                        assert!(clear >= SIDE_CLEAR - 0.01, "{room:?}: {clear}");
+                    }
                 }
             }
         }
