@@ -4044,7 +4044,17 @@ impl Nokkvi {
 
     /// Open or close the layout editor. Settings closes first (the panes are
     /// behind it); the playlist editor keeps the content area to itself.
+    ///
+    /// Theater Mode covers the panes, so it goes first, and an editor that was
+    /// open behind it shows again instead of closing unseen.
     pub(crate) fn handle_toggle_layout_editor(&mut self) -> Task<Message> {
+        if self.theater.active {
+            let left = self.exit_theater();
+            if self.layout.editing {
+                return left;
+            }
+            return Task::batch([left, self.handle_toggle_layout_editor()]);
+        }
         if self.layout.editing {
             self.layout.editing = false;
             self.layout.dragging = None;

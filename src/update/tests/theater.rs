@@ -48,6 +48,32 @@ fn byte_handle(tag: u8) -> Handle {
 // Entry and exit
 // ----------------------------------------------------------------------------
 
+/// The editor works on the panes, which Theater Mode covers: "Edit Layout"
+/// from the bar's menu opened it unseen, behind the cover.
+#[test]
+fn edit_layout_leaves_theater_first() {
+    let mut app = home_app();
+    let _ = app.enter_theater();
+    let _ = app.update(Message::PlayerBar(
+        crate::widgets::PlayerBarMessage::EditLayout,
+    ));
+    assert!(app.layout.editing, "the editor is open");
+    assert!(!app.theater.active, "and on screen");
+}
+
+/// Entered with the editor open, Theater Mode covers it: Edit Layout shows it
+/// again instead of closing it unseen.
+#[test]
+fn edit_layout_shows_the_editor_theater_covers() {
+    let mut app = home_app();
+    let _ = app.handle_toggle_layout_editor();
+    let _ = app.enter_theater();
+    let was_open = app.layout.editing;
+    let _ = app.handle_toggle_layout_editor();
+    assert!(!app.theater.active);
+    assert!(app.layout.editing, "open before Theater Mode: {was_open}");
+}
+
 #[test]
 fn toggle_flips_active() {
     let mut app = home_app();
