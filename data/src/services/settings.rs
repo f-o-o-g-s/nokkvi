@@ -98,11 +98,8 @@ impl SettingsManager {
         // Phase 1: redb (always needed for volume, playlist IDs, etc.)
         let saved = Self::load_saved(&storage);
         let first_run = saved.is_none();
-        let mut redb_settings = saved.unwrap_or_default();
-        // Saved state from before the mini player was the bar's own style.
-        redb_settings.player.settle_player_bar_style();
         let mut manager = Self {
-            settings: redb_settings,
+            settings: saved.unwrap_or_default(),
             visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
             storage,
             skip_toml_writes: false,
@@ -225,13 +222,20 @@ impl SettingsManager {
     /// when the blob doesn't read whole: one written by a newer nokkvi can name
     /// a mode, a sort or a hotkey this build lacks, and the volume and the
     /// default playlist are stored nowhere else. `None` when it holds none: a
-    /// first run, or a deleted app.redb. Only reads, for the first frame too
+    /// first run, or a deleted app.redb. Every number comes clamped to its
+    /// setting's range, as config.toml's do: the load may find no `[settings]`
+    /// there to clamp them by. Only reads, for the first frame too
     /// ([`startup_settings`]), which must show what the load then brings.
     fn read_saved(storage: &StateStorage) -> Option<(UserSettings, Option<Unread>)> {
         use crate::services::{storage_keys::USER_SETTINGS, unreadable};
 
         let whole = match storage.load::<UserSettings>(USER_SETTINGS) {
-            Ok(saved) => return saved.map(|settings| (settings, None)),
+            Ok(saved) => {
+                return saved.map(|mut settings| {
+                    settings.player.validate();
+                    (settings, None)
+                });
+            }
             Err(e) => e,
         };
         tracing::warn!("The saved settings don't read whole, trying value by value: {whole:#}");
@@ -271,6 +275,7 @@ impl SettingsManager {
         if look_lost {
             apply_toml_settings_to_internal(&TomlSettings::default(), &mut settings.player);
         }
+        settings.player.validate();
         Some((settings, Some(Unread { notice })))
     }
 
@@ -1978,17 +1983,6 @@ impl SettingsManager {
 // Helpers
 // =============================================================================
 
-/// Apply TOML settings values onto the redb-backed
-/// `PersistedPlayerSettings` struct.
-///
-/// Only overwrites user-facing preference fields — volume, playlist IDs, and
-/// other runtime state are left untouched.
-///
-/// Composition: 3 per-tab `apply_toml_<tab>` macro-emitted helpers cover
-/// every `define_settings!` entry (dispatchable and copy-only alike); the
-/// consolidated `apply_toml_columns_tab` covers every column-toggle bool —
-/// including `queue_show_genre` and `songs_show_genre` that the pre-macro
-/// hand-written body silently dropped.
 /// The settings a launch knows before any session, which the UI draws its
 /// first frames and the login screen with: those the settings load will bring
 /// ([`SettingsManager::open`]), so nothing jumps when it does.
@@ -2039,8 +2033,7 @@ fn saved_at(db_path: &std::path::Path) -> Option<TomlSettings> {
             tracing::warn!("Could not open the saved settings for the first frame: {e:#}");
         })
         .ok()?;
-    let (mut saved, _) = SettingsManager::read_saved(&storage)?;
-    saved.player.validate();
+    let (saved, _) = SettingsManager::read_saved(&storage)?;
     Some(TomlSettings::from_player_settings_with_existing(
         &crate::services::settings_tables::live_from_persisted(
             &saved.player,
@@ -2067,6 +2060,17 @@ pub fn startup_live_settings(
     )
 }
 
+/// Apply TOML settings values onto the redb-backed
+/// `PersistedPlayerSettings` struct.
+///
+/// Only overwrites user-facing preference fields — volume, playlist IDs, and
+/// other runtime state are left untouched.
+///
+/// Composition: 3 per-tab `apply_toml_<tab>` macro-emitted helpers cover
+/// every `define_settings!` entry (dispatchable and copy-only alike); the
+/// consolidated `apply_toml_columns_tab` covers every column-toggle bool —
+/// including `queue_show_genre` and `songs_show_genre` that the pre-macro
+/// hand-written body silently dropped.
 fn apply_toml_settings_to_internal(
     ts: &TomlSettings,
     p: &mut crate::types::settings::PersistedPlayerSettings,
@@ -5359,6 +5363,10 @@ mod reload_tests {
             (
                 "a newer nokkvi's mode",
                 Some(with("/player/visualization_mode", "kaleidoscope".into())),
+            ),
+            (
+                "a number past its range",
+                Some(with("/player/fade_pause_ms", 99_999.into())),
             ),
         ] {
             for config in [
