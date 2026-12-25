@@ -209,7 +209,7 @@ pub(crate) fn build_playback_items(data: &PlaybackSettingsData) -> Vec<SettingsE
                 "Prevent Clipping",
                 "Volume Normalization",
             )
-            .with_subtitle("Clamp gain so track_peak × gain ≤ 1.0"),
+            .with_subtitle("Clamp gain so track peak × gain ≤ 1.0"),
             data.replay_gain_prevent_clipping,
             true,
         ));

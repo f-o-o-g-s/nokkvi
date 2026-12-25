@@ -543,7 +543,11 @@ impl SettingsPage {
             col = col.push(row_element);
         }
 
-        let scrollable_body = iced::widget::scrollable(col)
+        // As high as its rows: the accent of a row fills the row's height,
+        // which spread a few search results over the whole pane, so a player
+        // of another height picked there moved them under the pointer.
+        let rows = container(col).width(Length::Fill).height(Length::Shrink);
+        let scrollable_body = iced::widget::scrollable(rows)
             .id(iced::widget::Id::new(super::DETAIL_SCROLLABLE_ID))
             .width(Length::Fill)
             .height(Length::Fill)

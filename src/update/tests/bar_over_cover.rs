@@ -60,10 +60,11 @@ impl Drop for BarGuard {
         crate::theme::set_cover_pane_fit(self.cover_fit);
         crate::theme::set_player_dock(PlayerDock::Bar);
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
-        // No test here puts a strip or seek bar pane on screen; should one,
-        // its global flag must not outlive it.
+        // The flags of a pane that took a bar's part must not outlive the
+        // test that put it on screen.
         crate::theme::set_strip_in_pane(false);
         crate::theme::set_seek_in_pane(false);
+        crate::theme::set_nav_in_pane(false);
     }
 }
 
@@ -112,6 +113,124 @@ pub(super) fn host_pane(app: &crate::Nokkvi, kind: PanelKind) -> BarPlace {
 
 pub(super) const NOW_PLAYING_BESIDE: &str = "row(60, main, now-playing)";
 
+/// The owner's layout with the player's pane as `player`: a square Browsing
+/// Art pane that steps aside where the window is too narrow for it.
+fn owners(player: &str) -> String {
+    format!("row(-square, col(-24px, over(main, nav), {player}, line), browsing-art, line)")
+}
+
+/// With Over the Cover on, the player is always in reach: on a cover that is on
+/// screen with room for it, else docked at its full height, in every layout, at
+/// every window size and in both of its styles. One settle says so, and another
+/// changes nothing.
+#[test]
+fn a_lifted_player_always_has_a_cover_to_sit_on() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+    let _guard = BarGuard::take();
+    let layouts = [
+        owners("player-bar"),
+        owners("now-playing-card"),
+        "row(60, main, tabs(*albums, now-playing))".to_string(),
+        "row(square, now-playing, main)".to_string(),
+        "row(75, main, now-playing)".to_string(),
+        "row(60, main, now-playing)".to_string(),
+        "col(square, browsing-art, col(7.4, player-bar, under(main, nav), line), line)".to_string(),
+        "row(37.1, col(-square, navigation, under(now-playing, player-bar), line), main, line)"
+            .to_string(),
+        "col(70, main, tabs(*lyrics, player-bar))".to_string(),
+        "main".to_string(),
+    ];
+    let mut lifted = 0;
+    for style in [OverCoverStyle::Bar, OverCoverStyle::Card] {
+        for spec in &layouts {
+            let mut app = styled_app(View::Queue, spec, true, style);
+            for (width, height) in [
+                (1920.0, 1080.0),
+                (1848.0, 1000.0),
+                (1280.0, 900.0),
+                (1100.0, 700.0),
+                (900.0, 1200.0),
+                (700.0, 500.0),
+                (564.0, 1000.0),
+                (420.0, 420.0),
+                (1600.0, 900.0),
+            ] {
+                let _ = app.handle_window_resized(width, height);
+                let _ = app.settle_pane_layout();
+                let at = format!("{style:?} {spec} at {width} x {height}");
+                let place = app.bar_place();
+                assert_eq!(bar_lifted(), place != BarPlace::Docked, "{at}");
+                if place == BarPlace::Docked {
+                    let player = app.chrome_rect(Chrome::PlayerBar);
+                    assert!(player.height >= 60.0, "{at}: {player:?}");
+                    // Docked is docked: the panes are what they are with Over
+                    // the Cover off.
+                    let mut off = styled_app(View::Queue, spec, false, style);
+                    let _ = off.handle_window_resized(width, height);
+                    let _ = off.settle_pane_layout();
+                    let panes = |app: &crate::Nokkvi| {
+                        let regions = app.layout.regions(app.layout_grid_size());
+                        (format!("{regions:?}"), app.layout.collapsed.clone())
+                    };
+                    assert_eq!(panes(&app), panes(&off), "{at}");
+                } else {
+                    lifted += 1;
+                }
+                let ratios = format!("{:?}", app.layout.grid.layout());
+                let _ = app.settle_pane_layout();
+                assert_eq!(app.bar_place(), place, "{at}, settled again");
+                assert_eq!(format!("{:?}", app.layout.grid.layout()), ratios, "{at}");
+            }
+        }
+    }
+    assert!(lifted > 30, "covers with room still take it: {lifted}");
+}
+
+/// In a window about as low as the bar, whether the Queue's cover takes it is
+/// one answer: the lifted bar carries the strip and is taller, and measured as
+/// it was drawn it docked and lifted at every message.
+#[test]
+fn a_very_low_window_settles_on_one_place() {
+    let _guard = BarGuard::take();
+    crate::theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysNative);
+    for height in 60..130 {
+        let mut app = app(View::Queue, "main", true);
+        let _ = app.handle_window_resized(1600.0, height as f32);
+        let _ = app.settle_pane_layout();
+        let place = app.bar_place();
+        for _ in 0..3 {
+            let _ = app.settle_pane_layout();
+            assert_eq!(app.bar_place(), place, "at {height}");
+        }
+    }
+}
+
+/// A tab brought up over the only cover docks the player, and the cover's own
+/// tab lifts it again.
+#[test]
+fn a_cover_put_behind_a_tab_docks_the_player() {
+    let _guard = BarGuard::take();
+    let mut app = app(
+        View::Queue,
+        "row(60, main, tabs(*now-playing, albums))",
+        true,
+    );
+    assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+    let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
+    for (tab, docked) in [
+        (
+            PanelKind::View(nokkvi_data::types::pane_layout::PaneView::Albums),
+            true,
+        ),
+        (PanelKind::NowPlaying, false),
+    ] {
+        let _ = app.handle_layout(LayoutMessage::ShowTab(pane, tab));
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.bar_place() == BarPlace::Docked, docked);
+        assert_eq!(bar_lifted(), !docked);
+    }
+}
+
 // ============================================================================
 // Where the bar goes, one test per screen state
 // ============================================================================
@@ -138,62 +257,40 @@ fn a_shown_cover_pane_hosts_the_bar_which_takes_no_room_and_has_no_handle() {
     assert!(rect.width >= LIFTED_BAR_MIN_WIDTH);
 }
 
+/// Docked, the bar makes the grid shorter and a square cover narrower: one that
+/// stepped aside beside the lifted bar can have its room back beside the
+/// docked one, and even be roomy enough for the bar. The bar stays docked: it
+/// would push the cover off the screen again.
 #[test]
-fn a_cover_pane_behind_a_tab_leaves_the_bar_floating() {
-    let _guard = BarGuard::take();
-    let app = app(
-        View::Queue,
-        "row(60, main, tabs(*albums, now-playing))",
-        true,
-    );
-
-    assert_eq!(app.bar_place(), BarPlace::Floating);
-    assert_eq!(crate::Nokkvi::chrome_height(Chrome::PlayerBar), 0.0);
-    let (rect, edge) = app.lifted_bar_box().expect("drawn");
-    assert_eq!(edge, LiftEdge::Bottom);
-    assert_eq!(rect.y + rect.height, app.window.height);
-}
-
-#[test]
-fn a_floating_bar_stays_above_a_navigation_bar_on_the_bottom_edge() {
-    let _guard = BarGuard::take();
-    // The owner's narrow layout (less its Metadata Strip pane, whose flag
-    // is global): the navigation under the main pane, along the window's
-    // bottom edge.
-    let spec = "col(square, browsing-art, col(7.4, player-bar, under(main, nav), line), line)";
-    let mut app = app(View::Queue, spec, true);
-    let _ = app.handle_window_resized(520.0, 1000.0);
-    let _ = app.settle_pane_layout();
-
-    assert_eq!(app.bar_place(), BarPlace::Floating);
-    let nav = app.chrome_rect(Chrome::NavBar);
-    assert!((nav.y + nav.height - app.window.height).abs() < 0.5);
-    let (rect, _) = app.lifted_bar_box().expect("drawn");
-    assert_eq!(rect.y + rect.height, nav.y);
-}
-
-#[test]
-fn a_collapsed_square_cover_leaves_the_bar_floating() {
+fn a_square_cover_the_docked_bar_brings_back_never_lifts_it_again() {
     let _guard = BarGuard::take();
     let mut app = app(View::Queue, "row(square, now-playing, main)", true);
-    // Too narrow for the square beside the list.
-    let _ = app.handle_window_resized(1100.0, 1000.0);
-    let _ = app.settle_pane_layout();
-
-    let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
-    assert!(app.layout.collapsed.contains(&pane));
-    assert!(app.layout_active());
-    assert_eq!(app.bar_place(), BarPlace::Floating);
+    let mut brought_back = 0;
+    for width in (1000..1700).step_by(10) {
+        let _ = app.handle_window_resized(width as f32, 1000.0);
+        let _ = app.settle_pane_layout();
+        assert!(app.layout_active());
+        let shown = app.layout.has(PanelKind::NowPlaying);
+        let place = app.bar_place();
+        assert!(shown || place == BarPlace::Docked, "{width}");
+        if shown && place == BarPlace::Docked {
+            brought_back += 1;
+        }
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.bar_place(), place, "{width}, settled again");
+    }
+    assert!(brought_back > 0, "the case is there");
 }
 
 #[test]
-fn a_cover_pane_narrower_than_the_bar_leaves_it_floating() {
+fn a_cover_pane_narrower_than_the_bar_keeps_it_docked_with_its_handle() {
     let _guard = BarGuard::take();
     let app = app(View::Albums, "row(75, main, now-playing)", true);
 
     let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
     assert!(app.pane_body_rect(pane).width < LIFTED_BAR_MIN_WIDTH);
-    assert_eq!(app.bar_place(), BarPlace::Floating);
+    assert_eq!(app.bar_place(), BarPlace::Docked);
+    assert!(app.chrome_movable(Chrome::PlayerBar));
 }
 
 #[test]
@@ -366,7 +463,6 @@ fn the_classic_queue_without_a_cover_for_the_player_keeps_it_docked() {
                 let _ = app.settle_pane_layout();
                 let at = format!("{style:?} {column:?} {width}x{height}");
                 assert_eq!(app.bar_place(), place, "{at}: at rest");
-                assert_ne!(place, BarPlace::Floating, "{at}");
                 let lifted = place != BarPlace::Docked;
                 assert_eq!(bar_lifted(), lifted, "{at}");
                 seen[usize::from(lifted)] += 1;
@@ -551,7 +647,7 @@ fn the_divider_beside_a_stepped_aside_bar_pane_does_not_drag() {
 /// A square cover asks whether its neighbour has room; a Player Bar pane
 /// stepping aside in that neighbour asks for none (but its split's gap,
 /// which is still laid out), or the square steps aside too early and the
-/// bar floats where it could sit on the cover.
+/// bar stays docked where it could sit on the cover.
 #[test]
 fn a_square_cover_keeps_its_room_beside_a_stepped_aside_bar_pane() {
     let _guard = BarGuard::take();
@@ -656,7 +752,7 @@ fn now_playing_comes_before_browsing_art_in_the_host_order() {
 /// Whether the bar is lifted never reads where it is drawn, so the room it
 /// gives back cannot dock it again.
 #[test]
-fn eligibility_ignores_the_bar() {
+fn whether_it_is_lifted_ignores_the_bar() {
     let _guard = BarGuard::take();
     for (view, spec) in [
         (View::Albums, NOW_PLAYING_BESIDE),
@@ -669,7 +765,7 @@ fn eligibility_ignores_the_bar() {
         for (width, height) in [(1920.0, 1080.0), (1100.0, 1000.0), (900.0, 800.0)] {
             let _ = app.handle_window_resized(width, height);
             let _ = app.settle_pane_layout();
-            let settled = app.bar_lift_eligible();
+            let settled = app.bar_is_lifted();
             let fits = app.layout_fits();
             // Flip what the bar reserves and ask again.
             let dock = crate::theme::player_dock();
@@ -678,11 +774,7 @@ fn eligibility_ignores_the_bar() {
             } else {
                 PlayerDock::Lifted
             });
-            assert_eq!(
-                app.bar_lift_eligible(),
-                settled,
-                "{spec} at {width}x{height}"
-            );
+            assert_eq!(app.bar_is_lifted(), settled, "{spec} at {width}x{height}");
             assert_eq!(app.layout_fits(), fits, "{spec} at {width}x{height}");
             crate::theme::set_player_dock(dock);
         }
@@ -857,8 +949,7 @@ mod motion {
     }
 
     /// A bar or card on its way down is not hovered though part of it is
-    /// still drawn (floating, a move there would bring it straight back);
-    /// at rest out of sight it has no height to be on.
+    /// still drawn; at rest out of sight it has no height to be on.
     #[test]
     fn a_hidden_bar_is_never_hovered() {
         use nokkvi_data::types::player_settings::OverCoverStyle;
@@ -1062,22 +1153,6 @@ mod motion {
     }
 
     #[test]
-    fn a_floating_bar_comes_up_from_the_catch_strip_and_leaves_fast() {
-        let _guard = BarGuard::take();
-        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
-        assert_eq!(app.bar_place(), BarPlace::Floating);
-        let (rect, _) = app.lifted_bar_box().expect("floating");
-        // Over the list, nothing.
-        app.lifted_bar_pointer(rect.center());
-        assert!(!app.lifted_bar_target(Instant::now()));
-        // At the bottom edge it comes up, and goes soon after.
-        app.lifted_bar_pointer(Point::new(rect.center_x(), rect.y + rect.height - 2.0));
-        let now = Instant::now();
-        assert!(app.lifted_bar_target(now));
-        assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS));
-    }
-
-    #[test]
     fn the_editor_previews_it_shown() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
@@ -1086,11 +1161,10 @@ mod motion {
         assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
     }
 
-    /// The preview is a bar ON a cover: a floating bar has no cover to
-    /// preview, and forced up it would sit opaque over the bottom of the
-    /// panes being arranged. It comes and goes as outside the editor.
+    /// The preview is a bar ON a cover. Where no cover on screen takes it the
+    /// bar is at its dock, with its handle to move it.
     #[test]
-    fn the_editor_previews_only_a_bar_over_a_cover() {
+    fn the_editor_keeps_a_bar_without_a_cover_at_its_dock() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
         let _ = app.update(Message::Layout(
@@ -1098,12 +1172,10 @@ mod motion {
         ));
         let _ = app.settle_pane_layout();
         assert!(app.layout.editing);
-        assert_eq!(app.bar_place(), BarPlace::Floating);
-        assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
-        // Its catch strip still brings it up.
-        let (rect, _) = app.lifted_bar_box().expect("floating");
-        app.lifted_bar_pointer(Point::new(rect.center_x(), rect.y + rect.height - 2.0));
-        assert!(app.lifted_bar_target(Instant::now()));
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert!(!app.bar_withheld());
+        assert!(app.lifted_bar_box().is_none());
+        assert!(app.chrome_handle_height(super::Chrome::PlayerBar) > 0.0);
     }
 
     /// While the editor holds a pane by its title bar, carries a bar, or a
@@ -1321,16 +1393,16 @@ mod motion {
         );
     }
 
+    /// A cover put behind a tab docks the bar, and its tab brought up again
+    /// lifts it, shown for a moment where it went.
     #[test]
-    fn moving_between_the_cover_and_the_bottom_edge_shows_where_it_went() {
+    fn a_cover_that_comes_back_shows_the_bar_on_it() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Queue, "row(60, main, tabs(*now-playing, albums))");
         assert!(matches!(app.bar_place(), BarPlace::OverCover(_)));
         let _ = app.settle_pane_layout();
         assert!(!app.lifted_bar_target(Instant::now()), "at rest");
 
-        // The cover goes behind a tab: the bar now floats at the bottom
-        // edge, out of sight, with nothing to say so but a reveal.
         let pane = app
             .layout
             .pane_of(super::PanelKind::NowPlaying)
@@ -1339,10 +1411,9 @@ mod motion {
             pane,
             super::PanelKind::View(nokkvi_data::types::pane_layout::PaneView::Albums),
         )));
-        assert_eq!(app.bar_place(), BarPlace::Floating);
-        assert!(app.lifted_bar_target(Instant::now()), "shows where it went");
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert!(!super::bar_lifted());
 
-        // And back on the cover, once the first hold is over.
         app.lifted_bar.release();
         let _ = app.update(Message::Layout(super::LayoutMessage::ShowTab(
             pane,
@@ -1351,7 +1422,7 @@ mod motion {
         assert!(matches!(app.bar_place(), BarPlace::OverCover(_)));
         assert!(app.lifted_bar_target(Instant::now()), "shows where it went");
 
-        // Neither a settle that moves nothing nor a docked bar reveals it.
+        // A settle that moves nothing does not.
         app.lifted_bar.release();
         let _ = app.settle_pane_layout();
         assert!(!app.lifted_bar_target(Instant::now()));
@@ -1402,8 +1473,8 @@ mod motion {
     #[test]
     fn a_toast_sits_on_the_lifted_bar_as_on_a_docked_one() {
         let _guard = BarGuard::take();
-        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
-        assert_eq!(app.bar_place(), BarPlace::Floating);
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
         assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "down: the edge");
         app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
             since: Instant::now() - SLIDE_DURATION * 4,
@@ -1446,11 +1517,7 @@ mod motion {
             if short {
                 assert!(gap > 0.5 && gap < 8.0, "{spec}: the split's gap {gap}");
             } else {
-                let floor = app.floating_bar_rect();
-                assert!(
-                    floor.y + floor.height < host.y + host.height - 0.5,
-                    "{spec}"
-                );
+                assert!(app.content_floor() < host.y + host.height - 0.5, "{spec}");
             }
             up(&mut app);
             let bar = app.lifted_bar_rect(Instant::now()).expect("drawn");
@@ -1927,12 +1994,11 @@ pub(super) mod auto_hide {
     use crate::{
         app_message::{Message, OpenMenu},
         state::{HIDE_DELAY, SLIDE_DURATION},
-        update::bar_over_cover::{LEAVE_DELAY, tick},
+        update::bar_over_cover::tick,
     };
 
     const EPS: Duration = Duration::from_millis(5);
     const BOTH: [OverCoverStyle; 2] = [OverCoverStyle::Card, OverCoverStyle::Bar];
-    const FLOATING: &str = "row(60, main, tabs(*albums, now-playing))";
 
     /// `spec` in `style`, focused, every hold released, the card or bar down
     /// at rest.
@@ -2021,25 +2087,6 @@ pub(super) mod auto_hide {
                     assert!(!app.lifted_bar.card_pressed, "{case}: a late press");
                 }
             }
-        }
-    }
-
-    /// Off but floating (no cover fits it), it still slides away: always up
-    /// it would sit over the bottom rows of a list that does not know it is
-    /// there.
-    #[test]
-    fn off_a_floating_card_or_bar_still_hides() {
-        let _guard = BarGuard::take();
-        for style in BOTH {
-            let mut app = quiet(style, View::Queue, FLOATING);
-            app.settings.player_bar_over_cover_auto_hide = false;
-            assert_eq!(app.bar_place(), BarPlace::Floating, "{style:?}");
-            assert!(!app.lifted_bar_target(Instant::now()), "{style:?}");
-            let area = app.floating_bar_rect();
-            app.lifted_bar_pointer(Point::new(area.center_x(), area.y + area.height - 2.0));
-            let now = Instant::now();
-            assert!(app.lifted_bar_target(now), "{style:?}: the catch strip");
-            assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS), "{style:?}");
         }
     }
 

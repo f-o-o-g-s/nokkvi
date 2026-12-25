@@ -1641,6 +1641,38 @@ impl SettingsPage {
     /// items. The persistent sidebar drives `active_category`; the detail
     /// pane renders what this populates.
     pub(crate) fn refresh_entries(&mut self, data: &SettingsViewData) {
+        let row = self.slot_list.viewport_offset;
+        let focused = match self.cached_entries.get(row) {
+            Some(SettingsEntry::Item(item)) => Some(item.key.clone()),
+            Some(SettingsEntry::Header { .. }) | None => None,
+        };
+        self.rebuild_entries(data);
+        if let Some(key) = focused {
+            self.keep_the_cursor_on(&key, row);
+        }
+    }
+
+    /// Put the cursor back on the row `key`, which was at `row`: a rebuild can
+    /// have a row fewer above it (a control of the Mini Player taken away takes
+    /// its own rows with it). With that row gone nothing is being edited, and
+    /// the cursor is on the row that took its place.
+    fn keep_the_cursor_on(&mut self, key: &str, row: usize) {
+        let at = self
+            .cached_entries
+            .iter()
+            .position(|entry| matches!(entry, SettingsEntry::Item(item) if item.key == key));
+        if let Some(at) = at {
+            self.slot_list.viewport_offset = at;
+            self.editing_index = self.editing_index.map(|_| at);
+            return;
+        }
+        self.toggle_cursor = None;
+        self.editing_index = None;
+        self.slot_list.viewport_offset = row.min(self.cached_entries.len().saturating_sub(1));
+        self.snap_to_non_header(true);
+    }
+
+    fn rebuild_entries(&mut self, data: &SettingsViewData) {
         if !self.search_query.is_empty() {
             self.cached_entries = Self::search_all_entries(data, &self.search_query);
         } else {

@@ -73,7 +73,7 @@ pub(super) mod card {
         );
         let mut app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
         let place = place(&app);
-        let host = place.host.expect("on a cover");
+        let host = place.host;
         assert_eq!(
             BarPlace::OverCover(host),
             host_pane(&app, PanelKind::NowPlaying)
@@ -93,10 +93,10 @@ pub(super) mod card {
         let app = card_app(View::Albums, "row(60, main, browsing-art)", true);
         let place = place(&app);
         assert_eq!(place.position, CoverCardPosition::Top);
-        assert!(!app.host_shows_playing_cover(place.host.expect("a cover")));
+        assert!(!app.host_shows_playing_cover(place.host));
 
         let app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
-        assert!(app.host_shows_playing_cover(super::card::place(&app).host.expect("a cover")));
+        assert!(app.host_shows_playing_cover(super::card::place(&app).host));
     }
 
     #[test]
@@ -114,7 +114,7 @@ pub(super) mod card {
         // A wide, short pane: its Native cover is a square as tall as it.
         let app = card_app(View::Albums, "col(60, main, now-playing)", true);
         let place = place(&app);
-        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
+        let pane = app.lifted_bar_host_rect(place.host);
         assert!(pane.width > pane.height);
         assert_eq!(place.area.width, pane.height);
         assert_eq!(place.area.height, pane.height);
@@ -123,10 +123,7 @@ pub(super) mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
         let app = card_app(View::Albums, "col(60, main, now-playing)", true);
         let place = super::card::place(&app);
-        assert_eq!(
-            place.area,
-            app.lifted_bar_host_rect(place.host.expect("a cover"))
-        );
+        assert_eq!(place.area, app.lifted_bar_host_rect(place.host));
     }
 
     /// Browsing Art following a view draws the view's album at Cover Pane
@@ -147,7 +144,7 @@ pub(super) mod card {
         crate::theme::set_artwork_cover(cover_art);
         assert_eq!(subject, Some(crate::state::ArtSubject::View(View::Albums)));
         let place = place.expect("a card");
-        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
+        let pane = app.lifted_bar_host_rect(place.host);
         assert!(pane.width > pane.height);
         assert_eq!(place.area.width, pane.height, "the album's square");
         assert!((place.area.center_x() - pane.center_x()).abs() < 0.5);
@@ -156,19 +153,16 @@ pub(super) mod card {
     // ── Where it goes ───────────────────────────────────────────────────
 
     /// The card is narrower than the bar and sits on the cover: a cover pane
-    /// too narrow for the bar hosts the card, one under
-    /// `CARD_MIN_COVER_WIDTH` floats it, and so does a cover too short for
-    /// the card and its gutters.
+    /// too narrow for the bar hosts the card; one under
+    /// `CARD_MIN_COVER_WIDTH` leaves the player docked, and so does a cover
+    /// too short for the card and its gutters.
     #[test]
-    fn the_card_takes_covers_by_its_own_size_and_floats_off_the_rest() {
+    fn the_card_takes_covers_by_its_own_size_and_leaves_the_rest() {
         let _guard = BarGuard::take();
         crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
         // ~480 px: too narrow for the bar, room for the card.
         let spec = "row(75, main, now-playing)";
-        assert_eq!(
-            app(View::Albums, spec, true).bar_place(),
-            BarPlace::Floating
-        );
+        assert_eq!(app(View::Albums, spec, true).bar_place(), BarPlace::Docked);
         let app = card_app(View::Albums, spec, true);
         assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
 
@@ -176,11 +170,8 @@ pub(super) mod card {
         let app = card_app(View::Albums, "row(87, main, now-playing)", true);
         let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
         assert!(app.pane_body_rect(pane).width < CARD_MIN_COVER_WIDTH);
-        assert_eq!(app.bar_place(), BarPlace::Floating);
-        let place = super::card::place(&app);
-        assert_eq!(place.host, None);
-        assert_eq!(place.area, app.floating_bar_rect());
-        assert_eq!(place.position, CoverCardPosition::Bottom);
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert_eq!(app.cover_card_place(), None);
 
         // A wide pane 150 px tall: its square is shorter than the card and
         // its gutters (the bar would sit on its Crop cover).
@@ -190,7 +181,7 @@ pub(super) mod card {
         let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
         let body = app.pane_body_rect(pane);
         assert!(body.height < 200.0, "{body:?}");
-        assert_eq!(app.bar_place(), BarPlace::Floating);
+        assert_eq!(app.bar_place(), BarPlace::Docked);
     }
 
     /// With the setting off, the menus' door in names the cover the style in
@@ -214,8 +205,7 @@ pub(super) mod card {
 
     /// A short wide cover (a strip along the window's bottom) hosts the
     /// compact card with tighter gutters, inside the cover, where the full
-    /// card with its usual gutters would have floated over the strip and
-    /// the list above it.
+    /// card with its usual gutters would have covered the list above it.
     #[test]
     fn a_short_wide_cover_hosts_the_compact_card_inside_it() {
         let _guard = BarGuard::take();
@@ -405,16 +395,15 @@ pub(super) mod card {
     ];
 
     /// The card is one size in one place whatever it is drawn on, over a wide
-    /// cover, a narrow one and a short one, floating, and in a pane of its
-    /// own: a new Card Surface changes its ground and nothing else.
+    /// cover, a narrow one and a short one, and in a pane of its own: a new Card Surface changes its ground and nothing else.
     #[test]
     fn the_card_is_the_same_size_on_every_surface() {
         let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         for (spec, over) in [
             (NOW_PLAYING_BESIDE, true),
             ("row(75, main, now-playing)", true),
             ("col(84, main, now-playing)", true),
-            ("row(87, main, now-playing)", true),
             ("row(70, main, now-playing-card)", false),
             ("col(78, main, now-playing-card)", false),
         ] {
@@ -1279,35 +1268,6 @@ pub(super) mod card {
         }
     }
 
-    /// Floating, the card sits at the bottom centre of the content column,
-    /// out of sight until the catch strip brings it up.
-    #[test]
-    fn a_floating_card_sits_bottom_centre_and_comes_up_from_the_catch_strip() {
-        let _guard = BarGuard::take();
-        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
-        assert_eq!(app.bar_place(), BarPlace::Floating);
-        let area = app.floating_bar_rect();
-        let rest = card_rect(area, CoverCardPosition::Bottom);
-        assert!((rest.center_x() - area.center_x()).abs() < 0.5);
-        assert!(rest.y + rest.height < area.y + area.height);
-        // Down: nothing of it shows.
-        let card = app.cover_card_rect(Instant::now()).expect("drawn");
-        assert_eq!(card.height, 0.0);
-        // Over the list, nothing; at the bottom edge it comes up.
-        app.lifted_bar_pointer(area.center());
-        assert!(!app.lifted_bar_target(Instant::now()));
-        app.lifted_bar_pointer(Point::new(area.center_x(), area.y + area.height - 2.0));
-        let now = Instant::now();
-        assert!(app.lifted_bar_target(now));
-        assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS));
-        // Up, it is where it rests, and the pointer on it holds it.
-        shown(&mut app);
-        assert_eq!(app.cover_card_rect(Instant::now()), Some(rest));
-        app.lifted_bar_pointer(rest.center());
-        assert!(app.lifted_bar.bar_hovered);
-        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
-    }
-
     // ── The card's rect is the bar's ────────────────────────────────────
 
     /// The card, not a strip as wide as its cover, is what the pointer
@@ -1353,7 +1313,7 @@ pub(super) mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
         let place = place(&app);
-        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
+        let pane = app.lifted_bar_host_rect(place.host);
         assert!(pane.height > place.area.height + 40.0, "a tall pane");
         app.lifted_bar_pointer(Point::new(pane.center_x(), pane.y + 10.0));
         assert!(!app.lifted_bar_target(Instant::now()));
@@ -1713,8 +1673,8 @@ pub(super) mod card {
     }
 
     /// Only a change between two positions a card sat at on a cover shows
-    /// it: under the Bar style (no card) or floating (no position) a change
-    /// shows nothing, and nothing is recorded floating.
+    /// it: under the Bar style (no card) or docked (no position) a change
+    /// shows nothing, and nothing is recorded docked.
     #[test]
     fn a_position_changed_where_no_card_sits_on_a_cover_shows_nothing() {
         let _guard = BarGuard::take();
@@ -1726,11 +1686,11 @@ pub(super) mod card {
         assert!(!app.lifted_bar_target(Instant::now()), "the Bar style");
 
         let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
-        assert_eq!(app.bar_place(), BarPlace::Floating);
+        assert_eq!(app.bar_place(), BarPlace::Docked);
         let _ = app.settle_pane_layout();
         app.settings.player_bar_card_position = CoverCardPosition::Top;
         let _ = app.settle_pane_layout();
-        assert!(!app.lifted_bar_target(Instant::now()), "floating");
+        assert!(!app.lifted_bar_target(Instant::now()), "docked");
         assert_eq!(app.lifted_bar.last_card_position, None);
     }
 
@@ -1790,24 +1750,6 @@ pub(super) mod card {
                 in_force == CoverCardPosition::Top,
                 "{setting:?}"
             );
-        }
-    }
-
-    /// A floating card keeps to the bottom of the content column: at the
-    /// top it would sit on the view's header and search field.
-    #[test]
-    fn a_floating_card_keeps_to_the_bottom_whatever_the_position() {
-        let _guard = BarGuard::take();
-        for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
-            let app = at(
-                position,
-                View::Queue,
-                "row(60, main, tabs(*albums, now-playing))",
-            );
-            assert_eq!(app.bar_place(), BarPlace::Floating);
-            let place = place(&app);
-            assert_eq!(place.position, CoverCardPosition::Bottom);
-            assert_eq!(place.clip, place.area);
         }
     }
 

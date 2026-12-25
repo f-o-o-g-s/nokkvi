@@ -423,7 +423,7 @@ fn player_rows(
     let card = style == PlayerStyle::Card;
     let mini = style == PlayerStyle::MiniPlayer;
     let over = data.player_bar_over_cover;
-    // A card with a pane of its own stays there beside any cover.
+    // A card with a pane of its own stays there beside any cover of the panes.
     let card_pane = card && data.player_in_pane;
     // A bar that comes up over the cover as the card.
     let lifted_card = !card
@@ -518,7 +518,9 @@ fn player_rows(
     }
     rows.push(if mini { mini_seek } else { bar_seek });
     rows.push(over_row);
-    if over && !card_pane {
+    // Also for a card with a pane of its own: over the Queue that fills the
+    // window it is up on the cover, at that place.
+    if over {
         rows.extend((!card).then_some(over_style));
         if lifted_card {
             rows.extend(card_rows.take().into_iter().flatten());
@@ -959,10 +961,11 @@ mod tests {
             rows(Bar, false, Some(OverCoverStyle::Bar)),
             joined(&[&[STYLE], &BAR, &[SEEK, OVER, OVER_STYLE, AUTO_HIDE]])
         );
-        // A card with a pane of its own never goes over a cover.
+        // A card with a pane of its own leaves it where the Queue fills the
+        // window, and both act there.
         assert_eq!(
             rows(Card, true, Some(OverCoverStyle::Bar)),
-            joined(&[&[STYLE], &CARD, &[SEEK, OVER]])
+            joined(&[&[STYLE], &CARD, &[SEEK, OVER, POSITION, AUTO_HIDE]])
         );
     }
 

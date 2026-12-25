@@ -1437,6 +1437,53 @@ mod one_card {
         }
     }
 
+    /// A held seek goes on where the hand strays over the card's buttons: it
+    /// lands under the pointer wherever over the card it is let go. The button
+    /// there took the pointer, and the drag stood still.
+    #[tokio::test]
+    async fn a_seek_dragged_over_a_button_lands_under_the_pointer() {
+        let mut renderers = Vec::new();
+        for _ in 0..2 {
+            renderers.push(software_renderer().await);
+        }
+        let _guard = Look::shipped();
+        theme::set_seekbar_style(SeekbarStyle::Line);
+        // The narrow card, its transport under the seek line, and the wide one,
+        // which has it above.
+        for (width, renderer) in [564.0, 1588.0].into_iter().zip(renderers) {
+            let app = playing("col(-24px, main, now-playing-card, line)", width, 700.0);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let left = mouse::Button::Left;
+            // Press at the first point, go by the others, let go at the last.
+            let mut drag = |by: &[(f32, f32)]| {
+                let mut sent = Vec::new();
+                for (step, &(x, y)) in by.iter().enumerate() {
+                    let at = Point::new(x, y);
+                    ui.send(Event::Mouse(mouse::Event::CursorMoved { position: at }), at);
+                    if step == 0 {
+                        ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+                    }
+                    if step + 1 == by.len() {
+                        sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+                    }
+                }
+                sent.into_iter().rfind(|message| message.contains("Seek("))
+            };
+            let (from, to) = (width / 2.0 - 60.0, width / 2.0);
+            let line = (570..696)
+                .step_by(4)
+                .map(|y| y as f32)
+                .find(|y| drag(&[(from, *y)]).is_some())
+                .expect("a seek line on the card");
+            let plain = drag(&[(from, line), (to, line)]);
+            assert!(plain.is_some());
+            for up in (570..696).step_by(8) {
+                let landed = drag(&[(from, line), (to - 20.0, line), (to, up as f32)]);
+                assert_eq!(landed, plain, "{width}: let go at {up}, the line at {line}");
+            }
+        }
+    }
+
     /// A window dragged under the limit and back takes the card to its short
     /// form and to the tall one again: the title scrolls on through both, and
     /// a seek held meanwhile lands where it is let go. In the card's pane and
