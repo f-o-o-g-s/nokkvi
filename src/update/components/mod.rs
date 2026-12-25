@@ -1715,7 +1715,14 @@ impl Nokkvi {
     /// When `center_on_playing` is true (context menu), also scroll the
     /// target view to the currently playing track.
     pub(crate) fn strip_navigate(&mut self, view: View, center_on_playing: bool) -> Task<Message> {
-        let switch = self.handle_switch_view(view);
+        // Already up over the panes, it stays: the switch would take it for its
+        // tab pressed again and close it, under the second press of a double
+        // click.
+        let switch = if self.main_view_zoomed() && view == self.current_view {
+            self.exit_theater()
+        } else {
+            self.handle_switch_view(view)
+        };
         if center_on_playing {
             // The view just opened, whichever pane has the keyboard.
             let center = self.center_on_playing_in(Some(self.current_view));

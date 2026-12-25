@@ -1526,6 +1526,7 @@ impl Nokkvi {
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,
             ),
+            menu_open: self.open_menu.is_some(),
             has_local_path: !self.settings.local_music_path.is_empty(),
             ground: self.cover_card_ground(host),
             cover: self.cover_card_cover(std::time::Instant::now()),

@@ -207,6 +207,9 @@ pub(crate) struct CoverCardData<'a> {
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
+    /// A menu is open anywhere: the press that closes it reaches the card too
+    /// (`menu_dismiss`), and must not run the title's click.
+    pub menu_open: bool,
     /// A local music path is set (the song menu's Show in File Manager).
     pub has_local_path: bool,
     pub ground: CardGround,
@@ -441,14 +444,23 @@ fn controls(
         .and_then(|shows| quality::line(bar, shows, ink))
         .unwrap_or_else(nothing);
     let times = TimeTips {
-        elapsed: quality::elapsed_tip(bar, data.format_info, shows, !key_says_status),
+        elapsed: quality::elapsed_tip(
+            bar,
+            data.format_info,
+            quality::is_whole(bar, shows, seats.quality.width),
+            !key_says_status,
+        ),
         remaining: quality::remaining_tip(bar),
         sideways: data.room.wide(),
     };
+    let [title_box, artist_box] = song_text_boxes(data, body, seats.song, small_fit);
+    let volume = Volume::new(body, keys_width);
+    let [volume_icon_box, slider_box] = volume.seats(seats.volume);
     Placed::new(
         data.room.card(body),
         [
-            (song_text_box(data, body, seats.song), song_press()),
+            (title_box, song_press(data.menu_open)),
+            (artist_box, song_press(data.menu_open)),
             (seats.song, song(data, m, seats.song, small_fit, ink)),
             (seats.stars, stars),
             (seats.heart, heart),
@@ -461,11 +473,12 @@ fn controls(
                 modes(bar, data.room.narrow(), seats.modes_gap, ink),
             ),
             (seats.transport, transport(bar, m, ink)),
-            // There on a short card with no room for it too, undrawn: its
-            // slider may be held.
+            (volume_icon_box, volume_icon(ink)),
+            // There on a card with no room for it too, undrawn: it may be
+            // held.
             (
-                seats.volume,
-                volume(bar, Volume::new(body, keys_width), ink),
+                slider_box,
+                volume_slider(bar, volume.slider.unwrap_or(VOLUME_LENGTH), ink),
             ),
             (seats.quality, quality),
         ],

@@ -449,7 +449,7 @@ pub(super) fn ground_layers<'a>(
 }
 
 /// How many layers [`ground_layers`] returns.
-const GROUND_LAYERS: usize = 4;
+pub(super) const GROUND_LAYERS: usize = 4;
 
 /// The sharp cover beside the rows, `side` px square: its shadow and the
 /// glyph that stands in for a missing picture, the pictures as the ground

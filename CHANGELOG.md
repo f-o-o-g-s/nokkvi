@@ -24,9 +24,9 @@ All notable changes to this project will be documented in this file.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
 - A Now Playing card pane as wide as the window spreads into three columns: the song, the controls, then the mode keys and volume.
-- A card pane with room shows the song's codec, bitrate and bit-perfect badge, and clicking the song's name runs your Click Action.
+- A card pane with room shows the song's codec, bitrate and bit-perfect badge.
+- Clicking the song's name on the Now Playing card runs your Click Action, as on the strip.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
-
 - The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
 
 ### Changed
@@ -45,6 +45,7 @@ All notable changes to this project will be documented in this file.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
 - New installs start with every view as a list, the Now Playing card, the Gallery layout and wider, 3D visualizer bars; your setup stays.
 - In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
+- The Player Bar section is now Player, its Player Bar Style is Player Style, and the style called Standard is Bar.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
