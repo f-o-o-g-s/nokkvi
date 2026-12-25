@@ -21,10 +21,11 @@
 //! `general.player_bar_card_rating` for the Card style only, then
 //! `general.player_bar_over_cover_auto_hide`)
 //! are inserted beneath its toggle only while it is on. Section headers, the
-//! seven ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
-//! `__toggle_bar_modes_queue`, `__toggle_bar_modes_audio` (the player bar's
-//! mode buttons: one list, `player_bar_menu_modes`, like the nav's hidden
-//! items), `__toggle_artwork_overlays`, `__toggle_strip_fields`,
+//! eight ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
+//! `__toggle_library_lists`, `__toggle_bar_modes_queue`,
+//! `__toggle_bar_modes_audio` (the player bar's mode buttons: one list,
+//! `player_bar_menu_modes`, like the nav's hidden items),
+//! `__toggle_artwork_overlays`, `__toggle_strip_fields`,
 //! `__toggle_mini_player_controls`), the Reset Tab Order action row, the
 //! theme-routed `font_family` text row, and
 //! the conditional `general.artwork_column_stretch_fit` knob (shown when
