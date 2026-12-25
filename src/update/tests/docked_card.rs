@@ -492,6 +492,121 @@ fn a_divider_pulled_up_in_a_low_window_goes_from_short_to_tall() {
     assert!(was > 200.0, "{was}");
 }
 
+/// Beside a small panel, too, a card's pane at or under the tall card's least
+/// is as low as the short card, or keeps the tall one where it was given more:
+/// never the short card in a taller pane, on either side of its divider.
+#[test]
+fn a_card_beside_a_panel_is_short_in_a_pane_as_low() {
+    let _guard = Look::shipped();
+    for (spec, tall) in [
+        (
+            "col(-100px, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(-135px, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(80, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(100px, row(50, track-info, now-playing-card), main)",
+            false,
+        ),
+        ("col(-24px, main, now-playing-card)", false),
+        ("col(24px, now-playing-card, main)", false),
+        (
+            "col(-180px, main, row(50, track-info, now-playing-card))",
+            true,
+        ),
+        (
+            "col(180px, row(50, track-info, now-playing-card), main)",
+            true,
+        ),
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        for height in [589.0, 540.0, 500.0] {
+            sized(&mut app, 1000.0, height);
+            let card = pane_card(&app);
+            if tall {
+                assert!(card > 132.0, "{spec} at {height}: {card}");
+            } else {
+                assert_eq!(card, 72.0, "{spec} at {height}");
+            }
+        }
+    }
+}
+
+/// A list over the card in one side keeps the share it was given: the divider
+/// beside the card alone answers for the card's height.
+#[test]
+fn a_list_over_the_card_keeps_its_share_in_a_low_window() {
+    let _guard = Look::shipped();
+    let spec = "col(45, main, col(-24px, queue, now-playing-card))";
+    let mut app = at_home(View::Albums, spec);
+    sized(&mut app, 1000.0, 580.0);
+    assert_eq!(pane_card(&app), 72.0);
+    let main = app.layout.pane_of(PanelKind::Main).expect("its pane");
+    let grid = app.layout_grid_size();
+    let share = app.layout.regions(grid)[&main].height / grid.height;
+    assert!((share - 0.45).abs() < 0.01, "{share}");
+}
+
+/// Opening the layout editor in a low window turns no tall card into a short
+/// one: the title bar it puts on the pane is no part of what was asked for.
+#[test]
+fn the_editor_leaves_a_tall_card_tall_in_a_low_window() {
+    let _guard = Look::shipped();
+    for px in [136, 150, 166, 200] {
+        for spec in [
+            format!("col(-{px}px, main, now-playing-card)"),
+            format!("col({px}px, now-playing-card, main)"),
+        ] {
+            let mut app = at_home(View::Albums, &spec);
+            sized(&mut app, 700.0, 560.0);
+            let closed = pane_card(&app);
+            assert!(closed > 131.5, "{spec}: {closed}");
+            app.layout.editing = true;
+            let _ = app.settle_pane_layout();
+            assert!(pane_card(&app) > 131.5, "{spec}: {}", pane_card(&app));
+            app.layout.editing = false;
+            let _ = app.settle_pane_layout();
+            assert_eq!(pane_card(&app), closed, "{spec}: closed again");
+        }
+    }
+}
+
+/// The card grows from short to tall with the window as it was (the strip
+/// along the top turned off lowers the limit): the cursor's row stays in view
+/// at every height that happens at, and the counts are right at once.
+#[test]
+fn the_cursors_row_stays_in_view_as_the_short_card_grows() {
+    let _guard = Look::shipped();
+    for spec in [COVERED, "col(-24px, main, now-playing-card, line)"] {
+        let mut app = card_app(View::Queue, spec, false);
+        long_queue(&mut app, QueueLayout::List, 200);
+        theme::set_track_info_display(TrackInfoDisplay::TopBarUnder);
+        let height = limit(&mut app, 1000.0);
+        for under in 1..24_u8 {
+            let on = format!("{spec}, {under} px under the limit");
+            theme::set_track_info_display(TrackInfoDisplay::TopBarUnder);
+            sized(&mut app, 1000.0, height - f32::from(under));
+            assert_eq!(app.docked_face(), PlayerFace::ShortCard, "{on}");
+            let row = lowest_row_on_show(&mut app);
+            theme::set_track_info_display(TrackInfoDisplay::Off);
+            let _ = app.update(Message::NoOp);
+            assert_eq!(app.docked_face(), PlayerFace::Card, "{on}");
+            let shown = app.queue_page.common.slot_list.cursor_and_height();
+            assert_eq!(shown.map(|(row, _)| row), Some(row), "{on}");
+            let _ = app.update(Message::NoOp);
+            let after = app.queue_page.common.slot_list.cursor_and_height();
+            assert_eq!(after, shown, "{on}: a message late");
+        }
+    }
+}
+
 /// The panes never go as the window grows: the tall card comes only where
 /// they still fit beside it.
 #[test]
@@ -1318,6 +1433,76 @@ mod one_card {
         }
     }
 
+    /// A window dragged under the limit and back takes the card to its short
+    /// form and to the tall one again: the title scrolls on through both, and
+    /// a seek held meanwhile lands where it is let go. In the card's pane and
+    /// at the dock, on the narrow card and in three columns.
+    #[tokio::test]
+    async fn the_title_and_a_held_seek_outlive_the_step_to_the_short_card() {
+        const BOTTOM: &str = "col(-24px, main, now-playing-card, line)";
+        let cases = [
+            (564.0, View::Queue),
+            (1280.0, View::Queue),
+            (564.0, View::Settings),
+            (1280.0, View::Settings),
+        ];
+        let mut renderers = Vec::new();
+        for _ in cases {
+            renderers.push(software_renderer().await);
+        }
+        let _guard = Look::shipped();
+        theme::set_seekbar_style(SeekbarStyle::Line);
+        for ((width, view), renderer) in cases.into_iter().zip(renderers) {
+            let on = format!("{width} in {view:?}");
+            let mut app = playing(BOTTOM, width, 700.0);
+            go(&mut app, view);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let left = mouse::Button::Left;
+            // The seek line's row, found by where a press starts a drag.
+            let moved = |at: Point| Event::Mouse(mouse::Event::CursorMoved { position: at });
+            let seeks = |ui: &mut Ui, y: f32| {
+                let at = Point::new(width / 2.0, y);
+                ui.send(moved(at), at);
+                ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+                let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+                sent.iter().any(|message| message.contains("Seek("))
+            };
+            let y = (570..696)
+                .step_by(4)
+                .map(|y| y as f32)
+                .find(|y| seeks(&mut ui, *y))
+                .expect("a seek line on the card");
+            ui.redraw(5.0);
+            let scrolling = loops_started(ui.tree());
+            assert!(!scrolling.is_empty(), "{on}: a title scrolls");
+            let (from, to) = (width / 2.0 - 30.0, width / 2.0 + 30.0);
+            let at = Point::new(from, y);
+            ui.send(moved(at), at);
+            ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+            for (height, face) in [
+                (500.0, PlayerFace::ShortCard),
+                (700.0, PlayerFace::Card),
+                (500.0, PlayerFace::ShortCard),
+            ] {
+                sized(&mut ui.app, width, height);
+                assert_eq!(ui.app.docked_face(), face, "{on}");
+                ui.redraw(5.0);
+                let now = loops_started(ui.tree());
+                assert!(
+                    scrolling.iter().all(|started| now.contains(started)),
+                    "{on}: the title anew at {height}"
+                );
+            }
+            let at = Point::new(to, y - 200.0);
+            ui.send(moved(at), at);
+            let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+            assert!(
+                sent.iter().any(|message| message.contains("Seek(")),
+                "{on}: {sent:?}"
+            );
+        }
+    }
+
     /// The pointer rests on the card as Settings opens: the card still knows
     /// it (its keys stand still), until the pointer leaves it, or the card
     /// goes from under the pointer.
@@ -1374,6 +1559,45 @@ mod one_card {
             1,
             "{sent:?}"
         );
+    }
+
+    /// The divider over the card's pane follows the pointer down over the
+    /// card, slowly or in one leap: the card's layer lies over the panes, and
+    /// kept the pointer from the drag they held, so a pane once made taller
+    /// could not be made smaller again.
+    #[tokio::test]
+    async fn a_divider_is_pulled_down_over_the_card() {
+        let renderers = [software_renderer().await, software_renderer().await];
+        let _guard = Look::shipped();
+        for (step, renderer) in [5.0, 100.0].into_iter().zip(renderers) {
+            let mut app = playing("col(-300px, main, now-playing-card, line)", 1000.0, 700.0);
+            let (_, _, gap) = app.pane_gaps(app.layout_grid_size())[0];
+            let start = app.layout_grid_origin().y + gap.center().y;
+            let _ = app.settle_pane_layout();
+            let was = pane_card(&app);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let at = |y: f32| Point::new(500.0, y);
+            let moved = |y: f32| Event::Mouse(mouse::Event::CursorMoved { position: at(y) });
+            let left = mouse::Button::Left;
+            ui.send(moved(start), at(start));
+            ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at(start));
+            let mut y = start;
+            while y < start + 100.0 {
+                y += step;
+                ui.send(moved(y), at(y));
+                assert!(
+                    !ui.app.card_hold.pressed,
+                    "{step}: the drag is not the card's"
+                );
+            }
+            let now = pane_card(&ui.app);
+            assert!((was - now - 100.0).abs() < 1.5, "{step}: {was} to {now}");
+            // Let go over the card, which has its pointer back.
+            ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at(y));
+            ui.send(moved(y + 40.0), at(y + 40.0));
+            assert!(ui.app.card_hold.over, "{step}: on the card");
+            assert_eq!(pane_card(&ui.app), now, "{step}: the drag is over");
+        }
     }
 
     /// The card is drawn inside its own place, wherever it stands: its shadow

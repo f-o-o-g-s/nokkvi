@@ -198,8 +198,10 @@ pub(super) struct Lines {
 enum SongLines {
     /// On the lower line, under the song on the upper one.
     Under,
-    /// On the upper line at the column's end, the song beside them on the
-    /// card's middle: a short card has no line to spare under it.
+    /// On the upper line after the song, which stands on the card's middle: a
+    /// short card has no line to spare under it. The song's room is the one
+    /// it has at the step, however wide the card, so they are with the song
+    /// and stand still from one song to the next ([`Columns::song_end`]).
     Beside,
 }
 
@@ -281,6 +283,14 @@ impl Columns {
             middle,
             side: (width - 2.0 * TIGHT_PADDING - middle) / 2.0 - COLUMN_GAP,
         }
+    }
+
+    /// How far the song's text goes where its heart stands beside it, from
+    /// the text's left edge: up to the heart at the end of the column of the
+    /// narrowest wide card.
+    fn song_end(self) -> f32 {
+        let at_the_step = Self::on(wide_step(false), self.lines).side;
+        at_the_step.min(self.side) - SMALL_BUTTON - SONG_ROW_GAP
     }
 
     /// The small cover's side: as tall as the card inside its inset.
@@ -392,12 +402,21 @@ pub(crate) enum ShortLine {
     /// The volume, with its slider: the wheel sets it on every card, so an
     /// icon alone would only cost the title its width.
     Volume,
-    /// Shuffle and repeat, and the transport in the middle.
+    /// The transport in the middle, as on a wider card.
+    Centred,
+    /// Shuffle and repeat, one at either side of it as in the wide card's
+    /// columns: nothing that stood there moves for them.
     Modes,
 }
 
 impl ShortLine {
-    const GROWING: [Self; 4] = [Self::Heart, Self::Cover, Self::Volume, Self::Modes];
+    const GROWING: [Self; 5] = [
+        Self::Heart,
+        Self::Cover,
+        Self::Volume,
+        Self::Centred,
+        Self::Modes,
+    ];
 
     /// The least title each step leaves: a longer one the wider the card, but
     /// for the small cover's.
@@ -407,7 +426,7 @@ impl ShortLine {
             Self::Heart => 175.0,
             Self::Cover => 124.0,
             Self::Volume => 199.0,
-            Self::Modes => 225.0,
+            Self::Centred | Self::Modes => 225.0,
         }
     }
 
@@ -421,22 +440,30 @@ impl ShortLine {
     }
 
     /// What stands left of the three dots, from them on: the app menu, the
-    /// heart, the volume, and shuffle and repeat. 0 for one the line has not.
-    fn parts(self, app_menu: bool) -> [f32; 4] {
+    /// heart and the volume. 0 for one the line has not.
+    fn parts(self, app_menu: bool) -> [f32; 3] {
         let held = |held: bool, width: f32| if held { width } else { 0.0 };
         [
             held(app_menu, SMALL_BUTTON),
             held(self >= Self::Heart, SMALL_BUTTON),
             held(self >= Self::Volume, volume_side(VOLUME_LENGTH)),
-            held(self >= Self::Modes, MODES_SIDE),
         ]
+    }
+
+    /// What shuffle, or repeat, takes of its side of the transport.
+    fn beside_the_transport(self) -> f32 {
+        if self >= Self::Modes {
+            SIDE_CLEAR + SMALL_BUTTON
+        } else {
+            0.0
+        }
     }
 
     /// The boxes of the three dots and of [`Self::parts`] on a line that ends
     /// at `end`, its middle `upper`: the dots' own air is the gap before
     /// them, [`SONG_ROW_GAP`] stands between the others. A part the line has
     /// not has no width.
-    fn seats(self, app_menu: bool, end: f32, upper: f32) -> (Rectangle, [Rectangle; 4]) {
+    fn seats(self, app_menu: bool, end: f32, upper: f32) -> (Rectangle, [Rectangle; 3]) {
         let dots = centred(end - SHORT_DOTS, upper, SMALL_BUTTON, SMALL_BUTTON);
         let (mut end, mut gap) = (dots.x, 0.0);
         let parts = self.parts(app_menu).map(|width| {
@@ -464,9 +491,9 @@ impl ShortLine {
         let (_, [.., leftmost]) = self.seats(app_menu, 0.0, 0.0);
         let right = -leftmost.x;
         let transport = Metrics::COMPACT.transport_width();
-        let before = if self >= Self::Modes {
-            // Centred, and only where its right side holds what stands there.
-            let side = (rows - transport) / 2.0;
+        let before = if self >= Self::Centred {
+            // Only where its right side holds what stands there.
+            let side = (rows - transport) / 2.0 - self.beside_the_transport();
             if side < SIDE_CLEAR + right {
                 return 0.0;
             }
@@ -519,6 +546,17 @@ impl CardRoom {
             },
             Self::Cover(_) => false,
         }
+    }
+
+    /// The low card of a low window, in rows or in columns.
+    pub(crate) fn is_low(self) -> bool {
+        matches!(
+            self,
+            Self::Pane {
+                form: PaneForm::Short(_) | PaneForm::ShortWide,
+                ..
+            }
+        )
     }
 
     /// What the one line of a short card holds; `None` on every other card,
@@ -951,8 +989,9 @@ pub(crate) fn rows_in_pane(pane: Size) -> RowsInPane {
 }
 
 /// The narrowest short card whose line holds all it can
-/// ([`ShortLine::Modes`]).
-const SHORT_FULL_WIDTH: f32 = 690.0;
+/// ([`ShortLine::Modes`]), with the app menu on it or without: the title at
+/// the other side of the transport decides it.
+pub(super) const SHORT_FULL_WIDTH: f32 = 770.0;
 /// The narrowest card in a pane whose rows draw every control beside the small
 /// cover.
 pub(super) const PANE_FULL_WIDTH: f32 = 550.0;
@@ -1110,9 +1149,10 @@ pub(super) fn names_album(room: CardRoom, song: Rectangle) -> bool {
     }
 }
 
-/// Whether the card in `body` has the width for the song's stars in its song
-/// row, left of the heart, with `keys` px given to the mode keys: the title
-/// keeps at least [`STARS_TITLE_FLOOR`]. The card never grows for them, and
+/// Whether the card in `body` has the width for the song's stars. In a tall
+/// card's song row, left of the heart, with `keys` px given to the mode keys:
+/// the title keeps at least [`STARS_TITLE_FLOOR`]. In the short card's columns,
+/// after the heart: the title keeps the room it has at the step. The card never grows for them, and
 /// the small cover, the transport and the volume never give way to them:
 /// they give way first. One answer for the drawing and its tests.
 pub(super) fn stars_fit(body: &Body, extras: Extras, keys: f32) -> bool {
@@ -1125,7 +1165,7 @@ pub(super) fn stars_fit(body: &Body, extras: Extras, keys: f32) -> bool {
             SongLines::Under => true,
             SongLines::Beside => {
                 let beside = SMALL_BUTTON + stars_width() + 2.0 * SONG_ROW_GAP;
-                columns.side - beside >= SHORT_STARS_TITLE_FLOOR
+                columns.side >= columns.song_end() + beside
             }
         },
         None => {
@@ -1330,24 +1370,34 @@ impl Seats {
         let left = Body::rows_inset(body.padding);
         let width = body.rows();
         let upper = top + m.song_row / 2.0;
-        let (dots, [app_menu, heart, volume, modes]) =
+        let (dots, [app_menu, heart, volume]) =
             line.seats(holds.extras.app_menu, left + width, upper);
         let transport_width = m.transport_width();
         let transport = centred(
-            if line >= ShortLine::Modes {
+            if line >= ShortLine::Centred {
                 left + (width - transport_width) / 2.0
             } else {
-                modes.x - TRANSPORT_GAP - transport_width
+                volume.x - TRANSPORT_GAP - transport_width
             },
             upper,
             transport_width,
             m.transport_row,
         );
+        let beside = line.beside_the_transport();
+        let modes = Rectangle {
+            x: transport.x - beside,
+            width: if beside > 0.0 {
+                transport_width + 2.0 * beside
+            } else {
+                0.0
+            },
+            ..centred(0.0, upper, 0.0, SMALL_BUTTON)
+        };
         Self {
             song: Rectangle {
                 x: left,
                 y: top,
-                width: (transport.x - SIDE_CLEAR - left).max(0.0),
+                width: (modes.x - SIDE_CLEAR - left).max(0.0),
                 height: m.song_row,
             },
             stars: Rectangle::default(),
@@ -1366,7 +1416,7 @@ impl Seats {
                 height: SEEK_ROW,
             },
             modes,
-            modes_gap: MODES_GAP,
+            modes_gap: transport_width + 2.0 * SIDE_CLEAR,
             transport,
             volume,
             key_row: Rectangle::default(),
@@ -1490,14 +1540,12 @@ impl Seats {
                 (stars, heart, side + BUTTON_INSET)
             }
             SongLines::Beside => {
-                let heart = text + side - SMALL_BUTTON;
-                let stars = heart - SONG_ROW_GAP - stars_width();
-                let end = match (rated, loved) {
-                    (true, _) => stars - SONG_ROW_GAP,
-                    (false, true) => heart - SONG_ROW_GAP,
-                    (false, false) => text + side,
-                };
-                (stars, heart, end - left)
+                // The heart first: it stands where it does without stars.
+                let heart = text + columns.song_end() + SONG_ROW_GAP;
+                let stars = heart + SMALL_BUTTON + SONG_ROW_GAP;
+                // A station has the whole column.
+                let song = if loved { columns.song_end() } else { side };
+                (stars, heart, song + BUTTON_INSET)
             }
         };
         let song_line = match lines.song {

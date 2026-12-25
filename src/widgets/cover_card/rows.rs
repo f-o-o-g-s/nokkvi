@@ -40,6 +40,28 @@ fn icon_button<'a>(
         .boxed()
 }
 
+/// `button` with `tip` over it on one line, off the window's edge.
+fn button_tip<'a>(
+    button: Element<'a, PlayerBarMessage>,
+    tip: &'static str,
+) -> Element<'a, PlayerBarMessage> {
+    widgets::menu_chrome::tooltip_wrapped(button, tip, Position::Top, 4.0, f32::INFINITY)
+}
+
+/// The button of one of the card's menus with its tooltip, left out while
+/// that menu is `open`.
+fn menu_tip(
+    button: Element<'static, PlayerBarMessage>,
+    tip: &'static str,
+    open: bool,
+) -> Element<'static, PlayerBarMessage> {
+    if open {
+        button
+    } else {
+        button_tip(button, tip)
+    }
+}
+
 /// A shuffle or repeat toggle: an accent pill while on, so the state never
 /// rests on the icon's colour alone (the macOS 26 lesson: a red cover made
 /// colour-only toggles read as on). `tip` says the mode in words, as the bar's
@@ -56,7 +78,7 @@ fn mode_toggle<'a>(
     } else {
         ink.small
     };
-    widgets::menu_chrome::tooltip_on(
+    button_tip(
         icon_button(
             icon,
             Size::new(SMALL_BUTTON, SMALL_BUTTON),
@@ -66,7 +88,6 @@ fn mode_toggle<'a>(
             message,
         ),
         tip,
-        Position::Top,
     )
 }
 
@@ -231,7 +252,7 @@ pub(super) fn modes_menu(
         trigger.boxed(),
         size,
     );
-    widgets::menu_chrome::tooltip_unless_open(button, "Playback Modes", Position::Top, open)
+    menu_tip(button, "Playback Modes", open)
 }
 
 /// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
@@ -263,7 +284,7 @@ pub(super) fn app_menu_button(
     .bare()
     .chassis(size.width, size.height);
     let button = menu_button(menu_face(glyph, size, open), trigger.boxed(), size);
-    widgets::menu_chrome::tooltip_unless_open(button, "Menu", Position::Top, open)
+    menu_tip(button, "Menu", open)
 }
 
 /// The playing song's stars, the heart's size and on its line: as tall as

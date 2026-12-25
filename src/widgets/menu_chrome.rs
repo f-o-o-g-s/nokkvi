@@ -46,7 +46,13 @@ pub(crate) fn tooltip_apart<'a, Message: 'a>(
         .boxed()
 }
 
-/// [`tooltip_apart`] for a sentence: its lines wrap at `width`.
+/// Between a [`tooltip_wrapped`] and the window's edge, at the least.
+const TIP_MARGIN: f32 = 4.0;
+
+/// [`tooltip_apart`] whose lines wrap at `width`, for a sentence. It keeps
+/// [`TIP_MARGIN`] from the window's edge, where iced alone sets a tooltip
+/// flush against it: the margin is clear air around the box, inside what iced
+/// keeps in the window, and comes off the gap.
 pub(crate) fn tooltip_wrapped<'a, Message: 'a>(
     button: Element<'a, Message>,
     label: impl text::IntoFragment<'a>,
@@ -56,10 +62,10 @@ pub(crate) fn tooltip_wrapped<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     let tip = container(text(label).size(11.0).font(theme::ui_font()))
         .padding(4)
-        .width(iced::Length::Fit.max(width));
-    tooltip(button, tip, position)
-        .gap(gap)
-        .style(theme::container_tooltip)
+        .width(iced::Length::Fit.max(width))
+        .style(theme::container_tooltip);
+    tooltip(button, container(tip).padding(TIP_MARGIN), position)
+        .gap(gap - TIP_MARGIN)
         .boxed()
 }
 
@@ -128,5 +134,103 @@ pub(crate) fn container_style(_theme: &Theme) -> container::Style {
         border: border(),
         shadow: MENU_SHADOW,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::{
+        Event, Length, Point, Rectangle, Size, Vector,
+        advanced::{Layout, Renderer as _, Widget as _, renderer},
+        mouse,
+        widget::Space,
+    };
+
+    use super::*;
+    use crate::test_helpers::{answer, mount, software_renderer};
+
+    /// The box a tooltip draws over a 20 px button at `x` on the lower part of
+    /// a 400 px window.
+    fn tip_at(
+        renderer: &mut iced::Renderer,
+        mut tip: Element<'static, ()>,
+        x: f32,
+    ) -> Rectangle<u32> {
+        let window = Size::new(400.0, 100.0);
+        let view = Rectangle::with_size(window);
+        let mut tree = mount(renderer, &mut tip, window);
+        let layout = Layout::new(tree.size).move_to(Point::new(x, 70.0));
+        let at = layout.bounds().center();
+        let over = mouse::Cursor::Available(at);
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+        // The first move finds the button, the second opens its tooltip.
+        for _ in 0..2 {
+            answer(|shell| {
+                tip.update(&mut tree, &moved, layout, over, renderer, shell, &view);
+            });
+        }
+        renderer.reset(view);
+        let overlays = tip.overlay(&mut tree, layout, renderer, &view, Vector::ZERO, window);
+        let [open] = overlays.as_slice() else {
+            panic!("one tooltip, not {}", overlays.len());
+        };
+        let style = renderer::Style {
+            text_color: Color::WHITE,
+        };
+        open.as_overlay().draw(renderer, &Theme::Dark, &style, over);
+        let size = Size::new(400, 100);
+        let ground = Color::from_rgb8(255, 0, 255);
+        let shot = renderer::Headless::screenshot(renderer, size, 1.0, ground);
+        let drawn = |i: &usize| shot[4 * i..4 * i + 3] != [255, 0, 255];
+        let (xs, ys): (Vec<_>, Vec<_>) = (0..shot.len() / 4)
+            .filter(drawn)
+            .map(|i| ((i % 400) as u32, (i / 400) as u32))
+            .unzip();
+        let span = |of: &[u32]| {
+            (
+                *of.iter().min().expect("a box"),
+                *of.iter().max().expect("a box"),
+            )
+        };
+        let ((left, right), (top, bottom)) = (span(&xs), span(&ys));
+        Rectangle {
+            x: left,
+            y: top,
+            width: right + 1 - left,
+            height: bottom + 1 - top,
+        }
+    }
+
+    /// A wrapped tooltip stands where the others do over its button, and
+    /// keeps off the window's edge where they lie flush against it.
+    #[tokio::test]
+    async fn a_wrapped_tooltip_keeps_off_the_windows_edge() {
+        let mut renderer = software_renderer().await;
+        let button = || {
+            Space::new()
+                .width(Length::Fixed(20.0))
+                .height(Length::Fixed(20.0))
+                .boxed()
+        };
+        let label = "FLAC 44.1kHz · 1411kbps";
+        for (x, width) in [
+            (0.0, 232.0),
+            (190.0, 232.0),
+            (190.0, f32::INFINITY),
+            (380.0, 232.0),
+        ] {
+            let top = tooltip::Position::Top;
+            let plain = tip_at(&mut renderer, tooltip_on(button(), label, top), x);
+            let wrapped = tooltip_wrapped(button(), label, top, 4.0, width);
+            let kept = tip_at(&mut renderer, wrapped, x);
+            let right = |tip: Rectangle<u32>| 400 - tip.x - tip.width;
+            assert_eq!((kept.y, kept.height), (plain.y, plain.height), "{x}");
+            if x == 190.0 {
+                assert_eq!(kept, plain);
+            } else {
+                assert_eq!(plain.x.min(right(plain)), 0, "{x}");
+                assert_eq!(kept.x.min(right(kept)), TIP_MARGIN as u32, "{x}");
+            }
+        }
     }
 }

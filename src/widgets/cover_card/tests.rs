@@ -699,21 +699,49 @@ fn the_short_card_grows_a_part_at_a_time() {
         (589.0, ShortLine::Cover),
         (590.0, ShortLine::Volume),
         (689.0, ShortLine::Volume),
-        (690.0, ShortLine::Modes),
+        (690.0, ShortLine::Centred),
+        (769.0, ShortLine::Centred),
+        (770.0, ShortLine::Modes),
         (1139.0, ShortLine::Modes),
     ] {
         assert_eq!(line(width, false), Some(holds), "{width}");
     }
     assert_eq!(line(1140.0, false), None, "three columns");
-    // The app menu takes its own width of every step, and none goes back.
+    // The app menu takes its own width of the steps before the transport is in
+    // the middle, and none goes back.
     let mut last = ShortLine::Least;
     for width in 228..1236_u16 {
         let holds = line(f32::from(width), true).expect("no columns yet");
         assert!(holds >= last, "{width}: {last:?} to {holds:?}");
+        // The title at its left decides these, so the menu costs them nothing.
+        assert_eq!(holds >= ShortLine::Centred, width >= 690, "{width}");
+        assert_eq!(holds >= ShortLine::Modes, width >= 770, "{width}");
         last = holds;
     }
     assert_eq!(last, ShortLine::Modes);
     assert_eq!(line(1236.0, true), None);
+}
+
+/// A pane a little taller than the short card takes no part off its line: the
+/// card is drawn larger only with all of it ([`SHORT_FULL_WIDTH`]).
+#[test]
+fn a_taller_pane_takes_nothing_off_the_short_card() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for app_menu in [false, true] {
+        let full = (228..1140_u16)
+            .find(|width| short_room(f32::from(*width), app_menu).short() == Some(ShortLine::Modes))
+            .map(f32::from);
+        assert_eq!(full, Some(SHORT_FULL_WIDTH), "{app_menu}");
+        for width in (228..1140_u16).step_by(3) {
+            let width = f32::from(width);
+            let least = short_room(width, app_menu).short();
+            for height in 72..132_u16 {
+                let pane = Size::new(width, f32::from(height));
+                let line = in_pane_with(pane, app_menu).0.short();
+                assert_eq!(line, least, "{pane:?}, {app_menu}");
+            }
+        }
+    }
 }
 
 /// The short card names the album once its line holds a usual one after the
@@ -860,8 +888,8 @@ fn no_song_moves_a_control_on_the_short_card() {
 
 /// From the wide card's step the short one stands in the same columns: the
 /// transport and the seek bar on the same x, keys of the same size, so a
-/// window dragged lower moves them up and never aside. Its stars come only
-/// beside a long title.
+/// window dragged lower moves them up and never aside. The song keeps one room
+/// however wide the card, and a station has the whole column.
 #[test]
 fn the_short_wide_card_keeps_the_wide_ones_columns() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -881,10 +909,14 @@ fn the_short_wide_card_keeps_the_wide_ones_columns() {
                     extras,
                     small_keys: false,
                 };
-                (
-                    Seats::new(&body, room.group_top(&body), holds, 0.0),
-                    holds.stars,
-                )
+                let station = Holds {
+                    song: false,
+                    ..holds
+                };
+                let of = |holds| Seats::new(&body, room.group_top(&body), holds, 0.0);
+                let side = body.columns.expect("columns").side;
+                assert_eq!(of(station).song.width, side + BUTTON_INSET, "{width}");
+                (of(holds), holds.stars)
             };
             let ((tall, _), (short, stars)) = (seats(132.0), seats(SHORT_CARD));
             assert_eq!(
@@ -896,8 +928,14 @@ fn the_short_wide_card_keeps_the_wide_ones_columns() {
             assert_eq!(tall.key_row.size(), short.key_row.size(), "{width}");
             assert_eq!(short.song.center_y(), SHORT_CARD / 2.0);
             assert_eq!(short.heart.center_y(), short.transport.center_y());
-            // The app menu stands in the right column.
-            assert_eq!(stars, width >= 1348, "{width}");
+            // The heart, and the stars from where they fit after it, stay
+            // with the song: at one place however wide the card.
+            assert_eq!(short.song.x + short.song.width, 324.0, "{width}");
+            assert_eq!(short.heart.x, 328.0, "{width}");
+            assert_eq!(stars, width >= 1444, "{width}");
+            if stars {
+                assert_eq!(short.stars.x, 360.0, "{width}");
+            }
         }
     }
 }
@@ -913,10 +951,10 @@ fn the_short_cards_dots_list_every_mode() {
         CoverCardKeys::OnlyActive,
         CoverCardKeys::None,
     ] {
-        for width in [228.0, 558.0, 690.0, 1100.0] {
+        for width in [228.0, 558.0, 690.0, 770.0, 1100.0] {
             let room = short_room(width, false);
             assert_eq!(room.mode_keys(keys), CoverCardKeys::None, "{width}");
-            assert_eq!(room.narrow(), width < 690.0, "{width}");
+            assert_eq!(room.narrow(), width < 770.0, "{width}");
             for station in [false, true] {
                 assert!(has_modes_menu(room, keys, station), "{width} {keys:?}");
             }
@@ -1385,7 +1423,7 @@ mod on_screen {
             rating_stars,
             mode_keys: NO_KEYS,
             keys: CardKeys::default(),
-            format_info: true,
+            format_info: FormatPlace::Card,
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -1608,7 +1646,7 @@ mod on_screen {
                 .map(|tree| format!("{:?}", shape(tree)));
             (tree.tag, below.collect())
         }
-        // The mode keys and the seek bar read the theme.
+        // The strip's Click Action adds a part; the mode keys and the seek bar read the theme.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let bar = playing_bar();
         let grown = |room: CardRoom| {
@@ -1644,7 +1682,7 @@ mod on_screen {
                 rating_stars: true,
                 mode_keys,
                 keys: card_mode_keys(&bar, mode_keys, None),
-                format_info: true,
+                format_info: FormatPlace::Card,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -1982,7 +2020,7 @@ mod on_screen {
             rating_stars: true,
             mode_keys,
             keys: card_mode_keys(bar, mode_keys, None),
-            format_info: true,
+            format_info: FormatPlace::Card,
             song_menu: (false, None),
             has_local_path: false,
             ground: CardGround::Theme,
@@ -2085,7 +2123,12 @@ mod on_screen {
             (pane(558.0), false),
             (CardRoom::Cover(Size::new(712.0, 712.0)), false),
         ] {
-            assert_eq!(drawn(room, true) != drawn(room, false), has_it, "{room:?}");
+            let on_card = drawn(room, FormatPlace::Card);
+            assert_eq!(
+                on_card != drawn(room, FormatPlace::Strip),
+                has_it,
+                "{room:?}"
+            );
         }
     }
 
@@ -2097,7 +2140,7 @@ mod on_screen {
         use quality::Shows;
         let bar = resampled_bar();
         let line = "FLAC 44.1kHz · 1411kbps";
-        let tip = |shown, status| quality::elapsed_tip(&bar, shown, status);
+        let tip = |shown, status| quality::elapsed_tip(&bar, FormatPlace::Card, shown, status);
         assert_eq!(tip(None, false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::Codec), false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::CodecAndRate), false), None);
@@ -2112,7 +2155,16 @@ mod on_screen {
             Some("Length: 3:20")
         );
         let empty = sample_data();
-        assert_eq!(quality::elapsed_tip(&empty, None, true), None);
+        assert_eq!(
+            quality::elapsed_tip(&empty, FormatPlace::Card, None, true),
+            None
+        );
+        // A strip on screen says all of it, its badge's own tooltip why. With
+        // Format Info off nothing on screen does, so the tooltip still can.
+        let beside_a_strip = quality::elapsed_tip(&bar, FormatPlace::Strip, None, true);
+        assert_eq!(beside_a_strip, None);
+        let off = quality::elapsed_tip(&bar, FormatPlace::Nowhere, None, false);
+        assert_eq!(off.as_deref(), Some(line));
         assert_eq!(quality::remaining_tip(&empty), None);
     }
 
@@ -2128,7 +2180,7 @@ mod on_screen {
                 ..resampled_bar()
             };
             let data = CoverCardData {
-                format_info: false,
+                format_info: FormatPlace::Strip,
                 ..keyed(&bar, room, CoverCardKeys::All)
             };
             let size = data.room.card(&card_body(room));
@@ -2515,6 +2567,84 @@ mod on_screen {
                 room.narrow()
             );
             assert!(!has_modes_menu(room, CoverCardKeys::All, true), "a station");
+        }
+    }
+
+    /// The seats of a short card with a song, and its size.
+    fn short_seats(width: f32) -> (CardRoom, Seats) {
+        let room = short_room(width, false);
+        let body = card_body(room);
+        let extras = Extras {
+            keys: false,
+            dots: true,
+            app_menu: false,
+        };
+        let holds = Holds {
+            stars: stars_fit(&body, extras, 0.0),
+            song: true,
+            extras,
+            small_keys: false,
+        };
+        (room, Seats::new(&body, room.group_top(&body), holds, 0.0))
+    }
+
+    /// With a key for every mode picked, a short card still has its three dots
+    /// at every width: they are the only way to the modes there.
+    #[tokio::test]
+    async fn a_short_cards_dots_open_the_modes_whatever_the_setting() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let bar = playing_bar();
+        for width in [234.0, 320.0, 500.0, 600.0, 700.0, 1100.0] {
+            let (room, seats) = short_seats(width);
+            for keys in [CoverCardKeys::All, CoverCardKeys::OnlyActive, NO_KEYS] {
+                let card = keyed(&bar, room, keys);
+                let (sent, _) = run(&renderer, card, true, &click(), seats.dots.center());
+                assert!(
+                    sent.iter().any(|message| matches!(
+                        message,
+                        PlayerBarMessage::SetOpenMenu(Some(OpenMenu::PlayerModes))
+                    )),
+                    "{width} on {keys}: {sent:?}"
+                );
+            }
+        }
+    }
+
+    /// The heart is on a short card from its own step on, and stars the song;
+    /// what a narrower card has no room for takes no press and no wheel
+    /// anywhere on it.
+    #[tokio::test]
+    async fn a_short_card_answers_for_what_it_shows_alone() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let bar = playing_bar();
+        for (width, heart, volume) in [
+            (320.0, false, false),
+            (384.0, true, false),
+            (500.0, true, false),
+            (600.0, true, true),
+            (1100.0, true, true),
+        ] {
+            let (room, seats) = short_seats(width);
+            assert_eq!(seats.heart.width > 0.0, heart, "{width}");
+            let (mut starred, mut volumes, mut rated) = (0, 0, 0);
+            for x in (4..width as u16).step_by(8) {
+                for y in (4..72_u16).step_by(8) {
+                    let at = Point::new(f32::from(x), f32::from(y));
+                    let card = keyed(&bar, room, NO_KEYS);
+                    let (sent, _) = run(&renderer, card, true, &click(), at);
+                    starred += stars(&sent);
+                    for message in &sent {
+                        let said = format!("{message:?}");
+                        volumes += usize::from(said.starts_with("Volume"));
+                        rated += usize::from(said.contains("Rat"));
+                    }
+                }
+            }
+            assert_eq!(starred > 0, heart, "{width}: the heart");
+            assert_eq!(volumes > 0, volume, "{width}: the volume");
+            assert_eq!(rated, 0, "{width}: the stars");
         }
     }
 

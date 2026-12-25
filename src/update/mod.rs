@@ -196,7 +196,7 @@ impl Nokkvi {
         // covers every writer. It reads no rows, so the pointer-motion
         // messages stay O(1) in the queue length.
         self.settle_open_menu();
-        if self.card_comes_to_the_dock() {
+        if self.card_takes_more_room() {
             // The first count after the message is the one that sees the
             // lists get shorter.
             self.resync_slot_counts_on_the_cursors();

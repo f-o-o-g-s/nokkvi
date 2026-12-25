@@ -7,6 +7,11 @@
 //! still take clicks, hovers and wheels over the cover and the pane below,
 //! and a hidden one's own frames (a marquee, the seek bar's glide) would
 //! redraw the window for nothing on screen.
+//!
+//! A drag begun beside the child keeps its pointer the other way round: the
+//! layers beneath go on seeing it over the child, to the release. iced's
+//! `Stack` hides the pointer from them wherever a layer above claims it, so
+//! a pane's divider pulled down onto the Now Playing card stopped there.
 
 use iced::{
     Event, Length, Rectangle, Size, Vector,
@@ -23,7 +28,10 @@ use iced::{
 /// beneath keep the pointer. One exception: a left press the child took
 /// while live keeps the real pointer until its release ([`State`]), so a
 /// seek or volume drag that leaves the bar or the card follows the hand as
-/// on the docked bar, instead of freezing at the gate's edge. While live, a
+/// on the docked bar, instead of freezing at the gate's edge. A left press
+/// that was not the child's (it took none and claimed no pointer there) is
+/// another's drag: the child sees no cursor and claims none until it is over,
+/// so the layers beneath keep it. While live, a
 /// wheel over the child (anywhere it reports an interaction) stops there.
 /// While not live, the frames the child asks for are dropped, as iced's
 /// `hover` drops an invisible layer's: the card's marquee kept the window
@@ -49,23 +57,44 @@ impl<W> PointerGate<W> {
     }
 }
 
-/// Whether a drag the child took is held: a left press it captured while the
-/// gate was live and the pointer inside, until the left button comes up or
-/// the window loses its focus. Cleared at every press before the press is
-/// handed on, so a release the gate never saw arms nothing past the next
-/// press.
+/// Whose the left press held right now is. Cleared at every press before the
+/// press is handed on, so a release the gate never saw arms nothing past the
+/// next press; the window losing its focus ends any.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// None is held, or a layer above the gate has it.
+    #[default]
+    No,
+    /// The child's: it captured the press while the gate was live and the
+    /// pointer inside.
+    Child,
+    /// Another's: a pane's divider, a scrollbar, a row on its way.
+    Other,
+    /// [`Self::Other`], let go by the event in hand. That release is still
+    /// the other's, and `Stack` asks for the gate's claim after it.
+    OtherLetGo,
+}
+
 #[derive(Debug, Default)]
 struct State {
-    dragging: bool,
+    held: Held,
+}
+
+fn held(tree: &Tree) -> Held {
+    tree.state.downcast_ref::<State>().held
+}
+
+fn hold(tree: &mut Tree, held: Held) {
+    tree.state.downcast_mut::<State>().held = held;
 }
 
 impl<W> PointerGate<W> {
     /// The cursor the child sees, a held drag counted.
     fn cursor_in(&self, tree: &Tree, layout: Layout, cursor: mouse::Cursor) -> mouse::Cursor {
-        if tree.state.downcast_ref::<State>().dragging {
-            cursor
-        } else {
-            self.cursor(layout, cursor)
+        match held(tree) {
+            Held::Child => cursor,
+            Held::Other | Held::OtherLetGo => mouse::Cursor::Unavailable,
+            Held::No => self.cursor(layout, cursor),
         }
     }
 }
@@ -123,11 +152,13 @@ where
     ) {
         // A press starts afresh: a hold whose release never came (one the
         // window lost with its focus) hands this press no cursor.
-        if matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-        ) {
-            tree.state.downcast_mut::<State>().dragging = false;
+        if held(tree) == Held::OtherLetGo
+            || matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            )
+        {
+            hold(tree, Held::No);
         }
         let gated = self.cursor_in(tree, layout, cursor);
         let captured = shell.is_event_captured();
@@ -157,10 +188,23 @@ where
         }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                tree.state.downcast_mut::<State>().dragging = self.live
-                    && cursor.is_over(layout.bounds())
-                    && !captured
-                    && shell.is_event_captured();
+                let took = !captured && shell.is_event_captured();
+                let (child_layout, child_tree) = only_mut(layout, tree);
+                let claims = self.content.mouse_interaction(
+                    child_tree,
+                    child_layout,
+                    gated,
+                    viewport,
+                    renderer,
+                ) != mouse::Interaction::None;
+                let now = if self.live && cursor.is_over(layout.bounds()) && took {
+                    Held::Child
+                } else if captured || took || claims {
+                    Held::No
+                } else {
+                    Held::Other
+                };
+                hold(tree, now);
             }
             // The release ends the hold; so does a focus loss, which is how a
             // release gets lost (a workspace key pressed with the button held
@@ -171,7 +215,11 @@ where
                 iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
             )
             | Event::Window(iced::window::Event::Unfocused) => {
-                tree.state.downcast_mut::<State>().dragging = false;
+                let now = match held(tree) {
+                    Held::Other | Held::OtherLetGo => Held::OtherLetGo,
+                    Held::No | Held::Child => Held::No,
+                };
+                hold(tree, now);
             }
             _ => {}
         }
@@ -185,8 +233,7 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let dragging = tree.state.downcast_ref::<State>().dragging;
-        if !self.live && !dragging {
+        if !self.live && held(tree) != Held::Child {
             return mouse::Interaction::None;
         }
         let gated = self.cursor_in(tree, layout, cursor);
@@ -434,6 +481,34 @@ mod tests {
         let _ = mounted.send(true, &press(), INSIDE);
         let _ = mounted.send(false, &press(), INSIDE);
         assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+    }
+
+    /// A drag begun beside the child is another's: over the child it sees no
+    /// cursor, the release included, and has it back with the next move.
+    #[test]
+    fn a_drag_begun_beside_the_child_stays_anothers_over_it() {
+        let mut mounted = Mounted::new();
+        for let_go in [
+            release(),
+            Event::Window(window::Event::Unfocused),
+            Event::Touch(iced::touch::Event::FingerLost {
+                id: iced::touch::Finger(0),
+                position: INSIDE,
+            }),
+        ] {
+            let _ = mounted.send(true, &press(), OUTSIDE);
+            assert_eq!(mounted.send(true, &moved(INSIDE), INSIDE).0, [None]);
+            assert_eq!(mounted.send(true, &let_go, INSIDE).0, [None], "{let_go:?}");
+            assert_eq!(held(&mounted.tree), Held::OtherLetGo, "{let_go:?}");
+            assert_eq!(
+                mounted.send(true, &moved(INSIDE), INSIDE).0,
+                [Some(INSIDE)],
+                "{let_go:?}"
+            );
+        }
+        // One that a layer above took is no drag of the layers beneath.
+        let _ = mounted.send_after(true, true, &press(), OUTSIDE);
+        assert_eq!(mounted.send(true, &moved(INSIDE), INSIDE).0, [Some(INSIDE)]);
     }
 
     /// A release the gate never saw (a workspace key pressed with the button

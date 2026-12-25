@@ -34,7 +34,10 @@ pub(crate) use nokkvi_data::types::player_settings::{
     CoverCardCorners, CoverCardKeys, CoverCardPosition, CoverCardSurface,
 };
 
-use super::player_bar::{CardKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
+use super::{
+    player_bar::{CardKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon},
+    track_info_strip::FormatPlace,
+};
 use crate::{
     app_message::{ContextMenuId, OpenMenu},
     theme,
@@ -146,9 +149,6 @@ const STARS_LEAD: f32 = 4.0;
 const STARS_TITLE_FLOOR: f32 = 116.0;
 /// The room the short card's second line has before it names the album.
 const ALBUM_FLOOR: f32 = 165.0;
-/// The least title the short card's stars leave in its columns, where it has no
-/// line to itself: a long album still reads whole.
-const SHORT_STARS_TITLE_FLOOR: f32 = 280.0;
 /// The keys in one column beside the small cover.
 const COLUMN_KEYS: usize = 4;
 const KEY_WIDTH: f32 = 24.0;
@@ -202,8 +202,8 @@ pub(crate) struct CoverCardData<'a> {
     /// Those keys, as they stand now.
     pub keys: CardKeys,
     /// Whether it draws the song's codec, bitrate and bit-perfect badge where
-    /// it has the room (`track_info_strip::card_shows_format_info`).
-    pub format_info: bool,
+    /// it has the room, or a strip on screen, which keeps it off the card.
+    pub format_info: FormatPlace,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -430,7 +430,10 @@ fn controls(
     };
     // A card on a cover never has it: 616 px at the most, for larger buttons.
     let in_a_pane = matches!(data.room, CardRoom::Pane { .. });
-    let has_line = data.format_info && in_a_pane && data.song.is_some() && !data.room.narrow();
+    let has_line = data.format_info == FormatPlace::Card
+        && in_a_pane
+        && data.song.is_some()
+        && !data.room.narrow();
     let shows = has_line
         .then_some(seats.quality.width)
         .and_then(quality::Shows::in_room);
@@ -438,7 +441,7 @@ fn controls(
         .and_then(|shows| quality::line(bar, shows, ink))
         .unwrap_or_else(nothing);
     let times = TimeTips {
-        elapsed: quality::elapsed_tip(bar, shows, !key_says_status),
+        elapsed: quality::elapsed_tip(bar, data.format_info, shows, !key_says_status),
         remaining: quality::remaining_tip(bar),
         sideways: data.room.wide(),
     };
