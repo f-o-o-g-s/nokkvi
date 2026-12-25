@@ -34,13 +34,15 @@ impl SongsPage {
             SongsMessage::SlotList(msg) => {
                 use crate::widgets::SlotListPageMessage;
 
-                // For navigate up/down and set-offset, we need to trigger artwork loading
-                // after the state mutation. Detect these cases before delegating.
+                // For navigate up/down, set-offset and a click on an album's header, we
+                // need to trigger artwork loading after the state mutation. Detect these
+                // cases before delegating.
                 let needs_artwork_load = matches!(
                     msg,
                     SlotListPageMessage::NavigateUp
                         | SlotListPageMessage::NavigateDown
                         | SlotListPageMessage::SetOffset(_, _)
+                        | SlotListPageMessage::SelectRange(_, _)
                 );
                 match self.common.handle(msg, total_items) {
                     SlotListPageAction::ActivateCenter(force) => {
@@ -148,14 +150,13 @@ impl SongsPage {
             SongsMessage::AlbumMenuAction(items, entry) => {
                 // A row menu acts on the selection its row is in, so the album
                 // is ticked and the entry runs on its first song. Ticked
-                // whole already, with others or not, the ticks stay.
+                // whole already, with others or not, the ticks stay. The cursor
+                // stays too, as it does for a row's menu.
                 let ticked = &self.common.slot_list.selected_indices;
                 if !items.clone().all(|item| ticked.contains(&item)) {
-                    self.common.handle_range_click(
-                        items.clone(),
-                        total_items,
-                        iced::keyboard::Modifiers::empty(),
-                    );
+                    self.common.clear_multi_selection();
+                    let ticked = &mut self.common.slot_list.selected_indices;
+                    ticked.extend(items.clone());
                 }
                 (
                     Task::none(),
@@ -219,8 +220,6 @@ impl SongsPage {
             .map_or(SongsAction::None, SongsAction::Row)
     }
 
-    /// Convert SortMode to API string for ViewModel.
-    /// Thin shim — the unified mapping lives in `views/sort_api.rs`.
     /// Whether the songs of an album stand together in the sort now: what
     /// Album Headers need.
     pub(crate) fn sorted_by_album(&self) -> bool {
@@ -235,6 +234,8 @@ impl SongsPage {
         self.list_columns.has(SongsListColumn::AlbumHeaders) && self.sorted_by_album()
     }
 
+    /// Convert SortMode to API string for ViewModel.
+    /// Thin shim — the unified mapping lives in `views/sort_api.rs`.
     pub fn sort_mode_to_api_string(sort_mode: SortMode) -> &'static str {
         super::super::sort_api::sort_mode_to_api_string(crate::View::Songs, sort_mode)
     }

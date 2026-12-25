@@ -214,6 +214,16 @@ fn a_headers_menu_takes_the_album() {
     assert_eq!(queued(&[]), 3);
     assert_eq!(queued(&[2]), 3);
     assert_eq!(queued(&[1, 2, 3, 9]), 4);
+    // As a row's menu does, it leaves the cursor where it is.
+    let mut app = app(ListRowHeight::OneLine);
+    songs(
+        &mut app,
+        SlotListPageMessage::SetOffset(9, Modifiers::default()),
+    );
+    let add = SongsMessage::AlbumMenuAction(1..4, LibraryContextEntry::AddToQueue);
+    let rows = app.library.songs.to_vec();
+    let _ = app.songs_page.update(add, &rows);
+    assert_eq!(app.songs_page.common.get_center_item_index(44), Some(9));
     // Every entry of it is one that takes the ticks.
     let entries = batch_entries();
     let acts = entries
@@ -240,6 +250,21 @@ fn a_click_on_a_header_ticks_the_album() {
     let (_, action) = app.songs_page.update(enter, &songs);
     assert!(
         matches!(&action, SongsAction::PlaySelection(items, false) if items.items.len() == 3),
+        "{action:?}"
+    );
+}
+
+/// The click moves the cursor to the album's first song, so the large cover
+/// beside the list is that album's from then on.
+#[test]
+fn a_click_on_a_header_asks_for_the_albums_large_cover() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    let rows = app.library.songs.to_vec();
+    let click = SlotListPageMessage::SelectRange(1..4, Modifiers::default());
+    let (_, action) = app.songs_page.update(SongsMessage::SlotList(click), &rows);
+    assert!(
+        matches!(&action, SongsAction::LoadLargeArtwork(key) if key == "thief"),
         "{action:?}"
     );
 }
