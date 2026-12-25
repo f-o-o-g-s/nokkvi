@@ -484,7 +484,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
             row: None,
             choices: &[],
             default: Some(PaneSettingValue::Toggle(
-                VisualizerConfig::default().card_over_cover,
+                VisualizerConfig::shipped().card_over_cover,
             )),
         }),
         // On by default: Reset to Defaults gives the pane the layer back.

@@ -174,7 +174,7 @@ pub struct SettingDef {
 /// A row has no default of its own: the tab's `shipped:` expression builds
 /// the `data_type` a fresh install shows (from
 /// [`shipped_live_settings`](crate::services::settings_tables::shipped_live_settings)
-/// or `VisualizerConfig::default()`), and the row resets to its `read_field`
+/// or `VisualizerConfig::shipped()`), and the row resets to its `read_field`
 /// over that. Before 2026-12-12 each row carried a hand-written `default:`,
 /// and three had reset to another value than a fresh install has since June.
 #[macro_export]

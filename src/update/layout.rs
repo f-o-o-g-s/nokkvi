@@ -4150,6 +4150,8 @@ impl Nokkvi {
         self.settings.player_bar_over_cover_auto_hide = startup.player_bar_over_cover_auto_hide;
         self.settings.player_bar_menu_modes = startup.player_bar_menu_modes.clone();
         self.settings.player_bar_show_active_modes = startup.player_bar_show_active_modes;
+        // For the light mode switch before a login (`write_light_mode`).
+        self.settings.visualizer = startup.visualizer.clone();
         self.restore_columns(startup);
         self.current_view = View::from_start_view_name(&startup.start_view).unwrap_or(View::Queue);
         self.rebuild_panes_if_news(&startup.pane_layout);

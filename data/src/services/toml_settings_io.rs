@@ -647,7 +647,7 @@ impl Patch {
 /// `f32` prints (`0.6`, not `0.6000000238418579`). A float that doesn't
 /// survive the trip through `f32` exactly is an `f64` and stays as it is. A
 /// file's `0.6` then compares equal to memory's and is left as written.
-fn tidy_floats(value: toml::Value) -> toml::Value {
+pub(crate) fn tidy_floats(value: toml::Value) -> toml::Value {
     match value {
         toml::Value::Float(x) => {
             let narrow = x as f32;
@@ -842,8 +842,9 @@ fn write_sections(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) 
 
 /// Give a config.toml without `[settings]` the section as `live` has it, for a
 /// writer of one key: a section holding that key alone would say that every
-/// other one is as it was before new installs got their own look. A file that
-/// has the section is left alone.
+/// other one is as it was before new installs got their own look. The same goes
+/// for `[visualizer]`, which would stay out for good once `[settings]` is
+/// there. A file that has `[settings]` is left alone.
 pub fn ensure_settings_section(
     config_path: &std::path::Path,
     live: &crate::types::player_settings::LivePlayerSettings,
@@ -853,15 +854,17 @@ pub fn ensure_settings_section(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).context("Failed to read config.toml"),
     };
-    if parse_config(&content)?.get("settings").is_some() {
+    let on_file = parse_config(&content)?;
+    if on_file.get("settings").is_some() {
         return Ok(());
     }
     let settings = TomlSettings::from_player_settings_with_existing(live, None);
     let verbose = live.verbose_config == crate::types::player_settings::VerboseConfig::On;
-    write_sections(
-        config_path,
-        &[SectionWrite::settings(&settings, verbose, None)?],
-    )
+    let mut sections = vec![SectionWrite::settings(&settings, verbose, None)?];
+    if on_file.get("visualizer").is_none() {
+        sections.push(SectionWrite::visualizer(&live.visualizer, verbose, None)?);
+    }
+    write_sections(config_path, &sections)
 }
 
 /// Write the `[settings]` section to config.toml, preserving all other content.
@@ -1037,7 +1040,7 @@ pub struct AllSections<'a> {
     pub hotkeys: &'a HotkeyConfig,
     pub views: &'a TomlViewPreferences,
     /// `None` leaves `[visualizer]` as the file has it (the startup
-    /// migration, which only exports what redb holds).
+    /// migration of someone's settings, which only exports what redb holds).
     pub visualizer: Option<&'a VisualizerConfig>,
     pub verbose: bool,
     /// The `Clean` mode: the comments inside `[visualizer]` go too (the
@@ -2151,6 +2154,17 @@ volume_normalization = true
             let read: TomlSettings = doc["settings"].clone().try_into().expect("settings");
             assert_eq!(read.pane_layout, live.pane_layout);
             assert_eq!(read.rounded_mode, live.rounded_mode);
+            let bars: crate::types::visualizer_config::VisualizerConfig =
+                doc["visualizer"].clone().try_into().expect("bars");
+            assert_eq!(bars, live.visualizer);
+
+            // A `[visualizer]` of theirs is not written over.
+            let theirs = "[visualizer]\nopacity = 0.4\n";
+            std::fs::write(&path, theirs).expect("seed");
+            super::super::ensure_settings_section(&path, &live).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            let doc: toml::Table = toml::from_str(&text).expect("parse");
+            assert_eq!(doc["visualizer"].as_table().map(toml::Table::len), Some(1));
 
             let theirs = "[settings]\nseek_step_secs = 12\n";
             std::fs::write(&path, theirs).expect("seed");

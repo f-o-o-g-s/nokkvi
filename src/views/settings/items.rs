@@ -477,11 +477,11 @@ mod tests {
 
     #[test]
     fn visualizer_items_defaults_match_config() {
-        let config = VisualizerConfig::default();
+        let config = VisualizerConfig::shipped();
         let theme = nokkvi_data::types::theme_file::ThemeFile::default();
         let entries = build_visualizer_items(&config, &theme, "everforest");
 
-        // When built from defaults, value should equal default for every item
+        // When built from what a new install has, value should equal default for every item
         // (skip __ sentinel keys — they're action buttons, not config values)
         for entry in &entries {
             if let SettingsEntry::Item(item) = entry {
@@ -492,7 +492,7 @@ mod tests {
                 let default_display = item.default.display();
                 assert_eq!(
                     val_display, default_display,
-                    "Setting '{}' value ({}) != default ({}) when built from VisualizerConfig::default()",
+                    "Setting '{}' value ({}) != default ({}) when built from VisualizerConfig::shipped()",
                     item.key, val_display, default_display
                 );
             }

@@ -1036,6 +1036,22 @@ impl Default for VisualizerConfig {
 }
 
 impl VisualizerConfig {
+    /// What a new install starts with, and what Reset to Default gives: a few
+    /// wide bars, which read as bars on a cover and still fit the card.
+    /// [`Self::default`] is what a key missing from `[visualizer]` means, and
+    /// that never changes (`an_absent_key_never_changes_its_meaning`).
+    pub fn shipped() -> Self {
+        Self {
+            bars: BarsConfig {
+                max_bars: 24,
+                bar_width_min: 6.0,
+                bar_spacing: 5.0,
+                ..BarsConfig::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// Validate and clamp values to valid ranges
     pub fn validate(&mut self) {
         self.noise_reduction = finite_clamp64(self.noise_reduction, 0.0, 1.0);
@@ -1134,6 +1150,35 @@ pub struct ConfigFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The frozen copy of what a key left out of `[visualizer]` means, for
+    /// everyone who never touched that setting. A new setting adds its line
+    /// here; a line already here stays as it is, and a different start for new
+    /// installs goes into `VisualizerConfig::shipped()` alone.
+    #[test]
+    fn an_absent_key_never_changes_its_meaning() {
+        let frozen: toml::Table =
+            toml::from_str(include_str!("../services/testdata/absent_visualizer.toml"))
+                .expect("the frozen copy");
+        let now = crate::services::toml_settings_io::tidy_floats(
+            toml::Value::try_from(VisualizerConfig::default()).expect("serialize"),
+        );
+        assert_eq!(toml::Value::Table(frozen), now);
+    }
+
+    /// Those settings alone differ for a new install, and a load leaves them
+    /// as they are.
+    #[test]
+    fn a_new_install_differs_from_an_empty_section_only_in_its_bar_sizes() {
+        let mut expected = VisualizerConfig::default();
+        expected.bars.max_bars = 24;
+        expected.bars.bar_width_min = 6.0;
+        expected.bars.bar_spacing = 5.0;
+        assert_eq!(VisualizerConfig::shipped(), expected);
+        let mut loaded = VisualizerConfig::shipped();
+        loaded.validate();
+        assert_eq!(loaded, expected);
+    }
 
     /// The names config.toml holds for the card's settings, and what an older
     /// or a wrong file gets.

@@ -128,6 +128,9 @@ impl SettingsManager {
         }
         let migrate = needs_migration(&sections);
         let sections = sections.unwrap_or_default();
+        // Neither file says nokkvi ran here before, so the visualizer is a new
+        // install's too, written out below like the rest of its look.
+        let new_visualizer = first_run && migrate && sections.visualizer.is_none();
         manager.load_notice = sections.load_notice();
         tracing::debug!(
             "⚙️ [SETTINGS] TOML sections: [settings]={}, [hotkeys]={}, [views]={}",
@@ -151,7 +154,11 @@ impl SettingsManager {
         if let Some(tv) = sections.views {
             manager.settings.views = tv.to_all_view_prefs().into();
         }
-        manager.visualizer = sections.visualizer.unwrap_or_default();
+        manager.visualizer = if new_visualizer {
+            crate::types::visualizer_config::VisualizerConfig::shipped()
+        } else {
+            sections.visualizer.unwrap_or_default()
+        };
 
         // Phase 3a: the `[hotkeys]` table still names a default that has moved
         // (every `verbose_config = "on"` file written before the move does).
@@ -169,7 +176,7 @@ impl SettingsManager {
         // Phase 3b: Migration — if config.toml had no [settings], export redb values
         if migrate {
             tracing::info!("No [settings] section in config.toml — migrating from redb");
-            if let Err(e) = manager.write_all_toml(false) {
+            if let Err(e) = manager.write_all_toml(new_visualizer) {
                 tracing::error!("Failed to migrate settings to config.toml: {e}");
             }
         }
@@ -415,12 +422,15 @@ impl SettingsManager {
     }
 
     /// Restore Defaults on the Visualizer tab: every visualizer setting back
-    /// to its default, in memory and in config.toml. What nokkvi doesn't model
+    /// to what a new install has, in memory and in config.toml. What nokkvi doesn't model
     /// in `[visualizer]` (the old color palettes) and the comments stay.
     /// A write that fails changes nothing, memory included, so a reload
     /// can't put the old values back behind a reset the user saw land.
     pub fn reset_visualizer(&mut self) -> Result<()> {
-        let previous = std::mem::take(&mut self.visualizer);
+        let previous = std::mem::replace(
+            &mut self.visualizer,
+            crate::types::visualizer_config::VisualizerConfig::shipped(),
+        );
         let written = self.write_visualizer_toml(None);
         if written.is_err() {
             self.visualizer = previous;
@@ -430,7 +440,7 @@ impl SettingsManager {
 
     /// Write `[settings]`, `[hotkeys]` and `[views]` at once, and
     /// `[visualizer]` too when `visualizer` (the startup migration leaves it
-    /// as the file has it). Under `Clean` a written `[visualizer]` loses its
+    /// as the file has it, unless this is a new install). Under `Clean` a written `[visualizer]` loses its
     /// comments.
     fn write_all_toml(&self, visualizer: bool) -> Result<()> {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
@@ -1971,14 +1981,16 @@ fn saved_at(db_path: &std::path::Path) -> Option<TomlSettings> {
 }
 
 /// config.toml's `[settings]` (`config`) over what a fresh install has, clamped
-/// as a load clamps them.
+/// as a load clamps them; a fresh install's own with `None`. The visualizer is
+/// what no `[visualizer]` means: the file's own comes with the settings load.
 pub fn startup_live_settings(
     config: Option<&TomlSettings>,
 ) -> crate::types::player_settings::LivePlayerSettings {
+    let Some(ts) = config else {
+        return crate::services::settings_tables::shipped_live_settings();
+    };
     let mut p = crate::types::settings::PersistedPlayerSettings::default();
-    if let Some(ts) = config {
-        apply_toml_settings_to_internal(ts, &mut p);
-    }
+    apply_toml_settings_to_internal(ts, &mut p);
     crate::services::settings_tables::live_from_persisted(
         &p,
         &crate::types::visualizer_config::VisualizerConfig::default(),
@@ -4639,6 +4651,83 @@ mod reload_tests {
         assert_eq!(
             written["pane_layout"].as_str(),
             Some(crate::types::pane_layout::SHIPPED_LAYOUT)
+        );
+    }
+
+    /// The bars a new install starts with are written out too. Whoever used
+    /// nokkvi before keeps theirs, and so does a `[visualizer]` that was
+    /// written by hand before the first launch.
+    #[test]
+    fn a_new_install_writes_out_the_bars_it_starts_with() {
+        use crate::types::visualizer_config::VisualizerConfig;
+
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let used_before = |redb: &std::path::Path| {
+            StateStorage::new(redb.to_path_buf())
+                .and_then(|storage| {
+                    storage.save(
+                        crate::services::storage_keys::USER_SETTINGS,
+                        &UserSettings::default(),
+                    )
+                })
+                .expect("save");
+        };
+        let mut by_hand = VisualizerConfig::default();
+        by_hand.bars.max_bars = 90;
+        for (config, before, starts) in [
+            (
+                "server_url = \"http://a\"\n",
+                false,
+                VisualizerConfig::shipped(),
+            ),
+            (
+                "server_url = \"http://a\"\n",
+                true,
+                VisualizerConfig::default(),
+            ),
+            (
+                "[settings]\nlight_mode = true\n",
+                false,
+                VisualizerConfig::default(),
+            ),
+            ("[settings\n", false, VisualizerConfig::default()),
+            ("[visualizer.bars]\nmax_bars = 90\n", false, by_hand),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+            std::fs::write(&path, config).expect("seed");
+            if before {
+                used_before(&redb);
+            }
+            let first = opened(&redb, &path);
+            assert_eq!(*first.visualizer(), starts, "{config}, before: {before}");
+            assert_eq!(first.get_player_settings().visualizer, starts);
+            drop(first);
+            assert_eq!(*opened(&redb, &path).visualizer(), starts, "{config}");
+        }
+    }
+
+    /// Restore Defaults gives an old user the bars a new install has, and they
+    /// hold through a restart.
+    #[test]
+    fn restore_defaults_gives_the_bars_a_new_install_has() {
+        use crate::types::visualizer_config::VisualizerConfig;
+
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+        std::fs::write(
+            &path,
+            "[settings]\nlight_mode = true\n\n[visualizer]\nopacity = 0.4\n",
+        )
+        .expect("seed");
+        let mut mgr = opened(&redb, &path);
+        mgr.reset_visualizer().expect("reset");
+        assert_eq!(*mgr.visualizer(), VisualizerConfig::shipped());
+        drop(mgr);
+        assert_eq!(
+            *opened(&redb, &path).visualizer(),
+            VisualizerConfig::shipped()
         );
     }
 

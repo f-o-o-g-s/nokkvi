@@ -27,7 +27,7 @@ All notable changes to this project will be documented in this file.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
-- New installs start with the Gallery layout, the Albums queue and fewer columns; if you already use nokkvi, your setup stays as it is.
+- New installs start with the Gallery layout, the Albums queue, fewer columns and wider visualizer bars; your own setup stays as it is.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed

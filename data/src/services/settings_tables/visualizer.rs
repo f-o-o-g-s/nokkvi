@@ -29,9 +29,9 @@
 //! emits. `every_visualizer_macro_row_dispatches` pins the
 //! row-value ↔ dispatch-arm agreement for every entry.
 //!
-//! Each row resets to its `read_field` over `VisualizerConfig::default()`
-//! (the table's `shipped:`), so the row defaults can never drift from the
-//! config defaults.
+//! Each row resets to its `read_field` over `VisualizerConfig::shipped()`
+//! (the table's `shipped:`), so the row defaults can never drift from what a
+//! new install starts with.
 
 use crate::{
     define_settings,
@@ -57,7 +57,7 @@ define_settings! {
     dump_fn: dump_visualizer_tab_player_settings,
     write_fn: write_visualizer_tab_toml,
     shipped: crate::types::settings_data::VisualizerSettingsData::from(
-        &crate::types::visualizer_config::VisualizerConfig::default(),
+        &crate::types::visualizer_config::VisualizerConfig::shipped(),
     ),
     settings: [
         // -- Frame ---------------------------------------------------------------

@@ -90,13 +90,13 @@ pub fn live_from_persisted(
 }
 
 /// What a fresh install runs with: [`PersistedPlayerSettings::default`] and
-/// [`VisualizerConfig::default`], projected as a load projects them. Every
+/// [`VisualizerConfig::shipped`], projected as a load projects them. Every
 /// Settings row resets to its value here (`define_settings!`'s `shipped:`),
 /// and the UI starts from it before the first load.
 pub fn shipped_live_settings() -> LivePlayerSettings {
     live_from_persisted(
         &PersistedPlayerSettings::default(),
-        &VisualizerConfig::default(),
+        &VisualizerConfig::shipped(),
     )
 }
 
@@ -108,7 +108,6 @@ mod reset_tests {
             GeneralSettingsData, InterfaceSettingsData, PlaybackSettingsData,
             VisualizerSettingsData,
         },
-        visualizer_config::VisualizerConfig,
     };
 
     fn default_of(entries: Vec<SettingsEntry>, key: &str) -> String {
@@ -161,7 +160,7 @@ mod reset_tests {
                 &live,
             )),
             super::visualizer::build_visualizer_tab_settings_items(&VisualizerSettingsData::from(
-                &VisualizerConfig::default(),
+                &live.visualizer,
             )),
         ];
         let mut rows = 0;
