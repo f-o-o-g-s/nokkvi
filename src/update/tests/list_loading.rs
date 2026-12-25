@@ -844,6 +844,102 @@ fn a_new_sort_starts_at_the_top_and_a_reload_keeps_its_rows() {
     assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
 }
 
+/// The user scrolls on through loaded rows while a reload from the top is on
+/// its way. Landed as it is, it cut the list down to its few rows and turned
+/// those on show into bare numbers. It is asked for again, as far down as the
+/// list is now, once: a user who never rests would else wait for ever.
+#[test]
+fn a_reload_that_falls_short_is_asked_for_again_once() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let scroll_to = |app: &mut Nokkvi, row: usize| {
+        let layout = view(app).layout();
+        let y = layout.total_height() * row as f64 / layout.item_count() as f64;
+        send(app, ScrollListBy((y - view(app).scroll()) as f32));
+    };
+    let scrolled = |loaded: usize| {
+        let mut app = songs_list(TOTAL);
+        (app.library.songs).set_first_page(songs(0, 0..loaded), TOTAL);
+        app.resync_slot_counts();
+        app
+    };
+    let mut app = scrolled(8 * PAGE);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 1_500);
+    let at = view(&app).scroll();
+    let _ = app.update(first);
+    assert_eq!(app.library.songs.len(), 8 * PAGE, "it landed");
+    assert_eq!(view(&app).scroll(), at);
+    assert!(app.library.songs.is_loading(), "not asked for again");
+    app.library.songs.set_loading(false);
+    let second = reload_goes_out(&mut app);
+    scroll_to(&mut app, 3_000);
+    let _ = app.update(second);
+    assert_eq!(app.library.songs.len(), 4 * PAGE, "again and again");
+
+    // Its next one has its own second chance.
+    let mut app = scrolled(8 * PAGE);
+    for _ in 0..2 {
+        send(&mut app, ScrollListTo(0.0));
+        rest(&mut app);
+        app.library.songs.set_loading(false);
+        let first = reload_goes_out(&mut app);
+        scroll_to(&mut app, 1_500);
+        let _ = app.update(first);
+        assert_eq!(app.library.songs.len(), 8 * PAGE, "it landed");
+        app.library.songs.set_loading(false);
+        let second = reload_goes_out(&mut app);
+        let _ = app.update(second);
+        assert_eq!(app.library.songs.len(), 4 * PAGE);
+        (app.library.songs).set_first_page(songs(0, 0..8 * PAGE), TOTAL);
+        app.resync_slot_counts();
+    }
+
+    // Too far down for a reload: the list keeps its rows, as for any event.
+    let mut app = scrolled(12_000);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 11_000);
+    let _ = app.update(first);
+    assert_eq!(app.library.songs.len(), 12_000);
+    assert!(!app.library.songs.is_loading());
+    assert_eq!(app.list_loading.songs.asked_again, None);
+
+    // Nothing is lost: the rows on show were not here, or are gone from the
+    // server too.
+    let mut app = scrolled(PAGE);
+    let first = reload_goes_out(&mut app);
+    scroll_to(&mut app, 3_000);
+    let _ = app.update(first);
+    assert_eq!(app.list_loading.songs.asked_again, None);
+    let mut app = scrolled(8 * PAGE);
+    scroll_to(&mut app, 1_500);
+    first_page(&mut app, 0, 40, 40, true);
+    assert_eq!(app.library.songs.len(), 40);
+}
+
+/// The same for an album opened while the reload was out: it would close.
+#[test]
+fn a_reload_that_lacks_the_open_album_is_asked_for_again() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = albums_list();
+    let total = 4 * PAGE;
+    (app.library.albums).set_first_page(albums_indexed(total), total);
+    app.resync_slot_counts();
+    let _ = app.update(Message::Albums(AlbumsMessage::FocusAndExpand(900)));
+    app.albums_page.common.slot_list.set_offset(3, total);
+    let message = crate::app_message::AlbumsLoaderMessage::Loaded {
+        result: Ok(albums_indexed(PAGE)),
+        total_count: total,
+        background: true,
+        anchor_id: None,
+        replace: None,
+    };
+    let _ = app.update(Message::AlbumsLoader(message));
+    assert_eq!(app.library.albums.len(), total, "it landed");
+    assert!(app.library.albums.is_loading(), "not asked for again");
+    let id = app.library.albums[900].id.clone();
+    assert!(app.albums_page.expansion.takes_children(&id), "closed");
+}
+
 /// A server event while a sort or a search loads: its reload outranks that and
 /// brings the rows the user waits for, so they start at the top as well, in the
 /// slots too. They came up scrolled to where the order before was left.
@@ -1529,7 +1625,17 @@ fn random_moves_never_leave_a_loading_list_broken() {
                         Message::SongsLoader(SongsLoaderMessage::Loaded { .. })
                     );
                     let cursor = app.songs_page.common.slot_list.cursor();
+                    let shows_rows = |app: &Nokkvi| {
+                        let list = app.songs_page.common.slot_list.list()?;
+                        let shown = list.viewport().visible_items();
+                        Some(shown.end <= app.library.songs.len())
+                    };
+                    let showed = shows_rows(&app) == Some(true);
+                    let first = app.list_loading.songs.asked_again.is_none();
                     let _ = app.update(answer);
+                    if is_reload && showed && first && !list.albums {
+                        assert_eq!(shows_rows(&app), Some(true), "rows lost: {trail}");
+                    }
                     // What waited for a row can move it, as it runs.
                     let list = app.songs_page.common.slot_list.list().is_some();
                     if is_reload && list && waited.is_none() {

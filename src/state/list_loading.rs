@@ -20,6 +20,9 @@ pub struct ListAsks {
     /// A background reload came while rows were on their way: it runs once
     /// they are here, so it covers them.
     pub reload_waits: Option<PageSlot>,
+    /// A background reload fell short of the rows on show and was asked for
+    /// again: the next answer lands, however few rows it brings.
+    pub asked_again: Option<PageSlot>,
     /// The sort, search or refresh that was to replace these rows failed. They
     /// stay on show, but the view asks for another list by now: the next
     /// request is for that one, from its top.

@@ -591,8 +591,46 @@ impl Nokkvi {
         if waits != Some(now) || T::page_common(self).current_sort_mode == SortMode::Random {
             return None;
         }
-        let reload = self.background_reload::<T>()?;
-        Some(T::load_list(self, Some(reload)))
+        let reload = self.background_reload::<T>();
+        if reload.is_none() {
+            // Too far down for one by now: the list keeps its rows.
+            T::asks(&mut self.list_loading).asked_again = None;
+        }
+        Some(T::load_list(self, Some(reload?)))
+    }
+
+    /// Whether the `rows` rows a background reload brings, of `total`, lack
+    /// some of the loaded ones a list has on show by now, or its open row: the
+    /// user went on while it was out. Landed, it would turn them into bare
+    /// numbers. It is sent again instead, as far down as the list is now
+    /// ([`Self::list_loads`]), once: the answer to that one lands.
+    pub(super) fn reload_falls_short<T: LoaderTarget + ListTarget>(
+        &mut self,
+        rows: usize,
+        total: usize,
+    ) -> bool {
+        let library = T::library(self);
+        let (now, loaded) = (library.page_slot(0), library.loaded_count());
+        let Some(list) = T::page_common(self).slot_list.list() else {
+            return false;
+        };
+        let view = list.viewport();
+        let shown = view.visible_items();
+        let own = |item: usize| view.layout().own_row(item);
+        let on_show = !shown.is_empty()
+            && own(shown.start) < loaded
+            && own(shown.end - 1).min(loaded.saturating_sub(1)) >= rows;
+        let lacks = rows < total && (on_show || T::last_open(self) >= Some(rows));
+        let Some(asks) = self.list_loading.asks_of(T::VIEW) else {
+            return false;
+        };
+        if asks.asked_again.take() == Some(now) || !lacks {
+            return false;
+        }
+        asks.asked_again = Some(now);
+        asks.reload_waits = Some(now);
+        T::library_mut(self).set_loading(false);
+        true
     }
 
     /// The end of every update: run what waited for a row, then ask the server
