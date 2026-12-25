@@ -2183,8 +2183,9 @@ volume_normalization = true
             let write = SectionWrite::settings(&moved_layout(), false, None).expect("section");
             write_sections(&path, std::slice::from_ref(&write)).expect("write");
             let text = std::fs::read_to_string(&path).expect("read");
+            let format = crate::services::config_format::CONFIG_FORMAT;
             assert!(
-                text.starts_with("theme = \"svalbard\"\nconfig_format = 1\n"),
+                text.starts_with(&format!("theme = \"svalbard\"\nconfig_format = {format}\n")),
                 "{text}"
             );
 

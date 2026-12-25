@@ -23,8 +23,9 @@ pub(crate) use nokkvi_data::types::queue_sort_mode::QueueSortMode;
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
-        player_settings::{QueueLayout, QueueRowHeight},
-        queue_list_columns::{QueueListColumn, QueueListColumns},
+        list_columns::{QueueListColumn, QueueListColumns},
+        name_set::Named as _,
+        player_settings::{ListRowHeight, ListSpacing, QueueLayout},
     },
 };
 
@@ -121,7 +122,7 @@ pub struct QueuePage {
 
 // The columns Slots can hide, in columns-dropdown order (declaration order ==
 // dropdown order via `dropdown_entries`). The title and the artist always show
-// there; List and Albums have a set of their own (`QueueListColumns`).
+// there; List and Albums have a set of their own (`QueueListColumn`).
 super::define_view_columns! {
     QueueColumn => QueueColumnVisibility {
         Select("Select"): select = false => set_queue_show_select @ queue_show_select,
@@ -171,7 +172,7 @@ impl QueuePage {
                 artist: true,
             },
             QueueLayout::List | QueueLayout::Albums => {
-                for column in QueueListColumn::ALL {
+                for &column in QueueListColumn::ALL {
                     if let Some(slots) = slots_column(column) {
                         columns.set(slots, self.list_column_shows(column));
                     }
@@ -227,9 +228,6 @@ pub struct QueueToolbarData<'a> {
     pub sync_at: Option<iced::Rectangle>,
     /// The Queue Layout setting, which the layout button shows and steps.
     pub layout: QueueLayout,
-    /// The Queue Row Height setting, which the columns menu shows and sets in
-    /// List and Albums.
-    pub row_height: QueueRowHeight,
 }
 
 /// The playlist the queue's toolbar names.
@@ -455,8 +453,9 @@ pub enum QueueMessage {
     AlbumMenuAction(std::ops::Range<usize>, QueueContextEntry),
     /// The toolbar's layout button, with the layout to change to.
     SetLayout(QueueLayout),
-    /// The columns menu's Row Height, in List and Albums.
-    SetRowHeight(QueueRowHeight),
+    /// The columns menu's Row Height and Spacing, in List and Albums.
+    SetRowHeight(ListRowHeight),
+    SetSpacing(ListSpacing),
 
     // Drag-and-drop reordering
     DragReorder(DragEvent),
@@ -569,8 +568,9 @@ pub enum QueueAction {
     RemoveFromQueue(Vec<u64>),
     /// Change and save the Queue Layout setting.
     SetLayout(QueueLayout),
-    /// Change and save the Queue Row Height setting.
-    SetRowHeight(QueueRowHeight),
+    /// Change and save the List Row Height setting, and the List Spacing.
+    SetRowHeight(ListRowHeight),
+    SetSpacing(ListSpacing),
     /// Remove every later copy of a song from the WHOLE queue (the page only
     /// sees the filtered rows under a search). The backend picks the rows
     /// from the live play cursor, keeping its row as the song's copy, and

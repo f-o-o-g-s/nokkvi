@@ -446,6 +446,9 @@ impl Nokkvi {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Playlists) {
             return task;
         }
+        if let views::PlaylistsMessage::List(pick) = msg {
+            return self.handle_list_menu(pick);
+        }
         let (cmd, action) =
             self.playlists_page
                 .update(msg, self.library.playlists.len(), &self.library.playlists);

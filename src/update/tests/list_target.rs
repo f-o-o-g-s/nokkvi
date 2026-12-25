@@ -4,7 +4,7 @@
 //! them.
 
 use iced::keyboard::Modifiers;
-use nokkvi_data::types::{discography::ReleaseType, player_settings::QueueRowHeight};
+use nokkvi_data::types::{discography::ReleaseType, player_settings::ListRowHeight};
 
 use super::discography::typed;
 use crate::{
@@ -31,9 +31,9 @@ use crate::{
     },
 };
 
-fn as_list(row_height: QueueRowHeight) -> ListShape {
+fn as_list(row_height: ListRowHeight) -> ListShape {
     ListShape {
-        metrics: list_metrics(1.0, row_height),
+        metrics: list_metrics(1.0, row_height, Default::default()),
         albums: false,
     }
 }
@@ -80,7 +80,7 @@ fn app_of_lists(view: View) -> Nokkvi {
     }
 
     app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::List;
-    let shape = Some(as_list(QueueRowHeight::TwoLines));
+    let shape = Some(as_list(ListRowHeight::TwoLines));
     list::<AlbumsTarget>(&mut app, shape);
     list::<ArtistsTarget>(&mut app, shape);
     list::<SongsTarget>(&mut app, shape);
@@ -332,7 +332,7 @@ fn random_moves_never_leave_an_open_parent_broken() {
     // Row heights and bars are process-wide, and other tests change them.
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let slot = |message| Message::Artists(ArtistsMessage::SlotList(message));
-    let heights = [QueueRowHeight::OneLine, QueueRowHeight::TwoLines];
+    let heights = [ListRowHeight::OneLine, ListRowHeight::TwoLines];
 
     for seed in 0..60 {
         let mut dice = Dice(seed);
@@ -568,7 +568,7 @@ fn whole(app: &Nokkvi, row: usize) -> bool {
 /// Albums as a list of both row heights, 1000 pixels down.
 fn in_both_heights(test: impl Fn(Nokkvi)) {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    for height in QueueRowHeight::ALL {
+    for height in ListRowHeight::ALL {
         let mut app = app_of_lists(View::Albums);
         list::<AlbumsTarget>(&mut app, Some(as_list(height)));
         app.resync_slot_counts();
@@ -740,7 +740,7 @@ fn a_drag_on_an_album_header_takes_the_album() {
         seed_songs(&mut app, songs);
         let shape = ListShape {
             albums: true,
-            ..as_list(QueueRowHeight::TwoLines)
+            ..as_list(ListRowHeight::TwoLines)
         };
         list::<SongsTarget>(&mut app, Some(shape));
         app.resync_slot_counts();

@@ -13,6 +13,7 @@
 
 use iced::Rectangle;
 
+use super::list_menu::ListToolbar;
 use crate::widgets::{library_filter_trigger::LibraryPicker, view_header::ToolbarRoom};
 
 /// The part every toolbar shares.
@@ -33,6 +34,8 @@ pub struct ToolbarData {
     pub in_browsing_panel: bool,
     /// The columns button's bounds while its menu is open.
     pub columns_at: Option<Rectangle>,
+    /// Whether the view is a list, and what every list is drawn with.
+    pub list: ListToolbar,
     /// The library picker, on the one toolbar that carries it
     /// (`Nokkvi::library_picker`).
     pub library_picker: Option<LibraryPicker>,

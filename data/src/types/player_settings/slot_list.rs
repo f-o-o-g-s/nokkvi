@@ -147,13 +147,13 @@ impl QueueLayout {
 }
 
 define_labeled_enum! {
-    /// How many lines a song takes in the Queue's List and Albums layouts (one
-    /// under an album header, either way).
+    /// How many lines a row takes in every list, the Queue's List and Albums and
+    /// the library views' (one under a header, either way).
     ///
     /// Serializes to snake_case strings for redb storage.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
-    pub enum QueueRowHeight {
+    pub enum ListRowHeight {
         /// A short row, the artist beside the title.
         OneLine { label: "One Line", wire: "one_line" },
         /// A tall row, the artist under the title.
@@ -162,8 +162,47 @@ define_labeled_enum! {
     }
 }
 
-impl QueueRowHeight {
+impl ListRowHeight {
     pub const ALL: [Self; 2] = [Self::OneLine, Self::TwoLines];
+}
+
+define_labeled_enum! {
+    /// The room a row of a list has on top of what its letters need: air and a
+    /// larger cover. The letters stay (Row Density is theirs).
+    ///
+    /// Serializes to snake_case strings for redb storage.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ListSpacing {
+        /// What the letters need: the most rows.
+        #[default]
+        Tight { label: "Tight", wire: "tight" },
+        Medium { label: "Medium", wire: "medium" },
+        /// The largest covers.
+        Roomy { label: "Roomy", wire: "roomy" },
+    }
+}
+
+impl ListSpacing {
+    pub const ALL: [Self; 3] = [Self::Tight, Self::Medium, Self::Roomy];
+
+    /// Pixels a row of one line gains, whatever the density.
+    pub fn one_line_pixels(self) -> u8 {
+        match self {
+            Self::Tight => 0,
+            Self::Medium => 6,
+            Self::Roomy => 12,
+        }
+    }
+
+    /// Pixels a row of two lines gains.
+    pub fn two_line_pixels(self) -> u8 {
+        match self {
+            Self::Tight => 0,
+            Self::Medium => 10,
+            Self::Roomy => 20,
+        }
+    }
 }
 
 impl SlotRowHeight {
@@ -177,8 +216,8 @@ impl SlotRowHeight {
         }
     }
 
-    /// Pixel height of a one-line song at this density
-    /// ([`QueueRowHeight::OneLine`]).
+    /// Pixel height of a one-line row at this density
+    /// ([`ListRowHeight::OneLine`]).
     pub fn one_line_pixels(self) -> u8 {
         match self {
             Self::Compact => 28,
@@ -283,10 +322,14 @@ mod tests {
     }
 
     #[test]
-    fn queue_row_height_label_roundtrip_and_default() {
-        for height in QueueRowHeight::ALL {
-            assert_eq!(QueueRowHeight::from_label(height.as_label()), height);
+    fn the_lists_row_height_and_spacing_roundtrip_by_label() {
+        for height in ListRowHeight::ALL {
+            assert_eq!(ListRowHeight::from_label(height.as_label()), height);
         }
-        assert_eq!(QueueRowHeight::default(), QueueRowHeight::TwoLines);
+        assert_eq!(ListRowHeight::default(), ListRowHeight::TwoLines);
+        for spacing in ListSpacing::ALL {
+            assert_eq!(ListSpacing::from_label(spacing.as_label()), spacing);
+        }
+        assert_eq!(ListSpacing::default(), ListSpacing::Tight);
     }
 }

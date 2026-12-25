@@ -215,6 +215,7 @@ impl AlbumsPage {
                 // Routed up to root in `handle_albums` before this match runs.
                 | AlbumsMessage::OpenExternalUrl(_)
                 | AlbumsMessage::SetOpenMenu(_)
+ | AlbumsMessage::List(_)
                 | AlbumsMessage::Roulette
                 | AlbumsMessage::ArtworkColumnDrag(_)
                 | AlbumsMessage::ArtworkColumnVerticalDrag(_)

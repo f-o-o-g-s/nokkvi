@@ -4,8 +4,9 @@
 
 use iced::Size;
 use nokkvi_data::types::{
-    player_settings::{QueueLayout, QueueRowHeight},
-    queue_list_columns::{QueueListColumn, QueueListColumns},
+    list_columns::{ListColumn as _, QueueListColumn, QueueListColumns},
+    name_set::{NameSet, Named as _},
+    player_settings::{ListRowHeight, ListSpacing, QueueLayout},
 };
 
 use crate::{
@@ -61,10 +62,10 @@ fn shown(app: &Nokkvi, layout: QueueLayout) -> (QueueColumnVisibility, bool) {
     (shown.columns, shown.artist)
 }
 
-/// The menu's rows as the toolbar would draw them: the choice (title, label,
+/// The menu's rows as the toolbar would draw them: the choices (title, label,
 /// picked), the title over the ticks, and the ticks.
 type Menu = (
-    Option<(&'static str, Vec<(&'static str, bool)>)>,
+    Vec<(&'static str, Vec<(&'static str, bool)>)>,
     Option<&'static str>,
     Vec<(&'static str, bool)>,
 );
@@ -89,15 +90,19 @@ fn menu(app: &Nokkvi) -> Menu {
             .collect()
     };
     match menu.rows {
-        MenuRows::Checks(checks) => (None, None, ticks(checks)),
-        MenuRows::ChoiceAndChecks {
-            choice,
+        MenuRows::Checks(checks) => (vec![], None, ticks(checks)),
+        MenuRows::ChoicesAndChecks {
+            choices,
             group,
             checks,
         } => (
-            Some((choice.title, ticks(choice.options))),
+            (choices.into_iter())
+                .map(|choice| (choice.title, ticks(choice.options)))
+                .collect(),
             Some(group),
-            ticks(checks),
+            (checks.into_iter())
+                .map(|check| (check.label, check.checked))
+                .collect(),
         ),
         MenuRows::Actions(_) => panic!("a menu of commands"),
     }
@@ -155,7 +160,7 @@ fn list_and_albums_share_columns_that_leave_slots_alone() {
 /// else.
 #[test]
 fn each_list_tick_flips_its_own_column() {
-    for column in QueueListColumn::ALL {
+    for &column in QueueListColumn::ALL {
         let mut app = app_with(QueueLayout::Albums);
         let on = |app: &Nokkvi| {
             let (_, _, ticks) = menu(app);
@@ -176,7 +181,8 @@ fn each_list_tick_flips_its_own_column() {
 }
 
 /// In Slots the menu is the nine ticks it always was. In List and Albums the
-/// Row Height stands over the ten ticks those two share.
+/// Row Height and Spacing of every list stand over the ten ticks those two
+/// share.
 #[test]
 fn the_columns_menu_belongs_to_the_layout_on_screen() {
     let slots = QueueColumnVisibility::default();
@@ -187,7 +193,7 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
         .collect();
     assert_eq!(
         menu(&app_with(QueueLayout::Slots)),
-        (None, None, nine.clone())
+        (vec![], None, nine.clone())
     );
 
     // The same names in the same order, the artist after the stars.
@@ -196,15 +202,19 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
     for layout in LISTS {
         let mut app = app_with(layout);
         for (height, picks) in [
-            (QueueRowHeight::TwoLines, [false, true]),
-            (QueueRowHeight::OneLine, [true, false]),
+            (ListRowHeight::TwoLines, [false, true]),
+            (ListRowHeight::OneLine, [true, false]),
         ] {
-            app.settings.queue_row_height = height;
+            app.settings.list_row_height = height;
             let heights = vec![("One Line", picks[0]), ("Two Lines", picks[1])];
+            let spacings = vec![("Tight", true), ("Medium", false), ("Roomy", false)];
             assert_eq!(
                 menu(&app),
                 (
-                    Some(("Row Height", heights)),
+                    vec![
+                        ("Row Height in Every List", heights),
+                        ("Spacing in Every List", spacings)
+                    ],
                     Some("Columns in List and Albums"),
                     ten.clone()
                 ),
@@ -214,8 +224,8 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
     }
 }
 
-/// A tick and a Row Height leave the menu open, and the Settings row that shows
-/// the height is built again on the next visit.
+/// A tick, a Row Height and a Spacing leave the menu open, and the Settings row
+/// that shows the choice is built again on the next visit.
 #[test]
 fn the_columns_menu_stays_open_on_a_pick() {
     let mut app = app_with(QueueLayout::List);
@@ -223,16 +233,19 @@ fn the_columns_menu_stays_open_on_a_pick() {
         view: View::Queue,
         trigger_bounds: iced::Rectangle::default(),
     };
-    for message in [
-        QueueMessage::ToggleListColumn(QueueListColumn::Artist),
-        QueueMessage::SetRowHeight(QueueRowHeight::OneLine),
+    for (message, choice) in [
+        (
+            QueueMessage::ToggleListColumn(QueueListColumn::Artist),
+            false,
+        ),
+        (QueueMessage::SetRowHeight(ListRowHeight::OneLine), true),
+        (QueueMessage::SetSpacing(ListSpacing::Roomy), true),
     ] {
         app.open_menu = Some(open.clone());
         app.settings_page.config_dirty = false;
-        let height = matches!(message, QueueMessage::SetRowHeight(_));
         send(&mut app, message);
         assert_eq!(app.open_menu, Some(open.clone()));
-        assert_eq!(app.settings_page.config_dirty, height);
+        assert_eq!(app.settings_page.config_dirty, choice);
     }
 }
 
@@ -258,10 +271,10 @@ fn the_select_all_bar_follows_the_layouts_own_columns() {
 #[test]
 fn a_settings_load_brings_the_lists_columns() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let own = QueueListColumns::Own(vec!["stars".to_string()]);
+    let own = QueueListColumns::Own(NameSet(vec!["stars".to_string()]));
     let settings = nokkvi_data::types::player_settings::LivePlayerSettings {
         queue_list_columns: own.clone(),
-        queue_row_height: QueueRowHeight::OneLine,
+        list_row_height: ListRowHeight::OneLine,
         ..nokkvi_data::services::settings_tables::shipped_live_settings()
     };
     let mut loaded = test_app();
@@ -270,7 +283,7 @@ fn a_settings_load_brings_the_lists_columns() {
     launched.start_on_saved_look(&settings);
     for app in [loaded, launched] {
         assert_eq!(app.queue_page.list_columns, own);
-        assert_eq!(app.settings.queue_row_height, QueueRowHeight::OneLine);
+        assert_eq!(app.settings.list_row_height, ListRowHeight::OneLine);
     }
 }
 
@@ -406,7 +419,7 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
     use nokkvi_data::types::player_settings::RoundedMode;
 
     use crate::{
-        views::one_line_row::{OneLineColumns, OneLineSizes},
+        views::one_line_row::{RowSizes, SongCell, SongFigures, queue_song_columns},
         widgets::slot_list::{SlotListRowMetrics, slot_card_padding},
     };
     let mut renderer = software_renderer().await;
@@ -414,7 +427,7 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
     let prior = crate::theme::rounded_mode();
     let list = || {
         let mut app = app_with(QueueLayout::List);
-        app.settings.queue_row_height = QueueRowHeight::OneLine;
+        app.settings.list_row_height = ListRowHeight::OneLine;
         app.queue_page.column_visibility.genre = true;
         app.resync_slot_counts();
         app
@@ -449,11 +462,12 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
         let layout = view.viewport().layout();
         let card = slot_card_padding();
         let metrics = SlotListRowMetrics::from_row(layout.metrics().letters - card.y());
-        let sizes = OneLineSizes::of(layout, &metrics, card.x() > 0.0);
+        let sizes = RowSizes::new(layout.metrics().song, &metrics, card.x() > 0.0);
+        let figures = SongFigures::of(layout, layout.item_count(), &sizes);
         let ticked = app.queue_page.column_visibility;
         let row = least(&mut |width| {
-            OneLineColumns::of(width as f32, &sizes, &ticked, None)
-                .genre
+            queue_song_columns(width as f32, &sizes, &figures, &ticked, None)
+                .width_of(SongCell::Genre)
                 .is_some()
         });
         (drawn_at - row, card.x() as u32)

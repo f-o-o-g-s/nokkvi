@@ -259,6 +259,9 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
         ("bandwidth", "Max Bitrate"),
         ("endless", "Autoplay"),
         ("disliked", "Skip Low-Rated Songs"),
+        ("songs list", "Show as a List"),
+        ("larger covers", "List Spacing"),
+        ("queue row height", "List Row Height"),
     ] {
         let hits = search(query);
         assert!(
@@ -268,12 +271,12 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
     }
 }
 
-/// "Row height" was a name for Row Density alone until the Queue got a Row
-/// Height of its own: whoever types it finds both.
+/// "Row height" was a name for Row Density alone until the lists got a Row
+/// Height of their own: whoever types it finds both.
 #[test]
-fn row_height_finds_the_queues_and_every_lists() {
+fn row_height_finds_the_slots_and_the_lists() {
     let hits = search("row height");
-    for expected in ["Queue Row Height", "Row Density"] {
+    for expected in ["List Row Height", "Row Density"] {
         assert!(hits.iter().any(|l| l == expected), "{expected}: {hits:?}");
     }
 }

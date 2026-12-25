@@ -250,6 +250,12 @@ impl PlaylistsPage {
             PlaylistsMessage::SetOpenMenu,
             data.base.columns_at,
         );
+        let columns = data.base.list.menu(
+            columns,
+            &self.list_columns,
+            |_| None,
+            PlaylistsMessage::List,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -344,6 +350,7 @@ impl PlaylistsPage {
                     data.default_playlist_name,
                     PlaylistsMessage::OpenDefaultPlaylistPicker,
                 ));
+                btns.push(data.base.list.button(PlaylistsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

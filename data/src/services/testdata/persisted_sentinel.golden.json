@@ -27,9 +27,34 @@
   "slot_text_links": true,
   "scrollbar_visibility": "hidden",
   "queue_layout": "albums",
-  "queue_row_height": "one_line",
+  "list_row_height": "one_line",
+  "list_spacing": "roomy",
+  "library_lists": [
+    "songs",
+    "radios"
+  ],
   "queue_list_columns": [
     "stars",
+    "artist"
+  ],
+  "songs_list_columns": [
+    "artist",
+    "plays"
+  ],
+  "albums_list_columns": [
+    "songcount"
+  ],
+  "artists_list_columns": [
+    "stars",
+    "albumcount"
+  ],
+  "genres_list_columns": [
+    "index"
+  ],
+  "playlists_list_columns": [
+    "updatedat"
+  ],
+  "similar_list_columns": [
     "artist"
   ],
   "icon_set": "lucide",

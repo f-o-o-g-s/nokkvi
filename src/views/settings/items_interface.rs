@@ -35,9 +35,13 @@
 pub(crate) use nokkvi_data::types::settings_data::InterfaceSettingsData;
 use nokkvi_data::{
     services::settings_tables::interface::build_interface_tab_settings_items,
-    types::player_settings::{
-        ArtworkColumnMode, ArtworkStretchFit, NavLayout, OverCoverStyle, PlayerBarStyle,
-        ToolbarStyle,
+    types::{
+        library_lists::LibraryList,
+        name_set::Named as _,
+        player_settings::{
+            ArtworkColumnMode, ArtworkStretchFit, NavLayout, OverCoverStyle, PlayerBarStyle,
+            ToolbarStyle,
+        },
     },
 };
 
@@ -171,7 +175,25 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         macro_rows.take("general.slot_row_height"),
         macro_rows.take("general.slot_text_links"),
         macro_rows.take("general.queue_layout"),
-        macro_rows.take("general.queue_row_height"),
+        // One badge per view, lit where it is a list.
+        SettingItem::toggle_set(
+            SettingMeta::new("__toggle_library_lists", "Show as a List", "Slot List")
+                .with_subtitle(
+                    "Lit views scroll freely, like the Queue's List · the others keep their slots",
+                ),
+            LibraryList::ALL
+                .iter()
+                .map(|view| {
+                    (
+                        view.label().to_string(),
+                        view.setting_key().to_string(),
+                        data.library_lists.has(*view),
+                    )
+                })
+                .collect(),
+        ),
+        macro_rows.take("general.list_row_height"),
+        macro_rows.take("general.list_spacing"),
         macro_rows.take("general.scrollbar_visibility"),
         macro_rows.take("general.toolbar_style"),
         // --- Player Bar ---
@@ -599,6 +621,42 @@ mod tests {
 
     fn strings(keys: &[&str]) -> Vec<String> {
         keys.iter().map(|key| (*key).to_string()).collect()
+    }
+
+    /// Show as a List: a badge per view that can be one, dark until it is.
+    #[test]
+    fn show_as_a_list_lights_the_views_that_are_lists() {
+        let lit = |data: &InterfaceSettingsData| -> Vec<(String, bool)> {
+            badges(&build_interface_items(data), "__toggle_library_lists")
+                .into_iter()
+                .map(|(label, _, on)| (label, on))
+                .collect()
+        };
+        let all = |on: fn(&str) -> bool| {
+            [
+                "Albums",
+                "Artists",
+                "Songs",
+                "Genres",
+                "Playlists",
+                "Similar",
+                "Radios",
+                "Playlist Editor",
+            ]
+            .map(|label| (label.to_string(), on(label)))
+            .to_vec()
+        };
+        assert_eq!(lit(&InterfaceSettingsData::default()), all(|_| false));
+        let some = InterfaceSettingsData {
+            library_lists: nokkvi_data::types::name_set::NameSet(strings(&[
+                "songs", "radios", "bogus",
+            ])),
+            ..Default::default()
+        };
+        assert_eq!(
+            lit(&some),
+            all(|label| ["Songs", "Radios"].contains(&label))
+        );
     }
 
     /// Visible Tabs: one badge per tab and Harbour's after them, every one on,

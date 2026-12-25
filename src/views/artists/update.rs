@@ -332,6 +332,7 @@ impl ArtistsPage {
                 }
                 // Routed up to root in `handle_artists` before this match runs.
                 ArtistsMessage::SetOpenMenu(_)
+ | ArtistsMessage::List(_)
                 | ArtistsMessage::Roulette
                 | ArtistsMessage::OpenExternalUrl(_)
                 | ArtistsMessage::ArtworkColumnDrag(_)

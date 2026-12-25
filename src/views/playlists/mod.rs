@@ -14,10 +14,14 @@ use std::collections::HashMap;
 use iced::widget::image;
 use nokkvi_data::{
     backend::{playlists::PlaylistUIViewData, songs::SongUIViewData},
-    types::ItemKind,
+    types::{
+        ItemKind,
+        list_columns::{LibraryListColumn as _, PlaylistsListColumn},
+        name_set::NameSet,
+    },
 };
 
-use super::expansion::ExpansionState;
+use super::{expansion::ExpansionState, list_menu::ListMenuMessage};
 use crate::{
     app_message::Message,
     widgets::{SlotListPageState, view_header::SortMode},
@@ -33,6 +37,8 @@ pub struct PlaylistsPage {
     pub expansion: ExpansionState<SongUIViewData>,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: PlaylistsColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
     /// Whether the server stars and rates playlists
     /// (`ServerCaps::playlist_annotations`, Navidrome 0.64+), set when the
     /// server version lands. Off, the page offers no heart, no stars, and
@@ -79,6 +85,10 @@ pub struct PlaylistsToolbarData<'a> {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct PlaylistsViewData<'a> {
+    /// The columns its rows and the rows under them show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub playlists: &'a [PlaylistUIViewData],
     pub playlist_artwork: &'a HashMap<String, image::Handle>,
     pub playlist_collage_artwork: &'a HashMap<String, Vec<image::Handle>>,
@@ -221,6 +231,9 @@ pub enum PlaylistsMessage {
     NewPlaylistInEditor,
     /// Toggle a playlists column's visibility.
     ToggleColumnVisible(PlaylistsColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<PlaylistsListColumn>),
 }
 
 /// Actions that bubble up to root for global state mutation
@@ -293,6 +306,7 @@ impl Default for PlaylistsPage {
             ),
             expansion: ExpansionState::default(),
             column_visibility: PlaylistsColumnVisibility::default(),
+            list_columns: PlaylistsListColumn::starting(),
             annotations: false,
         }
     }

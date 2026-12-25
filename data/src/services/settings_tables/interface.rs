@@ -18,10 +18,10 @@ use crate::{
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
-            CoverPaneFit, IconSet, NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, QueueRowHeight, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
-            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay,
-            UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            CoverPaneFit, IconSet, ListRowHeight, ListSpacing, NavDisplayMode, NavLayout,
+            OverCoverStyle, PlayerBarStyle, QueueLayout, ScrollbarVisibility, SeekbarStyle,
+            SlotRowHeight, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -356,30 +356,47 @@ define_settings! {
                 category: "Slot List",
                 subtitle: Some(
                     "Slots: rows that fill the height, one step at a time · \
-                     List: rows at your Queue Row Height that scroll freely · \
+                     List: rows at your List Row Height that scroll freely · \
                      Albums: the list, with each album's songs under a header",
                 ),
                 options: QueueLayout::LABELS,
                 read_field: |d| d.queue_layout.as_ref(),
             },
         },
-        QueueRowHeightSetting {
-            key: "general.queue_row_height",
+        ListRowHeightSetting {
+            key: "general.list_row_height",
             value_type: Enum,
-            setter: |mgr, v: String| mgr.set_queue_row_height(QueueRowHeight::from_label(&v)),
-            toml_apply: |ts, p| p.queue_row_height = ts.queue_row_height,
-            read: |src, out| out.queue_row_height = src.queue_row_height,
-            write: |ps, ts| ts.queue_row_height = ps.queue_row_height,
+            setter: |mgr, v: String| mgr.set_list_row_height(ListRowHeight::from_label(&v)),
+            toml_apply: |ts, p| p.list_row_height = ts.list_row_height,
+            read: |src, out| out.list_row_height = src.list_row_height,
+            write: |ps, ts| ts.list_row_height = ps.list_row_height,
             ui_meta: {
-                label: "Queue Row Height",
+                label: "List Row Height",
                 category: "Slot List",
                 subtitle: Some(
-                    "List and Albums only · \
-                     One Line: short rows, the artist beside the title · \
+                    "One Line: short rows, the artist beside the title · \
                      Two Lines: tall rows, the artist under it",
                 ),
-                options: QueueRowHeight::LABELS,
-                read_field: |d| d.queue_row_height.as_ref(),
+                options: ListRowHeight::LABELS,
+                read_field: |d| d.list_row_height.as_ref(),
+            },
+        },
+        ListSpacingSetting {
+            key: "general.list_spacing",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_list_spacing(ListSpacing::from_label(&v)),
+            toml_apply: |ts, p| p.list_spacing = ts.list_spacing,
+            read: |src, out| out.list_spacing = src.list_spacing,
+            write: |ps, ts| ts.list_spacing = ps.list_spacing,
+            ui_meta: {
+                label: "List Spacing",
+                category: "Slot List",
+                subtitle: Some(
+                    "Every list, the Queue's too · the letters stay · \
+                     Tight: the most rows · Roomy: larger covers and more room",
+                ),
+                options: ListSpacing::LABELS,
+                read_field: |d| d.list_spacing.as_ref(),
             },
         },
         IconSetSetting {
@@ -1018,13 +1035,59 @@ define_settings! {
             read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
             write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
         },
-        // `queue_list_columns` persists from the Queue's columns menu in List
-        // and Albums (`QueueListColumn`'s `ColumnPersist`): no Settings row.
+        // `library_lists` persists from a view's layout button and the Show as a
+        // List row (`LibraryList`), a hand-written ToggleSet whose badges the UI
+        // handles itself.
+        LibraryListsSetting {
+            key: "interface.library_lists",
+            toml_apply: |ts, p| p.library_lists = ts.library_lists.clone(),
+            read: |src, out| out.library_lists = src.library_lists.clone(),
+            write: |ps, ts| ts.library_lists = ps.library_lists.clone(),
+        },
+        // The `*_list_columns` persist from the columns menu of a view's list,
+        // the Queue's List and Albums among them (`ColumnPersist` of the
+        // `ListColumn` enums): no Settings row.
         QueueListColumns {
             key: "interface.queue_list_columns",
             toml_apply: |ts, p| p.queue_list_columns = ts.queue_list_columns.clone(),
             read: |src, out| out.queue_list_columns = src.queue_list_columns.clone(),
             write: |ps, ts| ts.queue_list_columns = ps.queue_list_columns.clone(),
+        },
+        SongsListColumns {
+            key: "interface.songs_list_columns",
+            toml_apply: |ts, p| p.songs_list_columns = ts.songs_list_columns.clone(),
+            read: |src, out| out.songs_list_columns = src.songs_list_columns.clone(),
+            write: |ps, ts| ts.songs_list_columns = ps.songs_list_columns.clone(),
+        },
+        AlbumsListColumns {
+            key: "interface.albums_list_columns",
+            toml_apply: |ts, p| p.albums_list_columns = ts.albums_list_columns.clone(),
+            read: |src, out| out.albums_list_columns = src.albums_list_columns.clone(),
+            write: |ps, ts| ts.albums_list_columns = ps.albums_list_columns.clone(),
+        },
+        ArtistsListColumns {
+            key: "interface.artists_list_columns",
+            toml_apply: |ts, p| p.artists_list_columns = ts.artists_list_columns.clone(),
+            read: |src, out| out.artists_list_columns = src.artists_list_columns.clone(),
+            write: |ps, ts| ts.artists_list_columns = ps.artists_list_columns.clone(),
+        },
+        GenresListColumns {
+            key: "interface.genres_list_columns",
+            toml_apply: |ts, p| p.genres_list_columns = ts.genres_list_columns.clone(),
+            read: |src, out| out.genres_list_columns = src.genres_list_columns.clone(),
+            write: |ps, ts| ts.genres_list_columns = ps.genres_list_columns.clone(),
+        },
+        PlaylistsListColumns {
+            key: "interface.playlists_list_columns",
+            toml_apply: |ts, p| p.playlists_list_columns = ts.playlists_list_columns.clone(),
+            read: |src, out| out.playlists_list_columns = src.playlists_list_columns.clone(),
+            write: |ps, ts| ts.playlists_list_columns = ps.playlists_list_columns.clone(),
+        },
+        SimilarListColumns {
+            key: "interface.similar_list_columns",
+            toml_apply: |ts, p| p.similar_list_columns = ts.similar_list_columns.clone(),
+            read: |src, out| out.similar_list_columns = src.similar_list_columns.clone(),
+            write: |ps, ts| ts.similar_list_columns = ps.similar_list_columns.clone(),
         },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
@@ -1121,7 +1184,9 @@ mod tests {
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             queue_layout: "Slots".into(),
-            queue_row_height: "Two Lines".into(),
+            list_row_height: "Two Lines".into(),
+            list_spacing: "Tight".into(),
+            library_lists: Default::default(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
             strip_show_title: true,
@@ -1155,10 +1220,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_five_rows() {
+    fn build_interface_tab_settings_items_emits_forty_six_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 45);
+        assert_eq!(entries.len(), 46);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1472,8 +1537,9 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert!(keys.contains(&"general.queue_row_height"));
-        assert_eq!(keys.len(), 57);
+        assert!(keys.contains(&"general.list_row_height"));
+        assert!(keys.contains(&"general.list_spacing"));
+        assert_eq!(keys.len(), 58);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

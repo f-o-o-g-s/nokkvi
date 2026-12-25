@@ -783,6 +783,9 @@ impl Nokkvi {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Artists) {
             return task;
         }
+        if let views::ArtistsMessage::List(pick) = msg {
+            return self.handle_list_menu(pick);
+        }
         if let ArtistsMessage::OpenExternalUrl(url) = msg {
             super::components::open_external_url(&url);
             return Task::none();

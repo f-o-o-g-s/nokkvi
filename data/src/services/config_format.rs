@@ -17,8 +17,9 @@
 
 use toml_edit::DocumentMut;
 
-/// The format this build writes. 1: the stamp itself (2026-12-12).
-pub const CONFIG_FORMAT: i64 = 1;
+/// The format this build writes. 1: the stamp itself (2026-12-12). 2:
+/// `list_row_height` (2026-12-24).
+pub const CONFIG_FORMAT: i64 = 2;
 
 /// The top-level key that holds the stamp.
 pub const FORMAT_KEY: &str = "config_format";
@@ -50,6 +51,14 @@ pub struct KeyChange {
 /// `TomlViewPreferences` or `VisualizerConfig` belongs here in the same
 /// commit, or it stays in every file that has it.
 pub const KEY_CHANGES: &[KeyChange] = &[
+    // The Queue's own row height, unreleased: one height for every list.
+    KeyChange {
+        key: "settings.queue_row_height",
+        change: Change::RenamedTo {
+            key: "settings.list_row_height",
+            since: 2,
+        },
+    },
     // Harbour Button at Start, unreleased: the nav order replaced it
     // (b584c587, 2026-12-04).
     KeyChange {

@@ -51,6 +51,7 @@ mod instant_mix;
 mod ipc;
 mod layout;
 mod library;
+mod library_lists;
 mod library_refresh;
 mod list_loading;
 mod list_target;

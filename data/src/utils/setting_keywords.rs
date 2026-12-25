@@ -499,7 +499,7 @@ keyword_table! {
             "smooth scrolling",
             "partial rows",
         ],
-        "general.queue_row_height" => &[
+        "general.list_row_height" => &[
             "one line",
             "two lines",
             "thin rows",
@@ -508,6 +508,28 @@ keyword_table! {
             "compact queue",
             "dense",
             "artist beside title",
+            "queue row height",
+        ],
+        "general.list_spacing" => &[
+            "row size",
+            "row spacing",
+            "air",
+            "padding",
+            "cover size",
+            "larger covers",
+            "tight",
+            "medium",
+            "roomy",
+        ],
+        "__toggle_library_lists" => &[
+            "layout",
+            "list layout",
+            "slots",
+            "smooth scrolling",
+            "scroll freely",
+            "songs list",
+            "albums list",
+            "one line",
         ],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
         "general.ui_scale" => &[

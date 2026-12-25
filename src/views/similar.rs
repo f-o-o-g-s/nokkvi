@@ -11,10 +11,15 @@ use iced::{
     widget::{container, image},
 };
 use nokkvi_data::{
-    types::song::Song,
+    types::{
+        list_columns::{LibraryListColumn as _, SimilarListColumn},
+        name_set::NameSet,
+        song::Song,
+    },
     utils::{formatters, noun::Noun},
 };
 
+use super::list_menu::{ListMenuMessage, ListToolbar};
 use crate::widgets::{
     self, SlotListPageMessage, SlotListPageState,
     checkbox_dropdown::HeaderMenu,
@@ -28,6 +33,8 @@ pub struct SimilarPage {
     pub common: SlotListPageState,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: SimilarColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
 }
 
 // Title/Artist is always shown; everything else is user-toggleable through the columns-cog dropdown.
@@ -45,6 +52,10 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only borrows from app state).
 pub struct SimilarViewData<'a> {
+    /// The columns its rows show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub songs: &'a [Song],
     pub album_art: &'a HashMap<String, image::Handle>,
     /// Blurred stand-ins for album covers on their way, wherever nokkvi holds
@@ -68,6 +79,8 @@ pub struct SimilarViewData<'a> {
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     /// The columns button's bounds while its menu is open.
     pub columns_at: Option<iced::Rectangle>,
+    /// Whether the view is a list, and what every list is drawn with.
+    pub list: ListToolbar,
     /// Borrowed root open-menu state, so the rows' context menus resolve
     /// their own open/closed status.
     pub open_menu: Option<&'a crate::app_message::OpenMenu>,
@@ -89,6 +102,9 @@ pub enum SimilarMessage {
 
     /// Toggle a similar column's visibility from the columns-cog dropdown.
     ToggleColumnVisible(SimilarColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<SimilarListColumn>),
 
     /// Context-menu open/close request — bubbled to root
     /// `Message::SetOpenMenu`. Intercepted in `handle_similar_message` before the
@@ -124,6 +140,7 @@ impl Default for SimilarPage {
                 true,
             ),
             column_visibility: SimilarColumnVisibility::default(),
+            list_columns: SimilarListColumn::starting(),
         }
     }
 }
@@ -146,6 +163,7 @@ impl SimilarPage {
             // Routed up to root in `handle_similar_message` before this match runs;
             // arm exists only for exhaustiveness.
             | SimilarMessage::SetOpenMenu(_)
+            | SimilarMessage::List(_)
             | SimilarMessage::ArtworkColumnDrag(_)
             | SimilarMessage::ArtworkColumnVerticalDrag(_) => (Task::none(), SimilarAction::None),
             SimilarMessage::SlotList(msg) => {
@@ -300,6 +318,7 @@ impl SimilarPage {
             SimilarMessage::SetOpenMenu,
             data.columns_at,
         );
+        let columns = (data.list).menu(columns, &self.list_columns, |_| None, SimilarMessage::List);
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
             room: ToolbarRoom::header(data.chrome.list_width(), data.chrome.toolbar_collapsed),
@@ -315,7 +334,10 @@ impl SimilarPage {
             show_search: false, // Hide search
             on_search_change: Box::new(|_| SimilarMessage::NoOp),
             // No sort/refresh/center/add buttons; only the columns-cog dropdown.
-            buttons: vec![HeaderButton::Menu(columns)],
+            buttons: vec![
+                data.list.button(SimilarMessage::List),
+                HeaderButton::Menu(columns),
+            ],
             sort_actions: Vec::new(),
             on_roulette: None, // Similar lives only in the browsing panel — no roulette
             // Similar's header is a static "Similar to: …" context label with no

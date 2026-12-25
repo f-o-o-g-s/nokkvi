@@ -9,7 +9,7 @@ use iced::{
     mouse::ScrollDelta,
     widget::{Space, Stack, container, mouse_area, row, stack},
 };
-use nokkvi_data::types::player_settings::{QueueLayout, QueueRowHeight};
+use nokkvi_data::types::player_settings::{ListRowHeight, ListSpacing, QueueLayout};
 
 use super::{
     HoveredSlot, SlotListPageMessage, SlotListView,
@@ -20,33 +20,43 @@ use super::{
         SlotRows, drop_indicator_line, interactive_slot, on_baseline, primary_slot_button,
         slot_list_index_column, slot_list_static_icon_color, slot_list_text,
     },
-    text_measure::TextFace,
 };
-use crate::{theme, views::one_line_row::figures_width};
+use crate::{theme, views::one_line_row::RowSizes};
 
 /// How far one notch of a mouse wheel scrolls, in pixels: the slots move one
 /// row a notch, and a list of small rows wants a few.
 const WHEEL_LINE_PIXELS: f32 = 90.0;
 
-/// Row heights at the user's Row Density and Queue Row Height, in a window
-/// drawn at `scale` screen pixels to one of its own. Each is a whole number of
-/// screen pixels, so rows of a kind are all drawn the same height. One Line
-/// changes the songs alone: headers, disc lines and letters stay.
-pub(crate) fn list_metrics(scale: f32, row_height: QueueRowHeight) -> ListMetrics {
+/// Row heights at the user's Row Density, List Row Height and List Spacing, in
+/// a window drawn at `scale` screen pixels to one of its own. Each is a whole
+/// number of screen pixels, so rows of a kind are all drawn the same height.
+/// One Line changes the rows alone: headers, disc lines and letters stay. The
+/// spacing adds the same few pixels at every density, and never to the letters:
+/// a row under a header is one line and gains what those do, the header gains
+/// what a row of two lines does, and nothing where there is none.
+pub(crate) fn list_metrics(
+    scale: f32,
+    row_height: ListRowHeight,
+    spacing: ListSpacing,
+) -> ListMetrics {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let whole = |height: f32| (height * scale).round() / scale;
     let row = theme::slot_row_height();
-    let one_line = row_height == QueueRowHeight::OneLine;
-    let (song, grouped_song) = if one_line {
-        let song = theme::slot_row_height_variant().one_line_pixels() as f32;
-        (song, song)
+    let one_line = row_height == ListRowHeight::OneLine;
+    let one_more = f32::from(spacing.one_line_pixels());
+    let header = (row * 0.9).clamp(56.0, 84.0);
+    let (song, grouped_song, header) = if one_line {
+        let song = f32::from(theme::slot_row_height_variant().one_line_pixels()) + one_more;
+        (song, song, header)
     } else {
-        (row, (row * 0.6).clamp(34.0, 56.0))
+        let more = f32::from(spacing.two_line_pixels());
+        let grouped_song = (row * 0.6).clamp(34.0, 56.0) + one_more;
+        (row + more, grouped_song, header + more)
     };
     ListMetrics {
         song: whole(song),
         grouped_song: whole(grouped_song),
-        header: whole((row * 0.9).clamp(56.0, 84.0)),
+        header: whole(header),
         disc: whole(26.0),
         pixel: 1.0 / scale,
         letters: whole(row),
@@ -352,8 +362,7 @@ fn missing_row<'a, Message: Clone + 'a>(
     let place = layout.own_row(ctx.item_index);
     let number = if layout.metrics().one_line {
         let small = letters.metadata_size;
-        let widest = layout.item_count().max(10).to_string();
-        let width = figures_width(&widest, TextFace::new(small, theme::ui_font()));
+        let width = RowSizes::new(ctx.row_height, &letters, false).index(layout.item_count());
         let ink = slot_list_static_icon_color(style, theme::fg4(), ctx.opacity * 0.7);
         let text = slot_list_text((place + 1).to_string(), small, ink);
         container(on_baseline(text, small, letters.title_size_lg))
@@ -418,8 +427,8 @@ mod tests {
         ] {
             theme::set_slot_row_height(density);
             for scale in [0.8, 1.0, 1.25, 1.5, 2.0] {
-                let two = list_metrics(scale, QueueRowHeight::TwoLines);
-                let one = list_metrics(scale, QueueRowHeight::OneLine);
+                let two = list_metrics(scale, ListRowHeight::TwoLines, ListSpacing::Tight);
+                let one = list_metrics(scale, ListRowHeight::OneLine, ListSpacing::Tight);
                 assert!(
                     (one.song - song).abs() * scale <= 0.501,
                     "{density:?} {scale}"
@@ -436,6 +445,46 @@ mod tests {
                     }
                 );
                 assert_eq!(two.letters, two.song, "Two Lines draws as it always did");
+            }
+        }
+        theme::set_slot_row_height(prior);
+    }
+
+    /// The spacing's steps, the same at every density: rows, rows under a
+    /// header and the header gain their own, the letters nothing.
+    #[test]
+    fn the_spacing_adds_air_and_never_letters() {
+        use nokkvi_data::types::player_settings::SlotRowHeight;
+        let _sizes = theme::THEME_MODE_LOCK.lock();
+        let prior = theme::slot_row_height_variant();
+        for density in [
+            SlotRowHeight::Compact,
+            SlotRowHeight::Default,
+            SlotRowHeight::Comfortable,
+            SlotRowHeight::Spacious,
+        ] {
+            theme::set_slot_row_height(density);
+            for (height, steps) in [
+                (ListRowHeight::OneLine, [(6.0, 6.0, 0.0), (12.0, 12.0, 0.0)]),
+                (
+                    ListRowHeight::TwoLines,
+                    [(10.0, 6.0, 10.0), (20.0, 12.0, 20.0)],
+                ),
+            ] {
+                let tight = list_metrics(1.0, height, ListSpacing::Tight);
+                let larger = [ListSpacing::Medium, ListSpacing::Roomy];
+                for (spacing, (song, grouped_song, header)) in larger.into_iter().zip(steps) {
+                    assert_eq!(
+                        list_metrics(1.0, height, spacing),
+                        ListMetrics {
+                            song: tight.song + song,
+                            grouped_song: tight.grouped_song + grouped_song,
+                            header: tight.header + header,
+                            ..tight
+                        },
+                        "{density:?} {height:?} {spacing:?}"
+                    );
+                }
             }
         }
         theme::set_slot_row_height(prior);

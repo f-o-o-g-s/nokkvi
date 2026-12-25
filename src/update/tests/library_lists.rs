@@ -1,0 +1,339 @@
+//! The library views as lists: the setting that says which are, the toolbar
+//! button and menu that change it and what every list shares.
+
+use nokkvi_data::types::{
+    library_lists::LibraryList,
+    list_columns::{ListColumn as _, SongsListColumn},
+    name_set::Named as _,
+    player_settings::{ListRowHeight, ListSpacing, QueueLayout},
+};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{Message, OpenMenu},
+    test_helpers::test_app,
+    views::{self, list_menu::ListMenuMessage, settings::items::SettingValue},
+    widgets::{
+        checkbox_dropdown::MenuRows,
+        view_header::{HeaderButton, SortMode, ToolbarRoom},
+    },
+};
+
+/// The views whose list has columns, a layout button and a menu.
+const WITH_COLUMNS: [LibraryList; 5] = [
+    LibraryList::Albums,
+    LibraryList::Artists,
+    LibraryList::Songs,
+    LibraryList::Genres,
+    LibraryList::Playlists,
+];
+
+/// A menu's rows as they are drawn: the choices (title, each label and whether
+/// it is picked), the title over the ticks, and the ticks with why one is dim.
+#[derive(Debug, Default, PartialEq)]
+struct Shown {
+    layout: Option<QueueLayout>,
+    menu: Option<&'static str>,
+    choices: Vec<(&'static str, Vec<(&'static str, bool)>)>,
+    group: Option<&'static str>,
+    ticks: Vec<(&'static str, bool, Option<&'static str>)>,
+}
+
+fn shown_in<M>(buttons: Vec<HeaderButton<'_, M>>) -> Shown {
+    let mut shown = Shown::default();
+    for button in buttons {
+        match button {
+            HeaderButton::Layout(layout, _) => shown.layout = Some(layout),
+            HeaderButton::Menu(menu) => match menu.rows {
+                MenuRows::Checks(checks) => {
+                    shown.menu = Some(menu.label);
+                    shown.ticks = (checks.into_iter())
+                        .map(|(_, label, on)| (label, on, None))
+                        .collect();
+                }
+                MenuRows::ChoicesAndChecks {
+                    choices,
+                    group,
+                    checks,
+                } => {
+                    shown.menu = Some(menu.label);
+                    shown.choices = (choices.into_iter())
+                        .map(|choice| {
+                            let options = choice.options.into_iter();
+                            (choice.title, options.map(|(_, l, on)| (l, on)).collect())
+                        })
+                        .collect();
+                    shown.group = Some(group);
+                    shown.ticks = (checks.into_iter())
+                        .map(|check| (check.label, check.checked, check.idle))
+                        .collect();
+                }
+                MenuRows::Actions(_) => {}
+            },
+            _ => {}
+        }
+    }
+    shown
+}
+
+/// The layout button and columns menu of `view`'s toolbar.
+fn toolbar(app: &Nokkvi, view: LibraryList) -> Shown {
+    let room = ToolbarRoom::header(900.0, false);
+    match view {
+        LibraryList::Albums => {
+            let data = app.albums_toolbar_data(room);
+            shown_in(app.albums_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Artists => {
+            let data = app.artists_toolbar_data(room);
+            shown_in(app.artists_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Songs => {
+            let data = app.songs_toolbar_data(room);
+            shown_in(app.songs_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Genres => {
+            let data = app.genres_toolbar_data(room);
+            shown_in(app.genres_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Playlists => {
+            let data = app.playlists_toolbar_data(room);
+            shown_in(app.playlists_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Radios => {
+            let data = app.radios_toolbar_data(room, 0);
+            shown_in(app.radios_page.toolbar_config(&data).buttons)
+        }
+        LibraryList::Similar | LibraryList::PlaylistEditor => {
+            unreachable!("{view:?} has no toolbar of this kind")
+        }
+    }
+}
+
+/// Send `view` a pick that has to do with rows, not with its own columns.
+fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) {
+    macro_rules! send {
+        ($handler:ident, $message:ident) => {
+            app.$handler(views::$message::List(match pick {
+                Pick::List(list) => ListMenuMessage::ShowAsList(list),
+                Pick::Height(height) => ListMenuMessage::RowHeight(height),
+                Pick::Spacing(spacing) => ListMenuMessage::Spacing(spacing),
+            }))
+        };
+    }
+    let _: iced::Task<Message> = match view {
+        LibraryList::Albums => send!(handle_albums, AlbumsMessage),
+        LibraryList::Artists => send!(handle_artists, ArtistsMessage),
+        LibraryList::Songs => send!(handle_songs, SongsMessage),
+        LibraryList::Genres => send!(handle_genres, GenresMessage),
+        LibraryList::Playlists => send!(handle_playlists, PlaylistsMessage),
+        LibraryList::Similar => send!(handle_similar_message, SimilarMessage),
+        LibraryList::Radios => send!(handle_radios, RadiosMessage),
+        LibraryList::PlaylistEditor => unreachable!("the editor has no button"),
+    };
+}
+
+#[derive(Clone, Copy)]
+enum Pick {
+    List(bool),
+    Height(ListRowHeight),
+    Spacing(ListSpacing),
+}
+
+fn columns_menu_of(view: View) -> OpenMenu {
+    OpenMenu::CheckboxDropdown {
+        view,
+        trigger_bounds: iced::Rectangle::default(),
+    }
+}
+
+/// The layout button turns its own view into a list and back, closes a menu
+/// that would show the other layout's rows, and says which layout is on.
+#[test]
+fn the_layout_button_turns_its_own_view() {
+    for view in LibraryList::ALL.iter().copied() {
+        if view == LibraryList::PlaylistEditor {
+            continue;
+        }
+        let mut app = test_app();
+        app.open_menu = Some(columns_menu_of(View::Songs));
+        app.settings_page.config_dirty = false;
+        pick(&mut app, view, Pick::List(true));
+        for each in LibraryList::ALL.iter().copied() {
+            assert_eq!(app.settings.library_lists.has(each), each == view);
+        }
+        assert_eq!(app.open_menu, None, "{view:?}");
+        assert!(app.settings_page.config_dirty, "{view:?}");
+        if view != LibraryList::Similar {
+            assert_eq!(toolbar(&app, view).layout, Some(QueueLayout::List));
+        }
+        pick(&mut app, view, Pick::List(false));
+        assert!(!app.settings.library_lists.has(view));
+        if view != LibraryList::Similar {
+            assert_eq!(toolbar(&app, view).layout, Some(QueueLayout::Slots));
+        }
+    }
+}
+
+/// Row Height and Spacing are saved from any view's menu, which stays open.
+#[test]
+fn every_views_menu_sets_the_row_height_and_spacing() {
+    for view in LibraryList::ALL.iter().copied() {
+        if view == LibraryList::PlaylistEditor {
+            continue;
+        }
+        let mut app = test_app();
+        app.open_menu = Some(columns_menu_of(View::Songs));
+        for choice in [
+            Pick::Height(ListRowHeight::OneLine),
+            Pick::Spacing(ListSpacing::Roomy),
+        ] {
+            app.settings_page.config_dirty = false;
+            pick(&mut app, view, choice);
+            // The value itself comes with the backend, which a test has none of.
+            assert!(app.settings_page.config_dirty, "{view:?}");
+        }
+        assert_eq!(
+            app.open_menu,
+            Some(columns_menu_of(View::Songs)),
+            "{view:?}"
+        );
+    }
+}
+
+/// In Slots the menu is the ticks it always was. A list's has the two choices
+/// every list shares over the view's own columns, which are not Slots'.
+#[test]
+fn the_columns_menu_is_the_layouts() {
+    for view in WITH_COLUMNS {
+        let mut app = test_app();
+        let slots = toolbar(&app, view);
+        assert_eq!((&slots.choices, slots.group), (&vec![], None), "{view:?}");
+        assert!(!slots.ticks.is_empty(), "{view:?}");
+
+        app.settings.library_lists.set(view, true);
+        app.settings.list_row_height = ListRowHeight::OneLine;
+        app.settings.list_spacing = ListSpacing::Medium;
+        let list = toolbar(&app, view);
+        assert_eq!(list.menu, slots.menu);
+        assert_eq!(
+            list.choices,
+            [
+                (
+                    "Row Height in Every List",
+                    vec![("One Line", true), ("Two Lines", false)]
+                ),
+                (
+                    "Spacing in Every List",
+                    vec![("Tight", false), ("Medium", true), ("Roomy", false)]
+                ),
+            ]
+        );
+        assert_eq!(
+            list.group,
+            Some(format!("Columns in {}", view.label()).leak() as &str)
+        );
+        assert!(list.ticks.iter().all(|(label, ..)| *label != "Queue"));
+    }
+}
+
+/// Songs' Album Headers do nothing under a sort that parts the albums: the
+/// tick is dim and says so, and keeps what it was.
+#[test]
+fn album_headers_say_which_sorts_they_need() {
+    let mut app = test_app();
+    app.settings.library_lists.set(LibraryList::Songs, true);
+    let headers = |app: &Nokkvi| {
+        let label = SongsListColumn::AlbumHeaders.label();
+        let ticks = toolbar(app, LibraryList::Songs).ticks;
+        let found = ticks.iter().find(|(each, ..)| *each == label).copied();
+        assert!(
+            ticks
+                .iter()
+                .all(|(each, _, idle)| *each == label || idle.is_none())
+        );
+        found.map(|(_, on, idle)| (on, idle))
+    };
+    for (sort, idle) in [
+        (SortMode::Album, None),
+        (SortMode::Artist, None),
+        (SortMode::Title, Some("(sort by Album or Artist)")),
+        (SortMode::MostPlayed, Some("(sort by Album or Artist)")),
+    ] {
+        app.songs_page.common.current_sort_mode = sort;
+        assert_eq!(headers(&app), Some((true, idle)), "{sort:?}");
+    }
+}
+
+/// A tick of a list's menu flips that column there and back, leaves the menu
+/// open, and Slots never follows it.
+#[test]
+fn a_lists_ticks_are_its_own() {
+    let mut app = test_app();
+    app.settings.library_lists.set(LibraryList::Songs, true);
+    app.open_menu = Some(columns_menu_of(View::Songs));
+    let slots = app.songs_page.column_visibility;
+    for &column in SongsListColumn::ALL {
+        let was = app.songs_page.list_columns.clone();
+        for on in [!was.has(column), was.has(column)] {
+            let tick = views::SongsMessage::List(ListMenuMessage::Column(column));
+            let _ = app.handle_songs(tick);
+            assert_eq!(app.songs_page.list_columns.has(column), on, "{column:?}");
+        }
+        assert_eq!(app.songs_page.list_columns, was);
+    }
+    assert_eq!(app.songs_page.column_visibility, slots);
+    assert_eq!(app.open_menu, Some(columns_menu_of(View::Songs)));
+}
+
+/// A station's row has no columns, so Radios' menu is there in a list alone
+/// and has the two choices.
+#[test]
+fn radios_have_a_menu_for_the_rows_alone() {
+    let mut app = test_app();
+    assert_eq!(toolbar(&app, LibraryList::Radios).menu, None);
+    app.settings.library_lists.set(LibraryList::Radios, true);
+    let shown = toolbar(&app, LibraryList::Radios);
+    assert_eq!(shown.menu, Some("Row height and spacing"));
+    assert_eq!(shown.choices.len(), 2);
+    assert!(shown.ticks.is_empty());
+}
+
+/// The select-all bar stands over a view whose Select column is ticked in the
+/// layout on screen.
+#[test]
+fn the_select_all_bar_follows_the_layout_on_screen() {
+    use crate::app_view::LibraryPage;
+    let mut app = test_app();
+    app.songs_page.column_visibility.select = true;
+    let bar = |app: &Nokkvi| app.library_page_chrome(LibraryPage::Songs).select_visible;
+    assert!(bar(&app));
+    app.settings.library_lists.set(LibraryList::Songs, true);
+    assert!(!bar(&app));
+    app.songs_page
+        .list_columns
+        .set(SongsListColumn::Select, true);
+    app.songs_page.column_visibility.select = false;
+    assert!(bar(&app));
+}
+
+/// A badge of Show as a List turns that view alone, and its Settings row is
+/// built again to show it.
+#[test]
+fn a_badge_of_show_as_a_list_turns_its_view() {
+    let mut app = test_app();
+    for &view in LibraryList::ALL {
+        for list in [true, false] {
+            app.settings_page.config_dirty = false;
+            let badge = view.setting_key().to_string();
+            let _ = app.handle_settings_general(badge, SettingValue::Bool(list));
+            let lists: Vec<_> = LibraryList::ALL
+                .iter()
+                .copied()
+                .filter(|each| app.settings.library_lists.has(*each))
+                .collect();
+            assert_eq!(lists, if list { vec![view] } else { vec![] });
+            assert!(app.settings_page.config_dirty, "{view:?}");
+        }
+    }
+}

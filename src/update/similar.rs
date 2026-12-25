@@ -75,6 +75,9 @@ impl Nokkvi {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Queue) {
             return task;
         }
+        if let SimilarMessage::List(pick) = msg {
+            return self.handle_list_menu(pick);
+        }
         if let SimilarMessage::SlotList(message) = &msg
             && let Some(task) = self.scroll_list::<SimilarTarget>(message)
         {

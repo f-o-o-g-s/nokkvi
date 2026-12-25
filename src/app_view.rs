@@ -7,6 +7,7 @@ use iced::{
     widget::{Stack, column, container},
 };
 use nokkvi_data::types::{
+    library_lists::LibraryList,
     pane_layout::{Chrome, ChromeEdge, SideEdge},
     song::SongCover,
 };
@@ -2424,6 +2425,7 @@ impl Nokkvi {
     ) -> views::AlbumsViewData<'_> {
         let chrome = self.library_page_chrome(LibraryPage::Albums);
         views::AlbumsViewData {
+            columns: self.list_ticks(LibraryList::Albums),
             albums: &self.library.albums,
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,
@@ -2449,6 +2451,7 @@ impl Nokkvi {
     ) -> views::ArtistsViewData<'_> {
         let chrome = self.library_page_chrome(LibraryPage::Artists);
         views::ArtistsViewData {
+            columns: self.list_ticks(LibraryList::Artists),
             artists: &self.library.artists,
             // Reuse album art cache for artist images.
             artist_art: &self.artwork.album_art.snapshot,
@@ -2477,6 +2480,7 @@ impl Nokkvi {
     ) -> views::SongsViewData<'_> {
         let chrome = self.library_page_chrome(LibraryPage::Songs);
         views::SongsViewData {
+            columns: self.list_ticks(LibraryList::Songs),
             songs: &self.library.songs,
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,
@@ -2501,6 +2505,7 @@ impl Nokkvi {
     ) -> views::GenresViewData<'_> {
         let chrome = self.library_page_chrome(LibraryPage::Genres);
         views::GenresViewData {
+            columns: self.list_ticks(LibraryList::Genres),
             genres: &self.library.genres,
             genre_artwork: &self.artwork.genre.mini.snapshot,
             genre_collage_artwork: &self.artwork.genre.collage.snapshot,
@@ -2525,6 +2530,7 @@ impl Nokkvi {
     ) -> views::PlaylistsViewData<'_> {
         let chrome = self.library_page_chrome(LibraryPage::Playlists);
         views::PlaylistsViewData {
+            columns: self.list_ticks(LibraryList::Playlists),
             playlists: &self.library.playlists,
             playlist_artwork: &self.artwork.playlist.mini.snapshot,
             playlist_collage_artwork: &self.artwork.playlist.collage.snapshot,
@@ -2587,6 +2593,7 @@ impl Nokkvi {
             self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Radios);
         let chrome = self.library_page_chrome(LibraryPage::Radios);
         views::RadiosViewData {
+            columns: self.list_ticks(LibraryList::Radios),
             stations: filtered_stations,
             window_width: chrome.pane_width,
             window_height: chrome.pane_height,
@@ -2959,13 +2966,33 @@ impl Nokkvi {
         page: LibraryPage,
         line: NavLine,
     ) -> crate::widgets::slot_list::SlotListChrome {
+        let ticked_in = |list: LibraryList, in_slots: bool| {
+            (self.list_ticks(list)).map_or(in_slots, |columns| columns.select)
+        };
         let select_visible = match page {
-            LibraryPage::Albums => self.albums_page.column_visibility.select,
-            LibraryPage::Artists => self.artists_page.column_visibility.select,
-            LibraryPage::Genres => self.genres_page.column_visibility.select,
-            LibraryPage::Playlists => self.playlists_page.column_visibility.select,
-            LibraryPage::Songs => self.songs_page.column_visibility.select,
-            LibraryPage::Similar => self.similar_page.column_visibility.select,
+            LibraryPage::Albums => ticked_in(
+                LibraryList::Albums,
+                self.albums_page.column_visibility.select,
+            ),
+            LibraryPage::Artists => ticked_in(
+                LibraryList::Artists,
+                self.artists_page.column_visibility.select,
+            ),
+            LibraryPage::Genres => ticked_in(
+                LibraryList::Genres,
+                self.genres_page.column_visibility.select,
+            ),
+            LibraryPage::Playlists => ticked_in(
+                LibraryList::Playlists,
+                self.playlists_page.column_visibility.select,
+            ),
+            LibraryPage::Songs => {
+                ticked_in(LibraryList::Songs, self.songs_page.column_visibility.select)
+            }
+            LibraryPage::Similar => ticked_in(
+                LibraryList::Similar,
+                self.similar_page.column_visibility.select,
+            ),
             // Neither has a select column.
             LibraryPage::Radios | LibraryPage::Harbour => false,
         };
@@ -3686,6 +3713,7 @@ impl Nokkvi {
                         };
                         let chrome = self.library_page_chrome(LibraryPage::Similar);
                         let view_data = views::SimilarViewData {
+                            columns: self.list_ticks(LibraryList::Similar),
                             songs,
                             album_art: &self.artwork.album_art.snapshot,
                             placeholders: &self.artwork.placeholders.snapshot,
@@ -3698,6 +3726,7 @@ impl Nokkvi {
                             loading,
                             bleed: ArtworkBleed::NONE,
                             columns_at: similar_columns_menu_at(&self.open_menu),
+                            list: self.list_toolbar(LibraryList::Similar),
                             open_menu: self.open_menu.as_ref(),
                         };
                         self.similar_page

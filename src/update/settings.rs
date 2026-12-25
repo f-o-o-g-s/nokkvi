@@ -8,6 +8,7 @@
 //! - System actions: artwork rebuild, logout
 
 use iced::Task;
+use nokkvi_data::types::library_lists::LibraryList;
 
 use crate::{Nokkvi, app_message::Message, views::settings::SettingsFocus};
 
@@ -82,7 +83,9 @@ impl Nokkvi {
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             queue_layout: self.settings.queue_layout.as_label().into(),
-            queue_row_height: self.settings.queue_row_height.as_label().into(),
+            list_row_height: self.settings.list_row_height.as_label().into(),
+            list_spacing: self.settings.list_spacing.as_label().into(),
+            library_lists: self.settings.library_lists.clone(),
             icon_set: crate::theme::icon_set().as_label().into(),
             font_family: crate::theme::font_family().into(),
             strip_show_title: crate::theme::strip_show_title(),
@@ -829,6 +832,18 @@ impl Nokkvi {
             match value {
                 crate::views::settings::items::SettingValue::Bool(shown) => {
                     self.set_bar_mode_shown(mode, shown);
+                }
+                other => {
+                    tracing::warn!(" [SETTINGS] {key} takes on or off, got {other:?}");
+                }
+            }
+            return Task::none();
+        }
+        // And for Show as a List (`library_lists`, `show_as_list`).
+        if let Some(view) = LibraryList::from_setting_key(&key) {
+            match value {
+                crate::views::settings::items::SettingValue::Bool(list) => {
+                    self.show_as_list(view, list);
                 }
                 other => {
                     tracing::warn!(" [SETTINGS] {key} takes on or off, got {other:?}");

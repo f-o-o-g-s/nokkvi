@@ -145,6 +145,7 @@ impl SongsPage {
             // Routed up to root in `handle_songs` before this match runs;
             // arm exists only for exhaustiveness.
             SongsMessage::SetOpenMenu(_)
+            | SongsMessage::List(_)
             | SongsMessage::Roulette
             | SongsMessage::ArtworkColumnDrag(_)
             | SongsMessage::ArtworkColumnVerticalDrag(_) => (Task::none(), SongsAction::None),

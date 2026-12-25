@@ -5,7 +5,7 @@
 use iced::keyboard::Modifiers;
 use nokkvi_data::{
     backend::songs::SongUIViewData,
-    types::{paged_buffer::PageSlot, player_settings::QueueRowHeight},
+    types::{paged_buffer::PageSlot, player_settings::ListRowHeight},
 };
 
 use crate::{
@@ -33,7 +33,7 @@ const NONE: Modifiers = Modifiers::empty();
 
 fn shape() -> ListShape {
     ListShape {
-        metrics: list_metrics(1.0, QueueRowHeight::TwoLines),
+        metrics: list_metrics(1.0, ListRowHeight::TwoLines, Default::default()),
         albums: false,
     }
 }
@@ -721,7 +721,7 @@ fn check(app: &Nokkvi, server: &Server, trail: &str) {
 fn random_moves_never_leave_a_loading_list_broken() {
     const KEYS: [Modifiers; 4] = [NONE, NONE, Modifiers::CTRL, Modifiers::SHIFT];
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    let heights = [QueueRowHeight::OneLine, QueueRowHeight::TwoLines];
+    let heights = [ListRowHeight::OneLine, ListRowHeight::TwoLines];
     // What the moves got to, so that a passing run says something.
     let (mut waits, mut ran, mut dropped) = (0, 0, 0);
 
@@ -735,7 +735,7 @@ fn random_moves_never_leave_a_loading_list_broken() {
         let mut app = songs_list(server.total);
         let albums = dice.below(2) == 0;
         let list = ListShape {
-            metrics: list_metrics(1.0, heights[dice.below(2)]),
+            metrics: list_metrics(1.0, heights[dice.below(2)], Default::default()),
             albums,
         };
         app.songs_page.common.slot_list.list_for_test = Some(list);

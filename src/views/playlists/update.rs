@@ -294,6 +294,7 @@ impl PlaylistsPage {
                 ),
                 // Routed up to root in `handle_playlists` before this match runs.
                 PlaylistsMessage::SetOpenMenu(_)
+ | PlaylistsMessage::List(_)
                 | PlaylistsMessage::Roulette
                 | PlaylistsMessage::ArtworkColumnDrag(_)
                 | PlaylistsMessage::ArtworkColumnVerticalDrag(_)
