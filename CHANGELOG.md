@@ -74,7 +74,6 @@ All notable changes to this project will be documented in this file.
 - Dragging the scrollbar to the end of Albums, Artists or Songs no longer leaves the covers there grey until you scroll.
 - After a start, a smart playlist no longer shows one album's cover now and then instead of its four.
 - Ticked rows no longer turn into other rows when you close an opened album or playlist, or start a new Similar or Top Songs search.
-- With a search in the playlist editor, Select All ticks only the songs you see, not the whole playlist.
 - A new sort or search starts at the top even when your server's library changes while it loads.
 - Shift+C finds the playing station in a searched Radios list, and the playing genre with another genre open above it.
 - Starting nokkvi no longer flashes the Classic layout for a moment before your own appears.
