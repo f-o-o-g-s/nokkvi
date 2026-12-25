@@ -415,12 +415,14 @@ fn controls(
     // A card on a cover never has it: 616 px at the most, for larger buttons.
     let in_a_pane = matches!(data.room, CardRoom::Pane { .. });
     let has_line = data.format_info && in_a_pane && data.song.is_some() && !data.room.narrow();
-    let quality = has_line
+    let shows = has_line
         .then_some(seats.quality.width)
-        .and_then(|room| quality::line(bar, room, ink))
+        .and_then(quality::Shows::in_room);
+    let quality = shows
+        .and_then(|shows| quality::line(bar, shows, ink))
         .unwrap_or_else(nothing);
     let times = TimeTips {
-        elapsed: quality::elapsed_tip(bar, !key_says_status),
+        elapsed: quality::elapsed_tip(bar, shows, !key_says_status),
         remaining: quality::remaining_tip(bar),
         sideways: data.room.wide(),
     };

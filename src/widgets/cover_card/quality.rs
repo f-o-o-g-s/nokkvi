@@ -67,14 +67,12 @@ fn format_of(bar: &PlayerBarViewData) -> Option<(String, Option<String>)> {
     )
 }
 
-/// The line, in `room` px of width; nothing where it has no room, or no song
-/// plays.
+/// The line, as much of it as `shows`; nothing while no song plays.
 pub(super) fn line(
     bar: &PlayerBarViewData,
-    room: f32,
+    shows: Shows,
     ink: Ink,
 ) -> Option<Element<'static, PlayerBarMessage>> {
-    let shows = Shows::in_room(room)?;
     let (codec, rate) = format_of(bar)?;
     let line = match rate.filter(|_| shows >= Shows::CodecAndRate) {
         Some(rate) => format!("{codec} · {rate}"),
@@ -109,14 +107,21 @@ pub(super) fn line(
     )
 }
 
-/// The elapsed time's tooltip: the whole line, and with `status` what the
-/// output device makes of Bit-Perfect, in the strip's words. `None` with
-/// nothing to say.
-pub(super) fn elapsed_tip(bar: &PlayerBarViewData, status: bool) -> Option<String> {
-    let line = format_of(bar).map(|(codec, rate)| match rate {
-        Some(rate) => format!("{codec} · {rate}"),
-        None => codec,
-    });
+/// The elapsed time's tooltip, what the card does not already say: the whole
+/// line unless `shown` has it, and with `status` what the output device makes
+/// of Bit-Perfect, in the strip's words. `None` with nothing to say.
+pub(super) fn elapsed_tip(
+    bar: &PlayerBarViewData,
+    shown: Option<Shows>,
+    status: bool,
+) -> Option<String> {
+    let whole = shown >= Some(Shows::CodecAndRate);
+    let line = format_of(bar)
+        .filter(|_| !whole)
+        .map(|(codec, rate)| match rate {
+            Some(rate) => format!("{codec} · {rate}"),
+            None => codec,
+        });
     let words = OutputStatus::of(bar)
         .filter(|_| status)
         .map(|status| status.words);

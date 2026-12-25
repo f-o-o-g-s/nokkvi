@@ -1766,15 +1766,20 @@ mod on_screen {
         }
     }
 
-    /// The elapsed time's tooltip has the whole line on every card, and what
-    /// the output device does to it where no key says so; the remaining time's
+    /// The elapsed time's tooltip has the whole line on every card that does
+    /// not draw it, and what the output device does to it where no key says so; the remaining time's
     /// the song's length. A station and an empty card have neither.
     #[test]
     fn the_times_say_what_the_card_has_no_room_for() {
+        use quality::Shows;
         let bar = resampled_bar();
         let line = "FLAC 44.1kHz · 1411kbps";
-        assert_eq!(quality::elapsed_tip(&bar, false).as_deref(), Some(line));
-        let whole = quality::elapsed_tip(&bar, true).expect("a tooltip");
+        let tip = |shown, status| quality::elapsed_tip(&bar, shown, status);
+        assert_eq!(tip(None, false).as_deref(), Some(line));
+        assert_eq!(tip(Some(Shows::Codec), false).as_deref(), Some(line));
+        assert_eq!(tip(Some(Shows::CodecAndRate), false), None);
+        assert!(!tip(Some(Shows::All), true).expect("why").contains("FLAC"));
+        let whole = tip(None, true).expect("a tooltip");
         assert!(
             whole.starts_with(line) && whole.contains("by Zen"),
             "{whole}"
@@ -1784,7 +1789,7 @@ mod on_screen {
             Some("Length: 3:20")
         );
         let empty = sample_data();
-        assert_eq!(quality::elapsed_tip(&empty, true), None);
+        assert_eq!(quality::elapsed_tip(&empty, None, true), None);
         assert_eq!(quality::remaining_tip(&empty), None);
     }
 
