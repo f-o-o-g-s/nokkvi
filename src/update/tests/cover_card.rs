@@ -2300,7 +2300,7 @@ mod card_menu {
         // lifted bar carries the strip): no strip draws a menu for a station.
         crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
         let mut app = super::app(View::Albums, NOW_PLAYING_BESIDE, true);
-        assert!(app.layout.bar_lifted);
+        assert_eq!(app.layout.player_dock, crate::theme::PlayerDock::Lifted);
         app.open_menu = Some(at(ContextMenuId::Strip));
         assert!(app.bar_menu_open(), "it holds the bar");
         app.active_playback = station();
@@ -2535,7 +2535,8 @@ fn what_is_sized_by_the_card_counts_its_margin() {
 
     let app = wide("row(37, now-playing-card, main)", false);
     let card = app.card_pane_rect().expect("the card");
-    let (top, height) = rows_in_pane(card.size());
+    let rows = rows_in_pane(card.size());
+    let (top, height) = (rows.spare + rows.padding, rows.height);
     let bar = app.chrome_rect(nokkvi_data::types::pane_layout::Chrome::PlayerBar);
     assert_eq!((bar.y, bar.height), (card.y + top, height));
     assert_eq!(app.player_bar_scale(), in_pane(card.size()).1);

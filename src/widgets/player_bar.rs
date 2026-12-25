@@ -288,23 +288,25 @@ pub(crate) fn player_bar_height() -> f32 {
 }
 
 /// The height [`player_bar_height`] answers for the bar docked, whether or
-/// not it is lifted right now (a lifted Standard bar carries the strip:
-/// `theme::player_bar_strip_edge`). The pane grid measures with this one, so
-/// whether the panes fit never depends on where the bar is drawn.
+/// not that is what is drawn right now (a lifted Standard bar carries the
+/// strip: `theme::player_bar_strip_edge`). The pane grid measures a docked
+/// bar with this one, so whether the panes fit never depends on where the
+/// bar is drawn.
 pub(crate) fn docked_player_bar_height() -> f32 {
     bar_height_with_strip(crate::theme::docked_player_bar_strip_edge().is_some())
 }
 
-/// The room the player bar takes from the content area right now: its
-/// height docked, none while it is lifted over a cover (Over the Cover,
-/// `theme::bar_lifted`). Everything that keeps room for the bar (the slot
+/// The room the player takes from the content area right now
+/// (`theme::player_dock`): the bar's height docked, the band of the Now
+/// Playing card docked in its place, none while it is lifted over a cover
+/// (Over the Cover). Everything that keeps room for the player (the slot
 /// counts, the docked chrome a pane adds back, `chrome_rect`) reads this;
 /// what draws the bar reads [`player_bar_height`].
 pub(crate) fn player_bar_reserve() -> f32 {
-    if crate::theme::bar_lifted() {
-        0.0
-    } else {
-        player_bar_height()
+    match theme::player_dock() {
+        theme::PlayerDock::Bar => player_bar_height(),
+        theme::PlayerDock::Card => super::cover_card::DOCK_BAND,
+        theme::PlayerDock::Lifted => 0.0,
     }
 }
 

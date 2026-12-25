@@ -30,6 +30,29 @@ use crate::{
 /// spill), each real or a placeholder.
 const BOTTOM_BAND_LAYERS: usize = 2;
 
+/// The bars docked along the window's edges, each edge's in on-screen order:
+/// on a shared edge the navigation is the outer one.
+#[derive(Default)]
+struct WindowBars<'a> {
+    nav_top: Option<Element<'a, Message>>,
+    player_top: Option<Element<'a, Message>>,
+    player_bottom: Option<Element<'a, Message>>,
+    nav_bottom: Option<Element<'a, Message>>,
+}
+
+impl<'a> WindowBars<'a> {
+    /// Put `bar` on `edge` as `chrome`.
+    fn dock(&mut self, chrome: Chrome, edge: ChromeEdge, bar: Element<'a, Message>) {
+        let place = match (chrome, edge) {
+            (Chrome::NavBar, ChromeEdge::Top) => &mut self.nav_top,
+            (Chrome::PlayerBar, ChromeEdge::Top) => &mut self.player_top,
+            (Chrome::PlayerBar, ChromeEdge::Bottom) => &mut self.player_bottom,
+            (Chrome::NavBar, ChromeEdge::Bottom) => &mut self.nav_bottom,
+        };
+        *place = Some(bar);
+    }
+}
+
 /// The window's x-range under the docked player bar, which the chrome riding
 /// on the bar shares: the bottom-band visualizer and its boat, and the toast
 /// strip. From [`Nokkvi::bottom_chrome_span`].
@@ -623,6 +646,13 @@ impl Nokkvi {
                 width: bar.width,
             };
         }
+        self.window_bar_span()
+    }
+
+    /// The x-range of a bar docked along a window edge: the content column's,
+    /// or the slot list's while the bars are lowered beside the artwork
+    /// column. `chrome_rect` places such a bar by it.
+    pub(crate) fn window_bar_span(&self) -> BottomChromeSpan {
         let left = self.side_nav_inset();
         let lowered = if self.screen == Screen::Home && !self.theater.active {
             self.lowered_player_bar_width()
@@ -721,12 +751,13 @@ impl Nokkvi {
         }
     }
 
-    /// Dock the bars along the window's edges around `content`: `top` above
-    /// it (the top chrome: the top nav bar and the metadata strip row,
-    /// whichever the nav layout shows) and `bottom` below it (the player
-    /// bar), each list in on-screen order. The pane layout can move either
-    /// bar to the other edge, or onto a pane, which leaves a list short or
-    /// empty. Normally each spans the content column and `content` is padded
+    /// Dock the `bars` along the window's edges around `content`: the top
+    /// chrome (the top nav bar and the metadata strip row, whichever the nav
+    /// layout shows) above it and the player below, unless the pane layout
+    /// moved either to the other edge, or onto a pane. Every place is there
+    /// whether or not a bar is in it, so one that comes or goes never moves
+    /// the other in the tree. Normally each spans the content column and
+    /// `content` is padded
     /// clear of them (`pads`: the heights docked on each edge). With the bar
     /// lowered (`lowered_width`), both sit at the slot list's width over the
     /// bands the view keeps empty for them (`ArtworkBleed`), and `content`
@@ -735,8 +766,7 @@ impl Nokkvi {
     /// survive a flip, and `content` keeps its own).
     fn dock_chrome<'a>(
         content: Element<'a, Message>,
-        top: Vec<Element<'a, Message>>,
-        bottom: Vec<Element<'a, Message>>,
+        bars: WindowBars<'a>,
         lowered_width: Option<f32>,
         pads: (f32, f32),
     ) -> Element<'a, Message> {
@@ -753,20 +783,21 @@ impl Nokkvi {
                 ..iced::Padding::ZERO
             });
         let chrome_width = lowered_width.map_or(Length::Fill, Length::Fixed);
-        let mut chrome_layer = iced::widget::Column::<Element<'a, Message>>::new();
-        for bar in top {
-            chrome_layer = chrome_layer.push(container(bar).width(chrome_width).boxed());
-        }
-        chrome_layer = chrome_layer.push(
+        let dock = |bar: Option<Element<'a, Message>>| {
+            container(bar.unwrap_or_else(|| iced::widget::Space::new().boxed())).width(chrome_width)
+        };
+        // On a shared edge the navigation is the outer one.
+        let chrome_layer = iced::widget::column![
+            dock(bars.nav_top),
+            dock(bars.player_top),
             iced::widget::Space::new()
                 .width(Length::Fill)
-                .height(Length::Fill)
-                .boxed(),
-        );
-        for bar in bottom {
-            chrome_layer = chrome_layer.push(container(bar).width(chrome_width).boxed());
-        }
-        let chrome_layer = chrome_layer.width(Length::Fill).height(Length::Fill);
+                .height(Length::Fill),
+            dock(bars.player_bottom),
+            dock(bars.nav_bottom),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
         iced::widget::stack![base, chrome_layer].boxed()
     }
 
@@ -1113,8 +1144,8 @@ impl Nokkvi {
                     .boxed(),
             ),
             // ... or in a pane of its own, scaled up to it below as the bar
-            // is in its pane.
-            Some(site @ CardSite::Pane(_)) => self.card_pane_with_menu(
+            // is in its pane, or docked where the bar would be.
+            Some(site @ (CardSite::Pane(_) | CardSite::Dock(_))) => self.card_pane_with_menu(
                 self.card_at(&player_bar_data, site)
                     .map(Message::PlayerBar)
                     .boxed(),
@@ -1129,8 +1160,7 @@ impl Nokkvi {
         // window edge, around the content, or an edge of one pane, inside
         // the grid. On a shared edge the navigation is the outer one. While
         // the layout editor is open a bar it can move carries its handle.
-        let mut window_top: Vec<Element<'_, Message>> = Vec::new();
-        let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
+        let mut window_bars = WindowBars::default();
         let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
         let mut panel_bar: Option<Element<'_, Message>> = None;
         let (docked_bar, lifted_bar) = match lifted_box {
@@ -1148,10 +1178,19 @@ impl Nokkvi {
             let Some(bar) = bar else {
                 continue;
             };
+            let place = self.chrome_place(chrome);
+            // A docked card stands in its band: the gap to the page and the
+            // margin to the edge are drawn with it.
+            let bar = match (chrome, card_site) {
+                (Chrome::PlayerBar, Some(CardSite::Dock(_))) => {
+                    crate::widgets::cover_card::dock_frame(bar, place.edge())
+                }
+                (Chrome::PlayerBar, Some(CardSite::Cover(_) | CardSite::Pane(_)) | None)
+                | (Chrome::NavBar, _) => bar,
+            };
             let bar = self.chrome_with_handle(chrome, bar);
-            match self.chrome_place(chrome) {
-                ChromePlace::Window(ChromeEdge::Top) => window_top.push(bar),
-                ChromePlace::Window(ChromeEdge::Bottom) => window_bottom.insert(0, bar),
+            match place {
+                ChromePlace::Window(edge) => window_bars.dock(chrome, edge, bar),
                 ChromePlace::Pane(pane, edge) => {
                     pane_chrome.push(crate::layout_view::PaneChrome { pane, edge, bar });
                 }
@@ -1162,13 +1201,12 @@ impl Nokkvi {
                     let scaled = crate::widgets::scaled::Scaled::new(bar, player_bar_scale);
                     // The card keeps its pane's margin around it
                     // (`card_pane_rect` is what it is fitted to).
-                    panel_bar = Some(if matches!(card_site, Some(CardSite::Pane(_))) {
-                        crate::widgets::cover_card::pane_frame(
+                    panel_bar = Some(match card_site {
+                        Some(CardSite::Pane(_)) => crate::widgets::cover_card::pane_frame(
                             scaled,
                             self.card_margin_now().unwrap_or_default(),
-                        )
-                    } else {
-                        scaled.boxed()
+                        ),
+                        Some(CardSite::Cover(_) | CardSite::Dock(_)) | None => scaled.boxed(),
                     });
                 }
             }
@@ -1201,8 +1239,7 @@ impl Nokkvi {
                     panel_bar,
                 },
             ),
-            window_top,
-            window_bottom,
+            window_bars,
             lowered_bar_width,
             (
                 self.window_chrome_height(ChromeEdge::Top),
@@ -1237,7 +1274,9 @@ impl Nokkvi {
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_site {
             Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
-            Some(CardSite::Pane(_)) | None => self.lifted_bar_layer(lifted_bar, lifted_box),
+            Some(CardSite::Pane(_) | CardSite::Dock(_)) | None => {
+                self.lifted_bar_layer(lifted_bar, lifted_box)
+            }
         });
         let stack = stack.push(self.library_popover());
         // Where a bar carried in the layout editor would land.
@@ -1375,7 +1414,9 @@ impl Nokkvi {
         use crate::widgets::cover_card::{self, CoverCardData};
         let (host, at_top) = match site {
             CardSite::Cover(place) => (place.host, place.at_top()),
-            CardSite::Pane(card) => (None, card.center_y() < self.window.height / 2.0),
+            CardSite::Pane(card) | CardSite::Dock(card) => {
+                (None, card.center_y() < self.window.height / 2.0)
+            }
         };
         cover_card::cover_card(CoverCardData {
             bar,
@@ -1412,7 +1453,7 @@ impl Nokkvi {
             crate::theme::get_visualizer_colors().into();
         let (scale, shown) = match site {
             CardSite::Cover(_) => (1.0, 1.0 - self.lifted_bar.offset(std::time::Instant::now())),
-            CardSite::Pane(_) => (self.player_bar_scale(), 1.0),
+            CardSite::Pane(_) | CardSite::Dock(_) => (self.player_bar_scale(), 1.0),
         };
         Some(crate::widgets::cover_card::CardVisualizer {
             viz: viz.clone(),
@@ -1483,9 +1524,9 @@ impl Nokkvi {
         )
     }
 
-    /// The Now Playing card in a pane of its own under that pane's menu (the
-    /// card's surface and its seek bar's style). It is the player bar there,
-    /// so it opens under the bar's id.
+    /// The Now Playing card in a pane of its own, or docked in the bar's
+    /// place, under that pane's menu (the card's surface and its seek bar's
+    /// style). It is the player bar there, so it opens under the bar's id.
     fn card_pane_with_menu<'a>(&'a self, card: Element<'a, Message>) -> Element<'a, Message> {
         use nokkvi_data::types::pane_layout::PanelKind;
         self.chrome_with_settings_menu(

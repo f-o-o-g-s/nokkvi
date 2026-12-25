@@ -14,15 +14,21 @@ use crate::{
     View,
     app_message::LayoutMessage,
     test_helpers::*,
+    theme::PlayerDock,
     update::{
         bar_over_cover::{BarHost, BarPlace, LIFTED_BAR_MIN_WIDTH, LiftEdge},
         layout::ChromePlace,
     },
 };
 
+/// Whether the bars were told that the player is lifted off its dock.
+fn bar_lifted() -> bool {
+    crate::theme::player_dock() == PlayerDock::Lifted
+}
+
 /// The theme lock, with the artwork column on Auto at its shipped share.
 /// The lifted-bar flag every settle writes is per thread in the test build
-/// (`theme::bar_lifted`), cleared here all the same.
+/// (`theme::player_dock`), cleared here all the same.
 /// The strip mode and the bar style a test may change are put back on drop.
 pub(super) struct BarGuard {
     #[expect(dead_code, reason = "held for the lock")]
@@ -37,7 +43,7 @@ impl BarGuard {
         let lock = crate::theme::THEME_MODE_LOCK.lock();
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         crate::theme::set_artwork_auto_max_pct(0.40);
-        crate::theme::set_bar_lifted(false);
+        crate::theme::set_player_dock(PlayerDock::Bar);
         Self {
             lock,
             strip_mode: crate::theme::track_info_display(),
@@ -52,7 +58,7 @@ impl Drop for BarGuard {
         crate::theme::set_track_info_display(self.strip_mode);
         crate::theme::set_player_bar_style(self.bar_style);
         crate::theme::set_cover_pane_fit(self.cover_fit);
-        crate::theme::set_bar_lifted(false);
+        crate::theme::set_player_dock(PlayerDock::Bar);
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         // No test here puts a strip or seek bar pane on screen; should one,
         // its global flag must not outlive it.
@@ -116,7 +122,7 @@ fn a_shown_cover_pane_hosts_the_bar_which_takes_no_room_and_has_no_handle() {
     let app = app(View::Albums, NOW_PLAYING_BESIDE, true);
 
     assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
-    assert!(crate::theme::bar_lifted());
+    assert!(bar_lifted());
     // No room: the docked bar has no height and the grid runs to the
     // window's bottom edge.
     assert_eq!(crate::Nokkvi::chrome_height(Chrome::PlayerBar), 0.0);
@@ -196,7 +202,7 @@ fn a_layout_without_a_cover_pane_keeps_the_bar_docked_with_its_handle() {
     let mut app = app(View::Albums, "row(60, main, queue)", true);
 
     assert_eq!(app.bar_place(), BarPlace::Docked);
-    assert!(!crate::theme::bar_lifted());
+    assert!(!bar_lifted());
     assert!(app.chrome_movable(Chrome::PlayerBar));
     assert!(crate::Nokkvi::chrome_height(Chrome::PlayerBar) > 0.0);
     let _ = app.handle_layout(LayoutMessage::ToggleEdit);
@@ -231,7 +237,7 @@ fn adding_a_cover_pane_in_the_editor_lifts_the_bar_at_once() {
     let _ = app.handle_layout(LayoutMessage::SetPanel(pane, PanelKind::NowPlaying));
     let _ = app.settle_pane_layout();
     assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
-    assert!(crate::theme::bar_lifted());
+    assert!(bar_lifted());
 }
 
 #[test]
@@ -259,7 +265,7 @@ fn removing_the_last_cover_pane_brings_the_bar_back_to_its_saved_dock() {
     let _ = app.handle_layout(LayoutMessage::SetPanel(pane, PanelKind::Empty));
     let _ = app.settle_pane_layout();
     assert_eq!(app.bar_place(), BarPlace::Docked);
-    assert!(!crate::theme::bar_lifted());
+    assert!(!bar_lifted());
     assert_eq!(
         app.chrome_place(Chrome::PlayerBar),
         ChromePlace::Window(ChromeEdge::Top)
@@ -279,7 +285,7 @@ fn settings_over_the_panes_docks_the_bar_and_its_saved_dock_holds() {
 
     assert!(!app.layout_active());
     assert_eq!(app.bar_place(), BarPlace::Docked);
-    assert!(!crate::theme::bar_lifted());
+    assert!(!bar_lifted());
     assert_eq!(
         app.chrome_place(Chrome::PlayerBar),
         ChromePlace::Window(ChromeEdge::Top)
@@ -332,7 +338,7 @@ fn the_classic_queue_with_its_column_dropped_by_width_floats_the_bar() {
 
     assert_eq!(app.lowered_player_bar_width(), None);
     assert_eq!(app.bar_place(), BarPlace::Floating);
-    assert!(crate::theme::bar_lifted());
+    assert!(bar_lifted());
 }
 
 #[test]
@@ -342,7 +348,7 @@ fn the_classic_queue_with_its_column_never_shown_keeps_the_bar_docked() {
     let app = app(View::Queue, "main", true);
 
     assert_eq!(app.bar_place(), BarPlace::Docked);
-    assert!(!crate::theme::bar_lifted());
+    assert!(!bar_lifted());
 }
 
 #[test]
@@ -373,7 +379,7 @@ fn theater_mode_keeps_its_own_bar() {
     let _ = app.settle_pane_layout();
 
     assert_eq!(app.bar_place(), BarPlace::Docked);
-    assert!(!crate::theme::bar_lifted());
+    assert!(!bar_lifted());
 }
 
 #[test]
@@ -389,7 +395,7 @@ fn with_the_setting_off_nothing_changes() {
     ] {
         let mut app = app(view, spec, false);
         assert_eq!(app.bar_place(), BarPlace::Docked, "{spec}");
-        assert!(!crate::theme::bar_lifted());
+        assert!(!bar_lifted());
         assert!(app.chrome_movable(Chrome::PlayerBar));
         assert!(app.layout.collapsed.is_empty());
         // The bar keeps its room, and is drawn at the height it keeps.
@@ -617,14 +623,19 @@ fn eligibility_ignores_the_bar() {
             let settled = app.bar_lift_eligible();
             let fits = app.layout_fits();
             // Flip what the bar reserves and ask again.
-            crate::theme::set_bar_lifted(!settled);
+            let dock = crate::theme::player_dock();
+            crate::theme::set_player_dock(if settled {
+                PlayerDock::Bar
+            } else {
+                PlayerDock::Lifted
+            });
             assert_eq!(
                 app.bar_lift_eligible(),
                 settled,
                 "{spec} at {width}x{height}"
             );
             assert_eq!(app.layout_fits(), fits, "{spec} at {width}x{height}");
-            crate::theme::set_bar_lifted(settled);
+            crate::theme::set_player_dock(dock);
         }
     }
 }
@@ -1467,7 +1478,7 @@ mod motion {
         app.screen = crate::Screen::Login;
         let _ = app.settle_pane_layout();
         assert_eq!(app.bar_place(), BarPlace::Docked);
-        assert!(!crate::theme::bar_lifted());
+        assert!(!super::bar_lifted());
         assert!(!app.lifted_bar_in_motion(Instant::now()));
     }
 
@@ -2027,10 +2038,16 @@ pub(super) mod auto_hide {
 
             app.settings.player_bar_over_cover = false;
             let _ = app.settle_pane_layout();
-            assert!(!app.layout.bar_lifted, "{style:?}: docked");
+            assert!(
+                app.layout.player_dock != PlayerDock::Lifted,
+                "{style:?}: docked"
+            );
             app.settings.player_bar_over_cover = true;
             let _ = app.settle_pane_layout();
-            assert!(app.layout.bar_lifted, "{style:?}: lifted again");
+            assert!(
+                app.layout.player_dock == PlayerDock::Lifted,
+                "{style:?}: lifted again"
+            );
 
             let lifted = Instant::now();
             assert!(

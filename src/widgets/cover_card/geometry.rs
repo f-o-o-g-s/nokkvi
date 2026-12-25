@@ -1,7 +1,11 @@
 //! The card's geometry: its rows' sizes, its body in a room (a cover or a
 //! pane), its width steps, and its place, slide and clip on a cover.
 
+use iced::widget::column;
+use nokkvi_data::types::pane_layout::ChromeEdge;
+
 use super::*;
+use crate::widgets::pane_lines::{PANE_LINE, PANE_LINE_INSET};
 
 /// The card's rows and buttons over a cover of one width.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -387,6 +391,72 @@ pub(crate) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
 /// cover it sits on (`CARD_MIN_COVER_WIDTH`).
 pub(crate) const PANE_MIN_CARD: Size = Size::new(228.0, 132.0);
 
+/// Between a docked card and the page: the gap between two panes, with the
+/// hairline in it ([`dock_frame`]), so a card docked along an edge sits where
+/// a Now Playing Card pane as tall as the card has it.
+pub(crate) const DOCK_GAP: f32 = crate::state::PANE_SPACING;
+
+/// The band a docked card `card` tall takes from the page: the gap, the card,
+/// and the margin a card's pane keeps to the edge.
+pub(crate) const fn dock_band(card: f32) -> f32 {
+    DOCK_GAP + card + PANE_MARGIN
+}
+
+/// The band the card is docked in.
+pub(crate) const DOCK_BAND: f32 = dock_band(PANE_MIN_CARD.height);
+
+/// What a card docked on `edge` leaves free of its band on each side: the gap
+/// on the page's side, whichever that is, and [`PANE_MARGIN`] on the others.
+fn dock_margin(edge: ChromeEdge) -> iced::Padding {
+    let margin = iced::Padding::new(PANE_MARGIN);
+    match edge {
+        ChromeEdge::Bottom => margin.top(DOCK_GAP),
+        ChromeEdge::Top => margin.bottom(DOCK_GAP),
+    }
+}
+
+/// Where the card sits in `band`, the room the dock on `edge` takes.
+pub(crate) fn docked_in(band: Rectangle, edge: ChromeEdge) -> Rectangle {
+    let margin = dock_margin(edge);
+    Rectangle {
+        x: band.x + margin.left,
+        y: band.y + margin.top,
+        width: (band.width - margin.x()).max(0.0),
+        height: (band.height - margin.y()).max(0.0),
+    }
+}
+
+/// The card docked on `edge`, in the band it takes there ([`docked_in`]): on
+/// the ground the panes stand on, with a split's hairline in the gap to the
+/// page.
+pub(crate) fn dock_frame<'a, M: 'a>(
+    card: impl iced::Widget<M> + 'a,
+    edge: ChromeEdge,
+) -> Element<'a, M> {
+    let hairline = container(Space::new().width(Length::Fill).height(PANE_LINE)).style(|_theme| {
+        container::Style {
+            background: Some(theme::border().into()),
+            ..container::Style::default()
+        }
+    });
+    let gap = container(hairline)
+        .padding(iced::Padding::default().top(PANE_LINE_INSET))
+        .width(Length::Fill)
+        .height(DOCK_GAP);
+    let margin = dock_margin(edge);
+    let framed = match edge {
+        ChromeEdge::Bottom => column![gap, container(card).padding(margin.top(0.0))],
+        ChromeEdge::Top => column![container(card).padding(margin.bottom(0.0)), gap],
+    };
+    container(framed)
+        .width(Length::Fill)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..container::Style::default()
+        })
+        .boxed()
+}
+
 /// The card drawn in its pane, at the scale [`in_pane`] gives: inside the
 /// pane's `margin` (`Nokkvi::card_pane_margin`).
 pub(crate) fn pane_frame<'a, M: 'a>(
@@ -427,19 +497,33 @@ pub(crate) fn in_pane(pane: Size) -> (CardRoom, f32) {
     drawn(beside, false)
 }
 
-/// Where the rows of a card `pane` big in a pane sit: their top from the
-/// card's top, and their height, in the pane's own pixels (the card drawn at its
+/// The rows of a card in a pane, in the pane's own pixels
+/// ([`rows_in_pane`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowsInPane {
+    /// The empty space above the rows: what the card has over its padding
+    /// there, the small cover of a stacked card included. 0 where the rows
+    /// fill the card, and it grows a pixel at a time from there.
+    pub spare: f32,
+    /// The card's padding.
+    pub padding: f32,
+    /// The rows' own height.
+    pub height: f32,
+}
+
+/// Where the rows of a card `pane` big in a pane sit (the card drawn at its
 /// scale, [`in_pane`]). What rides on the player bar (the toasts, the bottom
 /// band) rides on them: the card's ground fills the pane, whose top edge can
 /// be the window's.
-pub(crate) fn rows_in_pane(pane: Size) -> (f32, f32) {
+pub(crate) fn rows_in_pane(pane: Size) -> RowsInPane {
     let (room, scale) = in_pane(pane);
     let body = card_body(room);
-    let group_top = room.group_top(&body);
-    (
-        (group_top + body.above_the_rows()) * scale,
-        body.m.rows_height() * scale,
-    )
+    let rows_top = room.group_top(&body) + body.above_the_rows();
+    RowsInPane {
+        spare: (rows_top - body.padding) * scale,
+        padding: body.padding * scale,
+        height: body.m.rows_height() * scale,
+    }
 }
 
 /// The narrowest card in a pane whose rows draw every control beside the small

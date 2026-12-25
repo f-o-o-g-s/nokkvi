@@ -26,9 +26,9 @@ use tracing::debug;
 use crate::{
     Nokkvi, View,
     app_message::{ContextMenuId, OpenMenu},
-    state::{BarFace, HIDE_DELAY, LiftedBarItem, LiftedBox, TransientChrome},
-    theme,
-    update::components::Playing,
+    state::{BarFace, CardSpot, HIDE_DELAY, LiftedBarItem, LiftedBox, TransientChrome},
+    theme::{self, PlayerDock, PlayerFace},
+    update::{components::Playing, layout::ChromePlace},
     widgets::cover_card::CardRoom,
 };
 
@@ -143,15 +143,31 @@ pub(crate) enum CardSite {
     /// A Now Playing Card pane's own panel: the card inside the pane's
     /// margin, in window coordinates ([`Nokkvi::card_pane_rect`]).
     Pane(Rectangle),
+    /// Docked in the player bar's place ([`PlayerDock::Card`]): the card
+    /// inside its band, in window coordinates
+    /// ([`Nokkvi::docked_card_rect`]).
+    Dock(Rectangle),
 }
 
 impl CardSite {
     /// What the card there is fitted to: the cover it sits on, or its pane
-    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
+    /// ([`in_pane`](crate::widgets::cover_card::in_pane)). A docked card is
+    /// the card of a pane as big.
     pub(crate) fn room(self) -> CardRoom {
         match self {
             Self::Cover(place) => CardRoom::Cover(place.area.size()),
-            Self::Pane(card) => crate::widgets::cover_card::in_pane(card.size()).0,
+            Self::Pane(card) | Self::Dock(card) => {
+                crate::widgets::cover_card::in_pane(card.size()).0
+            }
+        }
+    }
+
+    /// Which of its places this is.
+    pub(crate) fn spot(self) -> CardSpot {
+        match self {
+            Self::Cover(_) => CardSpot::Cover,
+            Self::Pane(_) => CardSpot::Pane,
+            Self::Dock(_) => CardSpot::Dock,
         }
     }
 }
@@ -171,6 +187,37 @@ pub(crate) enum LiftEdge {
 }
 
 impl Nokkvi {
+    /// What the docked player is drawn as wherever it is docked, by what the
+    /// user set up alone (the settings, the layout's tree, the window's
+    /// size): the pane grid is measured with it, so it never reads what is
+    /// drawn.
+    pub(crate) fn docked_face(&self) -> PlayerFace {
+        /// Nothing docks the card yet: a layout with a Now Playing Card pane
+        /// has the bar where that pane is not drawn.
+        const DOCKS_THE_CARD: bool = false;
+        if DOCKS_THE_CARD && self.layout.holds_card() {
+            PlayerFace::Card
+        } else {
+            PlayerFace::Bar
+        }
+    }
+
+    /// What the player does at its dock right now: lifted off it
+    /// ([`Self::bar_lift_eligible`]), or its face there. Theater Mode and the
+    /// login screen know the bar alone.
+    fn player_dock(&self) -> PlayerDock {
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return PlayerDock::Bar;
+        }
+        if self.bar_lift_eligible() {
+            return PlayerDock::Lifted;
+        }
+        match self.docked_face() {
+            PlayerFace::Bar => PlayerDock::Bar,
+            PlayerFace::Card => PlayerDock::Card,
+        }
+    }
+
     /// Whether the bar is lifted wherever the pane grid is drawn: the
     /// setting is on and the layout lifts it ([`Self::layout_lifts_bar`]).
     /// The grid's own question, so it never reads `layout_active` (which
@@ -436,15 +483,32 @@ impl Nokkvi {
     }
 
     /// Where the Now Playing card is drawn right now: lifted on its cover or
-    /// floating, or in a Now Playing Card pane; `None` where the player bar
-    /// is drawn, or nothing is (the editor withholding the card). The one
-    /// answer the drawing, the work its ground needs, its shape and its
-    /// menus read. The two never hold at once: a lifted bar keeps its home
-    /// dock (`chrome_place`), so no pane draws the card then.
+    /// floating, in a Now Playing Card pane, or docked in the bar's place;
+    /// `None` where the player bar is drawn, or nothing is (the editor
+    /// withholding the card). The one answer the drawing, the work its ground
+    /// needs, its shape and its menus read. No two hold at once: a lifted bar
+    /// keeps its home dock (`chrome_place`), so no pane draws the card then,
+    /// and a card in its pane is not at the dock.
     pub(crate) fn card_site(&self) -> Option<CardSite> {
-        match self.cover_card_place() {
-            Some(place) => Some(CardSite::Cover(place)),
-            None => self.card_pane_rect().map(CardSite::Pane),
+        self.cover_card_place()
+            .map(CardSite::Cover)
+            .or_else(|| self.card_pane_rect().map(CardSite::Pane))
+            .or_else(|| self.docked_card_rect().map(CardSite::Dock))
+    }
+
+    /// Where the Now Playing card is drawn while it is docked along an edge,
+    /// the window's or a pane's, in window coordinates: inside the band the
+    /// dock takes there. `None` while the player there is the bar, is
+    /// lifted, or has a pane of its own.
+    fn docked_card_rect(&self) -> Option<Rectangle> {
+        if self.player_dock() != PlayerDock::Card {
+            return None;
+        }
+        match self.chrome_place(Chrome::PlayerBar) {
+            ChromePlace::Window(edge) | ChromePlace::Pane(_, edge) => Some(
+                crate::widgets::cover_card::docked_in(self.chrome_rect(Chrome::PlayerBar), edge),
+            ),
+            ChromePlace::Panel(_) => None,
         }
     }
 
@@ -556,21 +620,22 @@ impl Nokkvi {
         self.window.height - top
     }
 
-    /// Tell the bars whether the player bar is lifted (`theme::bar_lifted`):
+    /// Tell the bars what the player does at its dock (`theme::player_dock`):
     /// a lifted bar takes no room, so every page grows by its height, and a
-    /// Standard bar carries the metadata strip. Returns whether that changed,
-    /// which resizes every page. `LayoutState::bar_lifted` is this app's own
-    /// record, so an app that never lifts the bar never writes the flag.
+    /// Standard bar carries the metadata strip; a docked card takes its band.
+    /// Returns whether that changed, which resizes every page.
+    /// `LayoutState::player_dock` is this app's own record, so an app whose
+    /// bar never leaves its dock never writes the flag.
     pub(crate) fn sync_bar_host(&mut self) -> bool {
         self.forget_hover_on_a_new_box();
         self.show_a_move_to_or_from_the_edge();
         self.show_a_new_card_position();
         self.close_the_cards_menus_once_it_goes();
-        let lifted = self.bar_lift_eligible();
-        if lifted == self.layout.bar_lifted {
+        let (was, dock) = (self.layout.player_dock, self.player_dock());
+        if dock == was {
             return false;
         }
-        debug!(" [LAYOUT] the player bar is lifted over the cover: {lifted}");
+        debug!(" [LAYOUT] the player at its dock: {was:?} -> {dock:?}");
         // A menu from the bar hangs where the bar was: nothing draws it where
         // the bar went, so nothing could dismiss it, and it came back with
         // the bar and held it up. Asked before the flag flips: the strip's
@@ -578,8 +643,13 @@ impl Nokkvi {
         if self.bar_menu_open() {
             self.open_menu = None;
         }
-        self.layout.bar_lifted = lifted;
-        theme::set_bar_lifted(lifted);
+        self.layout.player_dock = dock;
+        theme::set_player_dock(dock);
+        let lifted = dock == PlayerDock::Lifted;
+        if !lifted && was != PlayerDock::Lifted {
+            // Another face at the same dock: nothing below is about it.
+            return true;
+        }
         // The bar moved between its dock and a cover: whatever the pointer
         // was on, it is not this bar until the next move says so, and a press
         // held on the card was on another surface.
@@ -623,7 +693,7 @@ impl Nokkvi {
             Some(OpenMenu::Context {
                 id: ContextMenuId::Strip,
                 ..
-            }) => self.layout.bar_lifted,
+            }) => self.layout.player_dock == PlayerDock::Lifted,
             _ => false,
         };
         let card = self.card_site();
@@ -651,19 +721,14 @@ impl Nokkvi {
     /// that: the slider or the menu's button would slide too.
     pub(crate) fn hold_the_cards_keys(&mut self) {
         use nokkvi_data::types::player_settings::CoverCardKeys;
-        let room = self.card_site().map(CardSite::room);
-        if room != self.card_hold.room {
-            // A card on a cover and one in a pane are two widgets: neither
+        let seat = self.card_site().map(|site| (site.spot(), site.room()));
+        if seat != self.card_hold.seat {
+            // The card in another of its places is another widget: neither
             // says the pointer left the other.
-            let same_card = matches!(
-                (self.card_hold.room, room),
-                (Some(CardRoom::Cover(_)), Some(CardRoom::Cover(_)))
-                    | (Some(CardRoom::Pane { .. }), Some(CardRoom::Pane { .. }))
-            );
-            if !same_card {
+            if seat.map(|(spot, _)| spot) != self.card_hold.seat.map(|(spot, _)| spot) {
                 self.card_hold = crate::state::CardHold::default();
             }
-            self.card_hold.room = room;
+            self.card_hold.seat = seat;
             self.card_hold.keys = None;
         }
         let holds = self.card_hold.over
@@ -802,7 +867,7 @@ pub(crate) fn bar_slid_rect(host: Rectangle, edge: LiftEdge, offset: f32) -> Rec
 /// Per-frame step (from the frame tick): flip the lifted bar when its target
 /// changed. The only place it flips.
 pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
-    if !app.layout.bar_lifted {
+    if app.layout.player_dock != PlayerDock::Lifted {
         return;
     }
     let target = app.lifted_bar_target(now);
@@ -891,7 +956,7 @@ impl Nokkvi {
     /// style only: the Bar style keeps its behaviour.
     pub(crate) fn lifted_bar_pressed(&mut self) {
         let now = Instant::now();
-        self.lifted_bar.card_pressed = self.layout.bar_lifted
+        self.lifted_bar.card_pressed = self.layout.player_dock == PlayerDock::Lifted
             && self.lifted_bar.chrome.is_shown()
             && self.cover_card_style()
             && self.lifted_bar.pointer.is_some_and(|pointer| {
@@ -1142,7 +1207,7 @@ impl Nokkvi {
         self.lifted_bar.pointer = Some(position);
         // This move's test answers for the captured ones before it.
         self.lifted_bar.captured_moves = false;
-        if !self.layout.bar_lifted {
+        if self.layout.player_dock != PlayerDock::Lifted {
             self.lifted_bar.bar_hovered = false;
             return;
         }
@@ -1205,7 +1270,7 @@ impl Nokkvi {
         self.lifted_bar.release();
         // Another window gets the release of a press still down.
         self.card_hold.pressed = false;
-        if self.layout.bar_lifted && self.bar_menu_open() {
+        if self.layout.player_dock == PlayerDock::Lifted && self.bar_menu_open() {
             self.open_menu = None;
         }
     }
@@ -1308,7 +1373,7 @@ impl Nokkvi {
     /// Whether the lifted bar is sliding or due to flip: a term of the
     /// frame demand (`frame.rs`).
     pub(crate) fn lifted_bar_in_motion(&self, now: Instant) -> bool {
-        self.layout.bar_lifted
+        self.layout.player_dock == PlayerDock::Lifted
             && self.lifted_bar_box().is_some()
             && self.lifted_bar.in_motion(self.lifted_bar_target(now), now)
     }

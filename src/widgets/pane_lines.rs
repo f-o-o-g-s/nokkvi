@@ -15,6 +15,13 @@ use iced::{
     },
 };
 
+/// How thick a split's hairline is.
+pub(crate) const PANE_LINE: f32 = 1.0;
+/// How far into the gap between two panes the hairline sits: a whole pixel,
+/// so the line stays sharp, and as near the gap's middle as one gets.
+pub(crate) const PANE_LINE_INSET: f32 = 1.0;
+const _: () = assert!(PANE_LINE_INSET + PANE_LINE <= crate::state::PANE_SPACING);
+
 /// A layer the size of its parent that fills `lines`, each given from the
 /// layer's own top-left corner, with `color`.
 pub(crate) struct PaneLines {

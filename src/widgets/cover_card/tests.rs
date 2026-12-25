@@ -350,11 +350,46 @@ fn a_card_pane_leaves_the_rows_inset_around_the_card() {
             (pane.height - drawn.height - 2.0 * PANE_MARGIN).abs() < 0.01,
             "{pane:?}"
         );
-        let (top, height) = rows_in_pane(inside_margin(pane));
+        let rows = rows_in_pane(inside_margin(pane));
+        let (top, height) = (rows.spare + rows.padding, rows.height);
         assert!(
             top >= 0.0 && top + height <= drawn.height + 0.01,
             "{pane:?}"
         );
+    }
+}
+
+/// A docked card takes the band `4 + card + 3`, and stands in it where a pane
+/// as tall as the card has it: the gap on the page's side, whichever edge the
+/// dock is on, and the pane's margin on the others.
+#[test]
+fn a_docked_card_keeps_the_gap_on_the_pages_side() {
+    use nokkvi_data::types::pane_layout::ChromeEdge;
+    assert_eq!(DOCK_BAND, 139.0);
+    assert_eq!(dock_band(72.0), 79.0);
+    assert_eq!(DOCK_GAP, crate::state::PANE_SPACING);
+    let band = |y| Rectangle::new(Point::new(60.0, y), Size::new(564.0, DOCK_BAND));
+    for (edge, y, top) in [
+        (ChromeEdge::Bottom, 861.0, 865.0),
+        (ChromeEdge::Top, 0.0, 3.0),
+    ] {
+        let card = docked_in(band(y), edge);
+        assert_eq!((card.x, card.width), (63.0, 558.0), "{edge:?}");
+        assert_eq!((card.y, card.height), (top, 132.0), "{edge:?}");
+    }
+}
+
+/// The empty space above a pane's rows starts at 0 on the least card, whose
+/// rows fill it, and grows with the pane a little at a time: what rides on
+/// the card never jumps while the pane's divider is dragged.
+#[test]
+fn the_space_above_a_panes_rows_grows_from_none() {
+    for width in [300.0, 558.0, 1274.0] {
+        let spare = |height: f32| rows_in_pane(Size::new(width, height)).spare;
+        let least = PANE_MIN_CARD.height;
+        assert_eq!(spare(least), 0.0, "{width}");
+        assert!(spare(least + 1.0) <= 1.0, "{width}");
+        assert!(spare(least + 8.0) > 0.0, "{width}");
     }
 }
 

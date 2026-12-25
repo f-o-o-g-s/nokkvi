@@ -149,6 +149,19 @@ pub struct LiftedBarState {
     pub captured_moves: bool,
 }
 
+/// Which of its places the Now Playing card is drawn in (`CardSite::spot`).
+/// Each builds a card of its own, so a pointer or a press on one says nothing
+/// about the next, not even at the same size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardSpot {
+    /// Lifted, on a cover or floating.
+    Cover,
+    /// A Now Playing Card pane.
+    Pane,
+    /// Docked along an edge.
+    Dock,
+}
+
 /// The pointer resting on the Now Playing card (`Nokkvi.card_hold`), and
 /// the keys that stand still under it (`Nokkvi::hold_the_cards_keys`).
 #[derive(Debug, Default)]
@@ -158,8 +171,9 @@ pub struct CardHold {
     pub over: bool,
     /// A left press that began on the card is held down.
     pub pressed: bool,
-    /// The card's room at the last settle: another one seats its keys anew.
-    pub(crate) room: Option<crate::widgets::cover_card::CardRoom>,
+    /// Where the card was at the last settle and its room there: another
+    /// room seats its keys anew, another place is another widget.
+    pub(crate) seat: Option<(CardSpot, crate::widgets::cover_card::CardRoom)>,
     /// The keys held; `None` where nothing is.
     pub(crate) keys: Option<crate::widgets::player_bar::HeldKeys>,
 }

@@ -31,13 +31,13 @@ pub(super) struct UiModeFlags {
     /// Whether a pane of the layout draws the seek bar right now, so the
     /// player bar carries none (see [`seek_in_pane`])
     pub(super) seek_in_pane: AtomicBool,
-    /// Whether the player bar is lifted off its dock to show over a cover
-    /// (Over the Cover), so it takes no room (see [`bar_lifted`])
+    /// What the player does at its dock right now (`PlayerDock`
+    /// discriminant, see [`player_dock`])
     #[cfg_attr(
         test,
         expect(dead_code, reason = "the test build keeps the flag per thread")
     )]
-    pub(super) bar_lifted: AtomicBool,
+    pub(super) player_dock: AtomicU8,
     /// Navigation layout (`NavLayout` discriminant: Top / Side / None)
     pub(super) nav_layout: AtomicU8,
     /// Whether a pane of the layout draws the navigation right now, so no
@@ -153,7 +153,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     strip_in_pane: AtomicBool::new(false),
     player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
     seek_in_pane: AtomicBool::new(false),
-    bar_lifted: AtomicBool::new(false),
+    player_dock: AtomicU8::new(PlayerDock::Bar as u8),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
     nav_in_pane: AtomicBool::new(false),
     nav_on_line: AtomicBool::new(false),
@@ -286,45 +286,76 @@ pub(crate) fn set_seek_in_pane(in_pane: bool) {
     UI_MODE.seek_in_pane.store(in_pane, Ordering::Relaxed);
 }
 
-/// Whether the player bar is lifted off its dock right now (Over the Cover,
-/// `Nokkvi::bar_place`): it takes no room from the content area and is drawn
-/// over a cover, or floating over the window's bottom edge. The reserve
-/// (`widgets::player_bar::player_bar_reserve`) is zero while it is set, and a
-/// Standard bar carries its metadata strip above its controls
-/// ([`player_bar_strip_edge`]).
+/// What the docked player is drawn as (`Nokkvi::docked_face`): what a window
+/// edge, or an edge of a pane, keeps room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerFace {
+    /// The player bar, in its Player Bar Style.
+    Bar,
+    /// The Now Playing card, in a band of its own along the edge
+    /// (`widgets::cover_card::DOCK_BAND`).
+    Card,
+}
+
+/// What the player does at its dock right now (`Nokkvi::player_dock`): its
+/// face there, or lifted off it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerDock {
+    /// The player bar is docked.
+    Bar,
+    /// The Now Playing card is.
+    Card,
+    /// Over the Cover lifted the player off its dock: it takes no room from
+    /// the content area and is drawn over a cover, or floating over the
+    /// window's bottom edge.
+    Lifted,
+}
+
+atomic_u8_enum! {
+    PlayerDock {
+        Bar,
+        Card,
+        Lifted,
+    } default Bar
+}
+
+/// What the player does at its dock right now. The room every page keeps for
+/// it (`widgets::player_bar::player_bar_reserve`) and the metadata strip it
+/// carries ([`player_bar_strip_edge`]) follow it.
 ///
 /// The test build keeps it per thread (each test runs on its own): a test
 /// that lifts the bar changes every page's room, and the suite's slot-count
 /// tests read that room while the Over the Cover tests run beside them.
 #[cfg(not(test))]
 #[inline]
-pub(crate) fn bar_lifted() -> bool {
-    UI_MODE.bar_lifted.load(Ordering::Relaxed)
+pub(crate) fn player_dock() -> PlayerDock {
+    PlayerDock::from_u8(UI_MODE.player_dock.load(Ordering::Relaxed))
 }
 
-/// Say whether the player bar is lifted. `Nokkvi::sync_bar_host` is the one
+/// Say what the player does at its dock. `Nokkvi::sync_bar_host` is the one
 /// caller.
 #[cfg(not(test))]
 #[inline]
-pub(crate) fn set_bar_lifted(lifted: bool) {
-    UI_MODE.bar_lifted.store(lifted, Ordering::Relaxed);
+pub(crate) fn set_player_dock(dock: PlayerDock) {
+    UI_MODE.player_dock.store(dock.to_u8(), Ordering::Relaxed);
 }
 
 #[cfg(test)]
 thread_local! {
-    static BAR_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PLAYER_DOCK: std::cell::Cell<PlayerDock> =
+        const { std::cell::Cell::new(PlayerDock::Bar) };
 }
 
-/// [`bar_lifted`], per test thread.
+/// [`player_dock`], per test thread.
 #[cfg(test)]
-pub(crate) fn bar_lifted() -> bool {
-    BAR_LIFTED.with(std::cell::Cell::get)
+pub(crate) fn player_dock() -> PlayerDock {
+    PLAYER_DOCK.with(std::cell::Cell::get)
 }
 
-/// [`set_bar_lifted`], per test thread.
+/// [`set_player_dock`], per test thread.
 #[cfg(test)]
-pub(crate) fn set_bar_lifted(lifted: bool) {
-    BAR_LIFTED.with(|flag| flag.set(lifted));
+pub(crate) fn set_player_dock(dock: PlayerDock) {
+    PLAYER_DOCK.with(|kept| kept.set(dock));
 }
 
 /// The edge of the player bar the strip mode puts the metadata strip on,
@@ -388,16 +419,18 @@ pub(crate) enum PlayerBarStripEdge {
 /// [`player_bar_strip_mode_edge`]) is exhaustive, so a new
 /// `TrackInfoDisplay` variant has to say whether the player bar carries it.
 ///
-/// A lifted bar ([`bar_lifted`]) names the song it plays over a cover: the
-/// Standard bar carries the strip above its controls whatever the strip mode
-/// says, unless the strip is drawn elsewhere on screen (a Metadata Strip
-/// pane, or the top chrome's strip row). The mini player names it itself.
+/// A lifted bar ([`PlayerDock::Lifted`]) names the song it plays over a
+/// cover: the Standard bar carries the strip above its controls whatever the
+/// strip mode says, unless the strip is drawn elsewhere on screen (a Metadata
+/// Strip pane, or the top chrome's strip row). The mini player names it
+/// itself, and so does the Now Playing card at the dock.
 #[inline]
 pub(crate) fn player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
-    if bar_lifted() {
-        return lifted_strip_edge();
+    match player_dock() {
+        PlayerDock::Bar => docked_player_bar_strip_edge(),
+        PlayerDock::Card => None,
+        PlayerDock::Lifted => lifted_strip_edge(),
     }
-    docked_player_bar_strip_edge()
 }
 
 /// The edge [`player_bar_strip_edge`] answers for the bar docked, whether or
@@ -555,7 +588,7 @@ pub(crate) fn set_nav_in_pane(in_pane: bool) {
 /// header of its own. What is drawn right now: the pane grid is measured with
 /// `Nokkvi::grid_line_pane`.
 ///
-/// Like [`bar_lifted`], a test build keeps the flag per thread: it changes
+/// Like [`player_dock`], a test build keeps the flag per thread: it changes
 /// the height every page is sized by, and the tests run side by side.
 #[cfg(not(test))]
 #[inline]

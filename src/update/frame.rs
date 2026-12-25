@@ -218,8 +218,11 @@ impl Nokkvi {
             self.visualizer_slots(&cfg)
         };
         if slots.card.is_some() {
-            return matches!(self.card_site(), Some(CardSite::Cover(_)))
-                && self.lifted_bar.offset(now) >= 1.0;
+            return match self.card_site() {
+                Some(CardSite::Cover(_)) => self.lifted_bar.offset(now) >= 1.0,
+                // In a pane or at the dock it never hides.
+                Some(CardSite::Pane(_) | CardSite::Dock(_)) | None => false,
+            };
         }
         slots.bottom_band.is_none() && !self.over_cover_on_screen()
     }

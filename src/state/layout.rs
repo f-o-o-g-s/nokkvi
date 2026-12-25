@@ -353,9 +353,10 @@ pub(crate) struct LayoutState {
     /// The same record for the seek bar (`theme::seek_in_pane`,
     /// `Nokkvi::sync_seek_host`).
     pub seek_drawn: bool,
-    /// The same record for the player bar lifted over a cover (Over the
-    /// Cover: `theme::bar_lifted`, `Nokkvi::sync_bar_host`).
-    pub bar_lifted: bool,
+    /// The same record for what the player does at its dock: the bar, the
+    /// Now Playing card, or lifted off it over a cover
+    /// (`theme::player_dock`, `Nokkvi::sync_bar_host`).
+    pub(crate) player_dock: crate::theme::PlayerDock,
     /// Whether a Navigation pane was on screen when this app last settled
     /// what follows from it (`Nokkvi::sync_nav_host`): the edge that closes
     /// the player bar's own app menu and refolds its modes.
@@ -432,7 +433,7 @@ impl Default for LayoutState {
             held_card: false,
             strip_drawn: false,
             seek_drawn: false,
-            bar_lifted: false,
+            player_dock: crate::theme::PlayerDock::Bar,
             nav_drawn: false,
             nav_on_line: false,
             toolbar_spot: None,
