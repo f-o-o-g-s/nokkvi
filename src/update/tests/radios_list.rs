@@ -7,7 +7,8 @@ use nokkvi_data::types::{
 use super::list_texts::{Shown, at, texts_of};
 use crate::{
     Nokkvi, View,
-    app_message::Message,
+    app_message::{HotkeyMessage, Message},
+    state::ActivePlayback,
     test_helpers::*,
     views::RadiosMessage,
     widgets::{SlotListPageMessage, base_slot_list_layout::ArtworkBleed},
@@ -196,4 +197,43 @@ fn a_sort_starts_the_list_at_the_top() {
     radios(&mut app, SlotListPageMessage::ToggleSortOrder);
     assert_eq!(on_show(&app).start, 0);
     assert_eq!(under_cursor(&app).as_deref(), Some("r199"));
+}
+
+fn center_on(app: &mut Nokkvi, station: &str) {
+    seed_radio_playback(app);
+    if let ActivePlayback::Radio(radio) = &mut app.active_playback {
+        radio.station.id = station.into();
+    }
+    let _ = app.update(Message::Hotkey(HotkeyMessage::CenterOnPlaying));
+}
+
+/// Shift+C brings the station that plays to the middle, on show already or not.
+#[test]
+fn center_on_playing_centres_a_station_on_show() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for row in [21, 100] {
+        let mut app = many(true);
+        assert_eq!(on_show(&app).contains(&row), row == 21);
+        center_on(&mut app, &format!("r{row}"));
+        let shown = on_show(&app);
+        let (above, below) = (row - shown.start, shown.end - 1 - row);
+        assert!(above.abs_diff(below) <= 2, "{row} in {shown:?}");
+    }
+}
+
+/// Under a search Shift+C looks among the stations it leaves, as in the Queue:
+/// the row is the one they show, and a station that is not there moves nothing.
+#[test]
+fn center_on_playing_counts_the_rows_of_a_search() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for list in [true, false] {
+        let mut app = many(list);
+        let search = SlotListPageMessage::SearchQueryChanged("Station 10".into());
+        radios(&mut app, search);
+        assert_eq!(app.filter_radio_stations().len(), 10);
+        center_on(&mut app, "r104");
+        assert_eq!(under_cursor(&app).as_deref(), Some("r104"), "list: {list}");
+        center_on(&mut app, "r50");
+        assert_eq!(under_cursor(&app).as_deref(), Some("r104"), "list: {list}");
+    }
 }
