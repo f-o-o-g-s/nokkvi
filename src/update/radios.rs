@@ -80,6 +80,33 @@ impl Nokkvi {
         )
     }
 
+    /// The row a list's cursor is on, and the station there. `None` in slots
+    /// and before the first load, which start at the top.
+    fn radio_list_place(&self) -> Option<(usize, Option<String>)> {
+        let slots = &self.radios_page.common.slot_list;
+        if slots.list().is_none() || self.library.radio_stations.is_empty() {
+            return None;
+        }
+        let row = slots.cursor();
+        let station = self.filter_radio_stations().get(row).map(|s| s.id.clone());
+        Some((row, station))
+    }
+
+    /// Put a list's cursor back on its station once the stations were loaded
+    /// again, or on its row where that one is gone. Nothing scrolls. The ticks
+    /// go: their numbers name other stations now.
+    fn return_to_radio(&mut self, (row, station): (usize, Option<String>)) {
+        let shown = self.filter_radio_stations();
+        let row = station
+            .and_then(|id| shown.iter().position(|s| s.id == id))
+            .unwrap_or(row)
+            .min(shown.len().saturating_sub(1));
+        drop(shown);
+        let common = &mut self.radios_page.common;
+        common.clear_selection_for_refresh();
+        common.slot_list.renumber_cursor(row);
+    }
+
     pub(crate) fn handle_radio_stations_loaded(
         &mut self,
         result: Result<Vec<nokkvi_data::types::radio_station::RadioStation>, String>,
@@ -87,13 +114,20 @@ impl Nokkvi {
         match result {
             Ok(new_stations) => {
                 info!(" Loaded {} internet radio stations", new_stations.len());
+                let place = self.radio_list_place();
                 self.library.radio_stations = new_stations.into();
                 // Invalidate the sort short-circuit: its `(ascending, len)`
                 // signature can't see that the LIST was replaced, so a reload
                 // with an unchanged count would silently keep the server's
                 // raw order (queue twin: `revalidate_queue_sorted`).
                 self.radios_page.last_sort_signature = None;
-                self.sort_radio_stations();
+                match place {
+                    Some(place) => {
+                        self.order_radio_stations();
+                        self.return_to_radio(place);
+                    }
+                    None => self.sort_radio_stations(),
+                }
                 // Refresh the active radio playback's station SNAPSHOT from
                 // the fresh list. It was cloned at play time, so its coverArt
                 // token goes stale the moment an upload/reset lands — and

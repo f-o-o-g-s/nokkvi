@@ -1321,12 +1321,30 @@ impl Nokkvi {
     /// Sort radio stations based on current sort order (client-side). Same
     /// short-circuit and `sort_by_cached_key` policy as `sort_queue_songs`.
     pub fn sort_radio_stations(&mut self) {
+        if !self.order_radio_stations() {
+            return;
+        }
+
+        // The reverse (or a reload that changed the count) moves every station
+        // to a new index, so the click's absolute positions name other stations
+        // now. `handle_set_offset` below clears only the focus marker — the
+        // selection set and its anchor have to go too, or the ring lands on the
+        // wrong station, or nowhere (a non-empty set suppresses the center ring).
+        self.radios_page.common.clear_selection_for_refresh();
+        self.radios_page
+            .common
+            .handle_set_offset(0, self.library.radio_stations.len());
+    }
+
+    /// Put the stations in the current order, the view's place left alone.
+    /// `false` when they are in it already.
+    pub(crate) fn order_radio_stations(&mut self) -> bool {
         let ascending = self.radios_page.common.sort_ascending;
         let len = self.library.radio_stations.len();
         let signature = (ascending, len);
 
         if self.radios_page.last_sort_signature == Some(signature) {
-            return;
+            return false;
         }
 
         debug!(
@@ -1343,16 +1361,7 @@ impl Nokkvi {
         }
 
         self.radios_page.last_sort_signature = Some(signature);
-
-        // The reverse (or a reload that changed the count) moves every station
-        // to a new index, so the click's absolute positions name other stations
-        // now. `handle_set_offset` below clears only the focus marker — the
-        // selection set and its anchor have to go too, or the ring lands on the
-        // wrong station, or nowhere (a non-empty set suppresses the center ring).
-        self.radios_page.common.clear_selection_for_refresh();
-        self.radios_page
-            .common
-            .handle_set_offset(0, self.library.radio_stations.len());
+        true
     }
 
     // =========================================================================

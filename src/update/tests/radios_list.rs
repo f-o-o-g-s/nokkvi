@@ -107,3 +107,93 @@ async fn a_search_narrows_the_list() {
     let shown = shown(&app, &renderer);
     assert!(at(&shown, "Station 39").is_some() && at(&shown, "Station 1").is_none());
 }
+
+/// Stations named so that their order is their number's.
+fn stations(rows: impl Iterator<Item = usize>) -> Vec<RadioStation> {
+    rows.map(|n| RadioStation {
+        id: format!("r{n}"),
+        name: format!("Station {n:03}"),
+        stream_url: format!("http://example.invalid/{n}"),
+        home_page_url: None,
+        cover_art: None,
+    })
+    .collect()
+}
+
+fn load(app: &mut Nokkvi, stations: Vec<RadioStation>) {
+    let _ = app.update(Message::Radios(RadiosMessage::RadioStationsLoaded(Ok(
+        stations,
+    ))));
+}
+
+fn many(list: bool) -> Nokkvi {
+    let mut app = app(ListRowHeight::OneLine);
+    app.show_as_list(LibraryList::Radios, list);
+    load(&mut app, stations(0..200));
+    app
+}
+
+/// The station under the cursor, among those a search leaves.
+fn under_cursor(app: &Nokkvi) -> Option<String> {
+    let shown = app.filter_radio_stations();
+    let row = app.radios_page.common.get_center_item_index(shown.len())?;
+    shown.get(row).map(|station| station.id.clone())
+}
+
+fn on_show(app: &Nokkvi) -> std::ops::Range<usize> {
+    let list = app.radios_page.common.slot_list.list().expect("a list");
+    list.viewport().visible_items()
+}
+
+/// An edit loads the stations again. The list keeps its picture, and its cursor
+/// the station it was on, or the row where that one is gone. The slots start
+/// at the top, as they always did.
+#[test]
+fn an_edit_of_a_station_keeps_the_place_in_the_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for (gone, cursor) in [(10, "r120"), (120, "r121")] {
+        let mut app = many(true);
+        radios(
+            &mut app,
+            SlotListPageMessage::SetOffset(120, Default::default()),
+        );
+        radios(&mut app, SlotListPageMessage::ScrollListTo(0.5));
+        let first = |app: &Nokkvi| app.library.radio_stations[on_show(app).start].id.clone();
+        let before = first(&app);
+        assert!(on_show(&app).start > 60);
+        load(&mut app, stations((0..200).filter(|n| *n != gone)));
+        assert_eq!(first(&app), before, "{gone} is gone");
+        assert_eq!(under_cursor(&app).as_deref(), Some(cursor));
+    }
+    // The last one goes with the cursor on it, under a search.
+    let mut app = many(true);
+    let search = SlotListPageMessage::SearchQueryChanged("Station 19".into());
+    radios(&mut app, search);
+    radios(
+        &mut app,
+        SlotListPageMessage::SetOffset(9, Default::default()),
+    );
+    assert_eq!(under_cursor(&app).as_deref(), Some("r199"));
+    load(&mut app, stations(0..199));
+    assert_eq!(under_cursor(&app).as_deref(), Some("r198"));
+
+    let mut slots = many(false);
+    radios(&mut slots, SlotListPageMessage::ScrollSeek(120));
+    load(&mut slots, stations(1..200));
+    assert_eq!(slots.radios_page.common.slot_list.viewport_offset, 0);
+}
+
+/// Another order is another list: it starts at the top.
+#[test]
+fn a_sort_starts_the_list_at_the_top() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = many(true);
+    radios(
+        &mut app,
+        SlotListPageMessage::SetOffset(120, Default::default()),
+    );
+    radios(&mut app, SlotListPageMessage::ScrollListTo(0.5));
+    radios(&mut app, SlotListPageMessage::ToggleSortOrder);
+    assert_eq!(on_show(&app).start, 0);
+    assert_eq!(under_cursor(&app).as_deref(), Some("r199"));
+}

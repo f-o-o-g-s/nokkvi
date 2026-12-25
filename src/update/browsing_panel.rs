@@ -790,6 +790,6 @@ impl Nokkvi {
 
         // Reload playlists so the Playlists view reflects any rename immediately
         // and the banner's count / duration / updated fields reconcile to server.
-        Task::done(Message::LoadPlaylists)
+        self.reload_playlists_after_edit()
     }
 }
