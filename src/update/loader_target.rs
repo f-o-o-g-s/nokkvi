@@ -1075,6 +1075,9 @@ impl Nokkvi {
             );
             return Task::none();
         }
+        // The reload of a server event that outran the sort or search the user
+        // waits for brings its rows: it is the answer to that one.
+        let background = background && !T::library(self).shows_loading();
         match result {
             Ok(items) => {
                 // The header count follows the rows: a failed reload keeps

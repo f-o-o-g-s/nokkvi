@@ -844,6 +844,43 @@ fn a_new_sort_starts_at_the_top_and_a_reload_keeps_its_rows() {
     assert_eq!(app.songs_page.common.slot_list.cursor(), 0);
 }
 
+/// A server event while a sort or a search loads: its reload outranks that and
+/// brings the rows the user waits for, so they start at the top as well, in the
+/// slots too. They came up scrolled to where the order before was left.
+#[test]
+fn an_event_during_a_sort_still_starts_at_the_top() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for as_list in [true, false] {
+        let mut app = songs_list(TOTAL);
+        app.songs_page.common.slot_list.list_for_test = as_list.then(shape);
+        app.resync_slot_counts();
+        send(&mut app, SetOffset(300, NONE));
+        send(&mut app, ScrollListBy(8_000.0));
+        let _ = app.handle_load_songs(None);
+        let reload = app.background_reload::<SongsTarget>().expect("a reload");
+        let _ = app.handle_load_songs(Some(reload.clone()));
+        let answer = reload_answer(&mut app, 1, reload);
+        let _ = app.update(answer);
+        assert_eq!(app.library.songs[0].id, "o1s0", "it landed");
+        assert_eq!(app.songs_page.common.slot_list.cursor(), 0, "{as_list}");
+        if as_list {
+            assert_eq!(view(&app).scroll(), 0.0);
+        }
+
+        // It fails: the rows are still those of the order before.
+        let _ = app.handle_load_songs(None);
+        let ticket = app.library.songs.begin_replace();
+        let _ = app.update(Message::SongsLoader(SongsLoaderMessage::Loaded {
+            result: Err("no answer".into()),
+            total_count: 0,
+            background: true,
+            anchor_id: None,
+            replace: Some(ticket),
+        }));
+        assert!(app.list_loading.songs.outdated.is_some(), "{as_list}");
+    }
+}
+
 /// A server event while a big request is out: a reload now would cut the list
 /// back to the rows it had, so it waits and then covers all of them.
 #[test]
