@@ -2852,7 +2852,11 @@ impl Nokkvi {
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             // As `library_page_chrome`'s.
             header_on_line: self.toolbar_on_line_on(View::Queue, line),
-            select_visible: self.queue_page.column_visibility.select,
+            select_visible: self
+                .queue_page
+                .columns_in(self.settings.queue_layout)
+                .columns
+                .select,
             // Only where the queue fills the content area: in a pane
             // beside other panes it is the list alone.
             show_artwork: self.queue_has_artwork_panel(),
@@ -3027,6 +3031,7 @@ impl Nokkvi {
             self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Queue);
         let chrome = self.queue_chrome_inputs();
         views::QueueViewData {
+            layout: self.settings.queue_layout,
             theater_corner_rise: self
                 .theater_corner_rise(crate::update::bar_over_cover::BarHost::QueueArtwork),
             bar_over_cover_row: self

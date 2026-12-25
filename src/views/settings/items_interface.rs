@@ -171,6 +171,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         macro_rows.take("general.slot_row_height"),
         macro_rows.take("general.slot_text_links"),
         macro_rows.take("general.queue_layout"),
+        macro_rows.take("general.queue_row_height"),
         macro_rows.take("general.scrollbar_visibility"),
         macro_rows.take("general.toolbar_style"),
         // --- Player Bar ---

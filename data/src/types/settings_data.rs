@@ -172,6 +172,7 @@ pub struct InterfaceSettingsData {
     pub scrollbar_visibility: Cow<'static, str>,
     /// Queue layout label (Slots / List / Albums).
     pub queue_layout: Cow<'static, str>,
+    pub queue_row_height: Cow<'static, str>,
     /// Icon set label (Lucide / Phosphor).
     pub icon_set: Cow<'static, str>,
     pub font_family: Cow<'static, str>,
@@ -255,6 +256,7 @@ impl InterfaceSettingsData {
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
             queue_layout: live.queue_layout.as_label().into(),
+            queue_row_height: live.queue_row_height.as_label().into(),
             icon_set: live.icon_set.as_label().into(),
             font_family: live.font_family.clone().into(),
             strip_show_title: live.strip_show_title,
@@ -325,6 +327,7 @@ impl Default for InterfaceSettingsData {
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             queue_layout: Cow::Borrowed("test-default"),
+            queue_row_height: Cow::Borrowed("test-default"),
             icon_set: Cow::Borrowed("test-default"),
             font_family: Cow::Borrowed("test-default"),
             strip_show_title: false,

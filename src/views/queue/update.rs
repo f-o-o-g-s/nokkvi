@@ -135,6 +135,10 @@ impl QueuePage {
                     QueueAction::ColumnVisibilityChanged(col, new_value),
                 )
             }
+            QueueMessage::ToggleListColumn(column) => {
+                let shown = self.toggle_list_column(column);
+                (Task::none(), QueueAction::ListColumnChanged(column, shown))
+            }
 
             // Routed up to root in `handle_queue` before this match runs;
             // arm exists only for exhaustiveness.
@@ -382,6 +386,9 @@ impl QueuePage {
                 )
             }
             QueueMessage::SetLayout(layout) => (Task::none(), QueueAction::SetLayout(layout)),
+            QueueMessage::SetRowHeight(height) => {
+                (Task::none(), QueueAction::SetRowHeight(height))
+            }
             QueueMessage::EditPlaylist => (Task::none(), QueueAction::EditPlaylist),
             QueueMessage::QuickSavePlaylist => (Task::none(), QueueAction::SaveAsPlaylist),
             QueueMessage::EnterTheater => (Task::none(), QueueAction::EnterTheater),

@@ -3,7 +3,8 @@ paths:
   - "src/widgets/{list_layout,list_view}.rs"
   - "src/widgets/{slot_list_view,drag_column,scroll_indicator}.rs"
   - "src/views/song_list_pane.rs"
-  - "src/update/tests/queue_list.rs"
+  - "src/update/tests/{queue_list,queue_columns}.rs"
+  - "data/src/types/queue_list_columns.rs"
 ---
 
 # Queue Layouts (Slots, List, Albums)
@@ -11,6 +12,8 @@ paths:
 `general.queue_layout` (`QueueLayout`; the toolbar button cycles it): Slots is the slot list (widgets-slot-list.md); List and Albums are one pixel-scrolled list, Albums with a header over each run of an album's songs. Only the Queue has them: the playlist editor and every library view draw slots.
 
 - **`SlotListView.list: Option<ListMode>` is the switch** (`None` = slots). Item indices mean the same in all three, so the keys, the selection, drags, menus and prefetch share one code path. Cursor and scroll are apart in a list: `get_effective_center_index` is the cursor, the wheel (`ScrollListBy`) and the scrollbar (`ScrollListTo`) never move it, and a key step reveals it with the least scrolling. The sync copies `selected_offset` into `viewport_offset`, so the cursor stays put when a removal or a cleared tick drops the marker. "The viewport's centre" means nothing in a list.
+- **Two sets of columns**: Slots draws `QueuePage::column_visibility`, List and Albums share `list_columns`. Ask `columns_in(layout)` what a layout shows (the rows, the select-all bar), never either field. `QueueListColumns` (config.toml's `queue_list_columns`) is `SameAsSlots`, live, until the first tick made in List or Albums copies the set; from there it is a list of names, an empty one included, and a name this build doesn't know stays in the file and shows nothing. The Artist tick is that set's alone: Slots and the playlist editor always name the artist, and an album header names its own. The shared pane takes both as params (`SongListPaneParams::{columns, artist}`), so the editor never follows the Queue's ticks.
+- **Queue Row Height** (`general.queue_row_height`: One Line, Two Lines) is for List and Albums. The columns menu sets it there, over their ticks, and Slots' menu is the plain ticks (`QueuePage::columns_menu`).
 - **A slot index is a visible child**, headers and "Disc N" lines included. Map one through `slot_to_item_index` (a header is its first song), `items_at_slot` (a drag: a header is its whole album) or `slot_to_item_index_for_drop`, never by adding the scroll.
 - **Geometry is pure and lives in `list_layout.rs`** (`ListLayout` rows, groups and tops; `ListViewport` scroll, reveal, sticky header, anchoring). `sync_queue_list` (`update/window.rs`, run by `resync_slot_counts` after every message) rebuilds it only when `ListSource` changed: the rows' revision, the search, the row sizes, the grouping. `QueueRows` (`state/library.rs`) stamps a new revision on every `&mut` borrow, so borrow it mutably only to change it.
 - **A reveal is owed, then paid at the sync** (`ListReveal`, `pay_reveal`): a handler that reorders rows and moves the cursor still holds the old layout. `Step` scrolls the least; `Jump` (`set_offset`, Auto-Follow) leaves a row that shows with the next two below it and centres any other (`follow`). `Centre` (`centre_offset`: Center on Playing, a sort, the roulette) always centres. `Album` (a header click) moves only when none of the album's songs shows whole, so what the click selected is in sight (`reveal_group`).

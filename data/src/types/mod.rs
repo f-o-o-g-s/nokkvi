@@ -35,6 +35,7 @@ pub mod player_settings_schema;
 pub mod playlist;
 pub mod playlist_edit;
 pub mod queue;
+pub mod queue_list_columns;
 pub mod queue_sort_mode;
 pub mod radio_station;
 pub mod reactive;

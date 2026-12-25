@@ -499,6 +499,16 @@ keyword_table! {
             "smooth scrolling",
             "partial rows",
         ],
+        "general.queue_row_height" => &[
+            "one line",
+            "two lines",
+            "thin rows",
+            "short rows",
+            "tall rows",
+            "compact queue",
+            "dense",
+            "artist beside title",
+        ],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
         "general.ui_scale" => &[
             "zoom",

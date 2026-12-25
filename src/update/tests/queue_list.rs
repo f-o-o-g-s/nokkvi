@@ -15,7 +15,11 @@ use iced::{
 };
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
-    types::{player_settings::QueueLayout, queue_sort_mode::QueueSortMode},
+    types::{
+        player_settings::{QueueLayout, QueueRowHeight},
+        queue_list_columns::QueueListColumn,
+        queue_sort_mode::QueueSortMode,
+    },
 };
 
 use crate::{
@@ -1898,7 +1902,7 @@ fn random_moves_never_leave_the_list_broken() {
             let shown = app.filter_queue_songs().len();
             let row = dice.below(shown);
             let keys = dice.pick(&KEYS);
-            let step = dice.below(26);
+            let step = dice.below(27);
             trail.push_str(&format!(" | {step}:{row}"));
             match step {
                 0 => page(&mut app, SlotListPageMessage::NavigateUp),
@@ -1987,6 +1991,18 @@ fn random_moves_never_leave_the_list_broken() {
                 16 => {
                     app.settings.queue_layout = dice.pick(&LAYOUTS);
                     app.resync_slot_counts();
+                }
+                // The columns menu in List and Albums. No store takes the
+                // height here, so it is set as its load would.
+                26 => {
+                    let column = dice.pick(&QueueListColumn::ALL);
+                    let ticks = ticked(&app);
+                    let _ = app.update(Message::Queue(QueueMessage::ToggleListColumn(column)));
+                    let height = dice.pick(&QueueRowHeight::ALL);
+                    let _ = app.update(Message::Queue(QueueMessage::SetRowHeight(height)));
+                    app.settings.queue_row_height = height;
+                    app.resync_slot_counts();
+                    assert_eq!(ticked(&app), ticks, "ticks after a column: {trail}");
                 }
                 20 => {
                     let was = app.ui_scale();

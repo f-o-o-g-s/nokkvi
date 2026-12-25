@@ -19,9 +19,9 @@ use crate::{
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
             CoverPaneFit, IconSet, NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction,
-            StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX,
-            UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            QueueLayout, QueueRowHeight, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
+            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay,
+            UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -217,7 +217,9 @@ define_settings! {
                 label: "Row Density",
                 category: "Layout",
                 subtitle: Some(
-                    "Controls how many rows are visible · fewer rows = larger artwork & text",
+                    "Row height and letter size in every list · \
+                     Compact: small rows, more of them · \
+                     Spacious: tall rows, large covers and letters",
                 ),
                 options: SlotRowHeight::LABELS,
                 read_field: |d| d.slot_row_height.as_ref(),
@@ -354,11 +356,30 @@ define_settings! {
                 category: "Slot List",
                 subtitle: Some(
                     "Slots: rows that fill the height, one step at a time · \
-                     List: rows at your Row Height that scroll freely · \
+                     List: rows at your Queue Row Height that scroll freely · \
                      Albums: the list, with each album's songs under a header",
                 ),
                 options: QueueLayout::LABELS,
                 read_field: |d| d.queue_layout.as_ref(),
+            },
+        },
+        QueueRowHeightSetting {
+            key: "general.queue_row_height",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_queue_row_height(QueueRowHeight::from_label(&v)),
+            toml_apply: |ts, p| p.queue_row_height = ts.queue_row_height,
+            read: |src, out| out.queue_row_height = src.queue_row_height,
+            write: |ps, ts| ts.queue_row_height = ps.queue_row_height,
+            ui_meta: {
+                label: "Queue Row Height",
+                category: "Slot List",
+                subtitle: Some(
+                    "List and Albums only · \
+                     One Line: short rows, the artist beside the title · \
+                     Two Lines: tall rows, the artist under it",
+                ),
+                options: QueueRowHeight::LABELS,
+                read_field: |d| d.queue_row_height.as_ref(),
             },
         },
         IconSetSetting {
@@ -997,6 +1018,14 @@ define_settings! {
             read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
             write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
         },
+        // `queue_list_columns` persists from the Queue's columns menu in List
+        // and Albums (`QueueListColumn`'s `ColumnPersist`): no Settings row.
+        QueueListColumns {
+            key: "interface.queue_list_columns",
+            toml_apply: |ts, p| p.queue_list_columns = ts.queue_list_columns.clone(),
+            read: |src, out| out.queue_list_columns = src.queue_list_columns.clone(),
+            write: |ps, ts| ts.queue_list_columns = ps.queue_list_columns.clone(),
+        },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
         // handles itself, like the nav's.
@@ -1092,6 +1121,7 @@ mod tests {
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             queue_layout: "Slots".into(),
+            queue_row_height: "Two Lines".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
             strip_show_title: true,
@@ -1125,10 +1155,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_four_rows() {
+    fn build_interface_tab_settings_items_emits_forty_five_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 44);
+        assert_eq!(entries.len(), 45);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1442,7 +1472,8 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 56);
+        assert!(keys.contains(&"general.queue_row_height"));
+        assert_eq!(keys.len(), 57);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

@@ -176,6 +176,10 @@ pub(crate) struct SongListPaneParams<'a, 'b> {
     pub list_config: &'b SlotListConfig,
     pub drop_indicator_slot: Option<usize>,
     pub columns: QueueColumnVisibility,
+    /// Whether a song names its artist: a tick of the Queue's List and Albums,
+    /// always on in Slots and the playlist editor. An album header names its
+    /// own either way.
+    pub artist: bool,
     /// The *applied* queue sort — `None` when the queue is unsorted. Drives the
     /// plays/genre auto-show columns only when a real sort is in effect.
     pub sort_mode: Option<QueueSortMode>,
@@ -222,6 +226,7 @@ where
         list_config,
         drop_indicator_slot,
         columns,
+        artist: show_artist,
         sort_mode,
         album_art,
         placeholders,
@@ -283,7 +288,8 @@ where
         let play_count = song.play_count.unwrap_or(0);
         let song_id = song.id.clone();
         let artist_id = song.artist_id.clone();
-        // Rows Autoplay added lead their artist line with its glyph.
+        // Rows Autoplay added lead their artist line with its glyph, which
+        // follows the title of a row that leaves the artist out.
         let autoplay_mark = song.autoplay.then_some(AUTOPLAY_ROW_MARK);
         // Under a header the row is one line: the cover and the album are the
         // header's to show, and so is the artist unless a song has its own.
@@ -397,8 +403,8 @@ where
             let artist_click = on_link.map(|open| open(SongRowLink::Artist(artist_id)));
             // On the one line, a song's own artist (or Autoplay's mark) has a
             // column beside the title; alone, the title takes the room.
-            let beside = grouped && (artist_beside || autoplay_mark.is_some());
-            let under = if grouped {
+            let beside = show_artist && grouped && (artist_beside || autoplay_mark.is_some());
+            let under = if grouped || !show_artist {
                 String::new()
             } else {
                 artist.clone()
@@ -416,7 +422,8 @@ where
                         subtitle_size,
                         is_bold: ctx.is_center || is_current,
                     },
-                    autoplay_mark,
+                    // The artist beside the title carries it there.
+                    autoplay_mark.filter(|_| !beside),
                     style,
                     title_portion,
                 )

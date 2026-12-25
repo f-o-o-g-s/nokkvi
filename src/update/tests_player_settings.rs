@@ -300,6 +300,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         nav_menu_at_end: !shipped.nav_menu_at_end,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         queue_layout: nokkvi_data::types::player_settings::QueueLayout::Slots,
+        queue_row_height: nokkvi_data::types::player_settings::QueueRowHeight::OneLine,
         icon_set: IconSet::Lucide,
         strip_show_title: !shipped.strip_show_title,
         strip_show_artist: !shipped.strip_show_artist,

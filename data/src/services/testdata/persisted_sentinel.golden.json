@@ -27,6 +27,11 @@
   "slot_text_links": true,
   "scrollbar_visibility": "hidden",
   "queue_layout": "albums",
+  "queue_row_height": "one_line",
+  "queue_list_columns": [
+    "stars",
+    "artist"
+  ],
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",

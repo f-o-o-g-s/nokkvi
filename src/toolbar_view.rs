@@ -204,6 +204,7 @@ impl Nokkvi {
                 _ => None,
             },
             layout: self.settings.queue_layout,
+            row_height: self.settings.queue_row_height,
         }
     }
 

@@ -29,6 +29,9 @@ const WHEEL_LINE_PIXELS: f32 = 90.0;
 /// Row heights at the user's Row Height setting, in a window drawn at `scale`
 /// screen pixels to one of its own. Each is a whole number of screen pixels, so
 /// rows of a kind are all drawn the same height.
+///
+/// These are the Two Lines heights. One Line (`queue_row_height`) is stored and
+/// picked already, and draws as Two Lines until it has heights of its own.
 pub(crate) fn list_metrics(scale: f32) -> ListMetrics {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let whole = |height: f32| (height * scale).round() / scale;

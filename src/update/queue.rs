@@ -464,10 +464,12 @@ impl Nokkvi {
             | QueueMessage::ContextMenuAction(..)
             | QueueMessage::AlbumMenuAction(..)
             | QueueMessage::SetLayout(_)
+            | QueueMessage::SetRowHeight(_)
             | QueueMessage::SortModeSelected(_)
             | QueueMessage::RestoreOrder
             | QueueMessage::GroupAlbums
             | QueueMessage::ToggleColumnVisible(_)
+            | QueueMessage::ToggleListColumn(_)
             | QueueMessage::Roulette
             | QueueMessage::EditPlaylist
             | QueueMessage::QuickSavePlaylist
@@ -1028,6 +1030,21 @@ impl Nokkvi {
             }
             QueueAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
+            }
+            QueueAction::ListColumnChanged(column, shown) => {
+                return self.persist_column_visibility(column, shown);
+            }
+            // From the open menu, which stays up as it does for a tick.
+            QueueAction::SetRowHeight(height) => {
+                self.settings_page.config_dirty = true;
+                return self.handle_settings_general(
+                    "general.queue_row_height".to_string(),
+                    nokkvi_data::types::setting_value::SettingValue::Enum {
+                        val: height.as_label().to_string(),
+                        options: nokkvi_data::types::player_settings::QueueRowHeight::LABELS
+                            .to_vec(),
+                    },
+                );
             }
             QueueAction::SetLayout(layout) => {
                 self.open_menu = None;

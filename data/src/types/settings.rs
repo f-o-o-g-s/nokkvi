@@ -10,14 +10,16 @@ use crate::{
             CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
             LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
-            SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            QueueLayout, QueueRowHeight, RatingReminderTrigger, RoundedMode, ScrollbarVisibility,
+            SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
+        queue_list_columns::QueueListColumns,
         queue_sort_mode::QueueSortMode,
         sort_mode::SortMode,
         view_columns::ViewColumns,
@@ -130,6 +132,15 @@ crate::player_settings_schema! {
     /// key was written under `Slots`).
     #[serde(default)]
     same queue_layout: QueueLayout = QueueLayout::Albums,
+    /// How many lines a song takes in the Queue's List and Albums layouts
+    /// (default `TwoLines`).
+    #[serde(default)]
+    same queue_row_height: QueueRowHeight = QueueRowHeight::default(),
+    /// The columns of the Queue's List and Albums layouts: Slots' plus the
+    /// artist (the default) until the first tick made there, then a list of
+    /// their own.
+    #[serde(default)]
+    same queue_list_columns: QueueListColumns = QueueListColumns::default(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

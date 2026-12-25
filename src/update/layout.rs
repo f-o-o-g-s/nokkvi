@@ -4141,6 +4141,7 @@ impl Nokkvi {
         self.settings.nav_tab_order = startup.nav_tab_order.clone();
         self.settings.nav_hidden_items = startup.nav_hidden_items.clone();
         self.settings.queue_layout = startup.queue_layout;
+        self.settings.queue_row_height = startup.queue_row_height;
         self.settings.player_bar_card_surface = startup.player_bar_card_surface;
         self.settings.player_bar_card_corners = startup.player_bar_card_corners;
         self.settings.player_bar_card_position = startup.player_bar_card_position;

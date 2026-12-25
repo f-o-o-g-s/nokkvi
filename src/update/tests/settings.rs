@@ -819,6 +819,11 @@ fn column_visibility_defaults_agree_with_the_shipped_columns() {
         "Queue column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
+        crate::views::queue::QueuePage::default().list_columns,
+        live.queue_list_columns,
+        "the Queue's list columns drifted from the shipped settings"
+    );
+    assert_eq!(
         crate::views::albums::AlbumsColumnVisibility::default(),
         crate::views::albums::AlbumsColumnVisibility::restore_from(&live),
         "Albums column defaults drifted from ViewColumns::shipped()"

@@ -10,7 +10,13 @@ use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{Row, Space, column, container, mouse_area, row},
 };
-use nokkvi_data::utils::noun::Noun;
+use nokkvi_data::{
+    types::{
+        player_settings::{QueueLayout, QueueRowHeight},
+        queue_list_columns::QueueListColumn,
+    },
+    utils::noun::Noun,
+};
 
 use super::{
     PlaylistStripZone, QueueContextEntry, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData,
@@ -22,7 +28,7 @@ use crate::{
     views::song_list_pane::{SongListPaneParams, SongListRowEvent, SongRowLink, song_list_pane},
     widgets::{
         self,
-        checkbox_dropdown::HeaderMenu,
+        checkbox_dropdown::{HeaderMenu, MenuChoice},
         view_header::{HeaderButton, StripWidths, ToolbarRoom, ViewHeaderConfig},
     },
 };
@@ -591,13 +597,7 @@ impl QueuePage {
                     QueueMessage::OpenDefaultPlaylistPicker,
                 ));
             }
-            btns.push(HeaderButton::Menu(HeaderMenu::view_columns(
-                crate::View::Queue,
-                self.column_visibility.dropdown_entries(),
-                QueueMessage::ToggleColumnVisible,
-                QueueMessage::SetOpenMenu,
-                data.base.columns_at,
-            )));
+            btns.push(HeaderButton::Menu(self.columns_menu(data)));
             btns
         };
         ViewHeaderConfig {
@@ -1073,6 +1073,46 @@ impl QueuePage {
         widgets::view_header::view_header_with_identity(header_config, identity)
     }
 
+    /// The columns menu: Slots' own toggles, or in List and Albums the Row
+    /// Height over the toggles those two share.
+    fn columns_menu(&self, data: &QueueToolbarData<'_>) -> HeaderMenu<'static, QueueMessage> {
+        match data.layout {
+            QueueLayout::Slots => HeaderMenu::view_columns(
+                crate::View::Queue,
+                self.column_visibility.dropdown_entries(),
+                QueueMessage::ToggleColumnVisible,
+                QueueMessage::SetOpenMenu,
+                data.base.columns_at,
+            ),
+            QueueLayout::List | QueueLayout::Albums => HeaderMenu::view_columns(
+                crate::View::Queue,
+                QueueListColumn::ALL
+                    .into_iter()
+                    .map(|column| (column, column.label(), self.list_column_shows(column)))
+                    .collect(),
+                QueueMessage::ToggleListColumn,
+                QueueMessage::SetOpenMenu,
+                data.base.columns_at,
+            )
+            .with_choice(
+                MenuChoice {
+                    title: "Row Height",
+                    options: QueueRowHeight::ALL
+                        .into_iter()
+                        .map(|height| {
+                            (
+                                QueueMessage::SetRowHeight(height),
+                                height.as_label(),
+                                height == data.row_height,
+                            )
+                        })
+                        .collect(),
+                },
+                "Columns in List and Albums",
+            ),
+        }
+    }
+
     /// Build the view
     ///
     /// `toolbar` is `None` while something outside the page draws it
@@ -1144,7 +1184,7 @@ impl QueuePage {
         let placeholders = data.placeholders;
         let large_artwork = data.large_artwork;
         let queue_songs = data.queue_songs; // Move ownership to extend lifetime
-        let column_visibility = self.column_visibility;
+        let shown = self.columns_in(data.layout);
 
         // Render the queue's song rows through the shared `song_list_pane`.
         // The queue maps the neutral row-event vocabulary back to the exact
@@ -1158,7 +1198,8 @@ impl QueuePage {
                 songs: &queue_songs,
                 list_config: &config,
                 drop_indicator_slot: data.drop_indicator_slot,
-                columns: column_visibility,
+                columns: shown.columns,
+                artist: shown.artist,
                 sort_mode: applied_sort_mode,
                 album_art,
                 placeholders,

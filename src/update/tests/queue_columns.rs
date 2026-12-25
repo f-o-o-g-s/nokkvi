@@ -1,0 +1,340 @@
+//! The Queue's two sets of columns (Slots' own, and the one List and Albums
+//! share), the artist among the second, and the columns menu that sets them
+//! with Row Height over it.
+
+use iced::Size;
+use nokkvi_data::types::{
+    player_settings::{QueueLayout, QueueRowHeight},
+    queue_list_columns::{QueueListColumn, QueueListColumns},
+};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{Message, OpenMenu},
+    test_helpers::*,
+    views::{
+        QueueMessage,
+        queue::{QueueColumn, QueueColumnVisibility},
+    },
+    widgets::{
+        base_slot_list_layout::ArtworkBleed,
+        checkbox_dropdown::MenuRows,
+        view_header::{HeaderButton, ToolbarRoom},
+    },
+};
+
+const LISTS: [QueueLayout; 2] = [QueueLayout::List, QueueLayout::Albums];
+
+/// Six songs: an album of four, then two on their own.
+fn app_with(layout: QueueLayout) -> Nokkvi {
+    let mut app = home_app();
+    app.current_view = View::Queue;
+    app.window.width = 700.0;
+    app.window.height = 600.0;
+    app.settings.queue_layout = layout;
+    let songs: Vec<_> = (0..6)
+        .map(|i: usize| {
+            let album = i.saturating_sub(3);
+            let mut song = make_queue_song(
+                &format!("s{i}"),
+                &format!("Song {i}"),
+                "Artist",
+                &format!("Album {album}"),
+            );
+            song.album_id = format!("a{album}");
+            song.album_artist = Some("The Band".to_string());
+            song.entry_id = 1000 + i as u64;
+            song
+        })
+        .collect();
+    app.library.queue_songs = songs.into();
+    app.resync_slot_counts();
+    app
+}
+
+fn send(app: &mut Nokkvi, message: QueueMessage) {
+    let _ = app.update(Message::Queue(message));
+}
+
+fn shown(app: &Nokkvi, layout: QueueLayout) -> (QueueColumnVisibility, bool) {
+    let shown = app.queue_page.columns_in(layout);
+    (shown.columns, shown.artist)
+}
+
+/// The menu's rows as the toolbar would draw them: the choice (title, label,
+/// picked), the title over the ticks, and the ticks.
+type Menu = (
+    Option<(&'static str, Vec<(&'static str, bool)>)>,
+    Option<&'static str>,
+    Vec<(&'static str, bool)>,
+);
+
+fn menu(app: &Nokkvi) -> Menu {
+    let chrome = app.queue_chrome_inputs();
+    let rows = app.filter_queue_songs();
+    let data = app.queue_toolbar_data(ToolbarRoom::header(700.0, false), &rows, &chrome);
+    let config = app.queue_page.toolbar_config(&data);
+    let menu = config
+        .buttons
+        .into_iter()
+        .find_map(|button| match button {
+            HeaderButton::Menu(menu) if menu.label == "Show/hide columns" => Some(menu),
+            _ => None,
+        })
+        .expect("the columns menu");
+    let ticks = |checks: Vec<(QueueMessage, &'static str, bool)>| {
+        checks
+            .into_iter()
+            .map(|(_, label, on)| (label, on))
+            .collect()
+    };
+    match menu.rows {
+        MenuRows::Checks(checks) => (None, None, ticks(checks)),
+        MenuRows::ChoiceAndChecks {
+            choice,
+            group,
+            checks,
+        } => (
+            Some((choice.title, ticks(choice.options))),
+            Some(group),
+            ticks(checks),
+        ),
+        MenuRows::Actions(_) => panic!("a menu of commands"),
+    }
+}
+
+/// List and Albums show what Slots shows and the artist, whatever is ticked in
+/// Slots, until the first tick of their own; Slots never follows them.
+#[test]
+fn list_and_albums_share_columns_that_leave_slots_alone() {
+    let mut app = app_with(QueueLayout::List);
+    let slots = QueueColumnVisibility::default();
+    for layout in QueueLayout::ALL {
+        assert_eq!(shown(&app, layout), (slots, true), "{layout:?}");
+    }
+
+    send(
+        &mut app,
+        QueueMessage::ToggleColumnVisible(QueueColumn::Plays),
+    );
+    let slots = QueueColumnVisibility {
+        plays: true,
+        ..slots
+    };
+    for layout in QueueLayout::ALL {
+        assert_eq!(shown(&app, layout), (slots, true), "{layout:?} follows");
+    }
+
+    send(
+        &mut app,
+        QueueMessage::ToggleListColumn(QueueListColumn::Artist),
+    );
+    send(
+        &mut app,
+        QueueMessage::ToggleListColumn(QueueListColumn::Stars),
+    );
+    send(
+        &mut app,
+        QueueMessage::ToggleColumnVisible(QueueColumn::Love),
+    );
+    let list = QueueColumnVisibility {
+        stars: false,
+        ..slots
+    };
+    for layout in LISTS {
+        assert_eq!(shown(&app, layout), (list, false), "{layout:?}");
+    }
+    let slots = QueueColumnVisibility {
+        love: false,
+        ..slots
+    };
+    assert_eq!(shown(&app, QueueLayout::Slots), (slots, true));
+}
+
+/// Every tick of the list flips its own column there and back, and nothing
+/// else.
+#[test]
+fn each_list_tick_flips_its_own_column() {
+    for column in QueueListColumn::ALL {
+        let mut app = app_with(QueueLayout::Albums);
+        let on = |app: &Nokkvi| {
+            let (_, _, ticks) = menu(app);
+            ticks
+        };
+        let before = on(&app);
+        send(&mut app, QueueMessage::ToggleListColumn(column));
+        let changed: Vec<_> = before
+            .iter()
+            .zip(on(&app))
+            .filter(|(was, is)| **was != *is)
+            .map(|(was, _)| was.0)
+            .collect();
+        assert_eq!(changed, [column.label()]);
+        send(&mut app, QueueMessage::ToggleListColumn(column));
+        assert_eq!(on(&app), before, "{column:?}");
+    }
+}
+
+/// In Slots the menu is the nine ticks it always was. In List and Albums the
+/// Row Height stands over the ten ticks those two share.
+#[test]
+fn the_columns_menu_belongs_to_the_layout_on_screen() {
+    let slots = QueueColumnVisibility::default();
+    let nine: Vec<_> = slots
+        .dropdown_entries()
+        .into_iter()
+        .map(|(_, label, on)| (label, on))
+        .collect();
+    assert_eq!(
+        menu(&app_with(QueueLayout::Slots)),
+        (None, None, nine.clone())
+    );
+
+    // The same names in the same order, the artist after the stars.
+    let mut ten = nine;
+    ten.insert(4, ("Artist", true));
+    for layout in LISTS {
+        let mut app = app_with(layout);
+        for (height, picks) in [
+            (QueueRowHeight::TwoLines, [false, true]),
+            (QueueRowHeight::OneLine, [true, false]),
+        ] {
+            app.settings.queue_row_height = height;
+            let heights = vec![("One Line", picks[0]), ("Two Lines", picks[1])];
+            assert_eq!(
+                menu(&app),
+                (
+                    Some(("Row Height", heights)),
+                    Some("Columns in List and Albums"),
+                    ten.clone()
+                ),
+                "{layout:?} {height:?}"
+            );
+        }
+    }
+}
+
+/// A tick and a Row Height leave the menu open, and the Settings row that shows
+/// the height is built again on the next visit.
+#[test]
+fn the_columns_menu_stays_open_on_a_pick() {
+    let mut app = app_with(QueueLayout::List);
+    let open = OpenMenu::CheckboxDropdown {
+        view: View::Queue,
+        trigger_bounds: iced::Rectangle::default(),
+    };
+    for message in [
+        QueueMessage::ToggleListColumn(QueueListColumn::Artist),
+        QueueMessage::SetRowHeight(QueueRowHeight::OneLine),
+    ] {
+        app.open_menu = Some(open.clone());
+        app.settings_page.config_dirty = false;
+        let height = matches!(message, QueueMessage::SetRowHeight(_));
+        send(&mut app, message);
+        assert_eq!(app.open_menu, Some(open.clone()));
+        assert_eq!(app.settings_page.config_dirty, height);
+    }
+}
+
+/// The select-all bar stands over the layout whose Select column is ticked.
+#[test]
+fn the_select_all_bar_follows_the_layouts_own_columns() {
+    let mut app = app_with(QueueLayout::List);
+    send(
+        &mut app,
+        QueueMessage::ToggleListColumn(QueueListColumn::Select),
+    );
+    for (layout, bar) in [
+        (QueueLayout::Slots, false),
+        (QueueLayout::List, true),
+        (QueueLayout::Albums, true),
+    ] {
+        app.settings.queue_layout = layout;
+        assert_eq!(app.queue_chrome_inputs().select_visible, bar, "{layout:?}");
+    }
+}
+
+/// A settings load brings the list's columns and the height with the rest.
+#[test]
+fn a_settings_load_brings_the_lists_columns() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let own = QueueListColumns::Own(vec!["stars".to_string()]);
+    let settings = nokkvi_data::types::player_settings::LivePlayerSettings {
+        queue_list_columns: own.clone(),
+        queue_row_height: QueueRowHeight::OneLine,
+        ..nokkvi_data::services::settings_tables::shipped_live_settings()
+    };
+    let mut loaded = test_app();
+    let _ = loaded.handle_player_settings_loaded(settings.clone());
+    let mut launched = test_app();
+    launched.start_on_saved_look(&settings);
+    for app in [loaded, launched] {
+        assert_eq!(app.queue_page.list_columns, own);
+        assert_eq!(app.settings.queue_row_height, QueueRowHeight::OneLine);
+    }
+}
+
+/// The Queue's rows as drawn in `layout`, with `change` made to every song.
+fn drawn(
+    renderer: &mut iced::Renderer,
+    layout: QueueLayout,
+    artist: bool,
+    change: impl Fn(&mut nokkvi_data::backend::queue::QueueSongUIViewData),
+) -> Vec<u8> {
+    let mut app = app_with(layout);
+    if !artist {
+        send(
+            &mut app,
+            QueueMessage::ToggleListColumn(QueueListColumn::Artist),
+        );
+    }
+    let mut songs = app.library.queue_songs.to_vec();
+    songs.iter_mut().for_each(change);
+    app.library.queue_songs = songs.into();
+    app.resync_slot_counts();
+    let view = app
+        .queue_page
+        .view(app.build_queue_view_data(ArtworkBleed::NONE), None);
+    picture(renderer, view, Size::new(700, 500))
+}
+
+/// Off is off everywhere a song names its artist: a lone song, a song under a
+/// header with an artist of its own, a row of List. Slots names it regardless.
+#[tokio::test]
+async fn an_artist_ticked_off_is_drawn_nowhere() {
+    let mut renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for layout in QueueLayout::ALL {
+        for ticked in [true, false] {
+            let mut by = |artist: &str| {
+                drawn(&mut renderer, layout, ticked, |song| {
+                    song.artist = artist.to_string();
+                })
+            };
+            let names_it = by("Somebody") != by("Another One");
+            let expected = ticked || layout == QueueLayout::Slots;
+            assert_eq!(names_it, expected, "{layout:?}, ticked {ticked}");
+        }
+    }
+}
+
+/// Autoplay's mark has a place in every row, the artist shown or not, also
+/// after a title longer than its row.
+#[tokio::test]
+async fn autoplays_mark_shows_without_the_artist() {
+    let mut renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for layout in QueueLayout::ALL {
+        for ticked in [true, false] {
+            for title in ["Short", &"A title that runs past its row ".repeat(9)] {
+                let mut with = |autoplay: bool| {
+                    drawn(&mut renderer, layout, ticked, |song| {
+                        song.title = title.to_string();
+                        song.autoplay = autoplay;
+                    })
+                };
+                assert!(with(true) != with(false), "{layout:?}, {ticked}, {title}");
+            }
+        }
+    }
+}

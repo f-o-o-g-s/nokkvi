@@ -82,6 +82,7 @@ impl Nokkvi {
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             queue_layout: self.settings.queue_layout.as_label().into(),
+            queue_row_height: self.settings.queue_row_height.as_label().into(),
             icon_set: crate::theme::icon_set().as_label().into(),
             font_family: crate::theme::font_family().into(),
             strip_show_title: crate::theme::strip_show_title(),

@@ -15,13 +15,14 @@ use crate::{
             CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
             LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
-            SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            QueueLayout, QueueRowHeight, RatingReminderTrigger, RoundedMode, ScrollbarVisibility,
+            SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
+        queue_list_columns::QueueListColumns,
         view_columns::ViewColumns,
     },
 };
@@ -147,6 +148,11 @@ pub struct TomlSettings {
     pub scrollbar_visibility: ScrollbarVisibility,
     /// How the Queue lays its rows out (default `Slots`).
     pub queue_layout: QueueLayout,
+    /// How many lines a song takes in the Queue's List and Albums layouts.
+    pub queue_row_height: QueueRowHeight,
+    /// The columns of the Queue's List and Albums layouts: a list of names, or
+    /// `"same_as_slots"` (as a missing key).
+    pub queue_list_columns: QueueListColumns,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -529,6 +535,8 @@ impl Default for TomlSettings {
             dynamic_visualizer: false,
             scrollbar_visibility: ScrollbarVisibility::default(),
             queue_layout: QueueLayout::default(),
+            queue_row_height: QueueRowHeight::default(),
+            queue_list_columns: QueueListColumns::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),

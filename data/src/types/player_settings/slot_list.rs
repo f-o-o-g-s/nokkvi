@@ -126,7 +126,7 @@ define_labeled_enum! {
         /// scrolled a row at a time with the focused one in the middle.
         #[default]
         Slots { label: "Slots", wire: "slots" },
-        /// A plain list: rows of the chosen Row Height, scrolled freely.
+        /// A plain list: rows of the chosen Queue Row Height, scrolled freely.
         List { label: "List", wire: "list" },
         /// The list, with neighbouring songs of one album under a header.
         Albums { label: "Albums", wire: "albums" },
@@ -144,6 +144,25 @@ impl QueueLayout {
             Self::Albums => Self::Slots,
         }
     }
+}
+
+define_labeled_enum! {
+    /// How many lines a song takes in the Queue's List and Albums layouts.
+    ///
+    /// Serializes to snake_case strings for redb storage.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum QueueRowHeight {
+        /// A short row, the artist beside the title.
+        OneLine { label: "One Line", wire: "one_line" },
+        /// A tall row, the artist under the title.
+        #[default]
+        TwoLines { label: "Two Lines", wire: "two_lines" },
+    }
+}
+
+impl QueueRowHeight {
+    pub const ALL: [Self; 2] = [Self::OneLine, Self::TwoLines];
 }
 
 impl SlotRowHeight {
@@ -249,5 +268,13 @@ mod tests {
             assert_eq!(QueueLayout::from_label(layout.as_label()), layout);
         }
         assert_eq!(QueueLayout::default(), QueueLayout::Slots);
+    }
+
+    #[test]
+    fn queue_row_height_label_roundtrip_and_default() {
+        for height in QueueRowHeight::ALL {
+            assert_eq!(QueueRowHeight::from_label(height.as_label()), height);
+        }
+        assert_eq!(QueueRowHeight::default(), QueueRowHeight::TwoLines);
     }
 }

@@ -19,8 +19,14 @@
 //!   constant, and helper tests
 
 // Re-export QueueSortMode from data crate (canonical definition)
-use nokkvi_data::backend::queue::QueueSongUIViewData;
 pub(crate) use nokkvi_data::types::queue_sort_mode::QueueSortMode;
+use nokkvi_data::{
+    backend::queue::QueueSongUIViewData,
+    types::{
+        player_settings::{QueueLayout, QueueRowHeight},
+        queue_list_columns::{QueueListColumn, QueueListColumns},
+    },
+};
 
 use crate::{
     app_message::Message,
@@ -52,6 +58,10 @@ pub struct QueuePage {
     /// Per-column visibility toggles surfaced via the columns-3-cog dropdown
     /// in the view header. Persisted to config.toml.
     pub column_visibility: QueueColumnVisibility,
+    /// The columns of List and Albums, which follow `column_visibility` until
+    /// the first tick made there ([`Self::columns_in`]). Persisted to
+    /// config.toml.
+    pub list_columns: QueueListColumns,
     /// Cache of the last `(mode, ascending, queue_len)` that was applied. The
     /// queue sort short-circuits when this matches — covers the common
     /// "user toggles same sort mode again" case and most "queue length
@@ -126,6 +136,75 @@ super::define_view_columns! {
     }
 }
 
+/// Slots' column of the same name; the artist is List's and Albums' alone.
+fn slots_column(column: QueueListColumn) -> Option<QueueColumn> {
+    match column {
+        QueueListColumn::Select => Some(QueueColumn::Select),
+        QueueListColumn::Index => Some(QueueColumn::Index),
+        QueueListColumn::Thumbnail => Some(QueueColumn::Thumbnail),
+        QueueListColumn::Stars => Some(QueueColumn::Stars),
+        QueueListColumn::Artist => None,
+        QueueListColumn::Album => Some(QueueColumn::Album),
+        QueueListColumn::Genre => Some(QueueColumn::Genre),
+        QueueListColumn::Duration => Some(QueueColumn::Duration),
+        QueueListColumn::Love => Some(QueueColumn::Love),
+        QueueListColumn::Plays => Some(QueueColumn::Plays),
+    }
+}
+
+/// What a song's row shows in one of the Queue's layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QueueRowColumns {
+    pub columns: QueueColumnVisibility,
+    /// The song's artist (an album header names its own either way).
+    pub artist: bool,
+}
+
+impl QueuePage {
+    /// The columns `layout` draws: Slots has its set, List and Albums share
+    /// theirs.
+    pub(crate) fn columns_in(&self, layout: QueueLayout) -> QueueRowColumns {
+        let mut columns = self.column_visibility;
+        match layout {
+            QueueLayout::Slots => QueueRowColumns {
+                columns,
+                artist: true,
+            },
+            QueueLayout::List | QueueLayout::Albums => {
+                for column in QueueListColumn::ALL {
+                    if let Some(slots) = slots_column(column) {
+                        columns.set(slots, self.list_column_shows(column));
+                    }
+                }
+                QueueRowColumns {
+                    columns,
+                    artist: self.list_column_shows(QueueListColumn::Artist),
+                }
+            }
+        }
+    }
+
+    /// Whether List and Albums show `column`.
+    fn list_column_shows(&self, column: QueueListColumn) -> bool {
+        self.list_columns
+            .shows(column, shown_in_slots(self.column_visibility))
+    }
+
+    /// Flip `column` in List and Albums and return whether it shows now.
+    fn toggle_list_column(&mut self, column: QueueListColumn) -> bool {
+        let shown = !self.list_column_shows(column);
+        self.list_columns
+            .set(column, shown, shown_in_slots(self.column_visibility));
+        shown
+    }
+}
+
+/// Whether Slots, showing `columns`, shows a column. Its rows always name the
+/// artist.
+fn shown_in_slots(columns: QueueColumnVisibility) -> impl Fn(QueueListColumn) -> bool {
+    move |column| slots_column(column).is_none_or(|column| columns.get(column))
+}
+
 /// What the Queue toolbar shows of the app's state.
 pub struct QueueToolbarData<'a> {
     pub base: super::ToolbarData,
@@ -147,7 +226,10 @@ pub struct QueueToolbarData<'a> {
     /// (`OpenMenu::QueueSync`).
     pub sync_at: Option<iced::Rectangle>,
     /// The Queue Layout setting, which the layout button shows and steps.
-    pub layout: nokkvi_data::types::player_settings::QueueLayout,
+    pub layout: QueueLayout,
+    /// The Queue Row Height setting, which the columns menu shows and sets in
+    /// List and Albums.
+    pub row_height: QueueRowHeight,
 }
 
 /// The playlist the queue's toolbar names.
@@ -196,6 +278,8 @@ pub struct QueueViewData<'a> {
     /// `window_width` / `window_height` above carry the same pane width and
     /// height.
     pub chrome: view::QueueChromeInputs<'a>,
+    /// The Queue Layout setting: whose columns the rows show.
+    pub layout: QueueLayout,
     pub modifiers: iced::keyboard::Modifiers,
     pub current_playing_song_id: Option<String>,
     /// Per-row `entry_id` of the playing row. Drift-immune handle used
@@ -370,7 +454,9 @@ pub enum QueueMessage {
     /// An album header's menu: the entry, over all its rows.
     AlbumMenuAction(std::ops::Range<usize>, QueueContextEntry),
     /// The toolbar's layout button, with the layout to change to.
-    SetLayout(nokkvi_data::types::player_settings::QueueLayout),
+    SetLayout(QueueLayout),
+    /// The columns menu's Row Height, in List and Albums.
+    SetRowHeight(QueueRowHeight),
 
     // Drag-and-drop reordering
     DragReorder(DragEvent),
@@ -384,6 +470,8 @@ pub enum QueueMessage {
     /// before they were sorted.
     RestoreOrder,
     ToggleColumnVisible(QueueColumn),
+    /// The same in List and Albums, whose columns are a set of their own.
+    ToggleListColumn(QueueListColumn),
     /// Sort dropdown's "Roulette" entry was selected — intercepted at the
     /// root handler before the page's `update` runs.
     Roulette,
@@ -480,7 +568,9 @@ pub enum QueueAction {
     /// shares a song_id.
     RemoveFromQueue(Vec<u64>),
     /// Change and save the Queue Layout setting.
-    SetLayout(nokkvi_data::types::player_settings::QueueLayout),
+    SetLayout(QueueLayout),
+    /// Change and save the Queue Row Height setting.
+    SetRowHeight(QueueRowHeight),
     /// Remove every later copy of a song from the WHOLE queue (the page only
     /// sees the filtered rows under a search). The backend picks the rows
     /// from the live play cursor, keeping its row as the song's copy, and
@@ -508,6 +598,8 @@ pub enum QueueAction {
     NavigateAndExpandGenre(String), // genre name - navigate to Genres and auto-expand
     /// User toggled a queue column's visibility — persist to config.toml.
     ColumnVisibilityChanged(QueueColumn, bool),
+    /// The same for a column of List and Albums.
+    ListColumnChanged(QueueListColumn, bool),
     /// Bubble to root: open the default-playlist picker overlay.
     OpenDefaultPlaylistPicker,
     /// Header anchor button — open the Trawl mix builder.
@@ -536,6 +628,7 @@ impl Default for QueuePage {
             queue_sort_mode: QueueSortMode::Album,
             queue_sorted: false,
             column_visibility: QueueColumnVisibility::default(),
+            list_columns: QueueListColumns::default(),
             last_sort_signature: None,
             order_before_sort: None,
             told_scattered: false,

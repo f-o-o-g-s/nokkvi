@@ -3138,6 +3138,7 @@ impl Nokkvi {
     pub(crate) fn restore_columns(&mut self, settings: &crate::app_message::LivePlayerSettings) {
         self.queue_page.column_visibility =
             views::queue::QueueColumnVisibility::restore_from(settings);
+        self.queue_page.list_columns = settings.queue_list_columns.clone();
         self.artists_page.column_visibility =
             views::artists::ArtistsColumnVisibility::restore_from(settings);
         self.genres_page.column_visibility =

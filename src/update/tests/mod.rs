@@ -74,6 +74,7 @@ mod playlist_favourites;
 mod playlists;
 mod private_mode;
 mod queue;
+mod queue_columns;
 mod queue_list;
 mod radio_artwork;
 mod redesign_chrome;

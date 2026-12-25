@@ -22,6 +22,8 @@ use iced::{
 pub(crate) struct FitRow<W> {
     children: Vec<W>,
     spacing: f32,
+    /// The second child always shows too ([`Self::keep`]).
+    keeps_second: bool,
 }
 
 impl<W> FitRow<W> {
@@ -30,7 +32,17 @@ impl<W> FitRow<W> {
         Self {
             children: vec![lead],
             spacing: 0.0,
+            keeps_second: false,
         }
+    }
+
+    /// Add the child that stands right after the lead and always shows: the
+    /// lead ends early for it. Comes before every [`Self::push`].
+    pub(crate) fn keep(mut self, child: W) -> Self {
+        debug_assert_eq!(self.children.len(), 1, "kept right after the lead");
+        self.children.push(child);
+        self.keeps_second = true;
+        self
     }
 
     /// Add a child that shows only while it fits whole after the ones before.
@@ -104,8 +116,15 @@ where
         let max = limits.max;
         // The lead may use the whole width; the rest are measured unbounded
         // so their natural width is known before deciding whether they fit.
-        let lead_limits = layout::Limits::new(Size::ZERO, max);
         let natural_limits = layout::Limits::new(Size::ZERO, Size::new(MEASURE_WIDTH, max.height));
+        let kept = if self.keeps_second {
+            self.children[1].layout(&mut tree.children[1], renderer, &natural_limits);
+            tree.children[1].size.width + self.spacing
+        } else {
+            0.0
+        };
+        let lead_max = Size::new((max.width - kept).max(0.0), max.height);
+        let lead_limits = layout::Limits::new(Size::ZERO, lead_max);
         for (i, (child, tree)) in self.children.iter_mut().zip(&mut tree.children).enumerate() {
             let child_limits = if i == 0 {
                 &lead_limits
@@ -276,5 +295,32 @@ mod tests {
         // The lead always shows, even alone.
         assert_eq!(placements(&[150.0], 6.0, 150.0), [Some(0.0)]);
         assert_eq!(placements(&[], 6.0, 150.0), []);
+    }
+
+    /// A kept child stands right after a short lead, and ends a long one early
+    /// instead of leaving the row; the tags after it still go when they don't
+    /// fit.
+    #[tokio::test]
+    async fn a_kept_child_shows_whatever_the_lead_needs() {
+        use iced::{Length, Size, Widget as _, widget::Space};
+        let renderer = crate::test_helpers::software_renderer().await;
+        let room = Size::new(150.0, 20.0);
+        for (lead, lead_width, tag) in [(60.0, 60.0, 30.0), (400.0, 134.0, 0.0)] {
+            let cell = |width: f32| Space::new().width(Length::Fixed(width)).height(10.0);
+            let mut row: iced::Element<'_, ()> = super::FitRow::new(cell(lead))
+                .keep(cell(10.0))
+                .push(cell(30.0))
+                .spacing(6.0)
+                .boxed();
+            let tree = crate::test_helpers::mount(&renderer, &mut row, room);
+            let laid: Vec<_> = tree
+                .children
+                .iter()
+                .map(|child| (child.translation.x, child.size.width))
+                .collect();
+            assert_eq!(laid[0], (0.0, lead_width));
+            assert_eq!(laid[1], (lead_width + 6.0, 10.0));
+            assert_eq!(laid[2].1, tag);
+        }
     }
 }

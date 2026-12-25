@@ -268,6 +268,16 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
     }
 }
 
+/// "Row height" was a name for Row Density alone until the Queue got a Row
+/// Height of its own: whoever types it finds both.
+#[test]
+fn row_height_finds_the_queues_and_every_lists() {
+    let hits = search("row height");
+    for expected in ["Queue Row Height", "Row Density"] {
+        assert!(hits.iter().any(|l| l == expected), "{expected}: {hits:?}");
+    }
+}
+
 #[test]
 fn subtitle_only_vocabulary_still_matches() {
     // The contiguous gate must not cost us words that live ONLY in prose.

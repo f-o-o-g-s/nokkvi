@@ -2150,7 +2150,8 @@ pub(crate) struct SubtitleMark {
 }
 
 /// [`slot_list_text_column`] whose subtitle line, when `mark` is `Some`,
-/// starts with that glyph. With `None` the column is exactly
+/// starts with that glyph. Without a subtitle the glyph stands right after the
+/// title, which ends early for it. With `None` the column is exactly
 /// [`slot_list_text_column`]'s: no space is reserved.
 pub(crate) fn slot_list_text_column_marked<'a, Message: Clone + 'a + 'static>(
     text: SlotTextColumn<Message>,
@@ -2162,7 +2163,8 @@ pub(crate) fn slot_list_text_column_marked<'a, Message: Clone + 'a + 'static>(
 }
 
 /// The one body behind the slot text columns: title (with optional tags)
-/// over a subtitle (with an optional leading mark).
+/// over a subtitle (with an optional leading mark). Without a subtitle the
+/// title stands alone, the mark after it.
 fn text_column<'a, Message: Clone + 'a + 'static>(
     text: SlotTextColumn<Message>,
     tags: Vec<TitleTag>,
@@ -2234,6 +2236,13 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
     // blank line beneath the title (relevant when callers want a clean
     // single-line layout, e.g. playlists with all metadata columns off).
     if subtitle.is_empty() {
+        let title_widget = match mark {
+            None => title_widget,
+            Some(mark) => crate::widgets::fit_row::FitRow::new(title_widget)
+                .keep(mark_glyph(mark, subtitle_size, style))
+                .spacing((title_size * 0.5).round())
+                .boxed(),
+        };
         return container(title_widget)
             .width(Length::FillPortion(portion))
             .height(Length::Fill)
@@ -2276,33 +2285,39 @@ fn subtitle_line<'a, Message: Clone + 'a + 'static>(
 
     match mark {
         None => subtitle_widget,
-        Some(mark) => {
-            // Glyph at the subtitle's size, in its ink: the subtitle's own
-            // color already follows the row (dim on a plain row, the forced
-            // ink on the now-playing fill).
-            let ink = style.subtext_color;
-            let glyph = crate::embedded_svg::svg_widget(mark.icon)
-                .width(Length::Fixed(size))
-                .height(Length::Fixed(size))
-                .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
-            let glyph = iced::widget::tooltip(
-                glyph,
-                container(
-                    iced::widget::text(mark.tooltip)
-                        .size(11.0)
-                        .font(theme::ui_font()),
-                )
-                .padding(4),
-                iced::widget::tooltip::Position::Top,
-            )
-            .gap(4)
-            .style(theme::container_tooltip);
-            iced::widget::row![glyph, subtitle_widget]
-                .spacing((size * 0.3).round())
-                .align_y(Alignment::Center)
-                .boxed()
-        }
+        Some(mark) => iced::widget::row![mark_glyph(mark, size, style), subtitle_widget]
+            .spacing((size * 0.3).round())
+            .align_y(Alignment::Center)
+            .boxed(),
     }
+}
+
+/// A row's mark with its tooltip. The glyph is `size` px in the subtitle's
+/// ink, which already follows the row (dim on a plain row, the forced ink on
+/// the now-playing fill).
+fn mark_glyph<'a, Message: 'a>(
+    mark: SubtitleMark,
+    size: f32,
+    style: SlotListSlotStyle,
+) -> Element<'a, Message> {
+    let ink = style.subtext_color;
+    let glyph = crate::embedded_svg::svg_widget(mark.icon)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
+    iced::widget::tooltip(
+        glyph,
+        container(
+            iced::widget::text(mark.tooltip)
+                .size(11.0)
+                .font(theme::ui_font()),
+        )
+        .padding(4),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(4)
+    .style(theme::container_tooltip)
+    .boxed()
 }
 
 /// That line as a column of its own, for a row that is a single line high.

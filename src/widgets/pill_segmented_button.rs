@@ -1,4 +1,5 @@
-//! Pill-segmented option chip group used by Settings Bool / Enum / ToggleSet widgets.
+//! Pill-segmented option chip group used by Settings Bool / Enum / ToggleSet widgets,
+//! the EQ and Trawl switches and a dropdown menu's choice row.
 //!
 //! Renders a horizontal row of option chips, wrapped where it is too narrow, with the design's flat chip vocabulary:
 //! - **Flat mode**: 1 px [`theme::border()`] outline, `theme::bg0()` fill,
@@ -68,6 +69,30 @@ pub(crate) struct PillRowParams {
     pub opacity: f32,
 }
 
+/// Gap between neighbouring chips: they touch in flat mode, and stand apart as
+/// pills in rounded mode.
+fn chip_gap() -> f32 {
+    if theme::is_rounded_mode() { 4.0 } else { 0.0 }
+}
+
+/// Space beside a chip's label.
+fn chip_side_padding() -> f32 {
+    if theme::is_rounded_mode() { 14.0 } else { 12.0 }
+}
+
+/// Width that holds a chip per label on one line, for a caller that sizes
+/// itself to them.
+pub(crate) fn pill_row_width(labels: &[&str], font_size: f32) -> f32 {
+    use super::text_measure::{TextFace, text_width};
+    // The heavier of a chip's two faces, whichever chip is on.
+    let face = TextFace::new(font_size, theme::weighted_ui_font(Weight::Medium));
+    let chips: f32 = labels
+        .iter()
+        .map(|label| text_width(&label.to_uppercase(), face).ceil() + 2.0 * chip_side_padding())
+        .sum();
+    chips + chip_gap() * labels.len().saturating_sub(1) as f32
+}
+
 /// Build a pill-segmented option group.
 ///
 /// `on_click` is invoked with the clicked option's `key` — typically wrapped
@@ -81,12 +106,9 @@ pub(crate) fn pill_segmented_button<'a, Message, F>(
 ) -> Element<'a, Message>
 where
     Message: Clone + 'a,
-    F: Fn(String) -> Message + Copy + 'a,
+    F: Fn(String) -> Message,
 {
-    // Chip group: tight gap between chips matches the design's
-    // adjacent-cell look in flat mode + rounded-mode 4 px pill gap.
-    let chip_gap: f32 = if theme::is_rounded_mode() { 4.0 } else { 0.0 };
-    let mut chip_row = row![].spacing(chip_gap).align_y(Alignment::Center);
+    let mut chip_row = row![].spacing(chip_gap()).align_y(Alignment::Center);
     // Chips that don't fit wrap onto the next line, against the row's end.
     const LINE_GAP: f32 = 4.0;
 
@@ -96,7 +118,7 @@ where
     };
 
     for (i, option) in options.iter().enumerate() {
-        let chip = build_chip(option, i, cursor_index, &params, on_click);
+        let chip = build_chip(option, i, cursor_index, &params, &on_click);
         chip_row = chip_row.push(chip);
     }
 
@@ -120,11 +142,11 @@ fn build_chip<'a, Message, F>(
     index: usize,
     cursor_index: Option<usize>,
     params: &PillRowParams,
-    on_click: F,
+    on_click: &F,
 ) -> Element<'a, Message>
 where
     Message: Clone + 'a,
-    F: Fn(String) -> Message + Copy + 'a,
+    F: Fn(String) -> Message,
 {
     let is_on = option.on;
     let is_cursored = cursor_index == Some(index);
@@ -172,11 +194,9 @@ where
         .color(label_color)
         .wrapping(Wrapping::None);
 
-    let chip_padding = if theme::is_rounded_mode() {
-        Padding::new(6.0).left(14.0).right(14.0)
-    } else {
-        Padding::new(5.0).left(12.0).right(12.0)
-    };
+    let chip_padding = Padding::new(if theme::is_rounded_mode() { 6.0 } else { 5.0 })
+        .left(chip_side_padding())
+        .right(chip_side_padding());
 
     // Interactive only on the center row; non-center rows render the same chip
     // shape but ignore clicks (the surrounding slot list row handles

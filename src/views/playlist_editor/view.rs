@@ -210,6 +210,7 @@ impl PlaylistEditorState {
                 list_config: &config,
                 drop_indicator_slot: data.drop_indicator_slot,
                 columns,
+                artist: true,
                 sort_mode: None,
                 album_art,
                 placeholders,

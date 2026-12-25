@@ -27,6 +27,8 @@
   "slot_text_links": false,
   "scrollbar_visibility": "always",
   "queue_layout": "albums",
+  "queue_row_height": "two_lines",
+  "queue_list_columns": "same_as_slots",
   "icon_set": "phosphor",
   "nav_tab_order": [],
   "nav_hidden_items": [],
