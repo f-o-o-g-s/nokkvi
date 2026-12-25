@@ -1,28 +1,29 @@
 //! The pixel-scrolled list, once for every view that can show its rows as one
 //! (`SlotListView::list`): a layout kept in step with the rows, the wheel and
 //! the scrollbar, and what a scroll brings on screen. What differs from view
-//! to view is its [`ListTarget`].
+//! to view is its [`ListTarget`], which lives in that view's own file here.
+
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use iced::Task;
 
+use super::{
+    AlbumsTarget, ArtistsTarget, GenresTarget, PlaylistsTarget, SongsTarget, editor::EditorTarget,
+    queue::QueueTarget, radios::RadiosTarget, similar::SimilarTarget,
+};
 use crate::{
     Nokkvi, View,
-    app_message::Message,
+    app_message::{Message, SlotListMessage},
+    views::expansion::{ExpansionState, SlotListEntry},
     widgets::{
         SlotListPageMessage, SlotListPageState,
-        list_layout::{ListItem, ListLayout, ListMetrics},
-        list_view::{groups_albums, list_metrics},
+        list_layout::{ListItem, ListLayout, ListShape},
         slot_list_view::ListSource,
     },
 };
-
-/// How a view draws its rows as a list.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ListShape {
-    pub(crate) metrics: ListMetrics,
-    /// Neighbours from one album go under a header.
-    pub(crate) albums: bool,
-}
 
 /// One view's side of the list, for the shared handlers below. All functions
 /// are associated (no `&self`), as `LoaderTarget`'s are.
@@ -31,64 +32,156 @@ pub(crate) trait ListTarget {
     /// (`current_target_view`'s terms).
     const VIEW: Option<View>;
 
-    fn common(app: &Nokkvi) -> &SlotListPageState;
-    fn common_mut(app: &mut Nokkvi) -> &mut SlotListPageState;
+    /// Whether the search picks among the loaded rows here, rather than on the
+    /// server, which sends other rows.
+    const SEARCHES_HERE: bool = false;
+
+    /// `None` while there is no such page (no playlist being edited).
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState>;
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState>;
 
     /// How the rows are drawn; `None` while the view shows slots.
     fn shape(app: &Nokkvi) -> Option<ListShape>;
 
-    /// A number that changes whenever the rows may have, and is never used
-    /// twice. The layout is built again when it moves.
-    fn revision(app: &Nokkvi) -> u64;
+    /// A number for the rows and one for the open parent's own (0 where rows
+    /// don't open): one of them moves whenever what [`Self::items`] says may
+    /// have changed, and none is used twice (`PagedBuffer::generation`,
+    /// `RevisedRows::revision`).
+    fn revision(app: &Nokkvi) -> (u64, u64);
 
     /// Every row the view shows, in order: `items[i]` is the row at slot-list
-    /// index `i`. Asked for only when the layout is to be built again.
+    /// index `i`, an open parent's own rows included ([`tree_items`]). Asked
+    /// for only when the layout is to be built again.
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>>;
 
-    /// Fetch what the rows now on screen need.
+    /// Fetch what the rows now on screen need: their covers, and the next page
+    /// where the loaded rows end soon. Called when other rows show, and when a
+    /// page or a reload brought new ones.
     fn on_show(app: &mut Nokkvi) -> Task<Message>;
 }
 
-pub(crate) struct QueueTarget;
+/// The [`ListTarget`] of a view, by [`ListTarget::VIEW`]: the one place that
+/// names them all.
+macro_rules! with_list_target {
+    ($view:expr, $target:ident => $body:expr, $no_list:expr) => {
+        match $view {
+            Some(View::Queue) => {
+                type $target = QueueTarget;
+                $body
+            }
+            Some(View::Albums) => {
+                type $target = AlbumsTarget;
+                $body
+            }
+            Some(View::Artists) => {
+                type $target = ArtistsTarget;
+                $body
+            }
+            Some(View::Songs) => {
+                type $target = SongsTarget;
+                $body
+            }
+            Some(View::Genres) => {
+                type $target = GenresTarget;
+                $body
+            }
+            Some(View::Playlists) => {
+                type $target = PlaylistsTarget;
+                $body
+            }
+            Some(View::Radios) => {
+                type $target = RadiosTarget;
+                $body
+            }
+            Some(View::PlaylistEditor) => {
+                type $target = EditorTarget;
+                $body
+            }
+            None => {
+                type $target = SimilarTarget;
+                $body
+            }
+            Some(View::Harbour | View::Settings) => $no_list,
+        }
+    };
+}
 
-impl ListTarget for QueueTarget {
-    const VIEW: Option<View> = Some(View::Queue);
+/// Every [`ListTarget::VIEW`].
+const LISTS: [Option<View>; 9] = [
+    Some(View::Queue),
+    Some(View::Albums),
+    Some(View::Artists),
+    Some(View::Songs),
+    Some(View::Genres),
+    Some(View::Playlists),
+    Some(View::Radios),
+    Some(View::PlaylistEditor),
+    None,
+];
 
-    fn common(app: &Nokkvi) -> &SlotListPageState {
-        &app.queue_page.common
+/// How `T` draws its rows now: what its settings say, or what a test asks for.
+fn shape_of<T: ListTarget>(app: &Nokkvi) -> Option<ListShape> {
+    #[cfg(test)]
+    if let Some(shape) = T::common(app).and_then(|common| common.slot_list.list_for_test) {
+        return Some(shape);
     }
+    T::shape(app)
+}
 
-    fn common_mut(app: &mut Nokkvi) -> &mut SlotListPageState {
-        &mut app.queue_page.common
+/// Row identities (`ListItem::key`) out of server ids: the same row gets the
+/// same key again after a reload or a reorder, and a row that is there twice
+/// (a song twice in a playlist, an album under its artist and on its own) two.
+#[derive(Default)]
+pub(crate) struct RowKeys(HashMap<u64, u32>);
+
+impl RowKeys {
+    /// The key of the row `id` under the open `parent` (`""`: a row of the
+    /// view itself).
+    pub(crate) fn of(&mut self, parent: &str, id: &str) -> u64 {
+        fn hash(of: impl Hash) -> u64 {
+            let mut hasher = DefaultHasher::new();
+            of.hash(&mut hasher);
+            hasher.finish()
+        }
+        let first = hash((parent, id));
+        let times = self.0.entry(first).or_insert(0);
+        *times += 1;
+        if *times == 1 {
+            first
+        } else {
+            hash((first, *times))
+        }
     }
+}
 
-    fn shape(app: &Nokkvi) -> Option<ListShape> {
-        Some(ListShape {
-            albums: groups_albums(app.settings.queue_layout)?,
-            metrics: list_metrics(app.list_scale(), app.settings.queue_row_height),
+/// [`ListTarget::items`] for a view whose rows open in place: `parents` with
+/// the open one's rows under it. `row` and `child` say what a row carries, its
+/// `key` left to this; `child` names it as well.
+pub(crate) fn tree_items<'a, P, C: Clone>(
+    parents: &'a [P],
+    expansion: &'a ExpansionState<C>,
+    id: impl Fn(&P) -> &str,
+    row: impl Fn(&'a P) -> ListItem<'a>,
+    child: impl Fn(&'a C) -> (&'a str, ListItem<'a>),
+) -> Vec<ListItem<'a>> {
+    let mut keys = RowKeys::default();
+    expansion
+        .build_flattened_list(parents, &id)
+        .into_iter()
+        .map(|entry| match entry {
+            SlotListEntry::Parent(parent) => ListItem {
+                key: keys.of("", id(parent)),
+                ..row(parent)
+            },
+            SlotListEntry::Child(own, parent) => {
+                let (name, item) = child(own);
+                ListItem {
+                    key: keys.of(parent, name),
+                    ..item
+                }
+            }
         })
-    }
-
-    fn revision(app: &Nokkvi) -> u64 {
-        app.library.queue_songs.revision()
-    }
-
-    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
-        app.filter_queue_songs()
-            .iter()
-            .map(|song| ListItem {
-                key: song.entry_id,
-                album_id: &song.album_id,
-                disc: song.disc,
-                seconds: song.duration_seconds,
-                plays: song.play_count.unwrap_or(0),
-            })
-            .collect()
-    }
-
-    fn on_show(app: &mut Nokkvi) -> Task<Message> {
-        app.load_queue_viewport_artwork()
-    }
+        .collect()
 }
 
 impl Nokkvi {
@@ -103,55 +196,85 @@ impl Nokkvi {
     /// those changed, so this stays O(1) on the messages a moving pointer
     /// sends.
     pub(crate) fn sync_list<T: ListTarget>(&mut self, height: f32) {
-        let Some(ListShape { metrics, albums }) = T::shape(self) else {
-            T::common_mut(self).slot_list.show_slots();
+        let Some(common) = T::common(self) else {
             return;
         };
-        let common = T::common(self);
-        let source = ListSource {
-            revision: T::revision(self),
-            search: common.search_query.clone(),
-            metrics,
-            grouped: albums,
-        };
-        let layout = if common.slot_list.list_is_current(&source) {
-            None
-        } else {
+        let layout = shape_of::<T>(self).map(|ListShape { metrics, albums }| {
+            let source = ListSource {
+                revision: T::revision(self),
+                search: if T::SEARCHES_HERE {
+                    common.search_query.clone()
+                } else {
+                    String::new()
+                },
+                metrics,
+                grouped: albums,
+            };
+            if common.slot_list.list_is_current(&source) {
+                return None;
+            }
             let layout = ListLayout::new(&T::items(self), metrics, albums);
             Some((source, layout))
+        });
+        let Some(common) = T::common_mut(self) else {
+            return;
         };
-        T::common_mut(self).slot_list.show_list(height, layout);
+        match layout {
+            Some(layout) => common.slot_list.show_list(height, layout),
+            None => common.slot_list.show_slots(),
+        }
+    }
+
+    /// [`Self::sync_list`] for the list of `view` (`None`: the Similar tab), if
+    /// it has one.
+    pub(crate) fn sync_view_list(&mut self, view: Option<View>, height: f32) {
+        with_list_target!(view, Target => self.sync_list::<Target>(height), ());
     }
 
     /// The wheel or the scrollbar moved a list; `None` for any other message.
     /// It moves no cursor and changes no row, and a touchpad sends a burst of
     /// these, so a view's handler never sees them. The end of the update asks
-    /// for what the rows it brought on screen need ([`Self::list_shows_more`]).
+    /// for what the rows it brought on screen need ([`Self::lists_show_more`]).
     pub(crate) fn scroll_list<T: ListTarget>(
         &mut self,
         message: &SlotListPageMessage,
     ) -> Option<Task<Message>> {
-        let list = &mut T::common_mut(self).slot_list;
         let sought = match message {
-            SlotListPageMessage::ScrollListBy(pixels) => {
-                list.scroll_list_by(*pixels);
-                false
-            }
-            SlotListPageMessage::ScrollListTo(fraction) => {
-                list.seek_list(*fraction);
-                true
-            }
+            SlotListPageMessage::ScrollListBy(_) => false,
+            SlotListPageMessage::ScrollListTo(_) => true,
             _ => return None,
         };
+        let Some(common) = T::common_mut(self) else {
+            return Some(Task::none());
+        };
+        let list = &mut common.slot_list;
+        if let SlotListPageMessage::ScrollListBy(pixels) = message {
+            list.scroll_list_by(*pixels);
+        } else if let SlotListPageMessage::ScrollListTo(fraction) = message {
+            list.seek_list(*fraction);
+        }
         list.record_scroll();
         if sought {
             list.covers_wait_for_the_seek();
         }
+        let at = list.scroll_generation_id;
         let fade = T::VIEW.map(|view| self.scrollbar_fade_timer(view));
-        let settle = T::VIEW
-            .filter(|_| sought)
-            .map(|view| self.seek_settled_timer(view));
+        let settle = sought.then(|| {
+            super::slot_list::seek_settled_after(at, |at| SlotListMessage::ListRests(T::VIEW, at))
+        });
         Some(Task::batch(fade.into_iter().chain(settle)))
+    }
+
+    /// The scrollbar drag of the list of `view` came to rest, unless another
+    /// scroll overtook it: the end of this update fetches for the rows it
+    /// stopped on.
+    pub(super) fn list_rests(&mut self, view: Option<View>, generation: u64) {
+        let common = with_list_target!(view, Target => Target::common_mut(self), None);
+        if let Some(common) = common
+            && common.slot_list.scroll_generation_id == generation
+        {
+            common.slot_list.seek_settled();
+        }
     }
 
     /// Fetch what the rows a list now shows need, if the update just run
@@ -160,14 +283,25 @@ impl Nokkvi {
     /// A roulette spin moves the rows every frame and paces its own fetches;
     /// the rows it stops on are fetched here once it is over.
     pub(crate) fn list_shows_more<T: ListTarget>(&mut self) -> Option<Task<Message>> {
+        T::common(self)?.slot_list.list()?;
         let spins = (self.roulette.as_ref()).is_some_and(|spin| Some(spin.view) == T::VIEW);
         if spins || !self.list_on_screen(T::VIEW) {
             return None;
         }
-        T::common_mut(self)
+        T::common_mut(self)?
             .slot_list
             .list_rows_changed()
             .then(|| T::on_show(self))
+    }
+
+    /// [`Self::list_shows_more`] for every view.
+    pub(crate) fn lists_show_more(&mut self) -> Vec<Task<Message>> {
+        LISTS
+            .into_iter()
+            .filter_map(
+                |view| with_list_target!(view, Target => self.list_shows_more::<Target>(), None),
+            )
+            .collect()
     }
 
     /// Whether the list of `view` (`None`: the Similar tab) is drawn right

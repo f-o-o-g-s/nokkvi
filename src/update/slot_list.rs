@@ -11,6 +11,18 @@ use crate::{
     views,
 };
 
+/// `message` with `generation` once a scrollbar drag has rested: the timer of
+/// an earlier move no longer matches the list's scroll and does nothing.
+pub(super) fn seek_settled_after(
+    generation: u64,
+    message: impl FnOnce(u64) -> SlotListMessage + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async { tokio::time::sleep(std::time::Duration::from_millis(150)).await },
+        move |()| Message::SlotList(message(generation)),
+    )
+}
+
 impl Nokkvi {
     /// Top-level slot list message dispatcher
     pub(crate) fn handle_slot_list_message(&mut self, msg: SlotListMessage) -> Task<Message> {
@@ -25,7 +37,9 @@ impl Nokkvi {
             | SlotListMessage::ActivateCenter
             | SlotListMessage::ActivateCenterShuffled
             | SlotListMessage::ToggleSortOrder => true,
-            SlotListMessage::ScrollbarFadeComplete(..) | SlotListMessage::SeekSettled(..) => false,
+            SlotListMessage::ScrollbarFadeComplete(..)
+            | SlotListMessage::SeekSettled(..)
+            | SlotListMessage::ListRests(..) => false,
         };
         if is_key && let Some(modal) = self.top_modal() {
             return self.handle_modal_list_key(modal, msg);
@@ -70,6 +84,10 @@ impl Nokkvi {
                 self.handle_scrollbar_fade_complete(view, gen_id)
             }
             SlotListMessage::SeekSettled(view, gen_id) => self.handle_seek_settled(view, gen_id),
+            SlotListMessage::ListRests(view, gen_id) => {
+                self.list_rests(view, gen_id);
+                Task::none()
+            }
         }
     }
 
@@ -215,14 +233,7 @@ impl Nokkvi {
         let gen_id = self
             .view_page(view)
             .map_or(0, |p| p.common().slot_list.scroll_generation_id);
-
-        Task::perform(
-            async move {
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                gen_id
-            },
-            move |id| Message::SlotList(SlotListMessage::SeekSettled(view, id)),
-        )
+        seek_settled_after(gen_id, move |id| SlotListMessage::SeekSettled(view, id))
     }
 
     fn handle_scrollbar_fade_complete(&mut self, view: View, gen_id: u64) -> Task<Message> {

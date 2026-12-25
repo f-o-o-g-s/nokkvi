@@ -32,7 +32,7 @@ pub struct ExpansionState<C: Clone> {
     /// ID of the currently expanded parent (at most one at a time)
     pub expanded_id: Option<String>,
     /// Child items loaded for the expanded parent
-    pub children: Vec<C>,
+    pub children: crate::state::RevisedRows<C>,
     /// Slot List offset before expansion, for restoring on collapse
     pub parent_offset: usize,
     /// The parent whose children were asked for and have not landed yet:
@@ -48,7 +48,7 @@ impl<C: Clone> Default for ExpansionState<C> {
     fn default() -> Self {
         Self {
             expanded_id: None,
-            children: Vec::new(),
+            children: Default::default(),
             parent_offset: 0,
             awaiting: None,
         }
@@ -84,7 +84,7 @@ impl<C: Clone> ExpansionState<C> {
     ) {
         self.expanded_id = Some(parent_id);
         self.awaiting = None;
-        self.children = children;
+        self.children = children.into();
         // Clear stale click-to-focus selection state so that
         // `has_multi_selection` returns to false and the center-slot
         // fallback highlight works correctly for expanded child rows.
@@ -344,6 +344,11 @@ impl<C: Clone> ExpansionState<C> {
             .expanded_id
             .as_ref()
             .and_then(|id| parents.iter().position(|p| id_fn(p) == id));
+        if self.expanded_id.is_some() {
+            // Ticks are positions, and the rows below move up: they go, as
+            // they do when children land ([`Self::set_children`]).
+            common.clear_multi_selection();
+        }
         self.expanded_id = None;
         self.awaiting = None;
         self.children.clear();
@@ -357,6 +362,24 @@ impl<C: Clone> ExpansionState<C> {
         self.expanded_id = None;
         self.awaiting = None;
         self.children.clear();
+    }
+
+    /// Close the open parent if a reload of `parents` came without it: its
+    /// rows would count as rows there are ([`Self::flattened_len`]) with no
+    /// parent to stand under, and the cursor could step past the last one. An
+    /// expand still waiting for the rows of such a parent ends with it.
+    pub fn close_if_gone<P>(
+        &mut self,
+        parents: &[P],
+        id_fn: impl Fn(&P) -> &str,
+        common: &mut SlotListPageState,
+    ) {
+        let gone = |id: &String| !parents.iter().any(|p| id_fn(p) == id);
+        self.awaiting.take_if(|id| gone(id));
+        if self.expanded_id.as_ref().is_some_and(gone) {
+            self.clear();
+            common.settle_after_shrink(parents.len());
+        }
     }
 
     /// Check if a given ID is the expanded parent (for styling)

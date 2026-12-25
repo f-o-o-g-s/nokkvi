@@ -1055,7 +1055,7 @@ mod tests {
                 album_id: "a",
                 disc: None,
                 seconds: if key == 0 { 354 } else { 334 },
-                plays: 0,
+                ..Default::default()
             })
             .collect();
         let metrics = crate::widgets::list_view::list_metrics(1.0, Default::default());

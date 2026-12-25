@@ -234,11 +234,12 @@ impl Nokkvi {
         // outlive it.
         self.cross_pane_drag.source = None;
         let (source, pressed_index) = match self.hovered_drag_source() {
-            Some((source, HoveredSlot::Item { item_index, .. })) => (source, item_index),
-            // Only the Queue holds a header, and it is no source.
-            Some((_, HoveredSlot::Empty { .. } | HoveredSlot::Held { .. })) | None => {
-                return Task::none();
-            }
+            // The row a list holds at its top is that row still.
+            Some((
+                source,
+                HoveredSlot::Item { item_index, .. } | HoveredSlot::Held { item_index, .. },
+            )) => (source, item_index),
+            Some((_, HoveredSlot::Empty { .. })) | None => return Task::none(),
         };
 
         self.cross_pane_drag.source = Some(source);

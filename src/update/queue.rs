@@ -15,14 +15,64 @@ use tracing::{debug, error, trace};
 
 use super::{
     components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks},
-    list_target::QueueTarget,
+    list_target::ListTarget,
 };
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message, NavigationMessage, PlaybackMessage, SplitViewMessage},
     views::{self, QueueAction, QueueMessage, queue::FollowHold},
-    widgets::{SlotListPageMessage, drag_column::DragEvent},
+    widgets::{
+        SlotListPageMessage, SlotListPageState,
+        drag_column::DragEvent,
+        list_layout::{ListItem, ListShape},
+        list_view::{groups_albums, list_metrics},
+    },
 };
+
+/// The Queue's side of the shared list.
+pub(crate) struct QueueTarget;
+
+impl ListTarget for QueueTarget {
+    const VIEW: Option<View> = Some(View::Queue);
+    const SEARCHES_HERE: bool = true;
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.queue_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.queue_page.common)
+    }
+
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        Some(ListShape {
+            albums: groups_albums(app.settings.queue_layout)?,
+            metrics: list_metrics(app.list_scale(), app.settings.queue_row_height),
+        })
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        (app.library.queue_songs.revision(), 0)
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        app.filter_queue_songs()
+            .iter()
+            .map(|song| ListItem {
+                key: song.entry_id,
+                album_id: &song.album_id,
+                disc: song.disc,
+                seconds: song.duration_seconds,
+                plays: song.play_count.unwrap_or(0),
+                ..ListItem::default()
+            })
+            .collect()
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        app.load_queue_viewport_artwork()
+    }
+}
 
 impl Nokkvi {
     /// Resolve a per-row `entry_id` to its current position in

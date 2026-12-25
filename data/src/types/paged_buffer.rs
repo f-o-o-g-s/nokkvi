@@ -102,14 +102,18 @@ impl<T> PagedBuffer<T> {
     }
 
     /// Monotonically increasing mutation counter. Downstream caches keyed
-    /// on `(query, generation)` rebuild whenever the generation moves.
+    /// on `(query, generation)` rebuild whenever the generation moves. No two
+    /// changes share a number, in this buffer or in one that replaces it (a
+    /// new session's), so other rows never pass for the ones a cache holds.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
     #[inline]
     fn bump_generation(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.generation = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     }
 
     #[inline]

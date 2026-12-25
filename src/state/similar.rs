@@ -42,7 +42,7 @@ impl SimilarSource {
 #[derive(Debug, Clone)]
 pub struct SimilarSongsState {
     /// API result songs (one-shot, not PagedBuffer)
-    pub songs: Vec<nokkvi_data::types::song::Song>,
+    pub songs: crate::state::RevisedRows<nokkvi_data::types::song::Song>,
     /// What the results were fetched for (drives the header label)
     pub source: SimilarSource,
     /// Whether an API call is currently in flight

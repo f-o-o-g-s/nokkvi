@@ -880,6 +880,8 @@ pub enum SlotListMessage {
     /// Timer-triggered: scrollbar seek settled — load artwork for current viewport.
     /// Fires ~150ms after the last seek event (view, generation_id guard).
     SeekSettled(View, u64),
+    /// The same for a view shown as a list; `None` is the Similar tab.
+    ListRests(Option<View>, u64),
 }
 
 /// Roulette (slot-machine random pick) messages, namespaced under

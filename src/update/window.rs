@@ -8,7 +8,8 @@ use super::{
         ArtworkGate, prefetch_album_artwork_tasks, prefetch_song_artwork_tasks,
         queue_row_artwork_tasks, song_cover_entry,
     },
-    list_target::QueueTarget,
+    editor::EditorTarget,
+    queue::QueueTarget,
 };
 use crate::{
     Nokkvi, View,
@@ -89,8 +90,10 @@ impl Nokkvi {
         // `all_slot_list_commons_mut` (pinned by
         // `library_pages_and_the_queue_cover_every_pooled_page`).
         for page in crate::app_view::LibraryPage::ALL {
-            let count = self.library_page_chrome_on(page, line).slot_count();
-            self.library_page_common_mut(page).slot_list.slot_count = count;
+            let chrome = self.library_page_chrome_on(page, line);
+            self.library_page_common_mut(page).slot_list.slot_count = chrome.slot_count();
+            // As tall as the pane it is in, the browsing panel's or its own.
+            self.sync_view_list(page.view(), chrome.pane_height - chrome.effective());
         }
 
         // The queue stacks its own bars above the list (the playing playlist's
@@ -131,6 +134,7 @@ impl Nokkvi {
                 );
                 editor.common.slot_list.slot_count =
                     SlotListConfig::with_dynamic_slots(window_height, chrome).slot_count;
+                self.sync_list::<EditorTarget>(window_height - chrome);
             }
         }
     }

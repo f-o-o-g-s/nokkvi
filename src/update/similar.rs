@@ -14,8 +14,56 @@ use crate::{
     Nokkvi,
     app_message::{FindMessage, Message},
     state::{SimilarSongsState, SimilarSource},
+    update::list_target::{ListTarget, RowKeys},
     views::{BrowsingPanel, BrowsingView, SimilarAction, SimilarMessage},
+    widgets::{
+        SlotListPageState,
+        list_layout::{ListItem, ListShape},
+    },
 };
+
+/// The Similar tab's side of the shared list.
+pub(crate) struct SimilarTarget;
+
+impl ListTarget for SimilarTarget {
+    const VIEW: Option<crate::View> = None;
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.similar_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.similar_page.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        let songs = app.similar_songs.as_ref();
+        (songs.map_or(0, |found| found.songs.revision()), 0)
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        let mut keys = RowKeys::default();
+        let songs = app.similar_songs.iter().flat_map(|found| &found.songs);
+        songs
+            .map(|song| ListItem {
+                key: keys.of("", &song.id),
+                album_id: song.album_id.as_deref().unwrap_or_default(),
+                disc: song.disc,
+                seconds: song.duration,
+                plays: song.play_count.unwrap_or(0),
+                ..ListItem::default()
+            })
+            .collect()
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        Task::batch(app.similar_viewport_artwork_tasks())
+    }
+}
 
 impl Nokkvi {
     /// Route SimilarMessage to the page and handle returned actions.
@@ -25,6 +73,11 @@ impl Nokkvi {
         // and the artwork-drag interceptors. `View::Queue` is a placeholder
         // for the Roulette arm, which Similar's `is_roulette` always vetoes.
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Queue) {
+            return task;
+        }
+        if let SimilarMessage::SlotList(message) = &msg
+            && let Some(task) = self.scroll_list::<SimilarTarget>(message)
+        {
             return task;
         }
         let songs = self
@@ -46,31 +99,7 @@ impl Nokkvi {
                 // `None`: the Similar tab, in `current_target_view` terms.
                 let mut tasks =
                     vec![self.panel_art_step(None, crate::state::PanelArt::Album(album_id))];
-
-                if let Some(shell) = &self.app_service {
-                    let mode = self.settings.track_artwork;
-                    let gate = crate::update::components::ArtworkGate::new(&self.artwork);
-                    if let Some(state) = &self.similar_songs {
-                        let (queued, prefetch_tasks) =
-                            crate::update::components::prefetch_song_artwork_tasks(
-                                &self.similar_page.common.slot_list,
-                                &state.songs,
-                                &gate,
-                                shell.albums().clone(),
-                                |s| {
-                                    crate::update::components::song_cover_entry(
-                                        s,
-                                        &s.updated_at,
-                                        mode,
-                                    )
-                                },
-                            );
-                        drop(gate);
-                        self.claim_minis(queued);
-                        tasks.extend(prefetch_tasks);
-                    }
-                }
-
+                tasks.extend(self.similar_viewport_artwork_tasks());
                 Task::batch(tasks)
             }
             SimilarAction::ColumnVisibilityChanged(col, value) => {
@@ -80,6 +109,25 @@ impl Nokkvi {
         };
 
         Task::batch([task, action_task])
+    }
+
+    /// The covers of the rows the Similar tab shows that are not here yet.
+    fn similar_viewport_artwork_tasks(&mut self) -> Vec<Task<Message>> {
+        let (Some(shell), Some(found)) = (&self.app_service, &self.similar_songs) else {
+            return Vec::new();
+        };
+        let mode = self.settings.track_artwork;
+        let gate = crate::update::components::ArtworkGate::new(&self.artwork);
+        let (queued, tasks) = crate::update::components::prefetch_song_artwork_tasks(
+            &self.similar_page.common.slot_list,
+            &found.songs,
+            &gate,
+            shell.albums().clone(),
+            |s| crate::update::components::song_cover_entry(s, &s.updated_at, mode),
+        );
+        drop(gate);
+        self.claim_minis(queued);
+        tasks
     }
 
     /// Dispatch `FindMessage` variants to the per-variant handlers below.
@@ -158,7 +206,7 @@ impl Nokkvi {
         // Bump generation + set loading
         let generation = self.similar_songs_generation.bump();
         self.similar_songs = Some(SimilarSongsState {
-            songs: Vec::new(),
+            songs: Default::default(),
             source: source.clone(),
             loading: true,
         });
@@ -200,7 +248,7 @@ impl Nokkvi {
                 if songs.is_empty() {
                     self.toast_info(format!("No {} found", source.result_noun()));
                     self.similar_songs = Some(SimilarSongsState {
-                        songs: Vec::new(),
+                        songs: Default::default(),
                         source,
                         loading: false,
                     });
@@ -211,7 +259,7 @@ impl Nokkvi {
 
                 // Update state FIRST so that scrolling offset operates on valid data
                 self.similar_songs = Some(SimilarSongsState {
-                    songs,
+                    songs: songs.into(),
                     source,
                     loading: false,
                 });
@@ -272,7 +320,7 @@ impl Nokkvi {
                 warn!("🎵 Failed to load {noun}: {e}");
                 self.toast_error(format!("Failed to load {noun}: {e}"));
                 self.similar_songs = Some(SimilarSongsState {
-                    songs: Vec::new(),
+                    songs: Default::default(),
                     source,
                     loading: false,
                 });

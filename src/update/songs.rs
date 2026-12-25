@@ -16,9 +16,54 @@ use crate::{
     update::{
         PagedLoad, Reload, SongsTarget,
         components::{ReplaceWith, RowItems},
+        list_target::{ListTarget, RowKeys},
     },
     views::{self, SongsAction},
+    widgets::{
+        SlotListPageState,
+        list_layout::{ListItem, ListShape},
+    },
 };
+
+impl ListTarget for SongsTarget {
+    const VIEW: Option<View> = Some(View::Songs);
+
+    fn common(app: &Nokkvi) -> Option<&SlotListPageState> {
+        Some(&app.songs_page.common)
+    }
+
+    fn common_mut(app: &mut Nokkvi) -> Option<&mut SlotListPageState> {
+        Some(&mut app.songs_page.common)
+    }
+
+    fn shape(_app: &Nokkvi) -> Option<ListShape> {
+        None
+    }
+
+    fn revision(app: &Nokkvi) -> (u64, u64) {
+        (app.library.songs.generation(), 0)
+    }
+
+    fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        let mut keys = RowKeys::default();
+        app.library
+            .songs
+            .iter()
+            .map(|song| ListItem {
+                key: keys.of("", &song.id),
+                album_id: song.album_id.as_deref().unwrap_or_default(),
+                disc: song.disc,
+                seconds: song.duration,
+                plays: song.play_count.unwrap_or(0),
+                ..ListItem::default()
+            })
+            .collect()
+    }
+
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        Task::batch(app.prefetch_and_maybe_load_next_page::<Self>(Nokkvi::handle_songs_load_page))
+    }
+}
 
 impl Nokkvi {
     /// Play Single on a Songs row: replace the queue with the song alone.

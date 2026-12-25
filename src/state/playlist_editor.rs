@@ -8,7 +8,7 @@
 //! `View::PlaylistEditor`, and routes all mutations and Save through this
 //! buffer — the live play queue is never read or written during a session.
 
-use nokkvi_data::{backend::queue::QueueSongUIViewData, types::playlist_edit::PlaylistEditState};
+use nokkvi_data::types::playlist_edit::PlaylistEditState;
 
 use crate::{views::queue::QueueColumnVisibility, widgets::SlotListPageState};
 
@@ -74,7 +74,7 @@ pub struct PlaylistEditorState {
     /// Tracks (existing behavior) vs Rules (the smart-playlist editor).
     pub kind: EditorSessionKind,
     /// The editor's own track buffer (reuses the queue row type).
-    pub songs: Vec<QueueSongUIViewData>,
+    pub songs: crate::state::QueueRows,
     /// Shared slot-list state: search, scroll, focus, multi-selection.
     /// Independent of the queue page's slot list — no shared cursor.
     pub common: SlotListPageState,
@@ -130,7 +130,7 @@ impl PlaylistEditorState {
     pub fn new(edit: PlaylistEditState) -> Self {
         Self {
             kind: EditorSessionKind::Tracks,
-            songs: Vec::new(),
+            songs: crate::state::QueueRows::default(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
             columns: EDITOR_COLUMNS,
@@ -155,7 +155,7 @@ impl PlaylistEditorState {
     pub fn new_create(edit: PlaylistEditState) -> Self {
         Self {
             kind: EditorSessionKind::Tracks,
-            songs: Vec::new(),
+            songs: crate::state::QueueRows::default(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
             columns: EDITOR_COLUMNS,
@@ -176,7 +176,7 @@ impl PlaylistEditorState {
     pub fn new_rules(edit: PlaylistEditState, session: crate::state::RulesSessionUi) -> Self {
         Self {
             kind: EditorSessionKind::Rules(Box::new(session)),
-            songs: Vec::new(),
+            songs: crate::state::QueueRows::default(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
             columns: EDITOR_COLUMNS,

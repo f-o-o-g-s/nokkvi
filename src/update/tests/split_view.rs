@@ -187,7 +187,7 @@ fn get_info_similar_browser_tab_still_opens() {
     app.current_view = View::PlaylistEditor;
     open_browser_pane(&mut app, BrowsingView::Similar);
     app.similar_songs = Some(crate::state::SimilarSongsState {
-        songs: vec![similar_song("s1", "Similar One")],
+        songs: vec![similar_song("s1", "Similar One")].into(),
         source: crate::state::SimilarSource::SimilarTo("Test".into()),
         loading: false,
     });

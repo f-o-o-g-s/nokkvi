@@ -60,7 +60,7 @@ pub struct LibraryData {
         nokkvi_data::backend::playlists::PlaylistUIViewData,
     >,
     pub queue_songs: QueueRows,
-    pub radio_stations: Vec<nokkvi_data::types::radio_station::RadioStation>,
+    pub radio_stations: RevisedRows<nokkvi_data::types::radio_station::RadioStation>,
     /// Target count during progressive queue loading (e.g., 12036 while
     /// loading). Read it through [`Self::queue_loading_total`].
     pub queue_loading_target: Option<QueueLoadingTarget>,
@@ -117,79 +117,94 @@ pub struct LibraryCounts {
     pub songs: usize,
 }
 
-/// The queue's rows, with a number that changes whenever they may have: the
-/// list layouts cost a walk over every row to place, so they are rebuilt when
-/// [`Self::revision`] moves and not once per message. Any mutable access
-/// counts as a change, and each number is used once in the program's life, so
-/// a replaced queue never passes for the old one.
-#[derive(Debug, Clone, Default)]
-pub struct QueueRows {
-    rows: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>,
+/// Rows with a number that changes whenever they may have: a list costs a walk
+/// over every row to place, so it is built again when [`Self::revision`] moves
+/// and not once per message. Any mutable access counts as a change, and each
+/// number is used once in the program's life, so replaced rows never pass for
+/// the old ones.
+#[derive(Debug, Clone)]
+pub struct RevisedRows<T> {
+    rows: Vec<T>,
     revision: u64,
 }
 
-impl QueueRows {
+/// The queue's rows.
+pub(crate) type QueueRows = RevisedRows<nokkvi_data::backend::queue::QueueSongUIViewData>;
+
+impl<T> RevisedRows<T> {
     pub fn revision(&self) -> u64 {
         self.revision
     }
-
-    fn next_revision() -> u64 {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    }
 }
 
-impl From<Vec<nokkvi_data::backend::queue::QueueSongUIViewData>> for QueueRows {
-    fn from(rows: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>) -> Self {
+fn next_revision() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl<T> Default for RevisedRows<T> {
+    fn default() -> Self {
         Self {
-            rows,
-            revision: Self::next_revision(),
+            rows: Vec::new(),
+            revision: 0,
         }
     }
 }
 
-impl FromIterator<nokkvi_data::backend::queue::QueueSongUIViewData> for QueueRows {
-    fn from_iter<I>(rows: I) -> Self
-    where
-        I: IntoIterator<Item = nokkvi_data::backend::queue::QueueSongUIViewData>,
-    {
+impl<T> From<Vec<T>> for RevisedRows<T> {
+    fn from(rows: Vec<T>) -> Self {
+        Self {
+            rows,
+            revision: next_revision(),
+        }
+    }
+}
+
+impl<T> FromIterator<T> for RevisedRows<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
         rows.into_iter().collect::<Vec<_>>().into()
     }
 }
 
-impl crate::widgets::slot_list::SlotRows<nokkvi_data::backend::queue::QueueSongUIViewData>
-    for QueueRows
-{
+impl<T> crate::widgets::slot_list::SlotRows<T> for RevisedRows<T> {
     fn row_count(&self) -> usize {
         self.rows.len()
     }
 
-    fn row(&self, index: usize) -> Option<&nokkvi_data::backend::queue::QueueSongUIViewData> {
+    fn row(&self, index: usize) -> Option<&T> {
         self.rows.get(index)
     }
 }
 
-impl std::ops::Deref for QueueRows {
-    type Target = Vec<nokkvi_data::backend::queue::QueueSongUIViewData>;
+impl<T> std::ops::Deref for RevisedRows<T> {
+    type Target = Vec<T>;
 
     fn deref(&self) -> &Self::Target {
         &self.rows
     }
 }
 
-impl<'a> IntoIterator for &'a QueueRows {
-    type Item = &'a nokkvi_data::backend::queue::QueueSongUIViewData;
-    type IntoIter = std::slice::Iter<'a, nokkvi_data::backend::queue::QueueSongUIViewData>;
+impl<'a, T> IntoIterator for &'a RevisedRows<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.rows.iter()
     }
 }
 
-impl std::ops::DerefMut for QueueRows {
+impl<T> IntoIterator for RevisedRows<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.into_iter()
+    }
+}
+
+impl<T> std::ops::DerefMut for RevisedRows<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.revision = Self::next_revision();
+        self.revision = next_revision();
         &mut self.rows
     }
 }

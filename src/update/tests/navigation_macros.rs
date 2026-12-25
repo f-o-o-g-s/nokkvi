@@ -199,7 +199,7 @@ macro_rules! find_chain_scenarios_full {
                 let mut app = test_app();
                 app.current_view = View::Songs;
                 app.$page.expansion.expanded_id = Some("other".to_string());
-                app.$page.expansion.children = $expansion_child;
+                app.$page.expansion.children = $expansion_child.into();
 
                 let _ = app.$navigate("a1".to_string());
 
@@ -538,7 +538,7 @@ macro_rules! find_chain_scenarios_single_shot {
             fn navigate_and_expand_collapses_existing_expansion() {
                 let mut app = test_app();
                 app.$page.expansion.expanded_id = Some("other".to_string());
-                app.$page.expansion.children = $expansion_child;
+                app.$page.expansion.children = $expansion_child.into();
 
                 let _ = app.$navigate("Rock".to_string());
 

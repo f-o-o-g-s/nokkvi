@@ -278,7 +278,8 @@ fn radios_search_clears_selection_left_by_a_click() {
         radio_station("r2", "FIP"),
         radio_station("r3", "KEXP"),
         radio_station("r4", "SomaFM"),
-    ];
+    ]
+    .into();
 
     let _ = app.handle_radios(RadiosMessage::SlotList(SlotListPageMessage::SetOffset(
         2,
@@ -356,7 +357,8 @@ fn radios_sort_order_flip_clears_selection_left_by_a_click() {
         radio_station("r2", "FIP"),
         radio_station("r3", "KEXP"),
         radio_station("r4", "SomaFM"),
-    ];
+    ]
+    .into();
 
     let _ = app.handle_radios(RadiosMessage::SlotList(SlotListPageMessage::SetOffset(
         2,
