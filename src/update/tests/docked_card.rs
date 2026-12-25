@@ -19,7 +19,10 @@ use super::{
 };
 use crate::{
     Nokkvi, View,
-    app_message::{ContextMenuId, LayoutMessage, Message, NavigationMessage, OpenMenu},
+    app_message::{
+        ContextMenuId, LayoutMessage, Message, NavigationMessage, OpenMenu, SplitViewMessage,
+        TheaterMessage,
+    },
     state::PlaylistEditorState,
     test_helpers::*,
     theme::{self, PlayerDock, PlayerFace},
@@ -644,6 +647,122 @@ fn the_cursors_row_stays_in_view_as_a_tab_covers_the_card() {
     assert_eq!(list.cursor_on_show(), Some(row));
 }
 
+/// The Queue as a list of 200 songs, `per_album` to a header.
+fn long_queue(app: &mut Nokkvi, layout: QueueLayout, per_album: usize) {
+    app.settings.queue_layout = layout;
+    app.library.queue_songs = (0..200)
+        .map(|n| {
+            let album = format!("Album {}", n / per_album);
+            let mut song = make_queue_song(&format!("s{n}"), "Song", "Artist", &album);
+            song.album_id = album;
+            song
+        })
+        .collect::<Vec<_>>()
+        .into();
+}
+
+/// Every route that docks the card keeps the cursor's row in view, whichever
+/// part of the message counts the rows first: a view switch that brings up
+/// the tab over it, and the split view opening over the panes.
+#[test]
+fn the_cursors_row_stays_in_view_whatever_docks_the_card() {
+    let _guard = Look::shipped();
+    let to_albums = || Message::Navigation(NavigationMessage::SwitchView(View::Albums));
+    let split = || Message::SplitView(SplitViewMessage::ToggleBrowsingPanel);
+    let routes: [(&str, &dyn Fn() -> Message); 2] = [
+        ("row(60, main, tabs(*now-playing-card, albums))", &to_albums),
+        ("row(60, main, now-playing-card)", &split),
+    ];
+    for (spec, message) in routes {
+        let mut app = at_home(View::Queue, spec);
+        long_queue(&mut app, QueueLayout::List, 200);
+        sized(&mut app, 1000.0, 900.0);
+        assert!(matches!(app.card_site(), Some(CardSite::Pane(_))));
+        let row = lowest_row_on_show(&mut app);
+        let _ = app.update(message());
+        assert_docked(&app, spec);
+        let list = &app.queue_page.common.slot_list;
+        assert_eq!(list.cursor_on_show(), Some(row), "{spec}");
+    }
+}
+
+/// A list that fills the window reads the docked player's height, which is
+/// settled after the message's first count: Theater Mode left over a window
+/// too small for the panes keeps the row in view all the same.
+#[test]
+fn the_cursors_row_stays_in_view_as_theater_gives_the_card_back() {
+    let _guard = Look::shipped();
+    let mut app = at_home(
+        View::Queue,
+        "row(33, col(-24px, main, now-playing-card), row(50, queue, songs))",
+    );
+    long_queue(&mut app, QueueLayout::List, 200);
+    sized(&mut app, 500.0, 900.0);
+    assert_docked(&app, "too narrow for the panes");
+    let toggle = || Message::Theater(TheaterMessage::Toggle);
+    let _ = app.update(toggle());
+    assert_bar(&app, "Theater Mode");
+    let row = lowest_row_on_show(&mut app);
+    let _ = app.update(toggle());
+    assert_docked(&app, "back from it");
+    let list = &app.queue_page.common.slot_list;
+    assert_eq!(list.cursor_on_show(), Some(row));
+}
+
+/// A list that loses no height is left where it was scrolled to, its cursor's
+/// row half behind the top edge or not: Settings opened and closed, and
+/// another tab picked in the pane of a card that was docked all along.
+#[test]
+fn a_list_that_loses_no_height_holds_still_as_the_card_docks() {
+    let _guard = Look::shipped();
+    let scroll = |app: &Nokkvi| {
+        let list = app.queue_page.common.slot_list.list();
+        list.map(|list| list.viewport().scroll()).expect("a list")
+    };
+    let half_hidden = |app: &mut Nokkvi| {
+        let list = &mut app.queue_page.common.slot_list;
+        list.selected_offset = Some(50);
+        list.show_item(50);
+        app.resync_slot_counts();
+        let list = &mut app.queue_page.common.slot_list;
+        while list.cursor_on_show().is_some() {
+            list.scroll_list_by(1.0);
+        }
+        list.scroll_list_by(-12.0);
+        assert_eq!(list.cursor_on_show(), Some(50), "a part of it shows");
+        let _ = app.update(Message::CursorLeftWindow);
+    };
+
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = at_home(View::Queue, SHIPPED_LAYOUT);
+        long_queue(&mut app, layout, 5);
+        sized(&mut app, 1280.0, 900.0);
+        half_hidden(&mut app);
+        let before = scroll(&app);
+        for view in [View::Settings, View::Queue] {
+            let _ = app.update(Message::Navigation(NavigationMessage::SwitchView(view)));
+        }
+        assert_eq!(scroll(&app), before, "{layout:?}: Settings and back");
+    }
+
+    let mut app = at_home(
+        View::Queue,
+        "row(60, main, tabs(*lyrics, now-playing-card, visualizer))",
+    );
+    long_queue(&mut app, QueueLayout::List, 200);
+    sized(&mut app, 1280.0, 900.0);
+    half_hidden(&mut app);
+    assert_docked(&app, "behind the lyrics");
+    let before = scroll(&app);
+    let pane = super::cover_card::card::card_pane(&app);
+    let _ = app.update(Message::Layout(LayoutMessage::ShowTab(
+        pane,
+        PanelKind::Visualizer,
+    )));
+    assert_docked(&app, "behind the visualizer");
+    assert_eq!(scroll(&app), before, "docked all along");
+}
+
 /// A resize fits the panes before anything reads them: a cover pane kept at
 /// its width reads as too small for the lifted card beside the new window's
 /// width, and the card came up on every halved tile.
@@ -676,6 +795,46 @@ fn a_card_pane_along_the_top_leaves_the_toasts_the_bottom() {
         assert_eq!(app.bottom_chrome_reserve(), 0.0, "{nav:?}");
         assert!(app.bottom_band_height(0.4) > 100.0, "{nav:?}");
     }
+}
+
+/// They stand there however tall the pane is, and with a bar or its tabs on
+/// top of it: a divider dragged never carries them across the window.
+#[test]
+fn a_card_pane_along_the_top_leaves_them_the_bottom_at_any_height() {
+    let _guard = Look::shipped();
+    let mut specs: Vec<String> = [140, 250, 420, 600]
+        .iter()
+        .map(|px| format!("col({px}px, now-playing-card, main)"))
+        .collect();
+    specs.extend(
+        [
+            "col(190px, over(now-playing-card, nav), main)",
+            "col(180px, tabs(*now-playing-card, lyrics), main)",
+            "row(40, col(420px, now-playing-card, lyrics), main)",
+        ]
+        .map(str::to_string),
+    );
+    for (width, height) in [(1280.0, 900.0), (564.0, 1406.0), (1920.0, 1007.0)] {
+        for spec in &specs {
+            let mut app = at_home(View::Albums, spec);
+            sized(&mut app, width, height);
+            if app.card_pane_rect().is_none() {
+                continue;
+            }
+            assert_eq!(
+                app.bottom_chrome_reserve(),
+                0.0,
+                "{spec} at {width} x {height}"
+            );
+        }
+    }
+    // A pane that reaches the page's bottom has its rows down there, and they
+    // stand on those.
+    let mut app = at_home(View::Albums, "row(60, main, now-playing-card)");
+    sized(&mut app, 1280.0, 900.0);
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(app.bottom_chrome_reserve(), 900.0 - bar.y);
+    assert!(app.bottom_chrome_reserve() > 100.0);
 }
 
 /// Put the Queue's cursor on the lowest row its list shows.
@@ -732,35 +891,47 @@ mod settings_page {
 
     use super::*;
     use crate::{
-        views::settings::{SubListState, takes_narrow_form},
+        views::settings::{SubListState, chrome_around_detail, takes_narrow_form},
         widgets::slot_list::top_chrome_height,
     };
 
-    /// The size and the place of everything under `tree` that draws.
-    fn boxes(tree: &Tree, origin: Point, out: &mut Vec<iced::Rectangle>) {
+    /// The size and the place of everything under `tree`, of what draws alone
+    /// where `leaves`.
+    fn boxes(tree: &Tree, origin: Point, leaves: bool, out: &mut Vec<iced::Rectangle>) {
         let here = origin + tree.translation;
-        if tree.children.is_empty() {
+        if !leaves || tree.children.is_empty() {
             out.push(iced::Rectangle::new(here, tree.size));
         }
         for child in &tree.children {
-            boxes(child, here, out);
+            boxes(child, here, leaves, out);
         }
     }
 
     /// The page as the window draws it, mounted in the room the bars leave.
-    fn page_boxes(app: &Nokkvi, renderer: &iced::Renderer) -> (Vec<iced::Rectangle>, Size) {
+    fn page_tree(app: &Nokkvi, renderer: &iced::Renderer) -> (Tree, Size) {
         let (width, height) = (app.window.width, app.window.height);
         let room = Size::new(width, height - top_chrome_height() - player_bar_reserve());
         let mut page = app.settings_page.view(width, width, height);
-        let tree = mount(renderer, &mut page, room);
+        (mount(renderer, &mut page, room), room)
+    }
+
+    fn page_boxes(app: &Nokkvi, renderer: &iced::Renderer) -> (Vec<iced::Rectangle>, Size) {
+        let (tree, room) = page_tree(app, renderer);
         let mut out = Vec::new();
-        boxes(&tree, Point::ORIGIN, &mut out);
+        boxes(&tree, Point::ORIGIN, true, &mut out);
         (out, room)
     }
 
-    /// The page's form follows the window alone: a pick of another player
-    /// while Settings is open never turns it, which would drop the search
-    /// field's focus and start the rows over.
+    /// Every box of the page, the ones that hold others too.
+    fn nodes(app: &Nokkvi, renderer: &iced::Renderer) -> Vec<iced::Rectangle> {
+        let mut out = Vec::new();
+        boxes(&page_tree(app, renderer).0, Point::ORIGIN, false, &mut out);
+        out
+    }
+
+    /// The page's form follows the window alone: a pick of another player,
+    /// navigation or corner while Settings is open never turns it, which
+    /// would drop the search field's focus.
     #[test]
     fn its_form_follows_the_window_and_never_the_player() {
         let _guard = Look::shipped();
@@ -768,19 +939,27 @@ mod settings_page {
             for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
                 theme::set_player_bar_style(style);
                 for (width, height, narrow) in [
-                    (1400.0, 683.0, false),
-                    (1400.0, 682.0, true),
+                    (1400.0, 714.0, false),
+                    (1400.0, 713.0, true),
                     (2560.0, 600.0, true),
                     (1399.0, 1400.0, true),
                     (1920.0, 1007.0, false),
                 ] {
                     let mut app = at_home(View::Settings, spec);
                     sized(&mut app, width, height);
-                    assert_eq!(
-                        takes_narrow_form(app.window.width, app.window.height),
-                        narrow,
-                        "{style:?} {spec} at {width} x {height}"
-                    );
+                    for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
+                        for rounded in [RoundedMode::Off, RoundedMode::On] {
+                            theme::set_nav_layout(nav);
+                            theme::set_rounded_mode(rounded);
+                            assert_eq!(
+                                takes_narrow_form(app.window.width, app.window.height),
+                                narrow,
+                                "{style:?} {nav:?} {rounded:?} {spec} at {width} x {height}"
+                            );
+                        }
+                    }
+                    theme::set_nav_layout(NavLayout::Top);
+                    theme::set_rounded_mode(RoundedMode::Off);
                 }
             }
         }
@@ -793,7 +972,7 @@ mod settings_page {
         let renderer = software_renderer().await;
         let _guard = Look::shipped();
         let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
-        sized(&mut app, 1400.0, 683.0);
+        sized(&mut app, 1400.0, 714.0);
         assert_eq!(app.layout.player_dock, PlayerDock::Card);
         let (boxes, room) = page_boxes(&app, &renderer);
         let icons: Vec<_> = boxes
@@ -838,6 +1017,14 @@ mod settings_page {
                     "{spec} at {width} x {height}: {lowest} of {}",
                     room.height
                 );
+                // The height its rows are counted for is the one it is given (a
+                // text field is a fraction over its rounded height).
+                let narrow = takes_narrow_form(width, height);
+                let counted = height - chrome_around_detail(narrow);
+                let given = nodes(&app, &renderer).iter().any(|b| {
+                    (b.height - counted).abs() <= 1.0 && (b.y + b.height - room.height).abs() <= 1.0
+                });
+                assert!(given, "{spec} at {width} x {height}: {counted} high");
             }
         }
     }

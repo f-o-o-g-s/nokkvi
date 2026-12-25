@@ -29,10 +29,10 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        AUTO_LAYOUT_SETTLE, ArtSubject, CardSpot, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER,
-        OnScreen, PANE_BODY_MIN, PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT,
-        PaneBox, STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
-        pane_view_of, view_of,
+        AUTO_LAYOUT_SETTLE, ArtSubject, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, OnScreen,
+        PANE_BODY_MIN, PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox,
+        STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of,
+        view_of,
     },
     theme,
     views::BrowsingView,
@@ -1810,6 +1810,20 @@ impl Nokkvi {
             .then(|| self.pane_body_rect(pane))
     }
 
+    /// Whether the card's pane stands along the page's top with something
+    /// under it. By the pane, never by the room over the card's rows: that
+    /// grows with the pane, and with the tabs or the bar on top of it.
+    fn card_pane_along_the_top(&self) -> bool {
+        let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
+            return false;
+        };
+        let grid = self.layout_grid_size();
+        self.layout.has(PanelKind::NowPlayingCard)
+            && self.layout.regions(grid).get(&pane).is_some_and(|region| {
+                region.y < 1.0 && region.y + region.height < grid.height - 1.0
+            })
+    }
+
     /// How many times its own size the player bar is drawn: 1 on an edge,
     /// and what its pane has room for where it is a pane's own panel.
     pub(crate) fn player_bar_scale(&self) -> f32 {
@@ -1851,10 +1865,13 @@ impl Nokkvi {
                 let bar_top = self.chrome_rect(Chrome::PlayerBar).y
                     - self.chrome_handle_height(Chrome::PlayerBar);
                 // Over a Now Playing Card pane along the page's top there is
-                // no room for them: the window's bottom, as under a player
+                // no place for them: the window's bottom, as under a player
                 // docked along the top.
                 let over_it = bar_top - self.layout_grid_origin().y;
-                if self.card_pane_rect().is_some() && over_it < super::bar_over_cover::TOAST_BAND {
+                if self.card_pane_along_the_top()
+                    || self.card_pane_rect().is_some()
+                        && over_it < super::bar_over_cover::TOAST_BAND
+                {
                     return self.window_chrome_height(ChromeEdge::Bottom);
                 }
                 (self.window.height - bar_top).max(0.0)
@@ -4017,7 +4034,6 @@ impl Nokkvi {
         self.forget_hovered_rows();
         // The Now Playing card is drawn over the panes, wherever it is, and
         // stays: no second enter would follow, so its hold does too.
-        let was_docked = self.card_hold.at(CardSpot::Dock);
         // A split the change made has the ratio it was made with.
         self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back, and
@@ -4035,7 +4051,7 @@ impl Nokkvi {
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
-        if !was_docked && self.card_comes_to_the_dock() {
+        if self.card_comes_to_the_dock() {
             self.resync_slot_counts_on_the_cursors();
         } else {
             self.resync_slot_counts();

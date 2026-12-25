@@ -74,21 +74,26 @@ const LEAST_DETAIL_HEIGHT: f32 = 264.0;
 pub(crate) const LEAST_PAGE_HEIGHT: f32 =
     NARROW_SEARCH_HEIGHT + NARROW_STRIP_HEIGHT + MINI_INDEX_HEIGHT + LEAST_DETAIL_HEIGHT;
 
+/// The least window the wide variant is whole in, under the tallest top bar
+/// with a strip row and over the tallest player, the docked Now Playing card.
+const WIDE_MIN_WINDOW_HEIGHT: f32 = crate::theme::TALLEST_NAV_BAR
+    + crate::widgets::track_info_strip::STRIP_HEIGHT_WITH_SEPARATOR
+    + crate::widgets::cover_card::DOCK_BAND
+    + SIDEBAR_MIN_HEIGHT;
+
 /// Whether the page takes its narrow variant in a window this size: too
 /// narrow for a sidebar beside the rows, or too short for the whole of it.
-/// Short is measured with the tallest player, the docked Now Playing card,
-/// whatever is docked: another player picked while Settings is open must not
-/// turn the page, which would drop the search field's focus and the scroll.
+/// Short is measured with the tallest bars there are, whatever is on screen:
+/// another player, navigation or corner picked while Settings is open must
+/// not turn the page, which would drop the search field's focus.
 pub(crate) fn takes_narrow_form(window_width: f32, window_height: f32) -> bool {
-    use crate::{update::bar_over_cover::tallest_top_chrome, widgets::cover_card::DOCK_BAND};
-    window_width < NARROW_BREAKPOINT_WIDTH
-        || window_height - tallest_top_chrome() - DOCK_BAND < SIDEBAR_MIN_HEIGHT
+    window_width < NARROW_BREAKPOINT_WIDTH || window_height < WIDE_MIN_WINDOW_HEIGHT
 }
 
 /// Height of everything over and under the detail pane right now: the bars
 /// docked on the window's edges, and the search header and the chips of the
 /// narrow variant.
-fn chrome_around_detail(is_narrow: bool) -> f32 {
+pub(crate) fn chrome_around_detail(is_narrow: bool) -> f32 {
     let page = if is_narrow {
         NARROW_SEARCH_HEIGHT + NARROW_STRIP_HEIGHT
     } else {

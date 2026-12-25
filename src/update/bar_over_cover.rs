@@ -204,7 +204,7 @@ enum PlayerForm {
 /// The tallest top chrome the settings give a view, whatever is drawn right
 /// now: the top bar on a strip of its own or on a list's line, and the strip
 /// row where the strip mode puts one there.
-pub(crate) fn tallest_top_chrome() -> f32 {
+fn tallest_top_chrome() -> f32 {
     let top_nav = theme::nav_layout() == NavLayout::Top;
     let nav = if top_nav {
         theme::nav_strip_height().max(theme::nav_line_height())
