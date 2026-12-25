@@ -293,6 +293,89 @@ fn a_cover_pane_narrower_than_the_bar_keeps_it_docked_with_its_handle() {
     assert!(app.chrome_movable(Chrome::PlayerBar));
 }
 
+/// A layout is tried with the player where it would be: on that layout's cover
+/// only where the cover has room for it. A layout without a cover on screen
+/// counted as a lift, so one whose only cover is too small was said to fit, and
+/// the window dropped to one view.
+#[test]
+fn a_layout_is_tried_with_its_own_covers_room() {
+    use nokkvi_data::types::player_settings::{OverCoverStyle, PlayerStyle};
+
+    let _guard = BarGuard::take();
+    let wanted = "row(60, main, col(33, now-playing, col(50, track-info, queue)))";
+    let wanted_panes = PaneLayout::parse(wanted).expect("a spec");
+    let sized = |app: &mut crate::Nokkvi, high: f32| {
+        let _ = app.handle_window_resized(1280.0, high);
+        settle(app);
+    };
+    for player in [PlayerStyle::Card, PlayerStyle::Bar] {
+        let shows = |spec: &str| {
+            let mut app = styled_app(View::Albums, spec, true, OverCoverStyle::Card);
+            app.settings.pick_player_style(player);
+            app
+        };
+        let mut told = shows(wanted);
+        let mut shown = ["main", "row(50, main, queue)", NOW_PLAYING_BESIDE].map(shows);
+        let mut answers = std::collections::BTreeSet::new();
+        for high in (408..540).step_by(6) {
+            let high = high as f32;
+            sized(&mut told, high);
+            let fits = told.layout_fits();
+            for app in &mut shown {
+                sized(app, high);
+                let on = app.layout.layout().to_spec();
+                let tried = app.layout_would_fit(&wanted_panes);
+                assert_eq!(tried, fits, "{player:?} on {on} at {high} px");
+            }
+            answers.insert(fits);
+        }
+        assert_eq!(answers.len(), 2, "{player:?}: the sweep crosses the limit");
+    }
+}
+
+/// Trying a layout that has no room is nothing a person sees: the player on the
+/// cover stays as it is, shown or hidden, with its menu. A size rule whose
+/// layout has no room tries it at every resize that comes to rest, and the
+/// player fell out of sight and slid in again.
+#[test]
+fn a_layout_only_tried_leaves_the_lifted_player_alone() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    use crate::{
+        app_message::{ContextMenuId, OpenMenu},
+        state::ChromeMotion,
+    };
+    let _guard = BarGuard::take();
+    let since = std::time::Instant::now();
+    let menu = Some(OpenMenu::Context {
+        id: ContextMenuId::CoverCard,
+        position: iced::Point::ORIGIN,
+    });
+    let small = "col(50, main, col(50, queue, col(50, lyrics, col(50, visualizer, songs))))";
+    for (tried, room) in [(small, false), ("row(50, main, queue)", true)] {
+        for (chrome, open) in [
+            (ChromeMotion::Shown { since, from: 0.0 }, menu.clone()),
+            (ChromeMotion::Hidden { since, from: 1.0 }, None),
+        ] {
+            let mut app = styled_app(View::Radios, NOW_PLAYING_BESIDE, true, OverCoverStyle::Card);
+            let _ = app.handle_window_resized(1280.0, 700.0);
+            settle(&mut app);
+            assert!(app.bar_is_lifted());
+            app.lifted_bar.chrome = chrome;
+            app.lifted_bar.activity_until = None;
+            app.lifted_bar.bar_hovered = true;
+            app.open_menu.clone_from(&open);
+            let layout = PaneLayout::parse(tried).expect("a spec");
+            assert_eq!(app.layout_would_fit(&layout), room, "{tried}");
+            assert!(app.bar_is_lifted());
+            assert_eq!(app.lifted_bar.chrome, chrome, "{tried}");
+            assert_eq!(app.lifted_bar.activity_until, None, "{tried}: held up");
+            assert!(app.lifted_bar.bar_hovered, "{tried}");
+            assert_eq!(app.open_menu, open, "{tried}");
+        }
+    }
+}
+
 /// The room the bar asks of a cover is one number, 560 px of its own to lay
 /// out in, in every layout: Gallery's square, a square under a Navigation pane
 /// with the bar docked on it, and a plain pane take it from the same width on.

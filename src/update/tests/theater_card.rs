@@ -368,7 +368,8 @@ fn a_move_over_an_unfocused_window_is_no_aim() {
 }
 
 /// A window made so low that the exit icon has no room takes the icon from
-/// under the pointer, and it sends no leave: it holds the card no more.
+/// under the pointer, and it sends no leave: it holds the card no more, also
+/// once a larger window has an icon again.
 #[test]
 fn an_exit_icon_that_is_gone_holds_nothing() {
     let _guard = BarGuard::take();
@@ -384,8 +385,17 @@ fn an_exit_icon_that_is_gone_holds_nothing() {
             app.theater_card().is_some()
         })
         .expect("a height it fits");
+    let low = app.window.height;
+    let _ = app.update(Message::WindowResized(700.0, low));
     assert_eq!(card(&app).corner(0.0), None);
     assert!(!app.theater_chrome_target(later()));
+    let _ = app.update(Message::WindowResized(1920.0, 1080.0));
+    send(&mut app, TheaterMessage::Activity);
+    assert!(card(&app).corner(0.0).is_some());
+    assert!(
+        !app.theater_chrome_target(later()),
+        "the pointer is elsewhere"
+    );
 }
 
 /// A player that turns into the card in Theater Mode (a layout picked from

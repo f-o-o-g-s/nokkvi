@@ -139,7 +139,7 @@ impl Nokkvi {
     pub(crate) fn theater_chrome_target(&self, now: Instant) -> bool {
         let held = self.open_menu.is_some()
             || match self.theater_card() {
-                Some(card) => self.theater_card_held(card, now),
+                Some(_) => self.theater_card_held(now),
                 None => self.theater.bar_hovered || self.theater.corner_hovered,
             };
         super::theater::chrome_target(&self.theater, now, held, self.theater_controls())
@@ -154,11 +154,11 @@ impl Nokkvi {
     ///
     /// A pointer parked long ago is no aim at a card or an icon that slid in
     /// under it: it would keep every new song's card up for good. So would an
-    /// icon a lower window has no room for: it went without a leave.
-    fn theater_card_held(&self, card: TheaterCard, now: Instant) -> bool {
-        let on_icon = self.theater.corner_hovered && card.corner(0.0).is_some();
+    /// icon a lower window has no room for, which goes without a leave:
+    /// [`Nokkvi::hold_the_cards_keys`] lets it go.
+    fn theater_card_held(&self, now: Instant) -> bool {
         self.card_hold.pressed
-            || ((self.card_hold.over || on_icon) && self.theater.pointer_aims)
+            || ((self.card_hold.over || self.theater.corner_hovered) && self.theater.pointer_aims)
             || self
                 .lifted_bar
                 .activity_until

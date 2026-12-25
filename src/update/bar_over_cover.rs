@@ -939,6 +939,14 @@ impl Nokkvi {
         } else if seat.map(|(_, room)| room) != was.map(|(_, room)| room) {
             self.card_hold.keys = None;
         }
+        // Nor does the exit icon a low window has no room for, and the one a
+        // larger window has again is another.
+        if self
+            .theater_card()
+            .is_some_and(|card| card.corner(0.0).is_none())
+        {
+            self.theater.corner_hovered = false;
+        }
         self.card_hold.seat = seat;
         let holds = self.card_hold.over
             || self.card_hold.pressed

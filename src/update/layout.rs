@@ -3629,14 +3629,23 @@ impl Nokkvi {
     }
 
     /// Whether the panes of `layout` would all have their room in this
-    /// window, without applying it.
+    /// window, without applying it. Nothing on screen hears of it: the lifted
+    /// player's motion and an open menu are set aside meanwhile, or a layout
+    /// tried without its cover had the player drop out of sight, slide in
+    /// again and lose its menu.
     pub(super) fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
         let saved = self.layout.clone();
+        let lifted_bar = std::mem::take(&mut self.lifted_bar);
+        let open_menu = self.open_menu.take();
         self.layout.set_layout(layout);
         // With the bar its own player is drawn as; back with the panes.
         self.sync_pane_hosts();
+        // Whether one of its own covers takes the player, or it docks.
+        self.fit_panes();
         let fits = self.layout_fits();
         self.restore_layout(saved);
+        self.lifted_bar = lifted_bar;
+        self.open_menu = open_menu;
         fits
     }
 
