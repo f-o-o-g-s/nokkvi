@@ -186,7 +186,11 @@ fn list_body<'a, T, Message: Clone + 'a>(
         let mut ctx = chrome.context(sl, config, item_index, |sl| {
             sl.viewport_offset == item_index
         });
-        ctx.group = layout.group_of(item_index);
+        // The rows of an open parent are rows like any other: a click on the
+        // parent puts the cursor on it, not on the first of them.
+        ctx.group = layout
+            .group_of(item_index)
+            .filter(|group| layout.groups()[*group].lead.is_none());
         // Smaller rows, the same type: the list reads as one.
         ctx.metrics = RowChrome::new(config, metrics.letters).metrics;
         let flash = ctx.is_center.then_some(sl.flash_center_at).flatten();

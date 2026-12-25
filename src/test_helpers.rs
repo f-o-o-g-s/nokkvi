@@ -565,6 +565,42 @@ pub(crate) fn press<M>(
     send(renderer, element, max, &click, at)
 }
 
+/// What a click, the left button down and up again at `(x, y)`, sends from
+/// `element`, laid out in at most `max`.
+pub(crate) fn click<M>(
+    renderer: &iced::Renderer,
+    mut element: iced::Element<'_, M>,
+    max: iced::Size,
+    (x, y): (f32, f32),
+) -> Vec<M> {
+    use iced::{
+        advanced::{Layout, Widget as _},
+        mouse::{
+            Button, Cursor,
+            Event::{ButtonPressed, ButtonReleased},
+        },
+    };
+    let mut tree = mount(renderer, &mut element, max);
+    let laid_out = Layout::new(tree.size);
+    let mut sent = Vec::new();
+    // An answer each: the release is a new event, taken or not.
+    for event in [ButtonPressed(Button::Left), ButtonReleased(Button::Left)] {
+        let answered = answer(|shell| {
+            element.update(
+                &mut tree,
+                &iced::Event::Mouse(event),
+                laid_out,
+                Cursor::Available(iced::Point::new(x, y)),
+                renderer,
+                shell,
+                &iced::Rectangle::with_size(max),
+            );
+        });
+        sent.extend(answered.sent);
+    }
+    sent
+}
+
 /// A finger's `event` at `(x, y)`.
 pub(crate) fn finger(
     event: fn(iced::touch::Finger, iced::Point) -> iced::touch::Event,

@@ -1,12 +1,13 @@
 //! The Albums view shown as a list.
 
+use iced::keyboard::Modifiers;
 use nokkvi_data::types::{
     library_lists::LibraryList,
     list_columns::{AlbumsListColumn, SongsListColumn},
     player_settings::ListRowHeight,
 };
 
-use super::list_texts::{Shown, at, texts_of};
+use super::list_texts::{Shown, at, click_at, texts_of};
 use crate::{
     Nokkvi, View,
     app_message::Message,
@@ -185,6 +186,57 @@ async fn the_index_counts_the_albums_alone() {
         .filter(|(_, bounds)| (bounds.center_y() - row).abs() < 4.0);
     let first = numbers.min_by(|a, b| a.1.x.total_cmp(&b.1.x));
     assert_eq!(first.map(|(text, _)| text.as_str()), Some("4"));
+}
+
+/// A click on the row under the cursor plays, with several songs picked as with
+/// one. (Under an album's header in the Queue it takes the song: the header's
+/// click put the cursor there unseen.)
+#[tokio::test]
+async fn a_click_on_the_highlighted_song_plays_what_is_picked() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    open(&mut app);
+    for (row, held) in [(3, Modifiers::empty()), (5, Modifiers::CTRL)] {
+        let click = SlotListPageMessage::SetOffset(row, held);
+        albums(&mut app, AlbumsMessage::SlotList(click));
+    }
+    assert_eq!(app.albums_page.common.slot_list.selected_indices.len(), 2);
+    let song = *at(&shown(&app, &renderer), "Song 3").expect("the third song");
+    let data = app.build_albums_view_data(true, ArtworkBleed::NONE);
+    let sent = click_at(app.albums_page.view(data, None), &song, &renderer);
+    assert!(
+        matches!(
+            sent[..],
+            [AlbumsMessage::SlotList(
+                SlotListPageMessage::ActivateCenter(false)
+            )]
+        ),
+        "{sent:?}"
+    );
+}
+
+/// The count at the end of an open album's row closes it, while names are
+/// links.
+#[tokio::test]
+async fn a_click_on_the_count_closes_an_open_album() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    open(&mut app);
+    crate::theme::set_slot_text_links(true);
+    let count = *at(&shown(&app, &renderer), "2003 · 14 songs").expect("the count");
+    let data = app.build_albums_view_data(true, ArtworkBleed::NONE);
+    let sent = click_at(app.albums_page.view(data, None), &count, &renderer);
+    crate::theme::set_slot_text_links(false);
+    assert!(
+        matches!(sent[..], [AlbumsMessage::FocusAndExpand(2), ..]),
+        "{sent:?}"
+    );
+    for message in sent {
+        albums(&mut app, message);
+    }
+    assert!(!app.albums_page.expansion.is_expanded());
 }
 
 /// The list's menu opens a row and closes it, and so does the count.
