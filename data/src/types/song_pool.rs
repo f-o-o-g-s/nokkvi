@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::types::song::Song;
 
 /// A pool of `Song` structs indexed by their ID for O(1) lookups.
@@ -80,30 +78,7 @@ impl Default for SongPool {
     }
 }
 
-// -- Serde: serialize/deserialize as Vec<Song> for persistence --
-
-impl Serialize for SongPool {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        // Serialize as a flat Vec<Song> (order doesn't matter for pool)
-        let songs: Vec<&Song> = self.songs.values().collect();
-        songs.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for SongPool {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let songs: Vec<Song> = Vec::deserialize(deserializer)?;
-        Ok(Self::from_songs(songs))
-    }
-}
-
-// -- Bincode: native Encode/Decode (bypasses serde for persistence) --
+// -- Bincode: native Encode/Decode, the only form a pool is saved in --
 
 impl bincode_next::Encode for SongPool {
     fn encode<E: bincode_next::enc::Encoder>(
@@ -214,19 +189,5 @@ mod tests {
         assert_eq!(song.album, "Album");
         assert_eq!(song.duration, 180);
         assert!(!song.starred);
-    }
-
-    #[test]
-    fn serde_roundtrip() {
-        let mut pool = SongPool::new();
-        pool.insert(make_song("a", "Song A"));
-        pool.insert(make_song("b", "Song B"));
-
-        let json = serde_json::to_string(&pool).unwrap();
-        let deserialized: SongPool = serde_json::from_str(&json).unwrap();
-
-        assert_eq!(deserialized.len(), 2);
-        assert_eq!(deserialized.get("a").unwrap().title, "Song A");
-        assert_eq!(deserialized.get("b").unwrap().title, "Song B");
     }
 }
