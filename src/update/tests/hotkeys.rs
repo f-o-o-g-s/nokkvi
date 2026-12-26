@@ -274,3 +274,35 @@ fn the_refresh_key_loads_the_view_on_screen_again() {
         assert_eq!(loaded(&sent), [view], "{sent:?}");
     }
 }
+
+/// Recording a key another action holds swaps the two: each ends up with the
+/// other's, so no key fires two actions and no action is left without one.
+#[test]
+fn recording_a_taken_key_swaps_the_two() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig};
+
+    use crate::views::{SettingsAction, SettingsMessage};
+
+    let data = make_settings_view_data();
+    let keys = HotkeyConfig::default();
+    let (wants, has) = (HotkeyAction::ToggleLyrics, HotkeyAction::TogglePlay);
+    let mut app = test_app();
+    app.settings_page.capturing_hotkey = Some(wants);
+
+    let pressed =
+        SettingsMessage::HotkeyCaptured(Key::Named(Named::Space), None, Modifiers::default());
+    match app.settings_page.update(pressed, &data) {
+        SettingsAction::StealHotkeyBinding {
+            action,
+            combo,
+            conflicting_action,
+            old_combo,
+        } => {
+            assert_eq!((action, conflicting_action), (wants, has));
+            assert_eq!(combo, keys.get_binding(&has));
+            assert_eq!(old_combo, keys.get_binding(&wants));
+        }
+        other => panic!("{other:?}"),
+    }
+}

@@ -744,4 +744,65 @@ mod tests {
         assert_eq!(escalate_backoff(Duration::from_secs(16)), SSE_BACKOFF_CAP);
         assert_eq!(escalate_backoff(SSE_BACKOFF_CAP), SSE_BACKOFF_CAP);
     }
+
+    /// The live link end to end: it signs in with the session's token, and
+    /// what another client did on the server comes out as a change.
+    #[test]
+    fn a_change_on_the_server_comes_in_over_the_live_link() {
+        use std::io::{Read, Write};
+
+        let _slot = own_slot_for_test();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let server_url = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("the link connects");
+            let mut request = [0u8; 4096];
+            let len = socket.read(&mut request).expect("a request");
+            let events = "event: serverStart\ndata: {}\n\n\
+                          event: refreshResource\ndata: {\"album\":[\"al1\"]}\n\n";
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                         Connection: close\r\n\r\n{events}"
+                    )
+                    .as_bytes(),
+                )
+                .expect("answered");
+            String::from_utf8_lossy(&request[..len]).into_owned()
+        });
+
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let event = runtime.block_on(async {
+            let auth_gateway = AuthGateway::new().expect("gateway");
+            auth_gateway
+                .resume_session(
+                    server_url.clone(),
+                    "alice".into(),
+                    "live-token".into(),
+                    "u=alice&t=x&s=y".into(),
+                )
+                .await
+                .expect("resume");
+            register(SseConnectionInfo {
+                server_url,
+                auth_gateway,
+            });
+            let mut link = std::pin::pin!(run());
+            tokio::time::timeout(Duration::from_secs(10), link.next()).await
+        });
+        clear();
+
+        let Ok(Some(SseEvent::LibraryChanged(change))) = event else {
+            panic!("no change came in: {event:?}");
+        };
+        assert_eq!(change.album_ids, ["al1"]);
+        assert!(!change.is_wildcard);
+        let request = server.join().expect("the server ran").to_lowercase();
+        assert!(request.starts_with("get /api/events "), "{request}");
+        assert!(
+            request.contains("x-nd-authorization: bearer live-token"),
+            "{request}"
+        );
+    }
 }

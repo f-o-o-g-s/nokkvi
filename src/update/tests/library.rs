@@ -458,3 +458,27 @@ fn a_ticked_library_loads_the_list_on_screen_and_empties_playlists() {
     );
     assert!(session.app.library.playlists.is_empty());
 }
+
+/// A click on an album's own heart asks for the other state: on for one
+/// without, off for one that has it.
+#[test]
+fn an_albums_heart_asks_for_the_other_state() {
+    use nokkvi_data::types::ItemKind;
+
+    use crate::views::{AlbumsAction, AlbumsMessage};
+
+    let mut app = test_app();
+    for starred in [false, true] {
+        let mut album = crate::test_helpers::make_album("a1", "An Album", "Artist");
+        album.is_starred = starred;
+        let (_, action) = app
+            .albums_page
+            .update(AlbumsMessage::ClickToggleStar(0), 1, &[album]);
+        match action {
+            AlbumsAction::ToggleStar(id, kind, star) => {
+                assert_eq!((id.as_str(), kind, star), ("a1", ItemKind::Album, !starred));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

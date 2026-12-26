@@ -2580,3 +2580,36 @@ fn spin_off_keeps_the_baseline_and_overwrite_drops_it() {
     let _ = app.update(Message::RulesEditor(R::ConfirmOverwrite));
     assert_eq!(baseline(&app), None);
 }
+
+/// Right steps a rule's condition to the next one the field takes, Left to
+/// the one before.
+#[test]
+fn right_and_left_step_a_rules_condition_forward_and_back() {
+    let mut app = capable_app();
+    open_edit(&mut app);
+    app.with_rules_session(|s| {
+        s.cursor = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, FormRow::Rule(p) if *p == vec![0]))
+            .expect("the rule's row");
+        s.cell = FormCell::Operator;
+    });
+    let operators = session(&app).valid_operators_for_row(&[0]);
+    let condition = |app: &crate::Nokkvi| match session(app).node_at(&[0]) {
+        Some(CriteriaNode::Leaf(leaf)) => leaf.operator,
+        other => panic!("a rule expected: {other:?}"),
+    };
+    let first = condition(&app);
+    let at = operators
+        .iter()
+        .position(|op| *op == first)
+        .expect("a condition the field takes");
+    let next = operators[(at + 1) % operators.len()];
+    assert!(operators.len() > 2, "forward and back differ");
+
+    let _ = app.update(Message::RulesEditor(R::CycleCell { forward: true }));
+    assert_eq!(condition(&app), next);
+    let _ = app.update(Message::RulesEditor(R::CycleCell { forward: false }));
+    assert_eq!(condition(&app), first);
+}

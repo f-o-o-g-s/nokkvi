@@ -898,4 +898,119 @@ mod tests {
             Some(Message::Hotkey(HotkeyMessage::DecreaseRating))
         ));
     }
+
+    /// What every action's key asks the app to do. A new action adds its line.
+    #[test]
+    fn every_key_does_what_its_action_says() {
+        use HotkeyAction as A;
+        let asks = [
+            (A::SwitchToQueue, "Navigation(SwitchView(Queue))"),
+            (A::SwitchToAlbums, "Navigation(SwitchView(Albums))"),
+            (A::SwitchToArtists, "Navigation(SwitchView(Artists))"),
+            (A::SwitchToSongs, "Navigation(SwitchView(Songs))"),
+            (A::SwitchToGenres, "Navigation(SwitchView(Genres))"),
+            (A::SwitchToPlaylists, "Navigation(SwitchView(Playlists))"),
+            (A::SwitchToRadios, "Navigation(SwitchView(Radios))"),
+            (A::SwitchToHarbour, "Navigation(SwitchView(Harbour))"),
+            (A::SwitchToSettings, "ToggleSettings"),
+            (A::ToggleTheater, "Theater(Toggle)"),
+            (A::SwitchAccount, "AccountPicker(Open)"),
+            (A::ZoomIn, "Hotkey(Zoom(In))"),
+            (A::ZoomOut, "Hotkey(Zoom(Out))"),
+            (A::ZoomReset, "Hotkey(Zoom(Reset))"),
+            (A::TogglePlay, "Playback(TogglePlay)"),
+            (A::ToggleRandom, "Playback(ToggleRandom)"),
+            (A::ToggleRepeat, "Playback(ToggleRepeat)"),
+            (A::ToggleConsume, "Playback(ToggleConsume)"),
+            (A::ToggleAutoplay, "Playback(ToggleAutoplay)"),
+            (A::TogglePrivateMode, "Playback(TogglePrivateMode)"),
+            (A::ToggleSoundEffects, "Playback(ToggleSoundEffects)"),
+            (A::CycleVisualization, "Playback(CycleVisualization)"),
+            (A::NextVisualizerPreset, "Milkdrop(Control(Next))"),
+            (A::PreviousVisualizerPreset, "Milkdrop(Control(Previous))"),
+            (
+                A::ToggleVisualizerPresetLock,
+                "Milkdrop(Control(ToggleLock))",
+            ),
+            (A::ChooseVisualizerPreset, "Milkdrop(Control(ChoosePreset))"),
+            (A::ToggleEqModal, "EqModal(Toggle)"),
+            (A::OpenTrawl, "TrawlModal(Open)"),
+            (A::ToggleCrossfade, "Playback(ToggleCrossfade)"),
+            (A::ToggleLyrics, "PlayerBar(ToggleLyrics)"),
+            (A::ToggleBitPerfect, "Playback(ToggleBitPerfect)"),
+            (A::SeekBackward, "Hotkey(SeekStep(false))"),
+            (A::SeekForward, "Hotkey(SeekStep(true))"),
+            (A::SlotListUp, "SlotList(NavigateUp)"),
+            (A::SlotListDown, "SlotList(NavigateDown)"),
+            (A::Activate, "SlotList(ActivateCenter)"),
+            (A::ExpandCenter, "Hotkey(ExpandCenter)"),
+            (A::ShufflePlay, "SlotList(ActivateCenterShuffled)"),
+            (A::FocusNavigation, "Hotkey(FocusNavigation)"),
+            (A::ToggleBrowsingPanel, "SplitView(ToggleBrowsingPanel)"),
+            (A::EditLayout, "Layout(ToggleEdit)"),
+            (A::FocusPaneLeft, "Layout(FocusNeighbour(Left))"),
+            (A::FocusPaneRight, "Layout(FocusNeighbour(Right))"),
+            (A::FocusPaneUp, "Layout(FocusNeighbour(Up))"),
+            (A::FocusPaneDown, "Layout(FocusNeighbour(Down))"),
+            (A::NextPaneTab, "Layout(CycleTab(true))"),
+            (A::PrevPaneTab, "Layout(CycleTab(false))"),
+            (A::CenterOnPlaying, "Hotkey(CenterOnPlaying)"),
+            (A::FocusSearch, "Hotkey(FocusSearch)"),
+            (A::ToggleStar, "Hotkey(ToggleStar)"),
+            (A::AddToQueue, "Hotkey(AddToQueue)"),
+            (A::RemoveFromQueue, "Hotkey(RemoveFromQueue)"),
+            (A::ClearQueue, "Hotkey(ClearQueue)"),
+            (A::IncreaseRating, "Hotkey(IncreaseRating)"),
+            (A::DecreaseRating, "Hotkey(DecreaseRating)"),
+            (A::GetInfo, "Hotkey(GetInfo)"),
+            (A::FindSimilar, "Hotkey(FindSimilar)"),
+            (A::FindTopSongs, "Hotkey(FindTopSongs)"),
+            (A::SimilarArtists, "Hotkey(SimilarArtists)"),
+            (A::InstantMix, "Hotkey(InstantMix)"),
+            (A::MoveTrackUp, "Hotkey(MoveTrackUp)"),
+            (A::MoveTrackDown, "Hotkey(MoveTrackDown)"),
+            (A::SaveQueueAsPlaylist, "Hotkey(SaveQueueAsPlaylist)"),
+            (A::TrawlSaveAsPlaylist, "Hotkey(TrawlSaveAsPlaylist)"),
+            (
+                A::NewSmartPlaylist,
+                "SplitView(EnterRulesMode { target: Create })",
+            ),
+            (A::EditCenteredPlaylist, "Hotkey(EditCenteredPlaylist)"),
+            (A::PrevSortMode, "Hotkey(CycleSortMode(false))"),
+            (A::NextSortMode, "Hotkey(CycleSortMode(true))"),
+            (A::ToggleSortOrder, "SlotList(ToggleSortOrder)"),
+            (A::RefreshView, "Hotkey(RefreshView)"),
+            (A::Roulette, "Hotkey(StartRoulette)"),
+            (A::EditUp, "Hotkey(EditValue(true))"),
+            (A::EditDown, "Hotkey(EditValue(false))"),
+            (
+                A::SettingsCategoryNext,
+                "Hotkey(SettingsCategoryMotion(true))",
+            ),
+            (
+                A::SettingsCategoryPrev,
+                "Hotkey(SettingsCategoryMotion(false))",
+            ),
+            (A::Escape, "Hotkey(ClearSearch)"),
+            (A::ResetToDefault, "Settings(ResetToDefault)"),
+            (A::MediaPlayPause, "Playback(TogglePlay)"),
+            (A::MediaPause, "Playback(Pause)"),
+            (A::MediaStop, "Playback(Stop)"),
+            (A::MediaNextTrack, "Playback(NextTrack)"),
+            (A::MediaPreviousTrack, "Playback(PrevTrack)"),
+            (A::ZoomInShifted, "Hotkey(Zoom(In))"),
+            (A::GoHome, "Navigation(SwitchView(Harbour))"),
+        ];
+        for (action, message) in asks {
+            assert_eq!(
+                format!("{:?}", action_to_message(action)),
+                message,
+                "{action:?}"
+            );
+        }
+        let listed = asks.map(|(action, _)| action);
+        for action in HotkeyAction::ALL.iter().chain(HotkeyAction::RESERVED) {
+            assert!(listed.contains(action), "{action:?} has no line here");
+        }
+    }
 }
