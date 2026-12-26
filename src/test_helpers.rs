@@ -696,6 +696,197 @@ pub(crate) fn send_to_overlay<M>(
     answer(|shell| menu.update(event, cursor, renderer, shell))
 }
 
+/// A pointer on one widget, for a test that says "this click sends this
+/// message".
+///
+/// # How to write a click test
+///
+/// 1. Build the widget as its view does, with what a user would have on
+///    screen: a queue, a playing song, an open menu.
+/// 2. Put a hand on it, in a room as large as the window gives it. The room is
+///    also the window its menus open in.
+/// 3. Press it where the user would, and compare what it sent:
+///
+/// ```ignore
+/// #[tokio::test]
+/// async fn the_dialogs_buttons_do_what_they_say() {
+///     let renderer = software_renderer().await;
+///     let dialog = text_input_dialog_overlay(&state).expect("an open dialog");
+///     let mut hand = Hand::new(&renderer, dialog, (800.0, 600.0));
+///     let sent = hand.click_on("Delete");
+///     assert_eq!(format!("{sent:?}"), "[Submit]");
+/// }
+/// ```
+///
+/// - A button with words: [`Self::click_on`] its text.
+/// - Icons, stars, sliders and menus drawn by hand have no text to find. Press
+///   along a line through all of them and compare the list: [`Self::across`]
+///   for a row, [`Self::down`] for a column or an open menu. Give the line a
+///   text to go through where the widget has one beside them (`"2"` for band
+///   2's row, `"1K"` for the slider over it).
+/// - One lone icon: [`Self::click`]. A drag: [`Self::drag`]. The wheel, or any
+///   other run of events: [`Self::gesture`].
+///
+/// Never count the widget's own pixels in the test: a copy of the sum breaks
+/// with the sum. A message that changes along the line (a volume) is compared
+/// by its order. Then break the widget once and see the test fail.
+///
+/// The test ends at the widget's message. What the app does with it is the
+/// handler tests' (`update/tests/`). What a widget only draws is
+/// [`picture`]'s, and the words it shows are `header_row::shown::texts`'.
+pub(crate) struct Hand<'r, 'a, M> {
+    renderer: &'r iced::Renderer,
+    element: iced::Element<'a, M>,
+    room: Size,
+}
+
+impl<'r, 'a, M: std::fmt::Debug + 'a> Hand<'r, 'a, M> {
+    /// How far apart the clicks of a line are: less than the smallest thing
+    /// to click, a 14 px star.
+    const STEP: f32 = 6.0;
+
+    /// A hand on `widget`, laid out in at most `room` (width, height).
+    pub(crate) fn new(
+        renderer: &'r iced::Renderer,
+        widget: impl iced::Widget<M> + 'a,
+        room: impl Into<Size>,
+    ) -> Self {
+        Self {
+            renderer,
+            element: widget.boxed(),
+            room: room.into(),
+        }
+    }
+
+    /// A click on the first text that reads `text`.
+    pub(crate) fn click_on(&mut self, text: &str) -> Vec<M> {
+        let at = self.middle(Some(text));
+        self.click_at(at)
+    }
+
+    /// A click on the widget's middle.
+    pub(crate) fn click(&mut self) -> Vec<M> {
+        let at = self.middle(None);
+        self.click_at(at)
+    }
+
+    /// Clicks from the room's left edge to its right, on a line through `text`
+    /// or through the widget's middle: all they send, in that order. A click
+    /// that sends the same as the one before it adds nothing.
+    pub(crate) fn across(&mut self, text: Option<&str>) -> Vec<M> {
+        let y = self.middle(text).y;
+        self.line(self.room.width, |x| Point::new(x, y))
+    }
+
+    /// [`Self::across`], from the room's top down.
+    pub(crate) fn down(&mut self, text: Option<&str>) -> Vec<M> {
+        let x = self.middle(text).x;
+        self.line(self.room.height, |y| Point::new(x, y))
+    }
+
+    /// The left button down at `from`, moved, and up at `to`.
+    pub(crate) fn drag(&mut self, from: Point, to: Point) -> Vec<M> {
+        self.gesture(&[
+            (mouse::Event::ButtonPressed(mouse::Button::Left), from),
+            (mouse::Event::CursorMoved { position: to }, to),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), to),
+        ])
+    }
+
+    /// What `events`, each with the pointer at its place, send. They start on
+    /// the widget as first drawn, whatever was pressed before. The menu it has
+    /// open gets each event first, as in the window.
+    pub(crate) fn gesture(&mut self, events: &[(mouse::Event, Point)]) -> Vec<M> {
+        let window = Rectangle::with_size(self.room);
+        let mut tree = mount(self.renderer, &mut self.element, self.room);
+        let laid_out = Layout::new(tree.size);
+        let mut sent = Vec::new();
+        for (event, at) in events {
+            let event = Event::Mouse(*event);
+            let mut cursor = mouse::Cursor::Available(*at);
+            let mut menus = self.element.overlay(
+                &mut tree,
+                laid_out,
+                self.renderer,
+                &window,
+                iced::Vector::ZERO,
+                self.room,
+            );
+            if let Some(menu) = menus.last_mut() {
+                let menu = menu.as_overlay_mut();
+                let over = menu.mouse_interaction(cursor, self.renderer);
+                let answered = answer(|shell| menu.update(&event, cursor, self.renderer, shell));
+                sent.extend(answered.sent);
+                if answered.captured {
+                    continue;
+                }
+                if over != mouse::Interaction::None {
+                    cursor = mouse::Cursor::Unavailable;
+                }
+            }
+            drop(menus);
+            let answered = answer(|shell| {
+                self.element.update(
+                    &mut tree,
+                    &event,
+                    laid_out,
+                    cursor,
+                    self.renderer,
+                    shell,
+                    &window,
+                );
+            });
+            sent.extend(answered.sent);
+        }
+        sent
+    }
+
+    /// The middle of the first text that reads `text`, or of the widget.
+    pub(crate) fn middle(&mut self, text: Option<&str>) -> Point {
+        let mut tree = mount(self.renderer, &mut self.element, self.room);
+        let laid_out = Layout::new(tree.size);
+        let Some(text) = text else {
+            return laid_out.bounds().center();
+        };
+        let mut texts = crate::views::header_row::shown::Texts::default();
+        let window = Rectangle::with_size(self.room);
+        self.element
+            .operate(&mut tree, laid_out, &window, self.renderer, &mut texts);
+        let found = texts.0.iter().find(|(said, _)| said == text);
+        let Some((_, bounds)) = found else {
+            let said: Vec<_> = texts.0.iter().map(|(said, _)| said).collect();
+            panic!("nothing on the widget reads {text:?}, only {said:?}");
+        };
+        let middle = bounds.center();
+        assert!(
+            window.contains(middle),
+            "{text:?} is at {middle:?}, outside the room of {:?}: give the hand a larger one",
+            self.room
+        );
+        middle
+    }
+
+    fn click_at(&mut self, at: Point) -> Vec<M> {
+        self.gesture(&[
+            (mouse::Event::ButtonPressed(mouse::Button::Left), at),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), at),
+        ])
+    }
+
+    fn line(&mut self, length: f32, at: impl Fn(f32) -> Point) -> Vec<M> {
+        let (mut sent, mut last) = (Vec::new(), String::new());
+        for n in 0..(length / Self::STEP) as u16 {
+            let clicked = self.click_at(at((f32::from(n) + 0.5) * Self::STEP));
+            let said = format!("{clicked:?}");
+            if said != last {
+                sent.extend(clicked);
+                last = said;
+            }
+        }
+        sent
+    }
+}
+
 /// What a widget sent through the shell `update` hands it.
 pub(crate) fn answer<M>(update: impl FnOnce(&mut iced::advanced::Shell<'_, M>)) -> Pressed<M> {
     use iced::advanced::{

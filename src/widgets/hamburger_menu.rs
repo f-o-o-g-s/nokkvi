@@ -801,6 +801,24 @@ mod tests {
         }
     }
 
+    /// The open menu: its rows from the top, and its own button.
+    #[tokio::test]
+    async fn a_click_on_a_row_sends_its_action_and_one_on_the_button_closes_the_menu() {
+        #[derive(Debug, Clone, PartialEq)]
+        enum Sent {
+            Action(MenuAction),
+            Open(bool),
+        }
+        let renderer = crate::test_helpers::software_renderer().await;
+        let menu = HamburgerMenu::new(Sent::Action, Sent::Open, true, false);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, menu, (400.0, 600.0));
+        let mut sent = hand.down(None);
+        sent.retain(|sent| matches!(sent, Sent::Action(_)));
+        let listed = menu_groups(false).concat().into_iter().map(Sent::Action);
+        assert_eq!(sent, listed.collect::<Vec<_>>());
+        assert_eq!(hand.click().last(), Some(&Sent::Open(false)));
+    }
+
     /// What the app does, then its settings and about, then the ways out of
     /// the window. Close to Tray is listed only with the tray icon on, since
     /// the icon is the only way back.

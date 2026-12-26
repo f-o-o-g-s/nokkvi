@@ -4310,3 +4310,75 @@ pub(crate) mod mode_descriptor_tests {
         );
     }
 }
+
+/// What the docked bar's buttons and sliders send, pressed from left to right.
+#[cfg(test)]
+mod clicks {
+    use super::{
+        PlayerBarMessage, PlayerBarViewData, mode_descriptor_tests::sample_data, player_bar,
+    };
+    use crate::{
+        test_helpers::{Hand, software_renderer},
+        theme::THEME_MODE_LOCK,
+    };
+
+    /// Everything a click somewhere along the bar's middle sends.
+    async fn sent(data: &PlayerBarViewData) -> Vec<PlayerBarMessage> {
+        let renderer = software_renderer().await;
+        let _guard = THEME_MODE_LOCK.lock();
+        Hand::new(&renderer, player_bar(data, None), (1200.0, 72.0)).across(None)
+    }
+
+    fn song() -> PlayerBarViewData {
+        PlayerBarViewData {
+            has_queue: true,
+            playback_duration: 200,
+            ..sample_data()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_transport_sends_previous_play_or_pause_and_next() {
+        for (playing, middle) in [(false, "Play"), (true, "Pause")] {
+            let mut data = song();
+            data.playback_playing = playing;
+            let sent = sent(&data).await;
+            let names = sent.iter().map(|message| format!("{message:?}"));
+            let transport: Vec<_> = names
+                .filter(|name| ["PrevTrack", "Play", "Pause", "NextTrack"].contains(&name.as_str()))
+                .collect();
+            assert_eq!(transport, ["PrevTrack", middle, "NextTrack"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn each_volume_slider_sets_its_own_and_the_music_is_saved() {
+        for (sounds, sets) in [
+            (false, &["music", "music saved"][..]),
+            (true, &["music", "music saved", "sounds"]),
+        ] {
+            let mut data = song();
+            data.sound_effects_enabled = sounds;
+            let sent = sent(&data).await;
+            let set = sent.iter().filter_map(|message| match message {
+                PlayerBarMessage::VolumeChanged(_) => Some("music"),
+                PlayerBarMessage::VolumeCommitted(_) => Some("music saved"),
+                PlayerBarMessage::SfxVolumeChanged(_) => Some("sounds"),
+                _ => None,
+            });
+            assert_eq!(set.collect::<Vec<_>>(), sets);
+        }
+    }
+
+    /// A station, or a stream the server can't seek.
+    #[tokio::test]
+    async fn the_seek_bar_answers_only_where_there_is_something_to_seek() {
+        for seekable in [true, false] {
+            let mut data = song();
+            data.seekable = seekable;
+            let sent = sent(&data).await;
+            let seeks = |message: &PlayerBarMessage| matches!(message, PlayerBarMessage::Seek(_));
+            assert_eq!(sent.iter().any(seeks), seekable);
+        }
+    }
+}

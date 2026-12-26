@@ -1032,6 +1032,18 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_dialogs_buttons_do_what_they_say() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let state = opened(|s| s.open_delete_confirmation("pl1".into(), "Road Trip".into(), false));
+        let dialog = text_input_dialog_overlay(&state).expect("an open dialog");
+        let mut hand = crate::test_helpers::Hand::new(&renderer, dialog, (800.0, 600.0));
+        for (says, sends) in [("Delete", "[Submit]"), ("Cancel", "[Cancel]")] {
+            let sent = hand.click_on(says);
+            assert_eq!(format!("{sent:?}"), sends, "{says}");
+        }
+    }
+
     /// Every input dialog: its label, and never the destructive red.
     #[test]
     fn input_dialog_labels_are_never_destructive() {

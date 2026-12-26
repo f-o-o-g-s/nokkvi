@@ -429,6 +429,24 @@ mod tests {
         assert_eq!(Axis::Vertical.grip(sliver, HANDLE_THICKNESS), sliver);
     }
 
+    /// The artwork is right of the list, or over it.
+    #[tokio::test]
+    async fn pulling_the_edge_away_from_the_artwork_grows_it() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        for (axis, from, to) in [
+            (Axis::Horizontal, (1.0, 150.0), (-99.0, 150.0)),
+            (Axis::Vertical, (200.0, 299.0), (200.0, 399.0)),
+        ] {
+            let handle = ArtworkSplitHandle::new(axis, 1000.0, 0.4, |pct| pct, |pct| pct);
+            let mut hand = crate::test_helpers::Hand::new(&renderer, handle, (400.0, 300.0));
+            let sent = hand.drag(from.into(), to.into());
+            assert!(
+                sent.len() == 2 && sent.iter().all(|pct| (pct - 0.5).abs() < 0.001),
+                "{axis:?}: 100 of 1000 px from 0.4 is 0.5, not {sent:?}"
+            );
+        }
+    }
+
     /// Off the grip the handle must report `None`: it is the top `Stack`
     /// layer over the whole panel, and anything else would mask the panel's
     /// own cursor and hide the pointer from the panel's hover.

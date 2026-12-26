@@ -139,7 +139,9 @@ pub(crate) mod shown {
         },
     };
 
-    struct Texts(Vec<(String, Rectangle)>);
+    /// Collects every text and where it stands.
+    #[derive(Default)]
+    pub(crate) struct Texts(pub(crate) Vec<(String, Rectangle)>);
 
     impl Operation for Texts {
         fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
