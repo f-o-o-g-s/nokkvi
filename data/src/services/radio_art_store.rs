@@ -302,7 +302,19 @@ mod tests {
             (n as usize) < MAX_ENTRIES,
             "byte budget, not entry cap, must bind"
         );
-        for i in 0..n {
+        // A put writes the whole index anew, so the store starts full: all but
+        // the last two are seeded in one write.
+        let entry = |i| RadioArtEntry {
+            source_url: "u".to_string(),
+            bytes: img.clone(),
+            fetched_at_unix: i,
+        };
+        let full = RadioArtBlob {
+            server: "srv".to_string(),
+            entries: (0..n - 2).map(|i| (format!("s{i}"), entry(i))).collect(),
+        };
+        store.storage.save_binary(RADIO_ART_INDEX, &full).unwrap();
+        for i in n - 2..n {
             store.put("srv", &format!("s{i}"), "u", &img, i).unwrap();
         }
         let recs = store.load_for_server("srv");
