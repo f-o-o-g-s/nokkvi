@@ -4861,7 +4861,12 @@ mod tests {
             let on = settled_song(&fx).await;
             stop_engine(&fx).await;
 
-            assert_eq!(landed[0], 10_000, "prepared {prepared}: {landed:?}");
+            // The end, or the start of a prepared song the decode loop has
+            // joined before the seek read back where it landed.
+            assert!(
+                [10_000, 0].contains(&landed[0]),
+                "prepared {prepared}: {landed:?}"
+            );
             assert_eq!(current.as_deref(), Some("b"), "prepared {prepared}");
             assert_eq!(on, (Some("b".to_owned()), true), "prepared {prepared}");
         }
