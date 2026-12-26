@@ -119,11 +119,19 @@ impl IncomingLiveness {
 mod tests {
     use super::*;
 
-    /// A fresh instance (loop not yet inside any read) is live: the watchdog
-    /// must never fire before the producer has even had a chance to run.
+    /// A handle whose loop has not started a read yet is live, however long
+    /// ago the blend began: a loop that starts late must not have its blend
+    /// cancelled for it.
     #[test]
-    fn fresh_liveness_is_live() {
-        let liveness = IncomingLiveness::new();
+    fn a_loop_that_has_not_read_yet_is_live() {
+        let liveness = IncomingLiveness {
+            epoch: Instant::now()
+                .checked_sub(std::time::Duration::from_millis(
+                    CROSSFADE_STALL_READ_MS + 500,
+                ))
+                .expect("within process uptime"),
+            ..IncomingLiveness::new()
+        };
         assert_eq!(liveness.blocked_read_ms(), 0);
         assert!(!liveness.is_stalled());
     }

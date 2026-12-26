@@ -5045,19 +5045,59 @@ mod tests {
         assert!(!renderer.stall_recovery_signalled);
     }
 
-    /// N16: a fresh renderer always carries an `EqState` (no `Option`), so
-    /// every stream it creates gets an `EqProcessor` even before `set_eq_state`
-    /// is called. Previously the field defaulted to `None`, so a stream created
-    /// before login's settings push had a `None` processor for its entire life
-    /// and ignored EQ even after the user enabled it.
+    /// Every new stream carries the shared equalizer, whether or not it is on
+    /// yet: switched on later, it is heard on the stream already playing.
+    /// Streams were once built without one, and the equalizer did nothing
+    /// for songs started before the settings had loaded, or at all.
     #[tokio::test]
-    async fn fresh_renderer_seeds_eq_state() {
-        let renderer = AudioRenderer::new();
-        // The seeded default starts disabled (a true no-op for the audio path).
-        assert!(
-            !renderer.eq_state.is_enabled(),
-            "seeded EQ state must default to disabled",
-        );
+    async fn the_equalizer_is_heard_on_a_stream_built_while_it_was_off() {
+        // The loudest sample of a low tone, played after the switch.
+        let loudest = |on: bool| {
+            let mut renderer = AudioRenderer::new();
+            let mut mixer = renderer.install_detached_output_for_test();
+            let eq = crate::audio::eq::EqState::new();
+            eq.set_all_gains(&[-12.0; crate::audio::eq::EQ_BAND_COUNT]);
+            renderer.set_eq_state(eq.clone());
+            renderer
+                .init(
+                    &AudioFormat::new(crate::audio::SampleFormat::F32, 48_000, 2),
+                    false,
+                    None,
+                )
+                .expect("a stream");
+            let tone: Vec<f32> = (0..48_000)
+                .flat_map(|n| {
+                    let x = (std::f32::consts::TAU * 250.0 * n as f32 / 48_000.0).sin() * 0.5;
+                    [x, x]
+                })
+                .collect();
+            renderer.write_samples(&tone);
+            renderer.start();
+            eq.set_enabled(on);
+            // The filters settle first.
+            for _ in 0..48_000 {
+                mixer.next();
+            }
+            (0..9_600).fold(0.0_f32, |loudest, _| {
+                loudest.max(mixer.next().unwrap_or(0.0).abs())
+            })
+        };
+
+        let (off, on) = (loudest(false), loudest(true));
+        assert!(off > 0.45, "the tone plays: {off}");
+        assert!(on < off / 2.0, "every band 12 dB down: {on} against {off}");
+    }
+
+    /// Outside a crossfade the volume control changes the playing stream too
+    /// (with software volume; PipeWire's own is set elsewhere).
+    #[tokio::test]
+    async fn the_volume_reaches_the_playing_stream() {
+        let mut renderer = AudioRenderer::new();
+        let (_source, handle) = renderer.force_primary_stream_for_test(4_096);
+
+        renderer.set_volume(0.25);
+
+        assert_eq!(crate::audio::load_f32(&handle.volume), 0.25);
     }
 
     /// N16: `set_eq_state` replaces the stored instance with the canonical
@@ -5066,7 +5106,7 @@ mod tests {
     #[tokio::test]
     async fn set_eq_state_shares_canonical_atomics() {
         let mut renderer = AudioRenderer::new();
-        let canonical = super::super::eq::EqState::new();
+        let canonical = crate::audio::eq::EqState::new();
         renderer.set_eq_state(canonical.clone());
 
         // Toggling the canonical instance (as the UI would) must be visible

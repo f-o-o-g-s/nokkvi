@@ -272,13 +272,11 @@ mod tests {
 
     #[test]
     fn track_peak_falls_back_to_album_peak() {
-        let r = rg(Some(6.0), None, None, Some(0.5));
+        // +6 dB (x1.995) would clip at 0.95: the clamp decides.
+        let r = rg(Some(6.0), None, None, Some(0.95));
         let ctx = ctx_default(VolumeNormalizationMode::ReplayGainTrack, Some(&r));
         let cfg = resolve_normalization(ctx);
-        // Clamped by 1/0.5 = 2.0 (lower than 10^(6/20) = 1.995... ).
-        // 10^(6/20) ≈ 1.995, 1/0.5 = 2.0; min picks the gain (1.995).
-        let raw = 10f32.powf(6.0 / 20.0);
-        let expected = raw.min(2.0);
+        let expected = 1.0_f32 / 0.95;
         assert!(matches!(cfg, NormalizationConfig::Static(g) if (g - expected).abs() < 1e-6));
     }
 

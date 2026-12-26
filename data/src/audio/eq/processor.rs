@@ -361,6 +361,32 @@ mod tests {
             .fold(0.0, |m, pair| m.max((pair[1] - pair[0]).abs()))
     }
 
+    /// Moving one slider leaves the other bands' filters running: right after
+    /// it the sound goes on as if nothing had moved. Restarted from silence,
+    /// every filter rang in again at each step of a drag, heard as clicks.
+    #[test]
+    fn moving_one_slider_keeps_the_other_filters_running() {
+        let mut gains = [0.0; EQ_BAND_COUNT];
+        gains[0] = 12.0;
+        let (still, moved) = (graphic_state(&gains), graphic_state(&gains));
+        let mut untouched = EqProcessor::new(still, RATE, 2);
+        let mut dragged = EqProcessor::new(moved.clone(), RATE, 2);
+        // A low tone, inside the boosted lowest band.
+        run_sine(&mut untouched, 32.0, RATE, 20_000);
+        run_sine(&mut dragged, 32.0, RATE, 20_000);
+
+        // The highest slider moves by a hair, far from the tone.
+        moved.set_band_gain(EQ_BAND_COUNT - 1, 0.1);
+        let expected = run_sine(&mut untouched, 32.0, RATE, 2_000);
+        let heard = run_sine(&mut dragged, 32.0, RATE, 2_000);
+
+        let off = expected
+            .iter()
+            .zip(&heard)
+            .fold(0.0_f32, |worst, (a, b)| worst.max((a - b).abs()));
+        assert!(off < 0.05, "off by {off}");
+    }
+
     fn graphic_state(gains: &[f32; EQ_BAND_COUNT]) -> EqState {
         let state = EqState::new();
         state.set_all_gains(gains);
