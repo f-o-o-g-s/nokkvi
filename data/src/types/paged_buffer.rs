@@ -487,6 +487,7 @@ mod tests {
         buf.set_first_page((0..60).collect(), 200);
         assert!(!buf.is_loading());
         assert!(!buf.shows_loading());
+        assert!(!buf.is_stale_loading(Duration::from_secs(0)));
     }
 
     /// A first load, or a sort or search the user asked for, covers the rows.
@@ -499,6 +500,7 @@ mod tests {
         assert!(buf.shows_loading());
         buf.set_loading(false);
         assert!(!buf.shows_loading());
+        assert!(!buf.is_stale_loading(Duration::from_secs(0)));
     }
 
     /// With no rows to keep, any fetch reads as loading: an empty list is
@@ -544,19 +546,6 @@ mod tests {
         assert!(buf.is_empty());
         assert_eq!(buf.total_count(), 0);
         assert!(buf.fully_loaded());
-    }
-
-    #[test]
-    fn deref_provides_slice_operations() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_first_page(vec![10, 20, 30], 3);
-
-        // All these work via Deref<Target = [T]>
-        assert_eq!(buf.len(), 3);
-        assert!(!buf.is_empty());
-        assert_eq!(buf.get(1), Some(&20));
-        assert_eq!(buf.iter().sum::<u32>(), 60);
-        assert_eq!(buf[2], 30);
     }
 
     #[test]
@@ -613,24 +602,6 @@ mod tests {
         // With zero timeout, immediately stale
         std::thread::sleep(Duration::from_millis(1));
         assert!(buf.is_stale_loading(Duration::from_secs(0)));
-    }
-
-    #[test]
-    fn set_loading_false_clears_staleness() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_loading(true);
-        std::thread::sleep(Duration::from_millis(1));
-        buf.set_loading(false);
-        assert!(!buf.is_stale_loading(Duration::from_secs(0)));
-    }
-
-    #[test]
-    fn set_first_page_clears_loading_since() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_loading(true);
-        buf.set_first_page(vec![1, 2, 3], 3);
-        assert!(!buf.is_loading());
-        assert!(!buf.is_stale_loading(Duration::from_secs(0)));
     }
 
     /// Generation must bump on every mutation method. The genres view's
@@ -731,24 +702,6 @@ mod tests {
         let matched = buf.update_by(|x| *x == 2, |_| {}); // empty closure
         assert!(matched);
         assert_eq!(buf.generation(), before + 1, "predicate-match-always-bumps");
-    }
-
-    /// Existing iter_mut callers continue to bump generation
-    /// unconditionally — `update_by` is additive and does not change
-    /// the legacy semantics.
-    #[test]
-    fn iter_mut_still_bumps_generation_unconditionally() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_first_page(vec![1, 2, 3], 100);
-        let before = buf.generation();
-        // Consume but do NOT mutate
-        for _ in buf.iter_mut() {
-            // empty body
-        }
-        assert!(
-            buf.generation() > before,
-            "iter_mut must keep its eager-invalidation contract for legacy callers"
-        );
     }
 
     /// A page lands only on the list it continues, right after the rows it

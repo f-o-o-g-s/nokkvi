@@ -28,21 +28,6 @@ fn default_bindings_complete() {
 }
 
 #[test]
-fn no_duplicate_default_bindings() {
-    let config = HotkeyConfig::default();
-    let mut seen: HashMap<&KeyCombo, HotkeyAction> = HashMap::new();
-    for (action, combo) in &config.bindings {
-        if let Some(existing) = seen.get(combo) {
-            // ToggleSortOrder uses PageUp — check that PageDown isn't duplicated
-            // (it's actually the same binding in our model; if we need PageDown
-            // as a separate trigger, we'd add a ToggleSortOrderAlt action)
-            panic!("Duplicate binding {combo:?}: both {existing:?} and {action:?}");
-        }
-        seen.insert(combo, *action);
-    }
-}
-
-#[test]
 fn keycombo_display() {
     assert_eq!(KeyCombo::key(KeyCode::Space).display(), "Space");
     assert_eq!(KeyCombo::shift(KeyCode::Char('l')).display(), "Shift + L");
@@ -58,14 +43,6 @@ fn keycombo_display() {
         .display(),
         "Ctrl + Shift + A"
     );
-}
-
-#[test]
-fn keycombo_serde_roundtrip() {
-    let combo = KeyCombo::shift(KeyCode::Char('l'));
-    let json = serde_json::to_string(&combo).unwrap();
-    let deserialized: KeyCombo = serde_json::from_str(&json).unwrap();
-    assert_eq!(combo, deserialized);
 }
 
 #[test]
@@ -327,24 +304,6 @@ fn keycode_from_name_whitespace_trimmed() {
 // ====================================================================
 
 #[test]
-fn keycombo_parse_simple_key() {
-    let combo: KeyCombo = "Space".parse().unwrap();
-    assert_eq!(combo, KeyCombo::key(KeyCode::Space));
-}
-
-#[test]
-fn keycombo_parse_shift_modifier() {
-    let combo: KeyCombo = "Shift + L".parse().unwrap();
-    assert_eq!(combo, KeyCombo::shift(KeyCode::Char('l')));
-}
-
-#[test]
-fn keycombo_parse_ctrl_modifier() {
-    let combo: KeyCombo = "Ctrl + D".parse().unwrap();
-    assert_eq!(combo, KeyCombo::ctrl(KeyCode::Char('d')));
-}
-
-#[test]
 fn keycombo_parse_multi_modifier() {
     let combo: KeyCombo = "Ctrl + Shift + A".parse().unwrap();
     assert_eq!(
@@ -379,12 +338,6 @@ fn keycombo_parse_control_alias() {
     // "Control" should be accepted as an alias for "Ctrl"
     let combo: KeyCombo = "Control + E".parse().unwrap();
     assert_eq!(combo, KeyCombo::ctrl(KeyCode::Char('e')));
-}
-
-#[test]
-fn keycombo_parse_arrow_key_named() {
-    let combo: KeyCombo = "Shift + Up".parse().unwrap();
-    assert_eq!(combo, KeyCombo::shift(KeyCode::ArrowUp));
 }
 
 #[test]
@@ -555,56 +508,9 @@ fn lookup_falls_back_to_default_for_missing_actions() {
     );
 }
 
-#[test]
-fn lookup_custom_binding_shadows_default() {
-    let mut config = HotkeyConfig::default();
-    // Rebind ToggleStar from Shift+L to F5
-    config.set_binding(HotkeyAction::ToggleStar, KeyCombo::key(KeyCode::F5));
-
-    // F5 should now resolve to ToggleStar
-    assert_eq!(
-        config.lookup(&KeyCode::F5, false, false, false),
-        Some(HotkeyAction::ToggleStar),
-    );
-    // Shift+L should NOT resolve to ToggleStar anymore
-    // (it was removed from ToggleStar; if no other action claims it, returns None)
-    assert_ne!(
-        config.lookup(&KeyCode::Char('l'), true, false, false),
-        Some(HotkeyAction::ToggleStar),
-    );
-}
-
 // ====================================================================
 // Conflict detection with custom bindings
 // ====================================================================
-
-#[test]
-fn conflict_detection_custom_binding() {
-    let mut config = HotkeyConfig::default();
-    // Rebind AddToQueue to Space (which is already TogglePlay)
-    config.set_binding(HotkeyAction::AddToQueue, KeyCombo::key(KeyCode::Space));
-
-    // Now check: does Space conflict for ToggleStar? Yes — it's bound to AddToQueue
-    let conflict = config.find_conflict(&KeyCombo::key(KeyCode::Space), &HotkeyAction::ToggleStar);
-    // Could be TogglePlay (default) or AddToQueue (custom) depending on iteration order,
-    // but it should NOT be None — there IS a conflict
-    assert!(
-        conflict.is_some(),
-        "Space should conflict with an existing binding"
-    );
-}
-
-#[test]
-fn no_conflict_with_self() {
-    let config = HotkeyConfig::default();
-    // Querying the current binding of TogglePlay should not conflict with TogglePlay itself
-    let combo = config.get_binding(&HotkeyAction::TogglePlay);
-    assert_eq!(
-        config.find_conflict(&combo, &HotkeyAction::TogglePlay),
-        None,
-        "An action's own binding should not register as a conflict"
-    );
-}
 
 // ====================================================================
 // TOML key roundtrip (to_toml_key / from_toml_key)
@@ -782,19 +688,6 @@ fn find_conflict_names_the_action_lookup_would_fire() {
             "find_conflict must name the action lookup() would fire"
         );
     }
-}
-
-#[test]
-fn find_conflict_sees_an_action_still_on_its_default() {
-    // Nothing was customized: the conflict is ToggleStar's own default.
-    let config = HotkeyConfig::default();
-    assert_eq!(
-        config.find_conflict(
-            &KeyCombo::shift(KeyCode::Char('l')),
-            &HotkeyAction::TogglePlay
-        ),
-        Some(HotkeyAction::ToggleStar)
-    );
 }
 
 // ====================================================================

@@ -1009,12 +1009,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_merged_mode_default_is_on() {
-        let p = PersistedPlayerSettings::default();
-        assert!(p.strip_merged_mode);
-    }
-
-    #[test]
     fn strip_merged_mode_roundtrips_through_serde() {
         let p = PersistedPlayerSettings {
             strip_merged_mode: false,

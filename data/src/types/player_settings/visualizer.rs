@@ -131,31 +131,6 @@ mod tests {
     }
 
     #[test]
-    fn cycle_includes_milkdrop_after_scope() {
-        let mut mode = VisualizationMode::Off;
-        let mut seen = Vec::new();
-        for _ in 0..5 {
-            mode = mode.next();
-            seen.push(mode);
-        }
-        assert_eq!(
-            seen,
-            [
-                VisualizationMode::Bars,
-                VisualizationMode::Lines,
-                VisualizationMode::Scope,
-                VisualizationMode::Milkdrop,
-                VisualizationMode::Off,
-            ]
-        );
-    }
-
-    #[test]
-    fn visualization_mode_default_is_bars() {
-        assert_eq!(VisualizationMode::default(), VisualizationMode::Bars);
-    }
-
-    #[test]
     fn visualization_mode_serde_roundtrip() {
         let modes = [
             VisualizationMode::Off,

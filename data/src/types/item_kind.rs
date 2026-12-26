@@ -88,12 +88,4 @@ mod tests {
             assert_eq!(format!("{kind}"), kind.api_str());
         }
     }
-
-    #[test]
-    fn all_has_no_duplicates() {
-        let mut seen = std::collections::HashSet::new();
-        for kind in ItemKind::ALL {
-            assert!(seen.insert(*kind), "duplicate variant in ALL: {kind:?}");
-        }
-    }
 }

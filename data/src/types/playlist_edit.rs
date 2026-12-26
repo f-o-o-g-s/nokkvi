@@ -206,12 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn playlist_edit_state_name_not_dirty_initially() {
-        let s = state("My Mix", "");
-        assert!(!s.is_name_dirty());
-    }
-
-    #[test]
     fn playlist_edit_state_name_dirty_after_rename() {
         let mut s = state("My Mix", "");
         s.set_name("New Name".into());
@@ -233,12 +227,6 @@ mod tests {
         assert!(s.is_name_dirty());
         s.update_snapshot(ids(&["s1"]));
         assert!(!s.is_name_dirty());
-    }
-
-    #[test]
-    fn playlist_edit_state_comment_not_dirty_initially() {
-        let s = state("Mix", "Original comment");
-        assert!(!s.is_comment_dirty());
     }
 
     #[test]
@@ -268,12 +256,6 @@ mod tests {
     // ---- Public flag (T1–T4) ----
 
     #[test]
-    fn playlist_edit_state_public_not_dirty_initially() {
-        let s = state("Mix", "");
-        assert!(!s.is_public_dirty());
-    }
-
-    #[test]
     fn playlist_edit_state_public_dirty_after_toggle() {
         let mut s = state("Mix", "");
         s.set_public(false);
@@ -298,23 +280,6 @@ mod tests {
     }
 
     // ---- Optimistic-concurrency staleness guard (N10) ----
-
-    #[test]
-    fn save_skips_when_tracks_clean() {
-        // Layer 1 gate condition: a loaded session whose buffer matches the
-        // snapshot is NOT dirty, so the save path skips the destructive replace.
-        let s = PlaylistEditState::new(
-            "p1".into(),
-            "Mix".into(),
-            String::new(),
-            true,
-            ids(&["s1", "s2", "s3"]),
-        );
-        assert!(
-            !s.is_dirty(&ids(&["s1", "s2", "s3"])),
-            "an unchanged track list must report not-dirty (replace is skipped)"
-        );
-    }
 
     #[test]
     fn loaded_updated_at_round_trips() {

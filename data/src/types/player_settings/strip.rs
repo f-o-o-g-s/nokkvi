@@ -339,14 +339,6 @@ mod tests {
         assert_eq!(mode, TrackInfoDisplay::MiniPlayer);
     }
 
-    /// And the canonical `"mini_player"` wire string still works too — the
-    /// alias must not displace the primary deserialization name.
-    #[test]
-    fn track_info_display_deserializes_mini_player_as_mini_player() {
-        let mode: TrackInfoDisplay = serde_json::from_str("\"mini_player\"").unwrap();
-        assert_eq!(mode, TrackInfoDisplay::MiniPlayer);
-    }
-
     /// `PlayerBarAbove` round-trips through its wire string (config.toml /
     /// redb) and its Settings label.
     #[test]
@@ -458,10 +450,13 @@ mod tests {
     }
 
     /// `MiniPlayer` serializes back as `"mini_player"` (not the alias) so
-    /// configs written by the current build round-trip cleanly.
+    /// configs written by the current build round-trip cleanly, and the alias
+    /// does not displace that word when reading.
     #[test]
     fn track_info_display_serializes_mini_player_as_canonical_wire() {
         let wire = serde_json::to_string(&TrackInfoDisplay::MiniPlayer).unwrap();
         assert_eq!(wire, "\"mini_player\"");
+        let mode: TrackInfoDisplay = serde_json::from_str("\"mini_player\"").unwrap();
+        assert_eq!(mode, TrackInfoDisplay::MiniPlayer);
     }
 }

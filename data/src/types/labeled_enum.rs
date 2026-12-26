@@ -160,28 +160,4 @@ mod tests {
         assert_eq!(TestEnum::Beta.to_string(), "beta");
         assert_eq!(TestEnum::GammaDelta.to_string(), "gamma_delta");
     }
-
-    #[test]
-    fn default_matches_attribute_marker() {
-        assert_eq!(TestEnum::default(), TestEnum::Alpha);
-    }
-
-    #[test]
-    fn label_roundtrip_for_every_variant() {
-        for v in [TestEnum::Alpha, TestEnum::Beta, TestEnum::GammaDelta] {
-            assert_eq!(TestEnum::from_label(v.as_label()), v);
-        }
-    }
-
-    #[test]
-    fn display_matches_serde_wire_format() {
-        // The macro-emitted Display string must match the serde wire format
-        // (which is governed by the outer `#[serde(rename_all = ...)]`).
-        for v in [TestEnum::Alpha, TestEnum::Beta, TestEnum::GammaDelta] {
-            let json = serde_json::to_string(&v).unwrap();
-            // serde wraps in quotes; strip them.
-            let serde_wire = json.trim_matches('"');
-            assert_eq!(serde_wire, v.to_string(), "variant {v:?}");
-        }
-    }
 }

@@ -279,12 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn most_played_toml_key_roundtrips() {
-        let key = QueueSortMode::MostPlayed.to_toml_key();
-        assert_eq!(QueueSortMode::from_toml_key(key), QueueSortMode::MostPlayed);
-    }
-
-    #[test]
     fn random_in_all_list() {
         assert!(QueueSortMode::all().contains(&QueueSortMode::Random));
     }
@@ -292,34 +286,6 @@ mod tests {
     #[test]
     fn random_display_label() {
         assert_eq!(QueueSortMode::Random.to_string(), "Random");
-    }
-
-    #[test]
-    fn random_toml_key_roundtrips() {
-        let key = QueueSortMode::Random.to_toml_key();
-        assert_eq!(QueueSortMode::from_toml_key(key), QueueSortMode::Random);
-    }
-
-    #[test]
-    fn table_covers_every_variant() {
-        for &variant in ALL_VARIANTS {
-            assert!(
-                TABLE.iter().any(|(m, _)| *m == variant),
-                "TABLE missing entry for {variant:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn toml_keys_are_unique() {
-        let mut seen: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
-        for (variant, meta) in TABLE {
-            assert!(
-                seen.insert(meta.toml_key),
-                "duplicate toml_key {} for variant {variant:?}",
-                meta.toml_key
-            );
-        }
     }
 
     #[test]

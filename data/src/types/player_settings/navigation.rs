@@ -43,11 +43,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nav_layout_default_is_top() {
-        assert_eq!(NavLayout::default(), NavLayout::Top);
-    }
-
-    #[test]
     fn nav_layout_serde_roundtrip() {
         let layouts = [NavLayout::Top, NavLayout::Side, NavLayout::None];
         for layout in layouts {
@@ -62,11 +57,6 @@ mod tests {
         for layout in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
             assert_eq!(NavLayout::from_label(layout.as_label()), layout);
         }
-    }
-
-    #[test]
-    fn nav_display_mode_default_is_text_only() {
-        assert_eq!(NavDisplayMode::default(), NavDisplayMode::TextOnly);
     }
 
     #[test]

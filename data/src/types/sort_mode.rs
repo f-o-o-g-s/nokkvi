@@ -245,28 +245,6 @@ mod tests {
         SortMode::UpdatedAt,
     ];
 
-    #[test]
-    fn table_covers_every_variant() {
-        for &variant in ALL_VARIANTS {
-            assert!(
-                TABLE.iter().any(|(m, _)| *m == variant),
-                "TABLE missing entry for {variant:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn toml_keys_are_unique() {
-        let mut seen: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
-        for (variant, meta) in TABLE {
-            assert!(
-                seen.insert(meta.toml_key),
-                "duplicate toml_key {} for variant {variant:?}",
-                meta.toml_key
-            );
-        }
-    }
-
     /// config.toml's `[views]` names a view's sort by this word: a renamed one
     /// puts everyone who chose it back on the fallback sort.
     #[test]

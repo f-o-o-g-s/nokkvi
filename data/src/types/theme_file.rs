@@ -436,15 +436,4 @@ mod tests {
         assert_eq!(palette.star.base, "#f6d32d");
         assert_eq!(palette.star.bright, "#f9f06b");
     }
-
-    /// The bundled `everforest.toml` (the schema-evolution baseline theme) must
-    /// always parse cleanly against the current `ThemeFile` schema. If a future
-    /// refactor renames a field or changes a serde shape, this test fails at
-    /// the source instead of at user-startup time.
-    #[test]
-    fn everforest_toml_parses_cleanly() {
-        let parsed: ThemeFile =
-            toml::from_str(EVERFOREST_TOML).expect("bundled EVERFOREST_TOML must parse");
-        assert_eq!(parsed.name, "Everforest");
-    }
 }

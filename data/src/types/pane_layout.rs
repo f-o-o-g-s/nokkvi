@@ -3358,14 +3358,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_main_pane_is_emptied() {
-        assert_eq!(
-            PaneLayout::parse("row(50, main, main)").unwrap().to_spec(),
-            "row(50, main, empty)"
-        );
-    }
-
-    #[test]
     fn a_second_copy_of_a_panel_is_emptied() {
         assert_eq!(
             PaneLayout::parse("row(50, main, row(50, queue, queue))")

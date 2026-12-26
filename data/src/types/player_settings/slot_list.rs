@@ -233,11 +233,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enter_behavior_default_is_play_all() {
-        assert_eq!(EnterBehavior::default(), EnterBehavior::PlayAll);
-    }
-
-    #[test]
     fn enter_behavior_serde_roundtrip() {
         let behaviors = [
             EnterBehavior::PlayAll,

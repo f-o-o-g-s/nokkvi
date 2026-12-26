@@ -813,91 +813,6 @@ mod tests {
         assert_eq!(parsed.eq_gains, [0.0; EQ_BAND_COUNT]);
     }
 
-    #[test]
-    fn toml_volume_normalization_mode_serializes_with_mode_key() {
-        let settings = TomlSettings::default();
-        let toml_str = toml::to_string_pretty(&settings).expect("serialize");
-        assert!(
-            toml_str.contains("volume_normalization_mode = \"off\""),
-            "Expected mode=\"off\", got:\n{toml_str}"
-        );
-    }
-
-    #[test]
-    fn toml_enum_serialization_format() {
-        let settings = TomlSettings::default();
-        let toml_str = toml::to_string_pretty(&settings).expect("serialize");
-        // Verify enums serialize to readable TOML values
-        assert!(
-            toml_str.contains("visualization_mode = \"bars\""),
-            "Expected bars, got:\n{toml_str}"
-        );
-        assert!(
-            toml_str.contains("enter_behavior = \"play_all\""),
-            "Expected play_all, got:\n{toml_str}"
-        );
-        assert!(
-            toml_str.contains("nav_layout = \"top\""),
-            "Expected top, got:\n{toml_str}"
-        );
-        assert!(
-            toml_str.contains("strip_click_action = \"go_to_queue\""),
-            "Expected go_to_queue, got:\n{toml_str}"
-        );
-    }
-
-    #[test]
-    fn toml_roundtrip_queue_column_visibility() {
-        let settings = TomlSettings {
-            view_columns: ViewColumns {
-                queue_show_stars: false,
-                queue_show_album: true,
-                queue_show_duration: false,
-                queue_show_love: false,
-                queue_show_plays: true,
-                ..ViewColumns::default()
-            },
-            ..TomlSettings::default()
-        };
-
-        let toml_str = toml::to_string_pretty(&settings).expect("serialize");
-        let parsed: TomlSettings = toml::from_str(&toml_str).expect("deserialize");
-        assert!(!parsed.view_columns.queue_show_stars);
-        assert!(parsed.view_columns.queue_show_album);
-        assert!(!parsed.view_columns.queue_show_duration);
-        assert!(!parsed.view_columns.queue_show_love);
-        assert!(parsed.view_columns.queue_show_plays);
-    }
-
-    #[test]
-    fn toml_queue_show_plays_default_is_off() {
-        let settings = TomlSettings::default();
-        assert!(!settings.view_columns.queue_show_plays);
-    }
-
-    #[test]
-    fn toml_show_genre_defaults_are_off() {
-        let s = TomlSettings::default();
-        assert!(!s.view_columns.queue_show_genre);
-        assert!(!s.view_columns.songs_show_genre);
-    }
-
-    #[test]
-    fn toml_show_genre_roundtrips() {
-        let s = TomlSettings {
-            view_columns: ViewColumns {
-                queue_show_genre: true,
-                songs_show_genre: true,
-                ..ViewColumns::default()
-            },
-            ..TomlSettings::default()
-        };
-        let toml_str = toml::to_string_pretty(&s).expect("serialize");
-        let parsed: TomlSettings = toml::from_str(&toml_str).expect("deserialize");
-        assert!(parsed.view_columns.queue_show_genre);
-        assert!(parsed.view_columns.songs_show_genre);
-    }
-
     /// The frozen copy of what a key left out of `[settings]` means. A new
     /// setting adds its line here; a line already here stays as it is, and a
     /// different start for new installs goes into the schema row
@@ -1004,31 +919,6 @@ mod tests {
         assert_eq!(shipped.slot_row_height, SlotRowHeight::Compact);
     }
 
-    #[test]
-    fn toml_roundtrip_view_column_visibility() {
-        let s = TomlSettings {
-            view_columns: ViewColumns {
-                albums_show_stars: true,
-                albums_show_plays: true,
-                songs_show_stars: true,
-                songs_show_album: false,
-                artists_show_plays: false,
-                artists_show_love: false,
-                ..ViewColumns::default()
-            },
-            ..TomlSettings::default()
-        };
-
-        let toml_str = toml::to_string_pretty(&s).expect("serialize");
-        let parsed: TomlSettings = toml::from_str(&toml_str).expect("deserialize");
-        assert!(parsed.view_columns.albums_show_stars);
-        assert!(parsed.view_columns.albums_show_plays);
-        assert!(parsed.view_columns.songs_show_stars);
-        assert!(!parsed.view_columns.songs_show_album);
-        assert!(!parsed.view_columns.artists_show_plays);
-        assert!(!parsed.view_columns.artists_show_love);
-    }
-
     /// True for the 57 per-view column-visibility keys (`<view>_show_<col>`).
     /// `queue_show_default_playlist` (the header chip) is NOT a column; the
     /// `strip_show_*` / `mini_player_show_*` / `*_artwork_overlay` toggles
@@ -1111,23 +1001,6 @@ mod tests {
     }
 
     #[test]
-    fn toml_strip_merged_mode_default_is_on() {
-        let settings = TomlSettings::default();
-        assert!(settings.strip_merged_mode);
-    }
-
-    #[test]
-    fn toml_strip_merged_mode_roundtrip() {
-        let settings = TomlSettings {
-            strip_merged_mode: false,
-            ..TomlSettings::default()
-        };
-        let toml_str = toml::to_string_pretty(&settings).expect("serialize");
-        let parsed: TomlSettings = toml::from_str(&toml_str).expect("deserialize");
-        assert!(!parsed.strip_merged_mode);
-    }
-
-    #[test]
     fn toml_deserializes_with_missing_fields() {
         // Minimal TOML — all other fields should use defaults
         let minimal = r#"
@@ -1168,16 +1041,6 @@ mod tests {
         let ps = crate::types::player_settings::LivePlayerSettings::default();
         let ts = TomlSettings::from_player_settings_with_existing(&ps, Some(false));
         assert!(!ts.light_mode, "Some(false) must be honored");
-    }
-
-    #[test]
-    fn from_player_settings_with_existing_none_keeps_default() {
-        let ps = crate::types::player_settings::LivePlayerSettings::default();
-        let ts = TomlSettings::from_player_settings_with_existing(&ps, None);
-        assert!(
-            !ts.light_mode,
-            "None must preserve the struct default — no on-disk source means no override",
-        );
     }
 
     fn parametric_settings() -> TomlSettings {

@@ -1177,11 +1177,14 @@ mod tests {
                 .iter()
                 .all(|l| l.time_ms == 0 && l.words.is_empty())
         );
-        assert_eq!(
-            doc.active_line_at(60_000),
-            None,
-            "a plain sheet names no line"
-        );
+        // Every stamp is 0, so a time search would name the last line.
+        for position_ms in [0, 1, 60_000, u32::MAX] {
+            assert_eq!(
+                doc.active_line_at(position_ms),
+                None,
+                "a plain sheet names no line"
+            );
+        }
         assert!(!LrcDocument::plain(" \n\n").is_renderable());
     }
 
@@ -1195,15 +1198,6 @@ mod tests {
         assert_eq!(doc.active_line_at(5_000), Some(0));
         assert_eq!(doc.active_line_at(9_999), Some(0));
         assert_eq!(doc.active_line_at(10_000), Some(1));
-    }
-
-    #[test]
-    fn a_plain_doc_has_no_active_line() {
-        // Every stamp is 0, so a time search would name the LAST line.
-        let doc = doc_at(&[0, 0, 0], false);
-        for position_ms in [0, 1, 60_000, u32::MAX] {
-            assert_eq!(doc.active_line_at(position_ms), None);
-        }
     }
 
     // --- parser conformance ---

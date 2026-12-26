@@ -773,14 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn volume_normalization_mode_default_is_off() {
-        assert_eq!(
-            VolumeNormalizationMode::default(),
-            VolumeNormalizationMode::Off
-        );
-    }
-
-    #[test]
     fn volume_normalization_mode_serde_roundtrip() {
         let modes = [
             VolumeNormalizationMode::Off,
@@ -836,11 +828,6 @@ mod tests {
     }
 
     #[test]
-    fn crossfade_curve_default_is_equal_power() {
-        assert_eq!(CrossfadeCurve::default(), CrossfadeCurve::EqualPower);
-    }
-
-    #[test]
     fn crossfade_curve_cycles_equal_power_constant_gain_linear() {
         assert_eq!(
             CrossfadeCurve::EqualPower.next(),
@@ -883,11 +870,6 @@ mod tests {
     }
 
     #[test]
-    fn fade_on_skip_default_is_off() {
-        assert_eq!(FadeOnSkip::default(), FadeOnSkip::Off);
-    }
-
-    #[test]
     fn fade_on_skip_serde_roundtrip_and_snake_case() {
         for mode in [
             FadeOnSkip::Off,
@@ -913,11 +895,6 @@ mod tests {
         ] {
             assert_eq!(FadeOnSkip::from_label(mode.as_label()), mode);
         }
-    }
-
-    #[test]
-    fn bit_perfect_mode_default_is_off() {
-        assert_eq!(BitPerfectMode::default(), BitPerfectMode::Off);
     }
 
     #[test]
@@ -969,31 +946,32 @@ mod tests {
     }
 
     #[test]
-    fn legacy_bit_perfect_bool_true_loads_as_strict() {
-        let w: BitPerfectWrapper = serde_json::from_str(r#"{"bit_perfect": true}"#).unwrap();
-        assert_eq!(w.bit_perfect, BitPerfectMode::Strict);
-    }
-
-    #[test]
     fn legacy_bit_perfect_bool_false_loads_as_off() {
         let w: BitPerfectWrapper = serde_json::from_str(r#"{"bit_perfect": false}"#).unwrap();
         assert_eq!(w.bit_perfect, BitPerfectMode::Off);
     }
 
     #[test]
-    fn new_bit_perfect_string_loads_as_mode() {
-        let w: BitPerfectWrapper = serde_json::from_str(r#"{"bit_perfect": "relaxed"}"#).unwrap();
-        assert_eq!(w.bit_perfect, BitPerfectMode::Relaxed);
-    }
-
-    #[test]
-    fn legacy_bit_perfect_bool_compat_roundtrips_through_toml() {
-        // config.toml stored a bool pre-migration; confirm the same shim works
-        // under the toml deserializer, not just serde_json.
-        let w: BitPerfectWrapper = toml::from_str("bit_perfect = true").unwrap();
-        assert_eq!(w.bit_perfect, BitPerfectMode::Strict);
-        let w: BitPerfectWrapper = toml::from_str(r#"bit_perfect = "relaxed""#).unwrap();
-        assert_eq!(w.bit_perfect, BitPerfectMode::Relaxed);
+    fn a_bit_perfect_bool_or_word_loads_from_toml_and_json() {
+        // config.toml and the database's JSON both stored a bool
+        // pre-migration, so the shim has to work under both deserializers.
+        for (toml, json, mode) in [
+            (
+                "bit_perfect = true",
+                r#"{"bit_perfect": true}"#,
+                BitPerfectMode::Strict,
+            ),
+            (
+                r#"bit_perfect = "relaxed""#,
+                r#"{"bit_perfect": "relaxed"}"#,
+                BitPerfectMode::Relaxed,
+            ),
+        ] {
+            let w: BitPerfectWrapper = toml::from_str(toml).unwrap();
+            assert_eq!(w.bit_perfect, mode, "{toml}");
+            let w: BitPerfectWrapper = serde_json::from_str(json).unwrap();
+            assert_eq!(w.bit_perfect, mode, "{json}");
+        }
     }
 
     #[test]

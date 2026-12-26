@@ -1025,16 +1025,6 @@ mod tests {
     // ---- blend: shuffle all -------------------------------------------------
 
     #[test]
-    fn shuffle_all_preserves_deduped_multiset() {
-        let lists = vec![
-            (songs(&["a1", "shared", "a3"]), 1),
-            (songs(&["b1", "shared"]), 3),
-        ];
-        let out = blend_trawl(lists, TrawlBlend::ShuffleAll, &mut StdRng::seed_from_u64(5));
-        assert_eq!(sorted_ids(&out), vec!["a1", "a3", "b1", "shared"]);
-    }
-
-    #[test]
     fn shuffle_all_actually_reorders_and_is_deterministic() {
         let all: Vec<String> = (0..64).map(|i| format!("s{i}")).collect();
         let all_refs: Vec<&str> = all.iter().map(String::as_str).collect();

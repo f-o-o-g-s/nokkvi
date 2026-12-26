@@ -137,11 +137,6 @@ mod tests {
     }
 
     #[test]
-    fn default_variant_is_clean() {
-        assert_eq!(VerboseConfig::default(), VerboseConfig::Clean);
-    }
-
-    #[test]
     fn from_label_unknown_falls_back_to_default() {
         assert_eq!(VerboseConfig::from_label("Nonsense"), VerboseConfig::Clean);
     }

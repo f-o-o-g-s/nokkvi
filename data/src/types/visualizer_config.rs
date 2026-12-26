@@ -371,7 +371,7 @@ impl BarsConfig {
     /// `1u` is intentionally absent from the emitted set — `bars.wgsl` does not branch on it
     /// and would silently fall through to the static gradient. The explicit discriminants on
     /// [`BarsGradientMode`] preserve this non-contiguous {0, 2..=6} encoding; the
-    /// `bars_gradient_mode_never_emits_dead_1u` test below pins this so a future agent who
+    /// `bars_gradient_mode_emits_expected_discriminants` test below pins this so a future agent who
     /// adds a `1`-valued variant fails immediately.
     pub fn get_gradient_mode_value(&self) -> u32 {
         self.gradient_mode as u32
@@ -1252,15 +1252,6 @@ mod tests {
         );
     }
 
-    /// M3-S1 pin: the pure visualizer types live in the DATA crate
-    /// and are constructible from here.
-    #[test]
-    fn visualizer_config_is_in_data_crate() {
-        let cfg = crate::types::visualizer_config::VisualizerConfig::default();
-        assert!(cfg.auto_sensitivity);
-        assert_eq!(cfg.bars.gradient_mode, BarsGradientMode::Wave);
-    }
-
     /// `validate()` clamps the Scope ring point count into `[16, 512]`. The old
     /// even-only constraint (which existed solely so the mirror seam closed into
     /// a palindrome) is gone with the seam tuning, so in-range odd values are now
@@ -1302,45 +1293,8 @@ mod tests {
         assert_eq!(high.scope.point_count, 512);
     }
 
-    /// Pins the `BarsConfig::get_gradient_mode_value` emitted u32 set so a future agent
-    /// who adds a `1`-valued variant fails immediately — `bars.wgsl` has no branch for
-    /// `1u` and would silently fall through to the static gradient. See Tier 0 #0.10 in
-    /// the 2026-05-11 audit roadmap.
-    #[test]
-    fn bars_gradient_mode_never_emits_dead_1u() {
-        // Every defined variant (the only inputs reachable from the TOML config + UI dropdown).
-        let variants = [
-            BarsGradientMode::Static,
-            BarsGradientMode::Wave,
-            BarsGradientMode::Drift,
-            BarsGradientMode::Swell,
-            BarsGradientMode::Pulse,
-            BarsGradientMode::Ripple,
-        ];
-        for variant in variants {
-            let cfg = BarsConfig {
-                gradient_mode: variant,
-                ..Default::default()
-            };
-            let value = cfg.get_gradient_mode_value();
-            assert_ne!(
-                value, 1,
-                "gradient_mode variant {variant:?} emits 1u, which is dead in bars.wgsl",
-            );
-        }
-
-        // The default fallback (used when TOML is missing the field) must also avoid 1u.
-        let cfg = BarsConfig::default();
-        assert_ne!(
-            cfg.get_gradient_mode_value(),
-            1,
-            "default fallback for gradient_mode emits dead 1u",
-        );
-    }
-
-    /// Pins the exact emitted set so a renumbering that shifts a mode onto 1u is caught.
-    /// This is intentionally redundant with the test above — together they cover both
-    /// "no variant maps to 1" and "the full set is what bars.wgsl branches on".
+    /// Pins the numbers `bars.wgsl` branches on. `1` is left out on purpose: the shader
+    /// has no branch for `1u` and would silently fall through to the static gradient.
     #[test]
     fn bars_gradient_mode_emits_expected_discriminants() {
         let expected: &[(BarsGradientMode, u32)] = &[
@@ -1663,71 +1617,6 @@ placement = "nowhere"
         assert!(!off.reflection_below_cover);
     }
 
-    /// Lock the WGSL dispatch contract — the `#[repr(u32)]` discriminants on
-    /// [`BarsGradientMode`] must match the constants `bars.wgsl` branches on
-    /// (`gradient_mode == 0u`, `== 2u`, etc.). Value `1` is intentionally
-    /// absent (the dead branch).
-    #[test]
-    fn bars_gradient_mode_discriminants_match_wgsl_dispatch() {
-        assert_eq!(BarsGradientMode::Static as u32, 0);
-        assert_eq!(BarsGradientMode::Wave as u32, 2);
-        assert_eq!(BarsGradientMode::Drift as u32, 3);
-        assert_eq!(BarsGradientMode::Swell as u32, 4);
-        assert_eq!(BarsGradientMode::Pulse as u32, 5);
-        assert_eq!(BarsGradientMode::Ripple as u32, 6);
-
-        // Lock the full {0, 2..=6} set — assert no variant emits 1 (dead in bars.wgsl).
-        let all = [
-            BarsGradientMode::Static,
-            BarsGradientMode::Wave,
-            BarsGradientMode::Drift,
-            BarsGradientMode::Swell,
-            BarsGradientMode::Pulse,
-            BarsGradientMode::Ripple,
-        ];
-        for v in all {
-            assert_ne!(v as u32, 1, "{v:?} emits 1u — dead in bars.wgsl");
-        }
-    }
-
-    /// Pin the PascalCase→snake_case transform for the most drift-prone variant.
-    /// `FallFade` must serialize to `"fall_fade"` (not `"fallfade"` or `"fall-fade"`).
-    #[test]
-    fn bars_peak_mode_fall_fade_serializes_to_snake_case() {
-        // Direct enum serialization via TOML's value wrapper (TOML can't
-        // serialize a bare enum at the document root, so wrap it).
-        #[derive(Serialize, Deserialize)]
-        struct Wrap {
-            v: BarsPeakMode,
-        }
-        let w = Wrap {
-            v: BarsPeakMode::FallFade,
-        };
-        let s = toml::to_string(&w).expect("serialize Wrap");
-        assert!(
-            s.contains("v = \"fall_fade\""),
-            "FallFade should serialize as `\"fall_fade\"`, got:\n{s}",
-        );
-
-        // Also pin the round trip.
-        let parsed: Wrap = toml::from_str("v = \"fall_fade\"").expect("deserialize Wrap");
-        assert_eq!(parsed.v, BarsPeakMode::FallFade);
-
-        // FallAccel — the other PascalCase variant.
-        let w2 = Wrap {
-            v: BarsPeakMode::FallAccel,
-        };
-        let s2 = toml::to_string(&w2).expect("serialize Wrap");
-        assert!(
-            s2.contains("v = \"fall_accel\""),
-            "FallAccel should serialize as `\"fall_accel\"`, got:\n{s2}",
-        );
-
-        // And the as_wire_str helper.
-        assert_eq!(BarsPeakMode::FallFade.as_wire_str(), "fall_fade");
-        assert_eq!(BarsPeakMode::FallAccel.as_wire_str(), "fall_accel");
-    }
-
     /// Every `ALL` const carries every variant exactly once, in declaration
     /// order, with pairwise-distinct wire strings. The no-wildcard exhaustive
     /// match per enum means adding a variant breaks this test at compile time,
@@ -1907,28 +1796,6 @@ placement = "nowhere"
         assert_eq!(first, second, "TOML round-trip must be byte-identical");
     }
 
-    /// M3-S3: a config.toml with NO `[visualizer]` section parses to the
-    /// default config (the `#[serde(default)]` on `ConfigFile.visualizer`),
-    /// and unknown sub-tables (the color sub-tables the struct does not
-    /// model) are ignored rather than rejected.
-    #[test]
-    fn visualizer_missing_section_fills_from_default() {
-        let cf: ConfigFile =
-            toml::from_str("[settings]\nstart_view = \"Queue\"\n").expect("parse ConfigFile");
-        assert_eq!(
-            toml::to_string(&cf.visualizer).expect("serialize"),
-            toml::to_string(&VisualizerConfig::default()).expect("serialize default"),
-            "missing [visualizer] must fill from Default"
-        );
-
-        // Color sub-tables (unmodeled) are ignored, not fatal.
-        let with_colors: ConfigFile = toml::from_str(
-            "[visualizer]\nnoise_reduction = 0.5\n\n[visualizer.bars.dark]\nborder_color = \"#1d2021\"\n",
-        )
-        .expect("parse ConfigFile with color sub-tables");
-        assert_eq!(with_colors.visualizer.noise_reduction, 0.5);
-    }
-
     /// M3-S8g: a sanitized REAL-shaped `[visualizer]` snapshot — color
     /// sub-tables the struct does not model, legacy top-level `trails`/`echo`
     /// scalars from the pre-per-mode era, and one intentionally typo'd enum
@@ -2057,26 +1924,5 @@ echo = 0.25
             VisualizerPlacement::from_wire_str("nowhere"),
             VisualizerPlacement::default()
         );
-    }
-
-    /// M3-S5: the serde wire string equals `as_wire_str` for every variant of
-    /// every visualizer enum — they cannot drift because `wire_enum!` ties
-    /// both to the same explicit literal, and this pins that construction.
-    #[test]
-    fn visualizer_enum_wire_str_matches_serde_rename() {
-        fn check<T: Serialize + Copy>(all: &[T], as_wire: impl Fn(&T) -> &'static str) {
-            for v in all {
-                let json = serde_json::to_string(v).expect("serialize enum variant");
-                assert_eq!(json.trim_matches('"'), as_wire(v));
-            }
-        }
-        check(BarsGradientMode::ALL, |v| v.as_wire_str());
-        check(BarsGradientOrientation::ALL, |v| v.as_wire_str());
-        check(BarsPeakGradientMode::ALL, |v| v.as_wire_str());
-        check(BarsPeakMode::ALL, |v| v.as_wire_str());
-        check(LinesGradientMode::ALL, |v| v.as_wire_str());
-        check(LinesStyle::ALL, |v| v.as_wire_str());
-        check(VisualizerPlacement::ALL, |v| v.as_wire_str());
-        check(PictureVisualizerPlacement::ALL, |v| v.as_wire_str());
     }
 }

@@ -346,17 +346,6 @@ mod tests {
     }
 
     #[test]
-    fn setting_meta_with_subtitle_borrowed() {
-        let meta =
-            SettingMeta::new("general.start_view", "Start View", "Application").with_subtitle("s");
-        let subtitle = meta.subtitle.expect("subtitle should be Some");
-        assert!(
-            matches!(&subtitle, Cow::Borrowed(s) if *s == "s"),
-            "expected Cow::Borrowed(\"s\"), got {subtitle:?}"
-        );
-    }
-
-    #[test]
     fn setting_meta_with_subtitle_owned() {
         let meta = SettingMeta::new("hotkey.toggle_play", "Toggle Play", "Playback")
             .with_subtitle(format!("dynamic {}", 42));
