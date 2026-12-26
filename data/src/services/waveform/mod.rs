@@ -176,9 +176,22 @@ impl WaveformService {
         }
         let started = std::time::Instant::now();
         let end = scan::scan_stream(stream_url, expected_ms, &id.song_id, cancel).await?;
-        match &end {
+        self.settle(server_url, id, &end, started.elapsed()).await;
+        Ok(end)
+    }
+
+    /// Act on how a scan ended: keep a whole envelope, and stop scanning for
+    /// the session after one that ran too slowly.
+    async fn settle(
+        &self,
+        server_url: &str,
+        id: &WaveformIdentity,
+        end: &ScanEnd,
+        took: std::time::Duration,
+    ) {
+        match end {
             ScanEnd::Ready(waveform) => {
-                debug!(song = %id.song_id, took = ?started.elapsed(), "waveform scanned");
+                debug!(song = %id.song_id, ?took, "waveform scanned");
                 // A failed write costs a rescan on the next play, never the
                 // envelope this scan just worked out.
                 if let Some(root) = &self.root {
@@ -215,7 +228,6 @@ impl WaveformService {
             // `scan_stream` ends none of these.
             ScanEnd::Cancelled | ScanEnd::NotInQueue | ScanEnd::SkippedTranscode => {}
         }
-        Ok(end)
     }
 }
 
@@ -471,11 +483,31 @@ mod tests {
         assert!(!url.contains("format="), "{url}");
     }
 
+    /// One scan too slow for the link is the session's last; one that ended
+    /// any other way is not.
     #[tokio::test]
     async fn a_session_that_stopped_scanning_never_opens_a_stream() {
         let tmp = tempfile::tempdir().unwrap();
         let service = WaveformService::with_root(tmp.path().to_path_buf());
-        service.scans_off.store(true, Ordering::Relaxed);
+        let settle = async |end| {
+            service
+                .settle(
+                    "http://server",
+                    &identity(),
+                    &end,
+                    std::time::Duration::ZERO,
+                )
+                .await;
+        };
+        settle(ScanEnd::Truncated {
+            decoded_ms: 1,
+            expected_ms: 9,
+        })
+        .await;
+        assert!(service.scanning());
+        settle(ScanEnd::TooSlow { speed: 1.0 }).await;
+        assert!(!service.scanning());
+
         // An unreachable URL: reaching the network would be an error.
         let end = service
             .scan(
