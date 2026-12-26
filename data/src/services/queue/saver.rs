@@ -276,6 +276,8 @@ mod tests {
         for page in 0..40 {
             let effect = fx.service.add_songs(songs(page * 5..page * 5 + 5)).await;
             drop(effect);
+            // The next page is on its way: the writer runs, and must wait.
+            tokio::time::sleep(SAVE_DELAY / 50).await;
         }
         assert_eq!(pool_writes(&fx.storage), 0, "nothing written per page");
 

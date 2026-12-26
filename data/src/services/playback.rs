@@ -1826,6 +1826,37 @@ mod tests {
         );
     }
 
+    /// Previous under Consume takes away the song it leaves, like Next does,
+    /// and no other.
+    #[tokio::test(flavor = "current_thread")]
+    async fn play_previous_with_consume_removes_the_song_it_left() {
+        let mut qm = manager_with_songs(
+            vec![make_song("a"), make_song("b"), make_song("c")],
+            Some(1),
+        );
+        qm.queue.consume = true;
+        let qm = Arc::new(Mutex::new(qm));
+        let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
+        nav.set_current_song_id(Some("b".to_string())).await;
+
+        let mut engine = CustomAudioEngine::new();
+        engine.force_playing_for_test();
+
+        let step = nav
+            .play_previous(
+                &mut engine,
+                &session("http://server"),
+                FadeOnSkip::Crossfade,
+            )
+            .await
+            .expect("play_previous ok");
+
+        assert!(matches!(step, PreviousStep::FadePlanned(_)), "{step:?}");
+        let q = qm.lock().await;
+        assert_eq!(q.song_ids_snapshot(), vec!["a", "c"]);
+        assert_eq!(q.current_index(), Some(0), "on the song before");
+    }
+
     // ── decide_removal_aftermath unit tests ──
     //
     // These cover the "remove from queue" decision matrix in isolation.

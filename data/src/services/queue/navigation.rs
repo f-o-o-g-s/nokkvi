@@ -1161,13 +1161,8 @@ mod tests {
 
     #[test]
     fn next_shuffle_repeat_playlist_reshuffles_on_wrap() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-            make_test_song("d"),
-            make_test_song("e"),
-        ];
+        // Enough songs that a fresh shuffle can't deal the same order twice.
+        let songs = (0..200).map(|i| make_test_song(&i.to_string())).collect();
         let (mut qm, _temp) = make_test_manager(songs, Some(0));
         qm.queue.shuffle = true;
         let _ = qm.set_repeat(RepeatMode::Playlist);
@@ -1183,8 +1178,12 @@ mod tests {
         let next = qm.get_next_song();
         assert!(next.is_some(), "Expected Some (reshuffle wrap), got None");
 
-        // The order should have been reshuffled (with 5 songs, extremely unlikely to be identical)
         let new_order = qm.queue.order.clone();
+        assert_ne!(
+            initial_order[1..],
+            new_order[1..],
+            "the new round must not play in the old one's order"
+        );
         // Both orders should contain the same elements (just reordered)
         let mut sorted_initial = initial_order.to_vec();
         let mut sorted_new = new_order.to_vec();
@@ -1382,17 +1381,17 @@ mod tests {
     #[test]
     fn previous_with_shuffle_uses_history() {
         let mut qm = with_modes(true, false, RepeatMode::None);
-        // Start playing, advance a few times
-        let e0 = qm.entry_id_at(0);
-        qm.add_to_history(make_test_song("0"), e0);
-        let next = qm.get_next_song().unwrap();
-        let next_eid = qm.entry_id_at(next.index);
-        qm.add_to_history(next.song, next_eid);
+        // Song 0 plays, then a click on the song four further on in the
+        // shuffled order: the one before it there was never heard.
+        qm.add_to_history(make_test_song("0"), qm.entry_id_at(0));
+        let clicked = qm.queue.order[4];
+        qm.set_cursor_to_row(Some(clicked));
 
-        // Previous should go back to history
-        let prev = qm.get_previous_song(qm.queue.current_index());
+        let prev = qm.get_previous_song(Some(clicked));
         match prev {
-            PreviousSongResult::InQueue(_, _) => {}
+            PreviousSongResult::InQueue(song, row) => {
+                assert_eq!((song.id.as_str(), row), ("0", 0), "back to the song heard");
+            }
             other => {
                 panic!("Expected InQueue, got {other:?}")
             }

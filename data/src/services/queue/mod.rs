@@ -1503,6 +1503,24 @@ pub(crate) mod tests {
     /// anchor the derived playhead on the requested physical row and keep
     /// duplicate song ids as distinct rows — the index-based server queue
     /// round-trip depends on both (playhead is a POSITION, not a track id).
+    /// Playing another album forgets what was heard before it: Previous on
+    /// its first song stays there, though a song of the old album is in it.
+    #[test]
+    fn a_new_play_leaves_the_old_history_behind() {
+        let (mut qm, _tmp) = make_test_manager(songs_n(3), Some(0));
+        let heard = make_test_song("s0");
+        qm.add_to_history(heard.clone(), qm.entry_id_at(0));
+
+        let _ = qm.set_queue(vec![make_test_song("x"), heard], Some(0));
+
+        let previous = qm.get_previous_song(qm.current_index());
+        assert!(
+            matches!(previous, PreviousSongResult::None),
+            "went back into the old album: {previous:?}"
+        );
+        assert_eq!(qm.current_index(), Some(0));
+    }
+
     #[test]
     fn set_queue_anchors_cursor_and_preserves_duplicates() {
         let (mut qm, _tmp) = make_test_manager(vec![make_test_song("z")], Some(0));
@@ -2895,7 +2913,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn save_all_persists_order_and_pool_atomically() {
+    fn save_all_persists_an_order_whose_songs_all_resolve() {
         let songs = vec![
             make_test_song("a"),
             make_test_song("b"),
@@ -2903,7 +2921,6 @@ pub(crate) mod tests {
         ];
         let (qm, _temp) = make_test_manager(songs, Some(0));
 
-        // Persist order + pool through the atomic batch path.
         qm.save_all().unwrap();
 
         // Reconstruct a fresh QueueManager on the SAME StateStorage (clone
@@ -2912,7 +2929,7 @@ pub(crate) mod tests {
         let qm2 = QueueManager::new(storage).unwrap();
         assert!(
             qm2.get_current_song().is_some(),
-            "current song must resolve from the atomically-persisted pool",
+            "current song must resolve from the persisted pool",
         );
         let rows = &qm2.get_queue().rows;
         assert_eq!(rows.len(), 3);
@@ -2920,6 +2937,28 @@ pub(crate) mod tests {
             rows.iter().all(|r| qm2.get_song(&r.song_id).is_some()),
             "every persisted row must resolve from the persisted pool",
         );
+    }
+
+    /// The order and the songs are one write, whoever saves them: with a
+    /// second one failing (a crash between the two) an order would name songs
+    /// the store does not hold, and the next load drops those rows.
+    #[test]
+    fn order_and_songs_are_saved_in_one_write() {
+        type Save = fn(&mut QueueManager) -> Result<()>;
+        let saves: [(&str, Save); 2] = [
+            ("the load's repair", |qm| qm.save_all()),
+            ("the writer", |qm| {
+                qm.mark_unsaved(Unsaved::All);
+                qm.save_unsaved_now()
+            }),
+        ];
+        for (who, save) in saves {
+            let (mut qm, _temp) = make_test_manager(songs_n(3), Some(0));
+            qm.storage.fail_these_writes_for_test(1..usize::MAX);
+            save(&mut qm).unwrap_or_else(|e| panic!("{who} needed a second write: {e:#}"));
+            let loaded = QueueManager::new(qm.storage.clone()).expect("reload");
+            assert_eq!(loaded.song_ids_snapshot(), qm.song_ids_snapshot(), "{who}");
+        }
     }
 
     /// A failed save never fails or undoes the mutation: the rows change in
@@ -3038,6 +3077,22 @@ pub(crate) mod tests {
         assert_eq!(result.old_index, Some(0));
         assert_eq!(qm.queue.current_index(), Some(1));
         assert_eq!(qm.queue.current_order, Some(1));
+    }
+
+    /// Under Shuffle a row and its place in the play order are two numbers:
+    /// the row left and the row reached are what a transition names, since
+    /// Consume removes the one and the UI shows the other.
+    #[test]
+    fn a_transition_under_shuffle_names_rows_not_places_in_the_order() {
+        let (mut qm, _temp) = make_test_manager(songs_n(3), Some(2));
+        let _ = qm.toggle_shuffle();
+        assert_eq!(qm.queue.current_order, Some(0), "row 2 is played first");
+
+        let next_row = qm.queue.order[1];
+        let result = qm.peek_next_song().unwrap().transition();
+        assert_eq!(result.old_index, Some(2));
+        assert_eq!(result.new_index, next_row);
+        assert_eq!(result.song.id, format!("s{next_row}"));
     }
 
     #[test]
@@ -3334,6 +3389,7 @@ pub(crate) mod tests {
         let _ = qm.toggle_shuffle();
         assert!(!qm.queue.shuffle);
         assert_eq!(qm.queue.order, (0..10).collect::<Vec<_>>());
+        assert_eq!(qm.current_index(), Some(3), "the same song is playing");
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -4330,7 +4386,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn entry_ids_survive_move_and_sort() {
+    fn entry_ids_survive_a_sort() {
         use crate::types::queue_sort_mode::QueueSortMode;
 
         let mut songs = vec![
@@ -4356,19 +4412,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// Sibling of [`entry_ids_survive_move_and_sort`] specifically for
-    /// `move_item` — the original test only covered `sort_queue`, leaving
-    /// the single-row reorder's parallelism implicit on the
-    /// `entry_ids.remove`/`entry_ids.insert` pair in
-    /// [`QueueManager::move_item`].
     /// Pins the drift-immunity contract that play_next/play_previous's
     /// consume removal must honor: anchoring by entry_id survives a
-    /// concurrent shift, while a raw index captured pre-shift removes the
-    /// wrong row.
+    /// concurrent shift, where a raw index captured before it would remove
+    /// the row that slid into its place.
     #[test]
     fn consume_by_entry_id_is_drift_immune() {
-        // Manager 1 — NEW path: capture B's entry_id (current at idx 1),
-        // then a concurrent shift removes an earlier row, then remove by id.
         let songs = vec![
             make_test_song("A"),
             make_test_song("B"),
@@ -4382,32 +4431,15 @@ pub(crate) mod tests {
         let _ = qm.remove_song(0);
         assert_eq!(qm.song_ids_snapshot(), vec!["B", "C", "D"]);
 
-        // NEW path removes B (correct) regardless of the index drift.
         let _ = qm.remove_entry_by_id(b_eid);
         assert_eq!(
             qm.song_ids_snapshot(),
             vec!["C", "D"],
             "B removed by identity"
         );
-
-        // Manager 2 — OLD raw-index path demonstrates the bug: the stale
-        // index 1 now removes C, not B.
-        let songs = vec![
-            make_test_song("A"),
-            make_test_song("B"),
-            make_test_song("C"),
-            make_test_song("D"),
-        ];
-        let (mut qm2, _t2) = make_test_manager(songs, Some(1));
-        let _ = qm2.remove_song(0); // [B, C, D]
-        let _ = qm2.remove_song(1); // raw stale index → removes C
-        assert_eq!(
-            qm2.song_ids_snapshot(),
-            vec!["B", "D"],
-            "raw index removed the WRONG row (C) — the bug the fix avoids",
-        );
     }
 
+    /// Sibling of [`entry_ids_survive_a_sort`] for the single-row reorder.
     #[test]
     fn entry_ids_survive_move_item() {
         let (mut qm, _temp) = make_test_manager(songs_n(3), None);
