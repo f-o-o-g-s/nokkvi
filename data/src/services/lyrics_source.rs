@@ -701,7 +701,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "hits the network: NOKKVI_LIVE_NETWORK=1"]
     async fn live_lrclib_fetch() {
         // Real network: a widely-available track should return synced lyrics.
         let hit = fetch_lrclib("Radiohead", "Creep", "Pablo Honey", 238).await;

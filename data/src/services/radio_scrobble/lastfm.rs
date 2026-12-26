@@ -374,7 +374,11 @@ mod tests {
 
     #[test]
     fn authorize_url_includes_key_and_token() {
-        let c = LastfmClient::new(Arc::new(reqwest::Client::new()), "APIKEY", "SECRET");
+        let c = LastfmClient::new(
+            Arc::new(crate::utils::http::test_client()),
+            "APIKEY",
+            "SECRET",
+        );
         assert_eq!(
             c.authorize_url("TOK"),
             "https://www.last.fm/api/auth/?api_key=APIKEY&token=TOK"
@@ -383,7 +387,7 @@ mod tests {
 
     #[test]
     fn scrobble_without_session_errors() {
-        let c = LastfmClient::new(Arc::new(reqwest::Client::new()), "K", "S");
+        let c = LastfmClient::new(Arc::new(crate::utils::http::test_client()), "K", "S");
         let track = ScrobbleTrack {
             artist: "A".into(),
             title: "B".into(),
@@ -448,11 +452,12 @@ mod tests {
     /// correct. Non-destructive.
     ///
     /// Run with:
+    ///   NOKKVI_LIVE_NETWORK=1 \
     ///   LASTFM_API_KEY=$(grep '^api_key:' ~/.config/yams/yams.yml | awk '{print $2}') \
     ///   LASTFM_API_SECRET=$(grep '^api_secret:' ~/.config/yams/yams.yml | awk '{print $2}') \
     ///   cargo test -p nokkvi-data lastfm_live -- --ignored --nocapture
     #[tokio::test]
-    #[ignore = "needs LASTFM_API_KEY + LASTFM_API_SECRET env; hits the network"]
+    #[ignore = "needs LASTFM_API_KEY + LASTFM_API_SECRET env; hits the network: NOKKVI_LIVE_NETWORK=1"]
     async fn lastfm_live_get_token_proves_signing() {
         let (Ok(key), Ok(secret)) = (
             std::env::var("LASTFM_API_KEY"),
@@ -461,7 +466,7 @@ mod tests {
             eprintln!("LASTFM_API_KEY/SECRET unset — skipping live test");
             return;
         };
-        let http = Arc::new(reqwest::Client::new());
+        let http = Arc::new(crate::utils::http::test_client());
         let client = LastfmClient::new(http, key, secret);
         let token = client
             .get_token()
@@ -482,7 +487,7 @@ mod tests {
     /// Run with LASTFM_API_KEY + LASTFM_API_SECRET + LASTFM_SESSION_KEY set
     /// (the session key is line 2 of ~/.config/yams/.lastfm_session).
     #[tokio::test]
-    #[ignore = "needs LASTFM_API_KEY/SECRET/SESSION_KEY env; hits the network"]
+    #[ignore = "needs LASTFM_API_KEY/SECRET/SESSION_KEY env; hits the network: NOKKVI_LIVE_NETWORK=1"]
     async fn lastfm_live_now_playing_proves_session_path() {
         let (Ok(key), Ok(secret), Ok(sk)) = (
             std::env::var("LASTFM_API_KEY"),
@@ -492,7 +497,7 @@ mod tests {
             eprintln!("LASTFM_* env unset — skipping live test");
             return;
         };
-        let http = Arc::new(reqwest::Client::new());
+        let http = Arc::new(crate::utils::http::test_client());
         let client = LastfmClient::new(http, key, secret).with_session_key(sk);
         let track = ScrobbleTrack {
             artist: "nokkvi".into(),
@@ -514,7 +519,7 @@ mod tests {
     ///
     /// Run with LASTFM_API_KEY + LASTFM_API_SECRET set (no session needed).
     #[tokio::test]
-    #[ignore = "needs LASTFM_API_KEY/SECRET env; hits the network"]
+    #[ignore = "needs LASTFM_API_KEY/SECRET env; hits the network: NOKKVI_LIVE_NETWORK=1"]
     async fn lastfm_live_unknown_session_is_invalid_session() {
         let (Ok(key), Ok(secret)) = (
             std::env::var("LASTFM_API_KEY"),
@@ -523,7 +528,7 @@ mod tests {
             eprintln!("LASTFM_API_KEY/SECRET unset — skipping live test");
             return;
         };
-        let http = Arc::new(reqwest::Client::new());
+        let http = Arc::new(crate::utils::http::test_client());
         let client =
             LastfmClient::new(http, key, secret).with_session_key("nokkvi-not-a-session-key");
         let track = ScrobbleTrack {

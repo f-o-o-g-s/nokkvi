@@ -726,7 +726,7 @@ mod tests {
             }
         })
         .await;
-        let client = std::sync::Arc::new(reqwest::Client::new());
+        let client = std::sync::Arc::new(crate::utils::http::test_client());
 
         let version = server_version(&client, &server.base_url, "u=foogs&s=salt&t=tok")
             .await
@@ -752,7 +752,7 @@ mod tests {
             (status, body.clone())
         })
         .await;
-        let client = std::sync::Arc::new(reqwest::Client::new());
+        let client = std::sync::Arc::new(crate::utils::http::test_client());
         check_credential(&client, &server.base_url, "u=foogs&s=salt&t=tok").await
     }
 
@@ -820,7 +820,7 @@ mod tests {
                 "{status}: {verdict:?}"
             );
         }
-        let client = std::sync::Arc::new(reqwest::Client::new());
+        let client = std::sync::Arc::new(crate::utils::http::test_client());
         let verdict = check_credential(&client, "http://127.0.0.1:1", "u=foogs&s=salt&t=tok").await;
         assert!(
             matches!(verdict, SessionCheck::Unreachable(_)),
@@ -1122,7 +1122,7 @@ mod tests {
             }
         })
         .await;
-        let http = std::sync::Arc::new(reqwest::Client::new());
+        let http = std::sync::Arc::new(crate::utils::http::test_client());
 
         let owner = token_info_username(&http, &server.base_url, "apiKey=nds_good")
             .await

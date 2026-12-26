@@ -226,7 +226,7 @@ mod tests {
             "http://127.0.0.1:{port}/rest/getCoverArt\
              ?id=al-1&u=demo&s=SALT_SECRET&t=TOKEN_SECRET&f=json"
         );
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::utils::http::blocking_client_builder()
             .timeout(std::time::Duration::from_secs(2))
             .build()
             .expect("blocking client builds");

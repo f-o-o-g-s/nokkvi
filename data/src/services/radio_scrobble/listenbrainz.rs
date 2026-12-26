@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn new_normalizes_trailing_slash_on_api_url() {
-        let http = Arc::new(reqwest::Client::new());
+        let http = Arc::new(crate::utils::http::test_client());
         let client = ListenBrainzClient::new(http, "https://api.listenbrainz.org/", "tok");
         assert_eq!(client.api_url, "https://api.listenbrainz.org");
         assert_eq!(client.auth_header(), "Token tok");
@@ -296,18 +296,19 @@ mod tests {
     /// in listen history) only runs when `NOKKVI_LB_LIVE_SUBMIT=1`.
     ///
     /// Run with:
+    ///   NOKKVI_LIVE_NETWORK=1 \
     ///   LISTENBRAINZ_TOKEN=$(grep '^token' ~/.config/listenbrainz-mpd/config.toml \
     ///       | sed -E 's/.*=[[:space:]]*//; s/"//g') \
     ///   cargo test -p nokkvi-data --  --ignored listenbrainz_live
     #[tokio::test]
-    #[ignore = "needs a real LISTENBRAINZ_TOKEN env var; hits the network"]
+    #[ignore = "needs a real LISTENBRAINZ_TOKEN env var; hits the network: NOKKVI_LIVE_NETWORK=1"]
     async fn listenbrainz_live_validate_and_playing_now() {
         let Ok(token) = std::env::var("LISTENBRAINZ_TOKEN") else {
             eprintln!("LISTENBRAINZ_TOKEN unset — skipping live test");
             return;
         };
         let http = Arc::new(
-            reqwest::Client::builder()
+            crate::utils::http::client_builder()
                 .user_agent("nokkvi-radio-scrobble-test/0 (+https://github.com/f-o-o-g-s/nokkvi)")
                 .build()
                 .expect("build http client"),

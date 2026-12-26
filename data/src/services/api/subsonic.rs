@@ -325,7 +325,7 @@ pub(crate) mod tests {
     /// same user instead of reaching every user on the server.
     #[test]
     fn subsonic_post_request_carries_the_client_unique_id() {
-        let client = reqwest::Client::new();
+        let client = crate::utils::http::test_client();
         let request = subsonic_post_request(
             &client,
             "http://localhost:4533",
@@ -577,7 +577,7 @@ pub(crate) mod tests {
     }
 
     async fn get_playlist_envelope(base_url: &str, checked: bool) -> Result<serde_json::Value> {
-        let client = Arc::new(reqwest::Client::new());
+        let client = Arc::new(crate::utils::http::test_client());
         let params = [("id", "pl1")];
         if checked {
             subsonic_get_envelope_checked(

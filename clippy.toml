@@ -2,4 +2,13 @@ disallowed-methods = [
     { path = "crate::config_writer::update_config_value", reason = "Use ConfigKey::app_scalar(...).write(...) instead" },
     { path = "crate::config_writer::update_theme_value", reason = "Use ConfigKey::theme_scalar(...).write(...) instead" },
     { path = "crate::config_writer::update_theme_color_array_entry", reason = "Use ConfigKey::theme_array(...).write_color(...) instead" },
+    # A test build's clients reach this machine only (data/src/utils/http.rs).
+    { path = "reqwest::Client::new", reason = "Use utils::http::client_builder() instead" },
+    { path = "reqwest::Client::builder", reason = "Use utils::http::client_builder() instead" },
+    { path = "reqwest::ClientBuilder::new", reason = "Use utils::http::client_builder() instead" },
+    { path = "reqwest::get", reason = "Use utils::http::client_builder() instead" },
+    { path = "reqwest::blocking::Client::new", reason = "Use utils::http::blocking_client_builder() instead" },
+    { path = "reqwest::blocking::Client::builder", reason = "Use utils::http::blocking_client_builder() instead" },
+    { path = "reqwest::blocking::ClientBuilder::new", reason = "Use utils::http::blocking_client_builder() instead" },
+    { path = "reqwest::blocking::get", reason = "Use utils::http::blocking_client_builder() instead" },
 ]

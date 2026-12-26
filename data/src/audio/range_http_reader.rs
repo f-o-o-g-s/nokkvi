@@ -342,7 +342,7 @@ impl RangeHttpReader {
     }
 
     fn build_client() -> reqwest::blocking::Client {
-        reqwest::blocking::Client::builder()
+        crate::utils::http::blocking_client_builder()
             // Identify as nokkvi (shared crate UA) so the server sees one player.
             .user_agent(crate::USER_AGENT)
             // A queue song's URL carries the /rest credential.
@@ -625,7 +625,7 @@ async fn prefetch_loop(
     read_cursor: Arc<AtomicU64>,
     cancel: CancellationToken,
 ) {
-    let client = match reqwest::Client::builder()
+    let client = match crate::utils::http::client_builder()
         .user_agent(crate::USER_AGENT)
         .redirect(crate::utils::redirects::guard_credential_urls())
         .connect_timeout(Duration::from_secs(5))
@@ -1010,7 +1010,7 @@ mod tests {
     async fn the_read_ahead_takes_only_the_range_it_asked_for() {
         let body = body_of(CHUNK_SIZE as usize * 2 + 1_000);
         let total = body.len() as u64;
-        let client = reqwest::Client::new();
+        let client = crate::utils::http::test_client();
         for (reply, takes) in [
             (ChunkReply::WellBehaved, true),
             (ChunkReply::IgnoresRange, false),

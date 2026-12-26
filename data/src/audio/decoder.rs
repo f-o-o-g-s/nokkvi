@@ -1497,7 +1497,7 @@ impl AudioDecoder {
                 redact_subsonic_url(&self.url)
             );
 
-            let client = reqwest::Client::builder()
+            let client = crate::utils::http::client_builder()
                 .user_agent(crate::USER_AGENT)
                 .timeout(std::time::Duration::from_secs(30))
                 // A queue song's URL carries the /rest credential; a station's
@@ -1880,7 +1880,7 @@ impl AudioDecoder {
     /// matching MPD's defaults (CurlInputPlugin.cxx CURLOPT_CONNECTTIMEOUT /
     /// LOW_SPEED_TIME / CURLOPT_TCP_KEEPALIVE).
     fn stream_client() -> Result<reqwest::Client> {
-        reqwest::Client::builder()
+        crate::utils::http::client_builder()
             .user_agent(crate::USER_AGENT)
             // A length-less queue song's URL carries the credential.
             .redirect(crate::utils::redirects::guard_credential_urls())

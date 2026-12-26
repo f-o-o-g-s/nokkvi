@@ -142,7 +142,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         drop(listener);
-        let client = reqwest::Client::new();
+        let client = crate::utils::http::test_client();
         for credential in ["apiKey=nds_HIDEME", "u=alice&s=SALTHIDE&t=TOKHIDE"] {
             for submission in [false, true] {
                 let err = send_scrobble(
@@ -173,7 +173,7 @@ mod tests {
     async fn send_to(status_line: &'static str, body: &'static str) -> Result<(), ScrobbleError> {
         let url = crate::services::api::subsonic::tests::one_shot_server(status_line, body).await;
         send_scrobble(
-            &reqwest::Client::new(),
+            &crate::utils::http::test_client(),
             &url,
             "u=alice&t=tok&s=salt",
             "s1",
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn a_stopped_report_counts_no_play_and_carries_the_client_unique_id() {
         let request = stopped_request(
-            &reqwest::Client::new(),
+            &crate::utils::http::test_client(),
             "http://localhost:4533",
             "u=alice&t=tok&s=salt",
             "s1",
@@ -259,7 +259,7 @@ mod tests {
     #[tokio::test]
     async fn a_stopped_report_reads_its_answer_like_a_scrobble() {
         use crate::services::api::subsonic::tests::one_shot_server;
-        let client = reqwest::Client::new();
+        let client = crate::utils::http::test_client();
         for (body, expected) in [
             (r#"{"subsonic-response":{"status":"ok"}}"#, Ok(())),
             (
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn scrobble_request_carries_the_client_unique_id() {
-        let client = reqwest::Client::new();
+        let client = crate::utils::http::test_client();
         for submission in [false, true] {
             let request = scrobble_request(
                 &client,
