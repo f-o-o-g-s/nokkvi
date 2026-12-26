@@ -12227,9 +12227,13 @@ mod tests {
             play_out(&mut mixer, 10);
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        // The answer to the second request still has to be opened.
+        let mut ended = true;
+        while ended && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            ended = engine.lock().await.track_ended_by_seek();
+        }
         let requests = server.requests().len();
-        let ended = engine.lock().await.track_ended_by_seek();
         engine.lock().await.stop().await;
 
         assert_eq!(requests, 2, "precondition: resumed once");

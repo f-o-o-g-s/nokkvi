@@ -161,15 +161,16 @@ pub(crate) fn slot_is_set() -> bool {
     SSE_CONNECTION_INFO.lock().is_some()
 }
 
-/// Test-only helper: grab the connection-slot lock and hold it for `dur`,
-/// then release. The static is module-private, so the contention regression
+/// Test-only helper: grab the connection-slot lock, say so on `held`, and hold
+/// it for `dur`, then release. The static is module-private, so the contention regression
 /// test in `update::tests::session` drives the lock through this rather than
 /// reaching into the static directly. Under the old `try_lock` shape a
 /// `register` racing this hold would have silently dropped; the blocking
 /// `parking_lot::Mutex` makes the register wait and complete.
 #[cfg(test)]
-pub(crate) fn hold_slot_lock_blocking(dur: Duration) {
+pub(crate) fn hold_slot_lock_blocking(held: &std::sync::mpsc::Sender<()>, dur: Duration) {
     let _guard = SSE_CONNECTION_INFO.lock();
+    held.send(()).expect("the test waits for it");
     std::thread::sleep(dur);
 }
 

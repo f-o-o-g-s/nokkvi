@@ -158,12 +158,11 @@ fn navidrome_sse_register_never_silently_drops_under_contention() {
     navidrome_sse::clear();
 
     // Hold the connection-slot lock for ~30ms on a background thread.
-    let hold = thread::spawn(|| {
-        navidrome_sse::hold_slot_lock_blocking(Duration::from_millis(30));
+    let (held, is_held) = std::sync::mpsc::channel();
+    let hold = thread::spawn(move || {
+        navidrome_sse::hold_slot_lock_blocking(&held, Duration::from_millis(30));
     });
-
-    // Give the background thread time to grab the lock first.
-    thread::sleep(Duration::from_millis(5));
+    is_held.recv().expect("the background thread has the lock");
 
     // Under the old `try_lock` shape this register would silently no-op while
     // the lock was held. The blocking `parking_lot::Mutex` makes it wait and

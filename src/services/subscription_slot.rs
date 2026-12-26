@@ -222,23 +222,20 @@ mod tests {
         // Even if another task is briefly holding the parking_lot mutex,
         // `register` uses a blocking `lock()` (not `try_lock`), so it must
         // wait and complete. There is no silent-drop path.
-        //
-        // Real clock on purpose: a `spawn_blocking` task holds the paused
-        // clock still until it finishes, so the 5 ms sleep below would outlast
-        // the holder and `register` would never meet the lock held.
         let slot = leak_slot::<i32>("test_no_silent_drop");
 
+        let (held, is_held) = std::sync::mpsc::channel();
         let hold_handle = {
             let slot_ref = slot;
             tokio::task::spawn_blocking(move || {
                 let _guard = slot_ref.rx.lock();
+                held.send(()).expect("the test waits for it");
                 std::thread::sleep(Duration::from_millis(30));
                 // Lock released on drop here.
             })
         };
 
-        // Yield long enough for the spawn_blocking task to grab the lock.
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        is_held.recv().expect("the holder has the lock");
 
         let (_tx, rx) = mpsc::unbounded_channel::<i32>();
         // `register` blocks on the parking_lot mutex until the holder releases
