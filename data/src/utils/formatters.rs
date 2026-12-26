@@ -110,6 +110,11 @@ pub fn format_file_size(bytes: u64) -> String {
 /// Falls back to the raw string if parsing fails. Negative durations (future timestamps)
 /// collapse to `"just now"`.
 pub fn format_relative_time(timestamp: &str) -> String {
+    relative_time_at(timestamp, chrono::Utc::now())
+}
+
+/// [`format_relative_time`] as read at `now`.
+fn relative_time_at(timestamp: &str, now: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::{DateTime, Datelike, FixedOffset, Utc};
 
     let parsed = timestamp
@@ -121,7 +126,6 @@ pub fn format_relative_time(timestamp: &str) -> String {
         return timestamp.to_string();
     };
 
-    let now = Utc::now();
     let duration = now.signed_duration_since(dt);
 
     if duration.num_seconds() < 0 {
@@ -133,17 +137,19 @@ pub fn format_relative_time(timestamp: &str) -> String {
     let hours = duration.num_hours();
     let days = duration.num_days();
 
-    // Calendar-aware month/year calculation
+    // Whole calendar months, read from 30 days on. A month of 31 days is not
+    // over on its 30th, and that still counts as one.
     let months = {
         let y = (now.year() - dt.year()) * 12;
         let m = now.month() as i32 - dt.month() as i32;
         let total = y + m;
         // Adjust: if we haven't reached the same day-of-month yet, subtract 1
-        if now.day() < dt.day() {
-            (total - 1).max(0)
+        let total = if now.day() < dt.day() {
+            total - 1
         } else {
-            total.max(0)
-        }
+            total
+        };
+        total.max(1)
     };
     let years = months / 12;
 
@@ -462,6 +468,109 @@ mod tests {
     #[test]
     fn relative_time_invalid_returns_raw() {
         assert_eq!(format_relative_time("not a date"), "not a date");
+    }
+
+    fn ago(then: &str, now: &str) -> String {
+        relative_time_at(then, now.parse().expect("now"))
+    }
+
+    /// Days up to the 29th, whole calendar months from the 30th on, and a
+    /// month at least: 30 days into a 31-day month no calendar month is over.
+    #[test]
+    fn relative_time_counts_a_month_from_thirty_days_on() {
+        for (then, now, says) in [
+            (
+                "2026-12-02T12:00:00Z",
+                "2026-12-31T12:00:00Z",
+                "29 days ago",
+            ),
+            (
+                "2026-12-01T12:00:00Z",
+                "2026-12-31T12:00:00Z",
+                "1 month ago",
+            ),
+            (
+                "2026-12-01T12:00:00Z",
+                "2027-01-01T12:00:00Z",
+                "1 month ago",
+            ),
+            // One second short of 30 days.
+            (
+                "2026-12-01T12:00:00Z",
+                "2026-12-31T11:59:59Z",
+                "29 days ago",
+            ),
+            // Month ends, with February among them.
+            (
+                "2026-12-31T12:00:00Z",
+                "2027-01-30T12:00:00Z",
+                "1 month ago",
+            ),
+            (
+                "2027-01-31T12:00:00Z",
+                "2027-03-02T12:00:00Z",
+                "1 month ago",
+            ),
+            (
+                "2026-11-30T12:00:00Z",
+                "2027-01-29T12:00:00Z",
+                "1 month ago",
+            ),
+            (
+                "2026-11-30T12:00:00Z",
+                "2027-01-30T12:00:00Z",
+                "2 months ago",
+            ),
+            // A year, and the day before it.
+            (
+                "2026-12-26T12:00:00Z",
+                "2027-12-25T12:00:00Z",
+                "11 months ago",
+            ),
+            ("2026-12-26T12:00:00Z", "2027-12-26T12:00:00Z", "1 year ago"),
+            (
+                "2028-02-29T12:00:00Z",
+                "2029-02-28T12:00:00Z",
+                "11 months ago",
+            ),
+            ("2028-02-29T12:00:00Z", "2029-03-01T12:00:00Z", "1 year ago"),
+            ("2026-12-26T12:00:00Z", "2028-12-25T12:00:00Z", "1 year ago"),
+            (
+                "2026-12-26T12:00:00Z",
+                "2028-12-26T12:00:00Z",
+                "2 years ago",
+            ),
+        ] {
+            assert_eq!(ago(then, now), says, "{then} read at {now}");
+        }
+    }
+
+    /// Every day of two years (2028 a leap year), looked back on around each
+    /// change of wording, a month, a year and two years later: no count is
+    /// ever 0, and time never runs backwards.
+    #[test]
+    fn relative_time_never_counts_zero_of_anything() {
+        use chrono::{DateTime, Duration, Utc};
+        let start: DateTime<Utc> = "2027-01-01T12:00:00Z".parse().expect("start");
+        for day in 0..731 {
+            let then = start + Duration::days(day);
+            let mut last = 0;
+            for days in (28..=70).chain(355..=400).chain(715..=735) {
+                let now = then + Duration::days(days);
+                let said = relative_time_at(&then.to_rfc3339(), now);
+                let (count, unit) = said.split_once(' ').expect("a count");
+                let count: u32 = count.parse().expect("a number");
+                assert!(count > 0, "{then} read at {now}: {said}");
+                let least = match unit {
+                    "day ago" | "days ago" => count,
+                    "month ago" | "months ago" => count * 30,
+                    "year ago" | "years ago" => count * 365,
+                    _ => panic!("{said}"),
+                };
+                assert!(least >= last, "{then} read at {now}: {said}");
+                last = least;
+            }
+        }
     }
 
     // =========================================================================
