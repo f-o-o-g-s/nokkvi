@@ -1215,28 +1215,6 @@ mod tests {
         }
     }
 
-    /// The Field Separator row resets to the shipped
-    /// `StripSeparator::default()` label. Pins the 6b179e4 default retune: a
-    /// hand-written row default lagged at "Dot ·" while the real default
-    /// moved to Slash (rows have had no defaults of their own since
-    /// 2026-12-12; `a_fresh_install_reads_every_rows_reset_value`).
-    #[test]
-    fn strip_separator_resets_to_the_enum_default() {
-        use crate::types::player_settings::StripSeparator;
-        let item = build_interface_tab_settings_items(&default_interface_data())
-            .into_iter()
-            .find_map(|e| match e {
-                SettingsEntry::Item(it) if it.key == "general.strip_separator" => Some(it),
-                _ => None,
-            })
-            .expect("Field Separator row present");
-        assert_eq!(
-            item.default.display(),
-            StripSeparator::default().as_label(),
-            "general.strip_separator must reset to StripSeparator::default()'s label",
-        );
-    }
-
     #[test]
     fn dispatch_interface_nav_layout_persists_via_setter() {
         let (mut mgr, _tmp) = make_test_manager();

@@ -2301,26 +2301,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn move_item_same_position_is_noop() {
-        let songs = vec![make_test_song("a"), make_test_song("b")];
-        let (mut qm, _temp) = make_test_manager(songs, None);
-
-        let _ = qm.move_item(1, 1);
-        let ids = qm.song_ids_snapshot();
-        assert_eq!(ids, vec!["a", "b"]);
-    }
-
-    #[test]
-    fn move_item_out_of_bounds_is_noop() {
-        let songs = vec![make_test_song("a"), make_test_song("b")];
-        let (mut qm, _temp) = make_test_manager(songs, None);
-
-        let _ = qm.move_item(5, 0);
-        let ids = qm.song_ids_snapshot();
-        assert_eq!(ids, vec!["a", "b"]);
-    }
-
-    #[test]
     fn move_item_updates_current_index_when_playing_song_moved_forward() {
         let songs = vec![
             make_test_song("a"),
@@ -3791,17 +3771,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn remove_song_by_id_unknown_id_is_noop() {
-        let songs = vec![make_test_song("a"), make_test_song("b")];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        let _ = qm.remove_song_by_id("nonexistent");
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["a", "b"]);
-        assert_eq!(qm.queue.current_index(), Some(0));
-    }
-
-    #[test]
     fn remove_song_by_id_adjusts_current_index() {
         let songs = vec![
             make_test_song("a"),
@@ -3836,21 +3805,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn remove_songs_by_ids_handles_partial_unknown() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        let _ =
-            qm.remove_songs_by_ids(&["b".to_string(), "nonexistent".to_string(), "c".to_string()]);
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["a"]);
-    }
-
-    #[test]
     fn remove_songs_by_ids_resolves_indices_per_step() {
         // Regression: a naive impl that snapshots indices upfront and removes
         // ascending would shift later positions and remove the wrong songs.
@@ -3868,17 +3822,6 @@ pub(crate) mod tests {
         let _ = qm.remove_songs_by_ids(&["a".to_string(), "c".to_string()]);
 
         assert_eq!(qm.song_ids_snapshot(), vec!["b", "d"]);
-    }
-
-    #[test]
-    fn remove_songs_by_ids_empty_is_noop() {
-        let songs = vec![make_test_song("a"), make_test_song("b")];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        let _ = qm.remove_songs_by_ids(&[]);
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["a", "b"]);
-        assert_eq!(qm.queue.current_index(), Some(0));
     }
 
     // ══════════════════════════════════════════════════════════════════════

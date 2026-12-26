@@ -967,14 +967,11 @@ pub fn write_toml_visualizer(
 /// `SettingsManager::new`) on next launch.
 const SETTINGS_ANCHOR: &[&str] = &["verbose_config"];
 
-/// `[settings]` as a write of the whole section leaves it: pruned of defaults
-/// (all but the anchor) unless `verbose`.
+/// `[settings]` as a write of the whole section leaves it outside Verbose On:
+/// pruned of defaults (all but the anchor).
 #[cfg(test)]
-fn settings_value(settings: &TomlSettings, verbose: bool) -> Result<toml::Value> {
+fn settings_value(settings: &TomlSettings) -> Result<toml::Value> {
     let full = toml::Value::try_from(settings)?;
-    if verbose {
-        return Ok(full);
-    }
     let defaults = toml::Value::try_from(TomlSettings::default())?;
     Ok(pruned(&full, Some(&defaults), SETTINGS_ANCHOR)
         .unwrap_or_else(|| toml::Value::Table(toml::Table::new())))
@@ -984,11 +981,8 @@ fn settings_value(settings: &TomlSettings, verbose: bool) -> Result<toml::Value>
 /// the migration gate keys on `[settings]`, so an all-default (empty)
 /// `[views]` reads back as the default without re-triggering anything.
 #[cfg(test)]
-fn views_value(views: &TomlViewPreferences, verbose: bool) -> Result<toml::Value> {
+fn views_value(views: &TomlViewPreferences) -> Result<toml::Value> {
     let full = toml::Value::try_from(views)?;
-    if verbose {
-        return Ok(full);
-    }
     let defaults = toml::Value::try_from(TomlViewPreferences::default())?;
     Ok(pruned(&full, Some(&defaults), &[])
         .unwrap_or_else(|| toml::Value::Table(toml::Table::new())))
@@ -1119,13 +1113,13 @@ mod tests {
     // -- Sparse-config (verbose-off) pruning --------------------------------
     //
     // These exercise the pure `settings_value` / `views_value` helpers (no I/O)
-    // that the `verbose` flag routes through. The companion round-trip exactness
+    // a write with Verbose Config off prunes like. The companion round-trip exactness
     // guard lives in `toml_settings::tests::empty_table_deserializes_to_struct_default`.
 
     #[test]
     fn sparse_default_settings_keeps_only_verbose_config_anchor() {
         use crate::types::toml_settings::TomlSettings;
-        let v = super::settings_value(&TomlSettings::default(), false).expect("settings_value");
+        let v = super::settings_value(&TomlSettings::default()).expect("settings_value");
         let tbl = v.as_table().expect("table");
         assert_eq!(
             tbl.len(),
@@ -1177,7 +1171,7 @@ mod tests {
             strip_separator: StripSeparator::Dot, // default Slash
             ..TomlSettings::default()
         };
-        let sparse = super::settings_value(&s, false).expect("sparse");
+        let sparse = super::settings_value(&s).expect("sparse");
         let tbl = sparse.as_table().expect("table");
         assert!(
             tbl.contains_key("crossfade_duration_secs"),
@@ -1203,7 +1197,7 @@ mod tests {
         use crate::types::toml_views::TomlViewPreferences;
         // All-default views prune to an empty table (no anchor — the migration
         // gate keys on [settings], so an empty [views] reads back as default).
-        let empty = super::views_value(&TomlViewPreferences::default(), false).expect("views");
+        let empty = super::views_value(&TomlViewPreferences::default()).expect("views");
         assert!(
             empty.as_table().expect("table").is_empty(),
             "all-default [views] must prune to nothing"
@@ -1215,7 +1209,7 @@ mod tests {
             queue_ascending: false,           // default true
             ..TomlViewPreferences::default()
         };
-        let sparse = super::views_value(&v, false).expect("views");
+        let sparse = super::views_value(&v).expect("views");
         let tbl = sparse.as_table().expect("table");
         assert!(tbl.contains_key("queue_sort"));
         assert!(tbl.contains_key("queue_ascending"));
@@ -1568,13 +1562,13 @@ volume_normalization = true
     #[test]
     fn sparse_settings_prunes_a_default_eq_mode_and_empty_band_list() {
         use crate::types::toml_settings::TomlSettings;
-        let v = super::settings_value(&TomlSettings::default(), false).expect("settings_value");
+        let v = super::settings_value(&TomlSettings::default()).expect("settings_value");
         let tbl = v.as_table().expect("table");
         assert!(!tbl.contains_key("eq_mode"), "default mode pruned");
         assert!(!tbl.contains_key("eq_bands"), "empty band list pruned");
 
         let s = parametric_settings();
-        let sparse = super::settings_value(&s, false).expect("sparse");
+        let sparse = super::settings_value(&s).expect("sparse");
         let tbl = sparse.as_table().expect("table");
         assert!(tbl.contains_key("eq_mode"), "non-default mode kept");
         assert_eq!(
@@ -1604,7 +1598,7 @@ volume_normalization = true
         super::insert_section(
             &mut doc,
             "settings",
-            &super::settings_value(&s, false).expect("value"),
+            &super::settings_value(&s).expect("value"),
         )
         .expect("insert");
         let text = doc.to_string();
@@ -1624,7 +1618,7 @@ volume_normalization = true
         super::insert_section(
             &mut again,
             "settings",
-            &super::settings_value(&back, false).expect("value"),
+            &super::settings_value(&back).expect("value"),
         )
         .expect("insert");
         assert_eq!(again.to_string(), text, "a re-save is the same text");
@@ -1649,7 +1643,7 @@ volume_normalization = true
     #[test]
     fn sparse_settings_prunes_an_empty_profile_list() {
         use crate::types::toml_settings::TomlSettings;
-        let v = super::settings_value(&TomlSettings::default(), false).expect("settings_value");
+        let v = super::settings_value(&TomlSettings::default()).expect("settings_value");
         let tbl = v.as_table().expect("table");
         assert!(
             !tbl.contains_key("eq_profiles"),
@@ -1657,7 +1651,7 @@ volume_normalization = true
         );
 
         let s = profile_settings();
-        let sparse = super::settings_value(&s, false).expect("sparse");
+        let sparse = super::settings_value(&s).expect("sparse");
         let tbl = sparse.as_table().expect("table");
         let profiles = tbl
             .get("eq_profiles")
@@ -1687,7 +1681,7 @@ volume_normalization = true
         super::insert_section(
             &mut doc,
             "settings",
-            &super::settings_value(&s, false).expect("value"),
+            &super::settings_value(&s).expect("value"),
         )
         .expect("insert");
         let text = doc.to_string();
@@ -1713,7 +1707,7 @@ volume_normalization = true
         super::insert_section(
             &mut again,
             "settings",
-            &super::settings_value(&back, false).expect("value"),
+            &super::settings_value(&back).expect("value"),
         )
         .expect("insert");
         assert_eq!(again.to_string(), text, "a re-save is the same text");
