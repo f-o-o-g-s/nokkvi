@@ -6598,28 +6598,55 @@ mod tests {
         assert!(decode_one_chunk(&mut decoder).is_none());
     }
 
-    /// N20: seek must NOT bump the source generation — the source URL is
-    /// unchanged, so renderer.seek recreates the primary stream under the same
-    /// generation (gated by the `seeking` flag + decode_loop.supersede). This
-    /// pins the invariant the corrected `bump_for_user_action` doc now
-    /// documents, so a future maintainer can't quietly add a spurious bump into
-    /// seek and invalidate the render/visualizer staleness gating mid-seek.
-    /// (The render-finalized blend gap bumps, but there `seek` finalizes the
-    /// blend and drops the seek; see the bug 13 test.)
+    /// A seek the engine refuses (here: nothing is loaded, so there is no
+    /// length to seek in) leaves the source generation alone. Bumped, the
+    /// playing song's own end signal would fail the staleness gate and the
+    /// queue would stop there. (`a_reopen_does_not_bump_the_source_generation`
+    /// holds the same for a seek that lands.)
     #[tokio::test]
-    async fn seek_preserves_source_generation() {
+    async fn a_refused_seek_leaves_the_source_generation_alone() {
         let mut engine = CustomAudioEngine::new();
         let before = engine.source_generation();
-        // Fresh engine has duration 0, so seek returns at its early guard
-        // without spawning a decode loop — but crucially without bumping the
-        // generation either (the abort path and the real seek path both leave
-        // it untouched by design).
         engine.seek(5_000).await;
-        assert_eq!(
-            engine.source_generation(),
-            before,
-            "seek must not bump the source generation",
-        );
+        assert_eq!(engine.source_generation(), before);
+    }
+
+    /// The renderer ran out of samples ("finished"). That is the song's end
+    /// when the decoder is at its end or the clock at the song's length. It
+    /// is no end while the decoder has more to read (a slow network's gap:
+    /// one hiccup once skipped to the next song) or in the middle of a seek,
+    /// which empties the ring itself.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_finished_song_ends_when_the_output_runs_dry() {
+        for (case, at_eof, clock_ms, seeking, ends) in [
+            ("a network gap", false, 60_000, false, false),
+            ("the decoder's end", true, 199_000, false, true),
+            ("the clock's end", false, 200_000, false, true),
+            ("a seek under way", true, 199_000, true, false),
+        ] {
+            let mut engine = CustomAudioEngine::new();
+            let completions = Arc::new(AtomicU32::new(0));
+            let counter = completions.clone();
+            engine.set_completion_callback(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            let mut decoder = staged_decoder(matching_format(), 200_000, "flac");
+            decoder.set_eof_for_test(at_eof);
+            *engine.decoder.lock().await = decoder;
+            engine.force_playing_for_test();
+            engine.renderer.lock().reset_position_with_offset(clock_ms);
+            engine.seeking.store(seeking, Ordering::Release);
+
+            let ended = engine.on_renderer_finished().await;
+
+            assert_eq!(ended, ends, "{case}");
+            assert_eq!(
+                completions.load(Ordering::SeqCst),
+                u32::from(ends),
+                "{case}"
+            );
+            assert_eq!(engine.immediate_playing(), !ends, "{case}");
+        }
     }
 
     /// Fade-completes-before-outgoing-EOF: when the renderer has already
@@ -11193,6 +11220,89 @@ mod tests {
         );
     }
 
+    /// A station stays silent until five seconds of it are buffered, even
+    /// when Play has already started the output, and then sounds.
+    #[tokio::test]
+    async fn a_station_sounds_once_five_seconds_are_buffered() {
+        // 48 kHz stereo.
+        const RATE: u32 = 96_000;
+        let target = samples_for_duration(RATE, RADIO_JITTER_PREBUFFER_MS);
+        let renderer = PlMutex::new(AudioRenderer::new());
+        let (_source, handle) = renderer.lock().force_primary_stream_for_test(target - 2);
+        let mut filled = false;
+
+        radio_jitter_prebuffer_step(&renderer, RATE, true, &mut filled);
+        assert!(handle.paused.load(Ordering::Acquire), "one frame short");
+        assert!(!filled);
+
+        renderer.lock().write_samples(&[0.0, 0.0]);
+        radio_jitter_prebuffer_step(&renderer, RATE, true, &mut filled);
+        assert!(!handle.paused.load(Ordering::Acquire), "it sounds");
+        assert!(filled);
+    }
+
+    /// A station that drops its listener and is reached again fills its five
+    /// seconds once more before it sounds; without them it drops out at every
+    /// late packet. The first connection carries over seven seconds, the second
+    /// under two, so the output stays paused on those.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_that_comes_back_fills_its_buffer_again() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // Close to a second of sound each.
+        let audio = |times| crate::audio::decoder::tests::transcode_body().repeat(times);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/live.mp3", listener.local_addr().unwrap());
+        let connections = Arc::new(AtomicU32::new(0));
+        let served = connections.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: X\r\n\
+                               Connection: close\r\n\r\n";
+                let _ = socket.write_all(headers.as_bytes()).await;
+                if served.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = socket.write_all(&audio(8)).await;
+                } else {
+                    let _ = socket.write_all(&audio(2)).await;
+                    // Stalled: the station keeps its listener.
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                }
+            }
+        });
+        // Wired to itself as the app's engine is: the renderer then knows a
+        // station from a song, whose dry ring it would pause by itself.
+        let wired = Arc::new(tokio::sync::Mutex::new(CustomAudioEngine::new()));
+        let mut engine = wired.lock().await;
+        engine.set_engine_reference(Arc::downgrade(&wired));
+        let mut mixer = engine.renderer.lock().install_detached_output_for_test();
+        engine.load_radio_stream(&url).await;
+        engine.play().await.expect("the station plays");
+        let handle = engine
+            .renderer
+            .lock()
+            .primary_stream_handle_for_test()
+            .expect("a stream");
+        let is_paused = || handle.paused.load(Ordering::Acquire);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+
+        // Play the first connection out; its end is reconnected after 2 s.
+        let mut ran_dry = false;
+        while connections.load(Ordering::SeqCst) < 2 {
+            assert!(std::time::Instant::now() < deadline, "it reconnects");
+            play_out(&mut mixer, 200);
+            ran_dry |= engine.renderer.lock().buffer_count() == 0;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(ran_dry, "the first connection was heard to its end");
+        while !is_paused() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let paused = is_paused();
+        engine.stop().await;
+        assert!(paused, "two seconds are not enough to sound again");
+    }
+
     /// A user who leaves a dropped station while the reconnect sleeps owns
     /// the engine from then on. When the backoff ends, the old loop must
     /// not reconnect the old station: it would stream it in the background
@@ -11507,6 +11617,24 @@ mod tests {
         );
     }
 
+    /// Quit ends the render thread and silences the stream, instead of
+    /// leaving both to the end of the process.
+    #[tokio::test]
+    async fn request_shutdown_ends_the_render_thread_and_the_sound() {
+        let mut engine = CustomAudioEngine::new();
+        let (_source, handle) = engine.renderer.lock().force_primary_stream_for_test(4_096);
+        engine.start_render_thread();
+        assert!(engine.render_thread.is_some());
+
+        engine.request_shutdown();
+
+        assert!(engine.render_thread.is_none(), "the thread was joined");
+        assert!(
+            handle.stopped.load(Ordering::Acquire),
+            "the stream is silent"
+        );
+    }
+
     /// Calling `request_shutdown` twice must not panic. The generation counter
     /// is monotonically increasing, the render-thread join is idempotent (join
     /// on a completed thread returns immediately, and `take()` on a consumed
@@ -11553,6 +11681,15 @@ mod tests {
 
     /// 44.1k stereo frame rate for the backpressure tests.
     const BP_FRAME_RATE: u32 = 88_200;
+
+    /// A crossfade longer than the usual cushion (the slider goes to 12 s)
+    /// gets a larger one, so the outgoing song doesn't run dry mid-blend.
+    #[test]
+    fn a_long_crossfade_gets_a_larger_cushion() {
+        let cushion = |crossfade_ms| compute_watermarks(96_000, crossfade_ms).0;
+        assert_eq!(cushion(5_000), cushion(0), "a short one fits the usual");
+        assert!(cushion(12_000) > cushion(0));
+    }
 
     #[test]
     fn backpressure_enters_at_high_watermark() {
@@ -12800,6 +12937,76 @@ mod tests {
         assert!(position.abs_diff(2_000) <= 100, "{position}");
     }
 
+    /// An ordinary crossfade, left to run out by itself: when the blend is
+    /// over the engine is told, once, and takes the new song over with its
+    /// clock. Untold, the title, the queue position and the scrobble stayed
+    /// on the old song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_blend_that_runs_out_by_itself_moves_on_to_the_new_song() {
+        let (engine, server, mut mixer) = engine_crossfading_the_clock().await;
+        let completions = install_callback_counter(&mut *engine.lock().await);
+        let renderer = engine.lock().await.renderer.clone();
+        pull_until(&mut mixer, &renderer, 8_000);
+
+        // In real time from here: the blend lasts 2 s, the new song 10 s, so
+        // no other end can move the song on before the deadline.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while completions.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            play_out(&mut mixer, 10);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let (source, position) = {
+            let e = engine.lock().await;
+            (e.source().to_owned(), e.position())
+        };
+        engine.lock().await.stop().await;
+
+        assert_eq!(completions.load(Ordering::SeqCst), 1);
+        assert_eq!(source, server.song_url("next"));
+        assert!((1_000..5_000).contains(&position), "{position}");
+    }
+
+    /// A decode loop that reaches its song's end just as another one replaces
+    /// it (here the user changed songs while it waited for the next song's
+    /// slot) says nothing about it: the end it signals would be the new
+    /// song's, which would stop or skip as soon as its buffer ran low.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replaced_decode_loop_does_not_signal_its_end() {
+        let (engine, _server, mut mixer) = engine_playing_the_clock(ClockReply::Raw).await;
+        let slot = engine.gapless.clone();
+        let held = slot.lock().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !engine.decoder.lock().await.is_eof() {
+            assert!(std::time::Instant::now() < deadline, "the song's end");
+            play_out(&mut mixer, 20);
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!engine.channels.decoder_eof.load(Ordering::Acquire));
+
+        engine.decode_loop.supersede();
+        drop(held);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        assert!(!engine.channels.decoder_eof.load(Ordering::Acquire));
+    }
+
+    /// A new source starts without the last station's title.
+    #[tokio::test]
+    async fn a_new_source_drops_the_last_stations_title() {
+        let mut engine = CustomAudioEngine::new();
+        engine.load_radio_stream("http://example.test/live").await;
+        *engine
+            .live_icy_metadata
+            .clone_arc()
+            .write()
+            .expect("the slot") = Some("Old Title".to_owned());
+
+        engine.load_radio_stream("http://example.test/other").await;
+
+        assert_eq!(engine.live_icy_metadata.get(), None);
+    }
+
     /// The ticket a reopening seek hands back, or a panic.
     fn reopen_ticket(begun: SeekBegun) -> ReopenTicket {
         match begun {
@@ -13454,11 +13661,12 @@ mod tests {
         assert!(!lost_again, "once");
     }
 
-    /// A stream that ends cleanly is the song's end, never a drop: no
-    /// request follows it.
+    /// A stream that ends cleanly is the song's end, never a drop, however
+    /// short of its length it is: no request follows it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_transcode_that_ends_cleanly_is_not_resumed() {
         let server = spawn_clock_server(ClockReply::Live).await;
+        server.end_live_answers_at(clock_bytes_through(5_000));
         let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
 
         let last = play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
@@ -13467,7 +13675,7 @@ mod tests {
         engine.lock().await.stop().await;
 
         assert_eq!(ended.load(Ordering::SeqCst), 1);
-        assert!(last >= CLOCK_MS - 5, "{last}");
+        assert!(last.abs_diff(5_000) <= 5, "{last}");
         assert_eq!(requests, 1, "nothing reopened");
         assert!(!lost);
     }

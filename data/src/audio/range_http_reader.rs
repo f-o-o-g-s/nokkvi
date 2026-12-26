@@ -1212,37 +1212,53 @@ mod tests {
         );
     }
 
-    /// Regression guard for the F4-class hazard: `Drop` stops the prefetch task
-    /// via `cancel()` + `abort()` — never a blocking join. This tests that exact
-    /// primitive (the two lines `Drop` runs) on a never-resolving task: it must
-    /// stop promptly, and awaiting it must not hang or park a worker.
-    ///
-    /// (We don't drop a full `RangeHttpReader` here: the two lines are what
-    /// `Drop` adds over the blocking client's own drop, which only joins the
-    /// client's thread and is unchanged from the pre-read-ahead reader.)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn cancel_and_abort_stops_prefetch_task_promptly() {
-        let cancel = CancellationToken::new();
-        let task_cancel = cancel.clone();
-        let handle = tokio::spawn(async move {
-            // Never finishes on its own; only cancellation/abort ends it.
-            loop {
-                tokio::select! {
-                    _ = task_cancel.cancelled() => return,
-                    _ = tokio::time::sleep(Duration::from_secs(3600)) => {}
-                }
-            }
+    /// A reader over ten chunks that has read into its second one, so its
+    /// background read-ahead runs, and the store that fills.
+    fn reader_reading_ahead(url: String) -> (RangeHttpReader, Arc<Mutex<ChunkStore>>) {
+        let mut reader = RangeHttpReader::new(url, CHUNK_SIZE * 10);
+        let store = Arc::clone(&reader.store);
+        let mut out = vec![0; CHUNK_SIZE as usize + 1];
+        tokio::task::block_in_place(|| {
+            reader.read_exact(&mut out).expect("into the second chunk");
+            reader.read_exact(&mut out[..1]).expect("one more byte");
         });
+        (reader, store)
+    }
 
-        // Exactly what Drop does — non-blocking, no join.
-        cancel.cancel();
-        handle.abort();
+    /// Playing through a file reads ahead in the background, so the next
+    /// chunks are there before playback needs them. Without it every chunk
+    /// was fetched when it ran out, and a slow network stuttered (issue #9).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn playing_through_a_file_reads_ahead() {
+        let (url, _served) =
+            spawn_chunk_server(ChunkReply::WellBehaved, body_of(CHUNK_SIZE as usize * 10)).await;
+        let (_reader, store) = reader_reading_ahead(url);
 
-        // Must end well under the 4s per-request timeout, proving no join/park.
-        let joined = tokio::time::timeout(Duration::from_millis(500), handle).await;
-        assert!(
-            joined.is_ok(),
-            "cancel()+abort() must stop the prefetch task promptly (never join)"
-        );
+        let ahead = 2..=PREFETCH_WINDOW_CHUNKS as u64 + 1;
+        let is_there = || ahead.clone().all(|chunk| store.lock().contains(chunk));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !is_there() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(is_there(), "the chunks after the one being read");
+    }
+
+    /// A skipped song's read-ahead stops with it. It holds the chunk store
+    /// for as long as it runs, and it never ends by itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dropping_the_reader_stops_its_read_ahead() {
+        let (url, _served) =
+            spawn_chunk_server(ChunkReply::WellBehaved, body_of(CHUNK_SIZE as usize * 10)).await;
+        let (reader, store) = reader_reading_ahead(url);
+        let store = Arc::downgrade(&{ store });
+        assert_eq!(store.strong_count(), 2, "the reader and its read-ahead");
+
+        drop(reader);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while store.strong_count() > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(store.strong_count(), 0, "the read-ahead runs on");
     }
 }

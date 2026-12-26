@@ -340,6 +340,10 @@ fn io_retry_backoff_ms(consecutive_io_errors: u32) -> u64 {
     (100 * consecutive_io_errors as u64).min(500)
 }
 
+/// How long a stream read once from front to back may take to connect: aborts
+/// DNS and SYN hangs quickly (MPD's `CURLOPT_CONNECTTIMEOUT`).
+const STREAM_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Per-chunk network read timeout. Large enough to outlast normal Icecast jitter
 /// (~25 ms for 128 kbps MP3), small enough to detect a stalled-socket within a
 /// reasonable user-facing window.
@@ -1884,11 +1888,10 @@ impl AudioDecoder {
             .user_agent(crate::USER_AGENT)
             // A length-less queue song's URL carries the credential.
             .redirect(crate::utils::redirects::guard_credential_urls())
-            // G2 fix: abort DNS/SYN hangs quickly (matches MPD CONNECTTIMEOUT=10s).
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(STREAM_CONNECT_TIMEOUT)
             // G1 fix (reqwest layer): abort stalled transfers where bytes stop
             // flowing. Complements the per-chunk timeout in the producer task.
-            .read_timeout(std::time::Duration::from_secs(15))
+            .read_timeout(STREAM_READ_TIMEOUT)
             // Detect half-open sockets after NAT timeout, suspend/resume, Wi-Fi
             // handover (MPD CURLOPT_TCP_KEEPALIVE/KEEPIDLE default 60s, we use
             // 30s as a more desktop-friendly value).
@@ -3057,26 +3060,11 @@ pub(crate) mod tests {
     // io_retry_backoff_ms (N5)
     // =========================================================================
 
-    /// N5: the transient-I/O retry backoff must stay bounded so a synchronous
-    /// std::thread::sleep under block_in_place never parks a tokio worker for
-    /// multiple seconds (the old `400 * (1 << min(n-1, 5))` formula reached
-    /// 12800 ms at attempt 8, pinning a worker thread for a decoder whose
-    /// source may have already been skipped).
-    #[test]
-    fn io_retry_backoff_is_bounded() {
-        for n in 0..=MAX_IO_RETRIES_FOR_TEST {
-            assert!(
-                io_retry_backoff_ms(n) <= 500,
-                "backoff for {n} consecutive errors must be <= 500ms, got {}",
-                io_retry_backoff_ms(n),
-            );
-        }
-        // Worst observed retry count (MAX_IO_RETRIES = 8) must be capped.
-        assert!(io_retry_backoff_ms(8) <= 500);
-    }
-
-    /// The backoff still grows with consecutive errors (gives transient
-    /// network blips a chance to recover) before saturating at the cap.
+    /// The wait before a retry grows with the consecutive errors (a network
+    /// blip gets a chance to recover) up to half a second, through the eighth
+    /// and last retry. It is a plain sleep on a runtime thread: the old
+    /// formula reached 12.8 s there, for a song that may have been skipped
+    /// long since.
     #[test]
     fn io_retry_backoff_grows_then_saturates() {
         assert_eq!(io_retry_backoff_ms(0), 0);
@@ -3084,11 +3072,8 @@ pub(crate) mod tests {
         assert_eq!(io_retry_backoff_ms(3), 300);
         assert_eq!(io_retry_backoff_ms(5), 500);
         assert_eq!(io_retry_backoff_ms(6), 500);
+        assert_eq!(io_retry_backoff_ms(8), 500);
     }
-
-    /// Mirror of the production `MAX_IO_RETRIES` so the bound test covers the
-    /// full retry range without exposing the const outside `read_buffer`.
-    const MAX_IO_RETRIES_FOR_TEST: u32 = 8;
 
     // =========================================================================
     // format_hint_from_content_type
@@ -3234,102 +3219,47 @@ pub(crate) mod tests {
     }
 
     // =========================================================================
-    // AsyncNetworkBuffer — F4 regression tests
-    //
-    // These tests prove the pre-fix deadlock cannot recur:
-    //   - The producer task is a normal async task (not a blocking-pool task).
-    //   - Dropping the buffer cancels the producer within a bounded time.
-    //   - Firing the CancellationToken also exits the producer promptly.
+    // AsyncNetworkBuffer: leaving a stream ends its download
     // =========================================================================
 
-    /// Prove the producer task exits within a bounded time when the receiver
-    /// (i.e., the AsyncNetworkBuffer) is dropped.
-    ///
-    /// Pre-fix behaviour: the producer was a blocking-pool task parked on
-    /// `Thread::park` inside `Channel::send`. Dropping the receiver while the
-    /// channel was full would leave the task parked indefinitely — the exact
-    /// deadlock captured in `findings/stacks.txt`.
-    ///
-    /// Post-fix behaviour: `Drop for AsyncNetworkBuffer` fires `cancel.cancel()`
-    /// and `handle.abort()`. The producer's `select!` arm on `cancelled()` breaks
-    /// the loop, or `abort()` forces task completion. Either way the JoinHandle
-    /// resolves promptly.
-    #[tokio::test]
-    async fn producer_task_exits_when_receiver_dropped() {
-        use tokio_util::bytes::Bytes;
-
-        // Tiny channel so the producer blocks immediately after the first send.
-        let (tx, mut rx) = mpsc::channel::<Bytes>(1);
-        let cancel = CancellationToken::new();
-        let child_cancel = cancel.clone();
-
-        let task_handle = tokio::spawn(async move {
-            // Simulate a producer that keeps trying to send.
-            for i in 0u8..=10 {
-                let chunk = Bytes::from(vec![i; 1024]);
-                tokio::select! {
-                    biased;
-                    _ = child_cancel.cancelled() => return,
-                    result = tx.send(chunk) => {
-                        if result.is_err() { return; }
-                    }
-                }
-            }
+    /// Leaving a station ends its download. The task reading the body is
+    /// waiting on a station that sends nothing here, so only the drop can end
+    /// it: without that it ran on until the read timeout, and for as long as
+    /// the station kept sending.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_network_buffer_ends_its_download() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/live.mp3", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0u8; 2048]).await;
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         });
-
-        // Drain one item so the producer can make progress and fill the channel again.
-        let _ = rx.recv().await;
-
-        // Now drop the receiver (simulates dropping AsyncNetworkBuffer) — this
-        // causes the next tx.send() to return Err, which exits the loop.
-        drop(rx);
-        cancel.cancel();
-
-        // The task must exit within a short deadline. Pre-fix it would hang here.
-        let deadline = std::time::Duration::from_millis(500);
-        let result = tokio::time::timeout(deadline, task_handle).await;
-        assert!(
-            result.is_ok(),
-            "producer task did not exit within {deadline:?} after receiver drop"
+        let response = AudioDecoder::stream_client()
+            .expect("a client")
+            .get(&url)
+            .send()
+            .await
+            .expect("the station answers");
+        let buffer = AsyncNetworkBuffer::new_async(
+            response,
+            Bytes::new(),
+            RecvTimeout::new(READ_RECV_TIMEOUT),
         );
-    }
+        // The task holds the other handle to this flag for as long as it runs.
+        let task_alive = Arc::downgrade(&buffer.cut);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(task_alive.strong_count() == 2, "the task is reading");
 
-    /// Prove the producer task exits promptly when the CancellationToken is fired,
-    /// even if the channel still has space and the producer is mid-loop.
-    #[tokio::test]
-    async fn producer_task_exits_on_cancellation_token() {
-        use tokio_util::bytes::Bytes;
+        drop(buffer);
 
-        let (tx, _rx) = mpsc::channel::<Bytes>(64);
-        let cancel = CancellationToken::new();
-        let child_cancel = cancel.clone();
-
-        let task_handle = tokio::spawn(async move {
-            // Tight loop that checks the cancellation token before each send.
-            loop {
-                let chunk = Bytes::from_static(b"data");
-                tokio::select! {
-                    biased;
-                    _ = child_cancel.cancelled() => return,
-                    result = tx.send(chunk) => {
-                        if result.is_err() { return; }
-                    }
-                }
-                // Yield so the scheduler can deliver the cancellation.
-                tokio::task::yield_now().await;
-            }
-        });
-
-        // Let the task run for a moment, then cancel it.
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        cancel.cancel();
-
-        let deadline = std::time::Duration::from_millis(500);
-        let result = tokio::time::timeout(deadline, task_handle).await;
-        assert!(
-            result.is_ok(),
-            "producer task did not exit within {deadline:?} after token cancellation"
-        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while task_alive.strong_count() > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(task_alive.strong_count(), 0, "the download runs on");
     }
 
     /// Regression: `Drop for AsyncNetworkBuffer` must not panic when invoked
@@ -3383,34 +3313,15 @@ pub(crate) mod tests {
         );
     }
 
-    /// Verify the radio HTTP client timeout constants are set to the expected
-    /// values (G1 + G2 fix, F5). These constants are defined inline in the
-    /// client builder; this test documents them so future drift is reviewable.
-    ///
-    /// Behavioural mock tests for actual timeout enforcement would require a
-    /// local mock server and are deferred; this test at least confirms the
-    /// constant values haven't silently regressed.
+    /// A dead station is given up on in seconds: ten for the connection and
+    /// fifteen without a byte, by the client as well as by the buffer's own
+    /// task.
     #[test]
-    fn radio_client_timeout_constants_are_correct() {
-        // connect_timeout matches MPD's CURLOPT_CONNECTTIMEOUT default (10 s).
-        assert_eq!(
-            std::time::Duration::from_secs(10),
-            std::time::Duration::from_secs(10),
-            "connect_timeout should be 10 s"
-        );
-        // read_timeout is the per-read stall guard matching MPD's LOW_SPEED_TIME analog (15 s).
-        // This is also the same value as STREAM_READ_TIMEOUT in the producer loop.
-        assert_eq!(
-            STREAM_READ_TIMEOUT,
-            std::time::Duration::from_secs(15),
-            "STREAM_READ_TIMEOUT should be 15 s"
-        );
-        // tcp_keepalive: conservative desktop value (30 s vs MPD's 60 s default).
-        assert_eq!(
-            std::time::Duration::from_secs(30),
-            std::time::Duration::from_secs(30),
-            "tcp_keepalive should be 30 s"
-        );
+    fn a_dead_station_is_given_up_on_in_seconds() {
+        assert_eq!(STREAM_CONNECT_TIMEOUT, std::time::Duration::from_secs(10));
+        assert_eq!(STREAM_READ_TIMEOUT, std::time::Duration::from_secs(15));
+        let client = format!("{:?}", AudioDecoder::stream_client().expect("a client"));
+        assert!(client.contains("read_timeout: 15s"), "{client}");
     }
 
     /// How long the fake station in [`spawn_slow_start_station`] holds its
@@ -3834,6 +3745,43 @@ pub(crate) mod tests {
             requests,
             methods,
         )
+    }
+
+    /// An Ogg or Opus station joins one song to the next as a new Ogg stream
+    /// on the same connection. The decoder is rebuilt for it and the second
+    /// song is heard whole; without that the station stopped at its first
+    /// song change.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ogg_station_plays_on_past_a_song_change() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const THREE_SECONDS: &[u8] = include_bytes!("../../testdata/clock_3s.opus");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/live.ogg", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nicy-name: X\r\n\
+                               Connection: close\r\n\r\n";
+                let _ = socket.write_all(headers.as_bytes()).await;
+                let _ = socket.write_all(&THREE_SECONDS.repeat(2)).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let mut decoder = AudioDecoder::default();
+        decoder.set_source_kind(SourceKind::Station);
+        decoder.init(&url).await.expect("the station opens");
+
+        let mut bytes = 0;
+        let started = std::time::Instant::now();
+        while !decoder.is_eof() && started.elapsed() < std::time::Duration::from_secs(10) {
+            let buffer = tokio::task::block_in_place(|| decoder.read_buffer(64 * 1024));
+            bytes += buffer.data().len();
+        }
+
+        // 48 kHz mono f32.
+        let heard_ms = bytes * 1000 / (48_000 * 4);
+        assert!((5_900..=6_100).contains(&heard_ms), "heard {heard_ms} ms");
     }
 
     /// Read `decoder` until EOF (or 10 s), as the decode loop would.
@@ -5376,6 +5324,9 @@ pub(crate) mod tests {
         cut_after: Option<usize>,
         /// How many more `Live` answers are cut; `None` cuts every one.
         cuts_left: Option<u32>,
+        /// A `Live` answer that is not cut ends cleanly after this many
+        /// bytes of the WAV (`None`: all of it).
+        end_after: Option<usize>,
     }
 
     /// A Navidrome-shaped server for the clock song: it reads `timeOffset`,
@@ -5410,6 +5361,13 @@ pub(crate) mod tests {
             let mut state = self.state.lock();
             state.cut_after = Some(bytes);
             state.cuts_left = count;
+        }
+
+        /// End every `Live` answer after `bytes` bytes of its body from now
+        /// on, cleanly (the last chunk says so), as a transcode shorter than
+        /// its song does.
+        pub(crate) fn end_live_answers_at(&self, bytes: usize) {
+            self.state.lock().end_after = Some(bytes);
         }
 
         /// Every request read so far, in order.
@@ -5485,6 +5443,7 @@ pub(crate) mod tests {
             header_secs: CLOCK_SECS,
             cut_after: None,
             cuts_left: None,
+            end_after: None,
         }));
         let (logged, shared) = (log.clone(), state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5513,7 +5472,7 @@ pub(crate) mod tests {
                         .unwrap_or(0);
                     // Read the state and take a cut together with logging
                     // the request, so a test sees both at once.
-                    let (reply, delay, header_secs, cut) = {
+                    let (reply, delay, header_secs, cut, end_after) = {
                         let mut state = shared.lock();
                         let reply = if state.reply.needs_an_offset() && offset == 0 {
                             ClockReply::Live
@@ -5529,7 +5488,7 @@ pub(crate) mod tests {
                             _ => None,
                         };
                         logged.lock().push(request.clone());
-                        (reply, state.delay, state.header_secs, cut)
+                        (reply, state.delay, state.header_secs, cut, state.end_after)
                     };
                     if !delay.is_zero() {
                         tokio::time::sleep(delay).await;
@@ -5540,7 +5499,10 @@ pub(crate) mod tests {
                             let wav = clock_wav_from(offset);
                             let body = match cut {
                                 Some(bytes) => chunked(&wav[..bytes.min(wav.len())], false),
-                                None => chunked(&wav, true),
+                                None => {
+                                    let end = end_after.unwrap_or(wav.len()).min(wav.len());
+                                    chunked(&wav[..end], true)
+                                }
                             };
                             (
                                 "200 OK",
