@@ -225,6 +225,9 @@ pub struct PlaybackState {
     /// ([`Self::playhead_secs`]): on a one-minute song a second is 23 px of a
     /// 1400 px bar.
     pub sought: Option<f32>,
+    /// Counts the times the playing song started again on its row, for what
+    /// has to tell one lap from the next (`Nokkvi::playhead`).
+    pub laps: u32,
     pub duration: u32,
     pub playing: bool,
     pub paused: bool,
@@ -381,6 +384,7 @@ impl Default for PlaybackState {
         Self {
             position: 0,
             sought: None,
+            laps: 0,
             duration: 0,
             playing: false,
             paused: false,

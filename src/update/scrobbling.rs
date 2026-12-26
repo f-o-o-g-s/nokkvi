@@ -426,9 +426,11 @@ impl Nokkvi {
             return Task::none();
         }
 
-        // A seek still out was aimed at the play before; no row change will
-        // tell the clock so.
+        // A seek still out was aimed at the play before, and so was the part
+        // of a second one left behind; no row change will tell the clock so.
         self.seek.release_clock();
+        self.playback.sought = None;
+        self.playback.laps = self.playback.laps.wrapping_add(1);
 
         // The next lap is prepared like any next track. The latch reopens on
         // a song or queue-row change and a lap is neither, so a lap joined

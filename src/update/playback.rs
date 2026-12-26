@@ -867,16 +867,19 @@ impl Nokkvi {
         // Whether the clock still rests at the target of a seek (see
         // `SeekState::target`). It was aimed at the song and the row the UI
         // showed, so it is over once either has moved on; a stop leaves
-        // nothing to land on, though the answer can take seconds yet.
+        // nothing to land on, though the answer can take seconds yet. The
+        // part of a second a landing left goes too: the clock can read the
+        // same second there.
         let row_changed =
             queue_tick && (song_changed || self.queue_current.entry_id != current_entry_id);
-        let next_took_over = row_changed && self.seek.song_changed();
-        if row_changed {
+        if row_changed || is_stopped {
             self.playback.sought = None;
         }
-        if is_stopped {
-            self.seek.release_clock();
-        }
+        let hold_ended = if is_stopped {
+            self.seek.stopped()
+        } else {
+            row_changed && self.seek.song_changed()
+        };
         let seek_out = self.seek.target().is_some();
 
         // Whether this update's POSITION is still current. A different seek
@@ -884,7 +887,7 @@ impl Nokkvi {
         // read and now, so `pos` names a place the playhead has already left;
         // under a seek still out, one the user has asked to leave (the epoch
         // can't tell: a tick dispatched after the seek carries it, and reads
-        // the engine before it lands). The next song's first tick is newer
+        // the engine before it lands). The tick that ends the hold is newer
         // than a clock left at the old song's target, whatever its epoch.
         //
         // Only the four position-derived effects are gated on it — the clock
@@ -892,16 +895,14 @@ impl Nokkvi {
         // Discord's timestamps. The rest of the update MUST still apply: a
         // held seek key bumps the epoch ~25 times a second while ticks arrive
         // 10 times a second, so a gate on the whole update would starve it
-        // completely. Every effect here is
-        // level-triggered, but "the next tick repeats it" is only true if some
-        // tick gets through, and under a sustained hold none would: the title,
-        // duration, artwork, queue highlight, lyrics and MPRIS metadata would
-        // freeze on the old track while the audio ran on, and — worse — the
-        // 80% gapless-prep trigger and the `gapless_preparing` latch reset
-        // would never fire, turning every boundary crossed during the hold
-        // into a hard cut.
-        let position_is_current =
-            next_took_over || (self.seek.epoch.accepts(seek_epoch) && !seek_out);
+        // completely. Every effect here is level-triggered, but "the next
+        // tick repeats it" is only true if some tick gets through, and under
+        // a sustained hold none would: the title, duration, artwork, queue
+        // highlight, lyrics and MPRIS metadata would freeze on the old track
+        // while the audio ran on, and — worse — the 80% gapless-prep trigger
+        // and the `gapless_preparing` latch reset would never fire, turning
+        // every boundary crossed during the hold into a hard cut.
+        let position_is_current = hold_ended || (self.seek.epoch.accepts(seek_epoch) && !seek_out);
 
         // Detect transition from playing to stopped (not paused)
         // This happens when the last track in the queue finishes naturally
@@ -1633,8 +1634,8 @@ impl Nokkvi {
         // defensive backstop rather than the primary anti-seek-fraud guard.
         // A RELATIVE seek cannot write the target ahead of time, so the
         // in-flight gate below covers it.
-        // A step is outstanding (a tick under an absolute seek never gets
-        // here): this tick read the engine before it landed (or between the
+        // A step is outstanding (no tick gets here while the clock is held at
+        // a place): this tick read the engine before it landed (or between the
         // engine finishing it and `SeekApplied` arriving), so its delta is
         // measured against a base the playhead has left. Resync the base,
         // credit nothing. `SeekApplied` writes the real landing point when it
@@ -2057,6 +2058,10 @@ impl Nokkvi {
         // Optimistic UI update: show "stopped" immediately
         self.playback.playing = false;
         self.playback.paused = false;
+        // Now, not at the stopped tick: a seek still reading from a slow
+        // server holds the engine, and a Play pressed before it lets go would
+        // get the place waiting behind it.
+        self.seek.stopped();
         // Reset visualizer to clear bars (stop should clear, not freeze like pause)
         if let Some(ref viz) = self.visualizer {
             viz.reset();
@@ -2852,6 +2857,14 @@ impl Nokkvi {
         // Stays AHEAD of the dispatch, and of the no-shell early return inside
         // it, because the target is known here and this write is the guard —
         // it must land whether or not the seek itself can be sent.
+        //
+        // A place past the end is the end (the `seek` verb takes any number):
+        // sent as it is, the engine would take it for a place in another
+        // song and drop it.
+        let val = match self.playback.duration {
+            0 => val,
+            secs => val.min(secs as f32),
+        };
         self.scrobble.last_position = val;
         self.dispatch_seek(crate::state::SeekRequest::Absolute(val))
     }
@@ -2886,10 +2899,10 @@ impl Nokkvi {
             return Task::none();
         }
         let send = self.seek.request(req);
-        // Now, whether the seek goes out or waits: the engine's answer is
-        // ~150 ms away (seconds for a stream the server has to open again),
-        // and a seek bar just let go would jump back to the old time until
-        // then.
+        // Now, whether the seek goes out or waits: the engine's answer is 30
+        // to 150 ms away (seconds when it has to read the music there from a
+        // slow server first), and a seek bar just let go would jump back to
+        // the old time until then.
         self.rest_clock_at_target();
         let Some(req) = send else {
             return Task::none();
@@ -2930,6 +2943,14 @@ impl Nokkvi {
     /// `landed` is the engine's position after the seek, so one it refused or
     /// dropped (a stopped engine, a server that didn't answer) hands the
     /// clock its real place back here.
+    ///
+    /// It can also be a place in a song that is gone. A seek within the file
+    /// reads it under the engine lock, and may then open the next track (it
+    /// cancelled a crossfade) before the answer gets here; a station can be
+    /// started meanwhile. The clock no longer waits for such a landing
+    /// ([`SeekState::awaited`]), and the tick at the end shows what plays.
+    ///
+    /// [`SeekState::awaited`]: crate::state::SeekState::awaited
     pub(crate) fn handle_seek_applied(&mut self, epoch: u64, landed: Option<f32>) -> Task<Message> {
         // A result from a seek the app has moved on from — the only producer
         // is a logout / session expiry clearing the cluster mid-flight. It
@@ -2941,6 +2962,7 @@ impl Nokkvi {
             return Task::none();
         }
 
+        let waited_for = self.seek.awaited().is_some();
         let next = self.seek.applied();
         // Bump before the writes below so a tick still in flight — one that
         // read the engine mid-seek — cannot overwrite them, and so the queued
@@ -2951,6 +2973,8 @@ impl Nokkvi {
             // The user has asked for another place since (the styles without
             // a handle seek on the press and again on the release), so this
             // landing is news to nobody.
+        } else if !waited_for {
+            tracing::debug!("A seek landed after its song was gone ({landed:?})");
         } else if let Some(landed) = landed {
             let landed = landed.max(0.0);
             // The anti-seek-fraud base: the next tick's delta is measured from
@@ -2984,7 +3008,20 @@ impl Nokkvi {
             length => target.min(length as f32),
         };
         self.playback.seek_to(target.max(0.0));
+        // A desktop that asks for `Position` gets the same place, though no
+        // tick may come until the seek lands. The signal waits for the
+        // landing, or for a tick that comes first (`announce_playhead`).
+        if let Some(ref conn) = self.mpris_connection
+            && (self.playback.playing || self.playback.paused)
+        {
+            conn.set_position(self.playhead_us());
+        }
         true
+    }
+
+    /// The clock as MPRIS counts it, in microseconds.
+    fn playhead_us(&self) -> i64 {
+        (f64::from(self.playback.playhead_secs()) * 1_000_000.0) as i64
     }
 
     /// Tell MPRIS where a seek put the clock.
@@ -3001,7 +3038,7 @@ impl Nokkvi {
         if floor_us == self.last_mpris_position_us {
             return;
         }
-        let exact_us = (f64::from(self.playback.playhead_secs()) * 1_000_000.0) as i64;
+        let exact_us = self.playhead_us();
         if let Some(ref conn) = self.mpris_connection
             && (self.playback.playing || self.playback.paused)
         {

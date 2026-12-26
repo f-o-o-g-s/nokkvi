@@ -820,9 +820,9 @@ impl PlaybackController {
     ///   so a burst of repeats accumulates instead of all landing on one
     ///   frozen base (the UI clock cannot move while a seek holds this lock).
     ///
-    /// The low clamp is [`offset_position_ms`]; the high clamp is the engine's
-    /// own `min(duration)`, so a jump past the end ends the track exactly as
-    /// dragging the slider there does.
+    /// The low clamp is [`offset_position_ms`]; the high clamp is the track's
+    /// length, so a jump past the end ends the track exactly as dragging the
+    /// slider there does.
     ///
     /// On a track that seeks by reopening its stream at an offset (a
     /// transcode nokkvi asked for, [`CustomAudioEngine::seek_reopens`]), every
@@ -848,9 +848,18 @@ impl PlaybackController {
         // A known length: a track is playing or paused (and no skip is
         // landing, which the seek below resolves first).
         let duration = engine.duration();
+        // The high clamp is made here, where a step past the end is known to
+        // be one: the engine takes a place past the track for another one's.
+        // A step back stops short of the end, a place that ends the song: a
+        // song longer than the engine's length for it plays on past that,
+        // and a step back can still land there.
+        let target = match duration {
+            0 => target,
+            _ if target < base => target.min(duration - 1),
+            _ => target.min(duration),
+        };
         if duration > 0 && engine.seek_reopens() {
-            // The engine's own `min(duration)` is the high clamp, as below.
-            let first = engine.defer_seek(target.min(duration));
+            let first = engine.defer_seek(target);
             drop(engine);
             if first {
                 let controller = self.clone();
@@ -860,7 +869,7 @@ impl PlaybackController {
                     }
                 });
             }
-            return Ok(target.min(duration));
+            return Ok(target);
         }
         let begun = engine.begin_seek(target).await;
         let (outcome, landed) = finish_begun_seek(&self.audio_engine, engine, begun).await;
@@ -1942,8 +1951,8 @@ async fn complete_skip_fade(
 
 /// Apply a signed second offset to a millisecond clock position, flooring at 0.
 ///
-/// The high end is deliberately NOT clamped here: the engine applies its own
-/// `min(duration)`, so a huge forward jump saturating to `u64::MAX` lands at
+/// The high end is deliberately NOT clamped here: the caller clamps to the
+/// track's length, so a huge forward jump saturating to `u64::MAX` lands at
 /// the end of the track and ends it the normal way. A non-finite delta casts
 /// to 0 (NaN) or a saturated bound (infinities) rather than wrapping.
 fn offset_position_ms(base_ms: u64, delta_seconds: f64) -> u64 {
@@ -2023,7 +2032,7 @@ mod tests {
     /// The relative-seek arithmetic, which is all of `seek_relative` that can
     /// be exercised without a server: a rewind past the start parks at 0, a
     /// zero delta stands still, and an absurd jump saturates rather than
-    /// wrapping (the engine's own `min(duration)` is the high clamp).
+    /// wrapping (`seek_relative` clamps it to the track's length).
     #[test]
     fn offset_position_floors_at_zero_and_saturates_high() {
         assert_eq!(offset_position_ms(30_000, 5.0), 35_000);
@@ -2035,7 +2044,7 @@ mod tests {
         assert_eq!(
             offset_position_ms(30_000, f64::MAX),
             30_000 + i64::MAX as u64,
-            "an absurd forward jump saturates the cast instead of wrapping; the engine \
+            "an absurd forward jump saturates the cast instead of wrapping; the caller \
              then clamps it to the duration"
         );
         assert_eq!(offset_position_ms(30_000, f64::NEG_INFINITY), 0);
@@ -3670,11 +3679,6 @@ mod tests {
         assert_eq!(left, None, "it ran once");
     }
 
-    /// A seek past the song's end ends it at once, and the completion then
-    /// loads the next song itself. A gapless prep started meanwhile (the UI
-    /// asks for one as soon as its clock reads past 80 %) only races that
-    /// load: the completion's stop throws it away, after the server already
-    /// started its transcode. So none is started once the track has ended.
     /// The id of the song the queue names as current.
     async fn queue_current(fx: &ClickFixture) -> Option<String> {
         let manager = fx.queue.queue_manager();
@@ -4198,6 +4202,11 @@ mod tests {
         Ok(())
     }
 
+    /// A seek past the song's end ends it at once, and the completion then
+    /// loads the next song itself. A gapless prep started meanwhile (the UI
+    /// asks for one as soon as its clock reads past 80 %) only races that
+    /// load: the completion's stop throws it away, after the server already
+    /// started its transcode. So none is started once the track has ended.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_seek_past_the_end_prepares_no_next_track() -> Result<()> {
         let server = spawn_clock_server(ClockReply::Live).await;
@@ -4226,6 +4235,506 @@ mod tests {
 
         assert!(!prepared, "no prep once the track has ended");
         assert_eq!(opened, 1, "the next song opens once, by the completion");
+        Ok(())
+    }
+
+    // =========================================================================
+    // A seek to the song's end, in a file the server sends whole
+    // =========================================================================
+
+    /// `songs` queued as FLAC files, whose reader refuses a seek to the last
+    /// frame, the first one playing from 4 s.
+    async fn flac_fixture(
+        server: &ClockServer,
+        songs: &[&str],
+    ) -> Result<(ClickFixture, rodio::mixer::MixerSource)> {
+        let songs = songs.iter().map(|id| flac_song(id)).collect();
+        let (fx, mixer) =
+            playing_clock_fixture_with(server, StreamQuality::default(), songs).await?;
+        assert_eq!(fx.playback.seek(4.0).await?, 4_000);
+        Ok((fx, mixer))
+    }
+
+    /// Follow the clock until the queue names `id` (up to 5 s), then 300 ms
+    /// more: every place it read, and whether the queue got there.
+    async fn follow_to(fx: &ClickFixture, id: &str) -> (Vec<u64>, bool) {
+        let mut read = Vec::new();
+        let mut arrived = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            read.push(fx.playback.audio_engine().lock().await.position());
+            if queue_current(fx).await.as_deref() == Some(id) {
+                let at = *arrived.get_or_insert_with(std::time::Instant::now);
+                if at.elapsed() > std::time::Duration::from_millis(300) {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        read.dedup();
+        (read, arrived.is_some())
+    }
+
+    /// The song the engine is on, by its stream URL, and whether it plays.
+    async fn engine_song(fx: &ClickFixture) -> (Option<String>, bool) {
+        let engine_arc = fx.playback.audio_engine();
+        let engine = engine_arc.lock().await;
+        let id = reqwest::Url::parse(engine.source()).ok().and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "id")
+                .map(|(_, id)| id.into_owned())
+        });
+        (id, engine.immediate_playing())
+    }
+
+    /// [`engine_song`] once it has settled. A song that plays on carries no
+    /// mark of an end a seek reached: left over, it would have every later
+    /// seek to the end ignored.
+    async fn settled_song(fx: &ClickFixture) -> (Option<String>, bool) {
+        let ended = fx
+            .playback
+            .audio_engine()
+            .lock()
+            .await
+            .track_ended_by_seek();
+        assert!(!ended, "the mark of an end is gone");
+        engine_song(fx).await
+    }
+
+    /// A drag to the very end ends the song there: the clock reads the end,
+    /// then the next song's start, and never the place the drag left. The
+    /// FLAC reader refuses a target at its last frame, and the song once
+    /// went on from the old place until the buffered second of it ran out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_goes_on_to_the_next_song() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            if prepared {
+                prepare_next(&fx).await;
+            }
+
+            let landed = fx.playback.seek(10.0).await?;
+            let (read, followed) = follow_to(&fx, "b").await;
+            let current = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            let the_end_or_the_next_start = |ms: &u64| [10_000, 0].contains(ms);
+            assert!(
+                the_end_or_the_next_start(&landed),
+                "prepared {prepared}: landed at {landed}"
+            );
+            assert!(
+                read.iter().all(the_end_or_the_next_start),
+                "prepared {prepared}: {read:?}"
+            );
+            assert!(followed, "prepared {prepared}: the queue moves on");
+            assert_eq!(current.as_deref(), Some("b"), "prepared {prepared}: once");
+            assert_eq!(on, (Some("b".to_owned()), true), "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// Repeat One: a seek to the end starts one new lap of the song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_under_repeat_one_is_one_lap() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (mut fx, _mixer) = flac_fixture(&server, &["a", "b"]).await?;
+            fx.playback
+                .set_repeat_mode(crate::types::queue::RepeatMode::Track)
+                .await;
+            if prepared {
+                prepare_next(&fx).await;
+            }
+
+            fx.playback.seek(10.0).await?;
+            // The old place's buffered second would delay the lap, not lose
+            // it: a short wait tells the two apart.
+            let lap = next_lap(&mut fx, std::time::Duration::from_secs(2)).await;
+            let again = next_lap(&mut fx, std::time::Duration::from_millis(400)).await;
+            let current = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert_eq!(lap.as_deref(), Some("a"), "prepared {prepared}");
+            assert_eq!(again, None, "prepared {prepared}: one lap");
+            assert_eq!(current.as_deref(), Some("a"), "prepared {prepared}");
+            assert_eq!(on, (Some("a".to_owned()), true), "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// Consume: the song a seek ended leaves the queue, and only that one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_consumes_the_one_song() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            assert!(fx.playback.toggle_consume().await);
+            if prepared {
+                prepare_next(&fx).await;
+            }
+
+            fx.playback.seek(10.0).await?;
+            let (_, followed) = follow_to(&fx, "b").await;
+            let current = queue_current(&fx).await;
+            let left = {
+                let manager = fx.queue.queue_manager();
+                let manager = manager.lock().await;
+                let rows = &manager.get_queue().rows;
+                rows.iter()
+                    .map(|row| row.song_id.clone())
+                    .collect::<Vec<_>>()
+            };
+            stop_engine(&fx).await;
+
+            assert!(followed, "prepared {prepared}: the queue moves on");
+            assert_eq!(current.as_deref(), Some("b"), "prepared {prepared}");
+            assert_eq!(left, ["b", "c"], "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// The last song, with nothing after it, stops as at its natural end:
+    /// the engine stopped, its clock at 0, the queue where it was.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_of_the_last_song_stops() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Flac).await;
+        let (fx, _mixer) = flac_fixture(&server, &["a"]).await?;
+        let (natural, _natural_mixer) = flac_fixture(&server, &["a"]).await?;
+
+        let landed = fx.playback.seek(10.0).await?;
+        end_track(&natural).await;
+        let mut ends = Vec::new();
+        for fixture in [&fx, &natural] {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while engine_song(fixture).await.1 && std::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let engine_arc = fixture.playback.audio_engine();
+            let engine = engine_arc.lock().await;
+            ends.push((
+                engine.playing(),
+                engine.immediate_paused(),
+                engine.position(),
+                fixture.queue.queue_manager().lock().await.current_index(),
+            ));
+        }
+
+        assert!([10_000, 0].contains(&landed), "landed at {landed}");
+        assert_eq!(ends[0], ends[1], "as at its natural end");
+        assert_eq!((ends[0].0, ends[0].1, ends[0].2), (false, false, 0));
+        Ok(())
+    }
+
+    /// Paused at the drag: playback stays paused at the end, on the same
+    /// song, for as long as it is left there. Play then goes on to the next
+    /// one from its start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_seek_to_the_end_waits_there_for_play() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            if prepared {
+                prepare_next(&fx).await;
+            }
+            fx.playback.play_pause().await?;
+
+            let landed = fx.playback.seek(10.0).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let waiting = {
+                let engine_arc = fx.playback.audio_engine();
+                let engine = engine_arc.lock().await;
+                (engine.immediate_paused(), engine.position())
+            };
+            let current = queue_current(&fx).await;
+            fx.playback.play_pause().await?;
+            let (read, followed) = follow_to(&fx, "b").await;
+            let after = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert_eq!(landed, 10_000, "prepared {prepared}");
+            assert_eq!(waiting, (true, 10_000), "prepared {prepared}: still paused");
+            assert_eq!(current.as_deref(), Some("a"), "prepared {prepared}");
+            assert!(followed, "prepared {prepared}: Play goes on");
+            assert!(
+                read.iter().all(|ms| [10_000, 0].contains(ms)),
+                "prepared {prepared}: {read:?}"
+            );
+            assert_eq!(after.as_deref(), Some("b"), "prepared {prepared}: once");
+            assert_eq!(on, (Some("b".to_owned()), true), "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// Seek Forward held into the end: the song ends once, and the repeats
+    /// that come before the next one plays leave the ended song alone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_seek_forward_ends_the_song_once() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            if prepared {
+                prepare_next(&fx).await;
+            }
+
+            // From 4 s over the end in one step: from any nearer, the decode
+            // loop can have read the rest and joined the next song by itself.
+            let mut landed = vec![fx.playback.seek_relative(7.0).await?];
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while queue_current(&fx).await.as_deref() == Some("a")
+                && std::time::Instant::now() < deadline
+            {
+                landed.push(fx.playback.seek_relative(1.0).await?);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let current = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert_eq!(landed[0], 10_000, "prepared {prepared}: {landed:?}");
+            assert_eq!(current.as_deref(), Some("b"), "prepared {prepared}");
+            assert_eq!(on, (Some("b".to_owned()), true), "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// The read-ahead has joined the next song, and the queue has yet to hear
+    /// of it, when a seek to the playing song's end gets the engine: that
+    /// song is over, and the end the seek would find is the next one's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_after_the_join_ends_nothing_more() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Flac).await;
+        let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+        prepare_next(&fx).await;
+        {
+            let engine_arc = fx.playback.audio_engine();
+            let mut engine = engine_arc.lock().await;
+            let before = engine.source_generation();
+            engine.seek(9_500).await;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while engine.source_generation() == before {
+                assert!(std::time::Instant::now() < deadline, "the join lands");
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            engine.seek(10_000).await;
+        }
+
+        let (_, followed) = follow_to(&fx, "b").await;
+        let current = queue_current(&fx).await;
+        let on = settled_song(&fx).await;
+        stop_engine(&fx).await;
+
+        assert!(followed, "the queue follows the join");
+        assert_eq!(current.as_deref(), Some("b"), "and stays there");
+        assert_eq!(on, (Some("b".to_owned()), true));
+        Ok(())
+    }
+
+    /// A seek back right after the seek to the end, before the next song
+    /// starts, plays the song on from there. The render thread has already
+    /// said that the song is over by then, and that word waits behind the
+    /// seek for the engine's lock: it is about the end the seek left.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_back_from_the_end_plays_on_from_there() -> Result<()> {
+        for prepared in [true, false] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            {
+                // A blend of the prepared song keeps the decode loop from
+                // joining it at once, and a stray end signal would start it.
+                let engine_arc = fx.playback.audio_engine();
+                let mut engine = engine_arc.lock().await;
+                engine.set_crossfade_duration(3);
+                engine.set_crossfade_enabled(prepared).await;
+            }
+            if prepared {
+                server.set_reply(ClockReply::Raw44k);
+                prepare_next(&fx).await;
+                server.set_reply(ClockReply::Flac);
+            }
+
+            let (at_the_end, back) = {
+                let engine_arc = fx.playback.audio_engine();
+                let mut engine = engine_arc.lock().await;
+                engine.seek(10_000).await;
+                let at_the_end = engine.position();
+                // The decode loop finds the end and the render thread
+                // signals it, while the lock is held.
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                engine.seek(2_000).await;
+                (at_the_end, engine.position())
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let (position, blending) = {
+                let engine_arc = fx.playback.audio_engine();
+                let engine = engine_arc.lock().await;
+                (engine.position(), engine.crossfade_live_for_test())
+            };
+            let current = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert_eq!((at_the_end, back), (10_000, 2_000), "prepared {prepared}");
+            assert_eq!(position, 2_000, "prepared {prepared}: nothing played yet");
+            assert!(!blending, "prepared {prepared}: no blend from the old end");
+            assert_eq!(current.as_deref(), Some("a"), "prepared {prepared}");
+            assert_eq!(on, (Some("a".to_owned()), true), "prepared {prepared}");
+        }
+        Ok(())
+    }
+
+    /// The server's length can be short of the file, and the song then plays
+    /// on past it. A step back there lands at that length at the latest,
+    /// which for a drag is the song's end: the step ended the song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_step_back_past_a_short_length_does_not_end_the_song() -> Result<()> {
+        for reply in [ClockReply::Raw, ClockReply::Flac] {
+            let server = spawn_clock_server(reply).await;
+            let mut songs = vec![flac_song("a"), flac_song("b")];
+            songs[0].duration = 5;
+            let (fx, mut mixer) =
+                playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+            let engine_arc = fx.playback.audio_engine();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while engine_arc.lock().await.position() < 7_000 {
+                assert!(std::time::Instant::now() < deadline, "{reply:?} plays on");
+                for _ in 0..50 * 96 {
+                    mixer.next();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(engine_arc.lock().await.duration(), 5_000, "precondition");
+
+            let landed = fx.playback.seek_relative(-1.0).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let current = queue_current(&fx).await;
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert_eq!(landed, 4_999, "{reply:?}");
+            assert_eq!(current.as_deref(), Some("a"), "{reply:?}");
+            assert_eq!(on, (Some("a".to_owned()), true), "{reply:?}");
+        }
+        Ok(())
+    }
+
+    /// Paused inside a blend into the next song, dragged to the end and back:
+    /// the drag ended the blend, which had taken the prepared song, and the
+    /// end asked for no new one. Going back does, by the epoch the UI's
+    /// latch reopens on, or the song's own end would be a hard cut.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_back_from_the_end_asks_for_the_next_song_again() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = ["a", "b", "c"].map(flac_song).to_vec();
+        let (fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        let engine_arc = fx.playback.audio_engine();
+        {
+            let mut engine = engine_arc.lock().await;
+            engine.set_crossfade_duration(3);
+            engine.set_crossfade_enabled(true).await;
+        }
+        prepare_next(&fx).await;
+        fx.playback.seek(7.5).await?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let engine = engine_arc.lock().await;
+            if engine.auto_crossfade_live() && !engine.is_next_track_prepared().await {
+                break;
+            }
+            drop(engine);
+            assert!(std::time::Instant::now() < deadline, "the blend starts");
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        fx.playback.pause().await?;
+
+        fx.playback.seek(10.0).await?;
+        let at_the_end = engine_arc.lock().await.next_track_epoch();
+        let prepared = engine_arc.lock().await.is_next_track_prepared().await;
+        fx.playback.seek(2.0).await?;
+        let back = engine_arc.lock().await.next_track_epoch();
+        assert!(!prepared, "precondition: the blend had taken it");
+        assert_ne!(back, at_the_end, "the latch reopens");
+        prepare_next(&fx).await;
+        fx.playback.seek(3.0).await?;
+        let on = engine_arc.lock().await.next_track_epoch();
+        let current = queue_current(&fx).await;
+        stop_engine(&fx).await;
+
+        assert_eq!(on, back, "a seek inside the song asks for nothing");
+        assert_eq!(current.as_deref(), Some("a"));
+        Ok(())
+    }
+
+    /// With Crossfade on, a seek to the end leaves nothing of the song to
+    /// blend out: the next one starts at its own start at full volume, not
+    /// faded in over silence. Whether it can join the stream (the same
+    /// format) or needs its own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_fires_no_crossfade() -> Result<()> {
+        for next in [ClockReply::Flac, ClockReply::Raw44k] {
+            let server = spawn_clock_server(ClockReply::Flac).await;
+            let (fx, _mixer) = flac_fixture(&server, &["a", "b", "c"]).await?;
+            {
+                let engine_arc = fx.playback.audio_engine();
+                let mut engine = engine_arc.lock().await;
+                engine.set_crossfade_duration(3);
+                engine.set_crossfade_enabled(true).await;
+            }
+            server.set_reply(next);
+            prepare_next(&fx).await;
+
+            fx.playback.seek(10.0).await?;
+            let mut blended = false;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while engine_song(&fx).await.0.as_deref() != Some("b")
+                && std::time::Instant::now() < deadline
+            {
+                let engine_arc = fx.playback.audio_engine();
+                blended |= engine_arc.lock().await.crossfade_live_for_test();
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            let followed = wait_for_current(&fx, "b").await;
+            blended |= fx
+                .playback
+                .audio_engine()
+                .lock()
+                .await
+                .crossfade_live_for_test();
+            let on = settled_song(&fx).await;
+            stop_engine(&fx).await;
+
+            assert!(!blended, "{next:?}: a blend from nothing");
+            assert!(followed, "{next:?}: the queue moves on");
+            assert_eq!(on, (Some("b".to_owned()), true), "{next:?}");
+        }
+        Ok(())
+    }
+
+    /// A place past the playing song's end is in another song: the seek was
+    /// asked for while a longer one played (a drag still waiting for its
+    /// turn when the user pressed Next). It leaves this one alone; ending it
+    /// there would skip the song the user went to.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_place_past_the_song_is_in_another_one() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Flac).await;
+        let (fx, _mixer) = flac_fixture(&server, &["a", "b"]).await?;
+
+        let landed = fx.playback.seek(168.0).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let position = fx.playback.audio_engine().lock().await.position();
+        let current = queue_current(&fx).await;
+        stop_engine(&fx).await;
+
+        assert_eq!((landed, position), (4_000, 4_000));
+        assert_eq!(current.as_deref(), Some("a"));
         Ok(())
     }
 }

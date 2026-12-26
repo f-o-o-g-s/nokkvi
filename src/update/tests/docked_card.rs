@@ -1364,7 +1364,10 @@ mod one_card {
     use iced::{Event, Point, mouse};
 
     use super::*;
-    use crate::widgets::marquee_text::loops_started;
+    use crate::{
+        app_message::PlaybackStateUpdate, update::tests::playback::make_playback_update,
+        widgets::marquee_text::loops_started,
+    };
 
     /// The owner's tall tile: the Queue over the card, no main pane.
     const TILE: &str = "col(95.2, queue, now-playing-card, line)";
@@ -1486,6 +1489,44 @@ mod one_card {
         }
     }
 
+    /// The next song starts under a held seek: the drag was a place in the
+    /// song before, so letting go sends nothing.
+    #[tokio::test]
+    async fn a_seek_held_into_the_next_song_is_not_sent() {
+        let renderers = [software_renderer().await, software_renderer().await];
+        let _guard = Look::shipped();
+        theme::set_seekbar_style(SeekbarStyle::Line);
+        for (next_row, renderer) in [0, 1].into_iter().zip(renderers) {
+            let mut app = playing(TILE, 564.0, 1406.0);
+            let _ = app.handle_playback_state_updated(make_playback_update());
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let at = |x: f32| Point::new(x, 1336.0);
+            let moved = |x: f32| Event::Mouse(mouse::Event::CursorMoved { position: at(x) });
+            let left = mouse::Button::Left;
+            ui.send(moved(80.0), at(80.0));
+            let pressed = ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at(80.0));
+            assert!(pressed.iter().any(|message| message.contains("Seek(")));
+            ui.send(moved(250.0), at(250.0));
+
+            let _ = ui.app.handle_playback_state_updated(PlaybackStateUpdate {
+                position: 1,
+                position_ms: 1_000,
+                song_id: Some(format!("song_{}", next_row + 1)),
+                current_index: Some(next_row),
+                current_entry_id: Some(next_row as u64),
+                ..make_playback_update()
+            });
+            ui.send(moved(251.0), at(251.0));
+            let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at(251.0));
+
+            assert_eq!(
+                sent.iter().any(|message| message.contains("Seek(")),
+                next_row == 0,
+                "row {next_row}: {sent:?}"
+            );
+        }
+    }
+
     /// A held seek goes on where the hand strays over the card's buttons: it
     /// lands under the pointer wherever over the card it is let go. The button
     /// there took the pointer, and the drag stood still.
@@ -1510,10 +1551,10 @@ mod one_card {
                     let at = Point::new(x, y);
                     ui.send(Event::Mouse(mouse::Event::CursorMoved { position: at }), at);
                     if step == 0 {
-                        ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+                        sent = ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
                     }
                     if step + 1 == by.len() {
-                        sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+                        sent.extend(ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at));
                     }
                 }
                 sent.into_iter().rfind(|message| message.contains("Seek("))
@@ -1563,8 +1604,8 @@ mod one_card {
             let seeks = |ui: &mut Ui, y: f32| {
                 let at = Point::new(width / 2.0, y);
                 ui.send(moved(at), at);
-                ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
-                let sent = ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
+                let sent = ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+                ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at);
                 sent.iter().any(|message| message.contains("Seek("))
             };
             let y = (570..696)

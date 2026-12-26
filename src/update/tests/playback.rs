@@ -1847,6 +1847,7 @@ fn seek_applied_publishes_the_landed_position() {
     let mut app = test_app();
     app.playback.position = 10;
     app.scrobble.last_position = 10.0;
+    let _ = app.seek.request(crate::state::SeekRequest::Relative(32.5));
     let epoch = app.seek.epoch.current();
 
     let _ = app.handle_seek_applied(app.seek.epoch.current(), Some(42.5));
@@ -2083,6 +2084,7 @@ fn a_landed_seek_stores_the_whole_second_floor_for_the_tick_heuristic() {
     let mut app = test_app();
     app.playback.playing = true;
     app.last_mpris_position_us = 0;
+    let _ = app.seek.request(crate::state::SeekRequest::Relative(5.0));
 
     let _ = app.handle_seek_applied(app.seek.epoch.current(), Some(42.5));
 

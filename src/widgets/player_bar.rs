@@ -3495,7 +3495,7 @@ pub(crate) mod mode_descriptor_tests {
         CULL_ORDER, KEBAB_GROUPS, ModeFace, ModeId, PlayerBarLayout, PlayerBarMessage,
         PlayerBarViewData, capsule_scrub_labels, inline_modes, kebab_rows, mode_descriptor,
     };
-    use crate::widgets::progress_bar::{Motion, Playhead};
+    use crate::widgets::progress_bar::{Motion, PlayId, Playhead};
 
     const BP_OFF: crate::state::BitPerfectStatus = crate::state::BitPerfectStatus::Off;
 
@@ -3508,6 +3508,7 @@ pub(crate) mod mode_descriptor_tests {
             playhead: Playhead {
                 secs: 0.0,
                 motion: Motion::Resting,
+                play: PlayId::default(),
             },
             playback_duration: 0,
             playback_playing: false,

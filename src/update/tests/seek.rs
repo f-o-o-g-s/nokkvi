@@ -14,7 +14,7 @@ use crate::{
     },
     widgets::{
         PlayerBarMessage,
-        progress_bar::{Motion, Playhead},
+        progress_bar::{Motion, PlayId, Playhead},
     },
 };
 
@@ -38,7 +38,7 @@ async fn playing() -> Fixture {
     let _ = app.handle_playback_state_updated(tick(&app, 10));
     let mut fixture = Fixture { app, db_path };
     let app = &mut fixture.app;
-    assert_eq!(app.playhead(), running(10.0), "precondition");
+    assert_eq!(clock(app), running(10.0), "precondition");
     app.scrobble.listening_time = 5.0;
     app.last_mpris_position_us = 10_000_000;
     fixture
@@ -59,10 +59,19 @@ fn land(app: &mut Nokkvi, landed: f32) {
     let _ = app.handle_seek_applied(app.seek.epoch.current(), Some(landed));
 }
 
+/// The playhead, whichever play it is in.
+fn clock(app: &Nokkvi) -> Playhead {
+    Playhead {
+        play: PlayId::default(),
+        ..app.playhead()
+    }
+}
+
 fn running(secs: f32) -> Playhead {
     Playhead {
         secs,
         motion: Motion::Running,
+        play: PlayId::default(),
     }
 }
 
@@ -70,6 +79,7 @@ fn resting(secs: f32) -> Playhead {
     Playhead {
         secs,
         motion: Motion::Resting,
+        play: PlayId::default(),
     }
 }
 
@@ -77,6 +87,7 @@ fn seeking(secs: f32) -> Playhead {
     Playhead {
         secs,
         motion: Motion::Seeking,
+        play: PlayId::default(),
     }
 }
 
@@ -89,7 +100,7 @@ async fn letting_go_of_the_seek_bar_moves_the_clock_in_the_same_update() {
 
     let _ = app.update(Message::PlayerBar(PlayerBarMessage::Seek(90.8)));
 
-    assert_eq!(app.playhead(), seeking(90.8), "the bar");
+    assert_eq!(clock(app), seeking(90.8), "the bar");
     assert_eq!(app.playback.position, 90, "the times, `nokkvi status`");
     assert_eq!(app.scrobble.last_position, 90.8, "no credit for the jump");
     assert_eq!(app.scrobble.listening_time, 5.0);
@@ -108,7 +119,7 @@ async fn a_tick_read_before_the_seek_lands_leaves_the_clock_at_the_target() {
 
     for secs in [10, 11] {
         let _ = app.handle_playback_state_updated(tick(app, secs));
-        assert_eq!(app.playhead(), seeking(90.8), "tick at {secs}");
+        assert_eq!(clock(app), seeking(90.8), "tick at {secs}");
         assert_eq!(app.playback.position, 90, "tick at {secs}");
         assert_eq!(app.scrobble.last_position, 90.8, "tick at {secs}");
         assert_eq!(app.scrobble.listening_time, 5.0, "tick at {secs}");
@@ -127,16 +138,16 @@ async fn the_landing_keeps_its_part_of_a_second_until_the_next_one() {
     let _ = app.handle_seek(90.8);
 
     land(app, 90.799);
-    assert_eq!(app.playhead(), running(90.799));
+    assert_eq!(clock(app), running(90.799));
     assert_eq!(app.scrobble.last_position, 90.799);
 
     let _ = app.handle_playback_state_updated(tick(app, 90));
-    assert_eq!(app.playhead(), running(90.799), "still second 90");
+    assert_eq!(clock(app), running(90.799), "still second 90");
     let _ = app.handle_playback_state_updated(tick(app, 91));
-    assert_eq!(app.playhead(), running(91.0));
+    assert_eq!(clock(app), running(91.0));
     // Back in second 90 by another way (a lap): the old seek says nothing.
     let _ = app.handle_playback_state_updated(tick(app, 90));
-    assert_eq!(app.playhead(), running(90.0));
+    assert_eq!(clock(app), running(90.0));
 }
 
 /// The seconds heard around a seek are credited, the jump is not.
@@ -186,16 +197,71 @@ async fn the_next_song_takes_the_clock_from_a_seek_still_out() {
             let _ = app.handle_seek(90.8);
             let update = if current { tick(app, 1) } else { before };
             let _ = app.handle_playback_state_updated(next(update));
-            assert_eq!(app.playhead(), running(1.0), "{name}, current: {current}");
+            assert_eq!(clock(app), running(1.0), "{name}, current: {current}");
 
             let _ = app.handle_playback_state_updated(next(tick(app, 2)));
-            assert_eq!(app.playhead(), running(2.0), "{name}, current: {current}");
+            assert_eq!(clock(app), running(2.0), "{name}, current: {current}");
             assert!(app.seek.in_flight(), "the answer can take seconds yet");
 
-            // The engine dropped the seek with its song.
-            land(app, 2.4);
-            assert_eq!(app.playhead(), running(2.4), "{name}, current: {current}");
+            land(app, 90.8);
+            assert_eq!(clock(app), running(2.0), "{name}, current: {current}");
             assert!(!app.seek.in_flight());
+        }
+    }
+}
+
+/// The answer of a seek can hold the old song's time and still come after
+/// the next one's first tick: a seek within the file reads its place under
+/// the engine lock, and may then open the next track before it answers. (A
+/// reopened transcode's is dropped with its song, and answers with the new
+/// one's place.) No clock is waiting for it any more, so it moves none.
+#[tokio::test]
+async fn a_landing_after_its_song_is_gone_says_nothing() {
+    type Leave = fn(&mut Nokkvi);
+    let next_song: Leave = |app| {
+        let update = PlaybackStateUpdate {
+            song_id: Some("song_2".to_owned()),
+            current_index: Some(1),
+            current_entry_id: Some(1),
+            ..tick(app, 0)
+        };
+        let _ = app.handle_playback_state_updated(update);
+    };
+    let started_again: Leave = |app| {
+        let _ = app.handle_scrobble_song_started_again("song_1".to_owned());
+        let _ = app.handle_playback_state_updated(tick(app, 0));
+    };
+    let station: Leave = |app| {
+        let crate::state::ActivePlayback::Radio(radio) = radio_playing("r1") else {
+            panic!("a station");
+        };
+        let _ = app.start_station(radio.station, "test");
+    };
+    for (name, leave) in [
+        ("the next song", next_song),
+        ("the same song again", started_again),
+        ("a station", station),
+    ] {
+        for step in [false, true] {
+            let mut fixture = playing().await;
+            let app = &mut fixture.app;
+            let _ = if step {
+                app.handle_seek_relative(80.8)
+            } else {
+                app.handle_seek(90.8)
+            };
+            leave(app);
+            app.last_mpris_position_us = 0;
+            let base = app.scrobble.last_position;
+
+            land(app, 90.8);
+
+            let case = format!("{name}, step: {step}");
+            assert_eq!(app.playhead().secs, 0.0, "{case}: the bar");
+            assert_eq!(app.playback.position, 0, "{case}: the times");
+            assert_eq!(app.scrobble.last_position, base, "{case}: the base");
+            assert_eq!(app.last_mpris_position_us, 0, "{case}: MPRIS");
+            assert!(!app.seek.in_flight(), "{case}: the next seek can go out");
         }
     }
 }
@@ -216,7 +282,7 @@ async fn a_seek_still_waiting_behind_another_goes_with_its_song() {
     land(app, 0.2);
 
     assert!(!app.seek.in_flight(), "nothing is sent after it");
-    assert_eq!(app.playhead(), running(0.2));
+    assert_eq!(clock(app), running(0.0));
 }
 
 /// The same song starting over is no row change: the backend says so.
@@ -229,7 +295,7 @@ async fn a_lap_takes_the_clock_from_a_seek_still_out() {
     let _ = app.handle_scrobble_song_started_again("song_1".to_owned());
     let _ = app.handle_playback_state_updated(tick(app, 0));
 
-    assert_eq!(app.playhead(), running(0.0));
+    assert_eq!(clock(app), running(0.0));
 }
 
 #[tokio::test]
@@ -251,16 +317,19 @@ async fn a_station_takes_the_clock_from_a_seek_still_out() {
         duration: 0,
         ..tick(app, 3)
     });
-    assert_eq!(app.playhead(), running(3.0));
+    assert_eq!(clock(app), running(3.0));
 }
 
-/// The engine's own clamp, ahead of its answer.
+/// `nokkvi seek 900` on a 3:20 song asks for its end: the engine takes a
+/// place well past the playing song for one in another song, and drops it.
 #[tokio::test]
-async fn a_seek_past_the_end_rests_at_the_end() {
+async fn a_seek_past_the_end_goes_to_the_end() {
     let mut fixture = playing().await;
     let app = &mut fixture.app;
     let _ = app.handle_seek(900.0);
-    assert_eq!(app.playhead(), seeking(200.0));
+    assert_eq!(clock(app), seeking(200.0));
+    assert_eq!(app.seek.target(), Some(200.0), "what goes out");
+    assert_eq!(app.scrobble.last_position, 200.0);
 }
 
 /// The styles without a handle seek on the press and again on the release:
@@ -270,22 +339,22 @@ async fn a_landing_with_another_place_waiting_shows_the_one_waiting() {
     let mut fixture = playing().await;
     let app = &mut fixture.app;
     let _ = app.handle_seek(30.0);
-    assert_eq!(app.playhead(), seeking(30.0));
+    assert_eq!(clock(app), seeking(30.0));
     let _ = app.handle_seek(90.8);
-    assert_eq!(app.playhead(), seeking(90.8), "the release, at once");
+    assert_eq!(clock(app), seeking(90.8), "the release, at once");
 
     land(app, 30.0);
-    assert_eq!(app.playhead(), seeking(90.8), "the press landed");
+    assert_eq!(clock(app), seeking(90.8), "the press landed");
     assert!(app.seek.in_flight(), "the release is on its way");
     assert_eq!(
         app.last_mpris_position_us, 10_000_000,
         "no `Seeked` for a place already left"
     );
     let _ = app.handle_playback_state_updated(tick(app, 30));
-    assert_eq!(app.playhead(), seeking(90.8));
+    assert_eq!(clock(app), seeking(90.8));
 
     land(app, 90.8);
-    assert_eq!(app.playhead(), running(90.8));
+    assert_eq!(clock(app), running(90.8));
     assert!(!app.seek.in_flight());
 }
 
@@ -297,29 +366,28 @@ async fn a_step_waiting_behind_a_seek_moves_the_clock_when_it_lands() {
     let app = &mut fixture.app;
     let _ = app.handle_seek(30.0);
     let _ = app.handle_seek_relative(5.0);
-    assert_eq!(app.playhead(), seeking(30.0));
+    assert_eq!(clock(app), seeking(30.0));
 
     land(app, 30.0);
-    assert_eq!(app.playhead(), resting(30.0));
+    assert_eq!(clock(app), resting(30.0));
     assert!(app.seek.in_flight(), "the step is on its way");
     land(app, 35.1);
-    assert_eq!(app.playhead(), running(35.1));
+    assert_eq!(clock(app), running(35.1));
 }
 
 /// A held key's steps name no place, so the ticks keep the clock meanwhile
-/// and each landing is exact. The fill waits for it: on a transcode the
-/// ticks read the step's place for as long as the server takes to open the
-/// stream there, and a fill that ran on from it would have to come back.
+/// (this one read the engine after the step, ahead of its answer) and each
+/// landing is exact. The fill rests until the answer.
 #[tokio::test]
 async fn the_ticks_keep_the_clock_under_a_step() {
     let mut fixture = playing().await;
     let app = &mut fixture.app;
     let _ = app.handle_seek_relative(5.0);
-    assert_eq!(app.playhead(), resting(10.0));
+    assert_eq!(clock(app), resting(10.0));
     let _ = app.handle_playback_state_updated(tick(app, 15));
-    assert_eq!(app.playhead(), resting(15.0));
+    assert_eq!(clock(app), resting(15.0));
     land(app, 15.3);
-    assert_eq!(app.playhead(), running(15.3));
+    assert_eq!(clock(app), running(15.3));
 }
 
 /// The place a seek left the last song at is nothing to the next one, also
@@ -330,7 +398,7 @@ async fn the_next_song_starts_at_its_own_second() {
     let app = &mut fixture.app;
     let _ = app.handle_seek(0.8);
     land(app, 0.8);
-    assert_eq!(app.playhead(), running(0.8), "precondition");
+    assert_eq!(clock(app), running(0.8), "precondition");
 
     let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
         song_id: Some("song_2".to_owned()),
@@ -338,7 +406,7 @@ async fn the_next_song_starts_at_its_own_second() {
         current_entry_id: Some(1),
         ..tick(app, 0)
     });
-    assert_eq!(app.playhead(), running(0.0));
+    assert_eq!(clock(app), running(0.0));
 }
 
 /// A refused seek answers with the place the engine never left; one that
@@ -349,7 +417,7 @@ async fn a_seek_that_moved_nothing_gives_the_clock_back() {
     let app = &mut fixture.app;
     let _ = app.handle_seek(90.8);
     land(app, 12.3);
-    assert_eq!(app.playhead(), running(12.3), "refused");
+    assert_eq!(clock(app), running(12.3), "refused");
     assert_eq!(app.playback.position, 12);
 
     // The tick a failure asks for finds the target's own second.
@@ -357,7 +425,7 @@ async fn a_seek_that_moved_nothing_gives_the_clock_back() {
     let _ = app.handle_seek_applied(app.seek.epoch.current(), None);
     assert_ne!(app.playhead().motion, Motion::Seeking);
     let _ = app.handle_playback_state_updated(tick(app, 90));
-    assert_eq!(app.playhead(), running(90.0), "failed");
+    assert_eq!(clock(app), running(90.0), "failed");
 }
 
 #[tokio::test]
@@ -370,15 +438,15 @@ async fn a_seek_while_paused_lands_and_stays() {
         ..tick(app, secs)
     };
     let _ = app.handle_playback_state_updated(paused(app, 10));
-    assert_eq!(app.playhead(), resting(10.0));
+    assert_eq!(clock(app), resting(10.0));
 
     let _ = app.handle_seek(90.8);
     let _ = app.handle_playback_state_updated(paused(app, 10));
-    assert_eq!(app.playhead(), seeking(90.8));
+    assert_eq!(clock(app), seeking(90.8));
     land(app, 90.8);
-    assert_eq!(app.playhead(), resting(90.8));
+    assert_eq!(clock(app), resting(90.8));
     let _ = app.handle_playback_state_updated(paused(app, 90));
-    assert_eq!(app.playhead(), resting(90.8));
+    assert_eq!(clock(app), resting(90.8));
 }
 
 /// A Stop during a seek that waits for the server (a reopened transcode):
@@ -393,7 +461,65 @@ async fn a_stop_takes_the_clock_from_a_seek_still_out() {
         playing: false,
         ..tick(app, 0)
     });
-    assert_eq!(app.playhead(), resting(0.0));
+    assert_eq!(clock(app), resting(0.0));
+}
+
+/// Stop during a drag on a slow stream, the release still waiting behind the
+/// press: it is not sent, or it would show on the stopped clock, and move
+/// the song a Play has started since.
+#[tokio::test]
+async fn a_stop_drops_a_place_still_waiting() {
+    let stopped = |app: &Nokkvi| PlaybackStateUpdate {
+        playing: false,
+        ..tick(app, 0)
+    };
+    // The press answers before the engine gets to the Stop.
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    let _ = app.handle_seek(30.0);
+    let _ = app.handle_seek(90.8);
+    let _ = app.handle_stop();
+    land(app, 30.0);
+    assert!(!app.seek.in_flight(), "nothing goes into the next Play");
+    assert_eq!(app.playback.position, 90, "no hop to the press");
+    let _ = app.handle_playback_state_updated(stopped(app));
+    assert_eq!(clock(app), resting(0.0));
+
+    // Or after, and the stop came by a tick (the queue ended).
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    let _ = app.handle_seek(30.0);
+    let _ = app.handle_seek(90.8);
+    let _ = app.handle_playback_state_updated(stopped(app));
+    assert_eq!(clock(app), resting(0.0));
+    land(app, 30.0);
+    assert!(!app.seek.in_flight(), "nothing goes into the next Play");
+    assert_eq!(clock(app), resting(0.0), "no flash");
+}
+
+/// Both clocks read 0:00 here, so the second alone does not tell.
+#[tokio::test]
+async fn a_stop_and_a_restart_start_at_their_own_second() {
+    let at_the_top = |app: &mut Nokkvi| {
+        let _ = app.handle_seek(0.8);
+        land(app, 0.8);
+        assert_eq!(clock(app), running(0.8), "precondition");
+    };
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    at_the_top(app);
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        playing: false,
+        ..tick(app, 0)
+    });
+    assert_eq!(clock(app), resting(0.0), "stopped");
+
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    at_the_top(app);
+    let _ = app.handle_scrobble_song_started_again("song_1".to_owned());
+    let _ = app.handle_playback_state_updated(tick(app, 0));
+    assert_eq!(clock(app), running(0.0), "started again");
 }
 
 #[tokio::test]
@@ -403,9 +529,9 @@ async fn a_logout_forgets_the_seek_and_its_clock() {
     let _ = app.handle_seek(0.8);
     let sent_under = app.seek.epoch.current();
     let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
-    assert_eq!(app.playhead(), resting(0.0));
+    assert_eq!(clock(app), resting(0.0));
     let _ = app.handle_seek_applied(sent_under, Some(0.8));
-    assert_eq!(app.playhead(), resting(0.0), "the late answer");
+    assert_eq!(clock(app), resting(0.0), "the late answer");
 }
 
 #[tokio::test]
@@ -414,12 +540,12 @@ async fn a_seek_that_cannot_be_sent_moves_no_clock() {
     let app = &mut fixture.app;
     app.playback.seekable = false;
     let _ = app.handle_seek(90.8);
-    assert_eq!(app.playhead(), running(10.0), "a live transcode");
+    assert_eq!(clock(app), running(10.0), "a live transcode");
 
     app.playback.seekable = true;
     app.active_playback = radio_playing("r1");
     let _ = app.handle_seek(90.8);
-    assert_eq!(app.playhead(), running(10.0), "a station");
+    assert_eq!(clock(app), running(10.0), "a station");
 
     // Without a session no answer would ever free the clock.
     let mut bare = test_app();
@@ -460,9 +586,84 @@ async fn previous_reads_the_place_just_asked_for() {
 
     let _ = app.handle_seek(2.0);
     let _ = app.handle_prev_track();
-    assert_eq!(app.playhead(), seeking(2.0), "steps back, no rewind");
+    assert_eq!(clock(app), seeking(2.0), "steps back, no rewind");
 
     let _ = app.handle_seek(90.0);
     let _ = app.handle_prev_track();
-    assert_eq!(app.playhead(), seeking(0.0), "rewinds");
+    assert_eq!(clock(app), seeking(0.0), "rewinds");
+}
+
+/// The bars end a drag when the row changes under it, so the playhead names
+/// the play it is in: a new row or lap is another one, and nothing else is.
+#[tokio::test]
+async fn the_playhead_names_the_play_it_is_in() {
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    let first = app.playhead().play;
+    assert_eq!(first.row, Some(0));
+
+    let _ = app.handle_seek(90.8);
+    land(app, 90.8);
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        paused: true,
+        playing: false,
+        ..tick(app, 91)
+    });
+    assert_eq!(app.playhead().play, first, "a seek and a pause");
+
+    let _ = app.handle_scrobble_song_started_again("song_1".to_owned());
+    let lap = app.playhead().play;
+    assert_eq!(lap.row, first.row, "a lap keeps its row");
+    assert_ne!(lap, first);
+
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        song_id: Some("song_2".to_owned()),
+        current_index: Some(1),
+        current_entry_id: Some(1),
+        ..tick(app, 0)
+    });
+    assert_eq!(app.playhead().play.row, Some(1));
+
+    let crate::state::ActivePlayback::Radio(radio) = radio_playing("r1") else {
+        panic!("a station");
+    };
+    let _ = app.start_station(radio.station, "test");
+    assert_eq!(app.playhead().play.row, None, "a station is no queue row");
+}
+
+/// A seek into bytes not loaded yet holds the engine, so no tick comes until
+/// it lands. A desktop that asks for `Position` meanwhile gets the place the
+/// bar shows. `Seeked` still goes out once, with the landing.
+#[tokio::test]
+async fn mpris_position_is_the_target_at_once() {
+    use crate::services::mpris::{MprisCommand, MprisConnection};
+
+    let mut fixture = playing().await;
+    let app = &mut fixture.app;
+    let (conn, sent) = MprisConnection::test_pair();
+    app.mpris_connection = Some(conn);
+    let heard = || {
+        let (mut position, mut seeked) = (None, Vec::new());
+        for command in sent.try_iter() {
+            match command {
+                MprisCommand::SetPosition(us) => position = Some(us),
+                MprisCommand::Seeked(us) => seeked.push(us),
+                _ => {}
+            }
+        }
+        (position.map(|us| us / 100_000), seeked)
+    };
+
+    let _ = app.handle_seek(30.0);
+    assert_eq!(heard(), (Some(300), vec![]), "the press");
+    let _ = app.handle_seek(90.5);
+    assert_eq!(heard(), (Some(905), vec![]), "the release, still waiting");
+    land(app, 30.0);
+    assert_eq!(heard(), (Some(905), vec![]), "the press landed");
+    land(app, 90.5);
+    assert_eq!(heard(), (Some(905), vec![90_500_000]), "the release landed");
+
+    // A step names no place until it lands.
+    let _ = app.handle_seek_relative(5.0);
+    assert_eq!(heard(), (None, vec![]));
 }

@@ -12,8 +12,8 @@ use crate::{
     audio::{
         AudioDecoder, AudioFormat, AudioRenderer, DecodeLoopHandle, SourceGeneration,
         decoder::{
-            NoAnswer, NoAudioFromOffset, ReopenHints, ServerBusy, SourceKind, StreamDelivery,
-            StreamFacts, StreamPastEnd, error_is,
+            NoAnswer, NoAudioFromOffset, PAST_END_SLACK_MS, ReopenHints, SeekLanding, ServerBusy,
+            SourceKind, StreamDelivery, StreamFacts, StreamPastEnd, error_is,
         },
         format::samples_for_duration,
     },
@@ -347,9 +347,9 @@ struct LandedReopen {
 }
 
 /// How long after a seek's reopen landed a seek to the same spot counts as
-/// its repeat (one seek-bar click often sends two): the stream already
-/// stands there, and a second reopen would be a second transcode on the
-/// server.
+/// its repeat (a drag let go where it was pressed sends two): the stream
+/// already stands there, and a second reopen would be a second transcode on
+/// the server.
 const REPEAT_SEEK_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Whether a track at `url` can seek by opening it again at an offset
@@ -1113,6 +1113,16 @@ struct DecodeLoopChannels {
     /// dropped and resuming it gave up, so its song ends early; the UI tick
     /// takes it once (`take_stream_lost`).
     stream_lost: Arc<AtomicBool>,
+    /// A seek to the song's end ended the track
+    /// (`CustomAudioEngine::end_track_at`): its decoder sits at EOF and the
+    /// completion is about to load the next song itself, so a gapless prep
+    /// now would only race that load
+    /// (`CustomAudioEngine::track_ended_by_seek`). Cleared by the next
+    /// source, a promotion, a play from the start and the next seek that
+    /// lands. The decode loop clears it too when it puts a resumed stream in
+    /// the decoder's place: the song plays on then, and left set the flag
+    /// would refuse every further seek to its end.
+    track_ended_by_seek: Arc<AtomicBool>,
 }
 
 /// Sentinel for `DecodeLoopChannels::skip_fade_pending`: no skip-fade plan
@@ -1134,6 +1144,7 @@ struct ClonedDecodeLoopChannels {
     gap_offset_ms: Arc<AtomicU64>,
     transcode_offset: Arc<AtomicBool>,
     stream_lost: Arc<AtomicBool>,
+    track_ended_by_seek: Arc<AtomicBool>,
 }
 
 impl DecodeLoopChannels {
@@ -1148,6 +1159,7 @@ impl DecodeLoopChannels {
             gap_offset_ms: Arc::new(AtomicU64::new(0)),
             transcode_offset: Arc::new(AtomicBool::new(false)),
             stream_lost: Arc::new(AtomicBool::new(false)),
+            track_ended_by_seek: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1164,6 +1176,7 @@ impl DecodeLoopChannels {
             gap_offset_ms: self.gap_offset_ms.clone(),
             transcode_offset: self.transcode_offset.clone(),
             stream_lost: self.stream_lost.clone(),
+            track_ended_by_seek: self.track_ended_by_seek.clone(),
         }
     }
 }
@@ -1475,13 +1488,16 @@ enum ResumeOutcome {
 /// new stream is then dropped). The dropped decoder stays in place, at its
 /// end, until a new one is open, so giving up leaves the end-of-stream path
 /// exactly as it was. An answer in another format can't continue the ring
-/// and ends the attempts.
+/// and ends the attempts. The song goes on, so `ended_by_seek` is cleared,
+/// before the decoder's lock is let go: a seek that ends the song needs that
+/// lock before it sets the flag.
 async fn resume_dropped_stream(
     decoder: &tokio::sync::Mutex<AudioDecoder>,
     dropped: DroppedStream,
     format: &AudioFormat,
     decode_gen: &DecodeLoopHandle,
     my_gen: u64,
+    ended_by_seek: &AtomicBool,
 ) -> ResumeOutcome {
     warn!(
         "📡 [DECODE LOOP] The transcode's connection dropped at {} ms of {} — resuming there",
@@ -1525,6 +1541,7 @@ async fn resume_dropped_stream(
             return ResumeOutcome::Superseded;
         }
         *guard = resumed;
+        ended_by_seek.store(false, Ordering::Release);
         info!(
             "📡 [DECODE LOOP] Resumed at {} ms (attempt {}/{})",
             dropped.at_ms,
@@ -2073,7 +2090,8 @@ pub struct CustomAudioEngine {
     /// Counts the invalidations of the next-track slot: every
     /// [`Self::reset_next_track`] bumps it (queue edits, mode toggles, the
     /// transition-shaping settings, stop, which a `set_source` on a playing
-    /// or paused engine runs too, and skip plans).
+    /// or paused engine runs too, and skip plans), and so does a seek back
+    /// from the song's end ([`Self::leave_seeked_end`]).
     /// A store replacing one prep with another does not. Two readers:
     /// - a gapless prep snapshots it before it peeks the queue and stores
     ///   only if it is unchanged ([`Self::store_prepared_decoder_if_current`]),
@@ -2151,13 +2169,6 @@ pub struct CustomAudioEngine {
     /// Raw ICY-metadata parsed by IcyMetadataReader
     live_icy_metadata: LiveStringSlot,
 
-    /// A seek past the song's end ended the track: its decoder sits at EOF
-    /// and the completion is about to load the next song itself, so a
-    /// gapless prep now would only race that load
-    /// ([`Self::track_ended_by_seek`]). Cleared by the next source, a
-    /// promotion, a play from the start and the next seek.
-    track_ended_by_seek: bool,
-
     /// A relative seek waiting out [`SEEK_SETTLE`] ([`Self::defer_seek`]).
     settling_seek: Option<SettlingSeek>,
 
@@ -2219,7 +2230,6 @@ impl CustomAudioEngine {
             takeover_generation: 0,
             stops: 0,
             live_icy_metadata,
-            track_ended_by_seek: false,
             settling_seek: None,
             reopening: None,
             reopen_serial: 0,
@@ -2243,10 +2253,16 @@ impl CustomAudioEngine {
         self.channels.transcode_offset.load(Ordering::Acquire)
     }
 
-    /// Whether a seek past the song's end has just ended the track (see the
+    /// Whether a seek to the song's end has just ended the track (see the
     /// field doc): the gapless prep stands down.
     pub fn track_ended_by_seek(&self) -> bool {
-        self.track_ended_by_seek
+        self.channels.track_ended_by_seek.load(Ordering::Acquire)
+    }
+
+    fn set_track_ended_by_seek(&self, ended: bool) {
+        self.channels
+            .track_ended_by_seek
+            .store(ended, Ordering::Release);
     }
 
     /// Whether a requested transcode's stream dropped and could not be
@@ -2376,7 +2392,7 @@ impl CustomAudioEngine {
         self.pending_start_ms = None;
         self.settling_seek = None;
         self.reopening = None;
-        self.track_ended_by_seek = false;
+        self.set_track_ended_by_seek(false);
         if self.source == source {
             trace!(" AudioEngine: source unchanged, returning early");
             return;
@@ -2811,7 +2827,9 @@ impl CustomAudioEngine {
                     warn!("Start offset {target}ms dropped: this track can't seek; starting at 0");
                 }
                 DecoderSeek::Range | DecoderSeek::Reopen if target > 0 => {
-                    if tokio::task::block_in_place(|| decoder.land_on(target)) {
+                    if tokio::task::block_in_place(|| decoder.land_on(target))
+                        == SeekLanding::Landed
+                    {
                         self.position = target;
                         start_offset = Some(target);
                         debug!("🎵 AudioEngine: start offset applied: {target}ms");
@@ -2871,7 +2889,7 @@ impl CustomAudioEngine {
             // The track started: its start offset is spent, and it plays
             // from wherever that put it, not from an end a seek reached.
             self.pending_start_ms = None;
-            self.track_ended_by_seek = false;
+            self.set_track_ended_by_seek(false);
 
             // Set playing state BEFORE starting decoding
             self.playing = true;
@@ -2954,6 +2972,7 @@ impl CustomAudioEngine {
             gap_offset_ms,
             transcode_offset,
             stream_lost,
+            track_ended_by_seek,
         } = self.channels.clone_for_decode_loop();
 
         // Gapless: pass next-track state so the decode loop can swap inline
@@ -3186,6 +3205,7 @@ impl CustomAudioEngine {
                             &current_format,
                             &decode_gen,
                             my_gen,
+                            &track_ended_by_seek,
                         )
                         .await
                         {
@@ -3483,11 +3503,9 @@ impl CustomAudioEngine {
     pub async fn begin_seek(&mut self, position_ms: u64) -> SeekBegun {
         use tracing::debug;
 
-        // This seek replaces a relative seek still settling, and moves a
-        // track a seek past its end had ended.
+        // This seek replaces a relative seek still settling.
         self.settling_seek = None;
         self.reopening = None;
-        self.track_ended_by_seek = false;
 
         // A planned skip's decoder is still building (the queue already
         // names the target): the seek is aimed at the target, not the
@@ -3532,6 +3550,22 @@ impl CustomAudioEngine {
             return SeekBegun::Done(SeekOutcome::Settled);
         }
 
+        // A seek has already ended this track and the next one is on its
+        // way: seeking to the end again (a held key's repeats) would only
+        // start that over. Once the decode loop has joined the next track,
+        // no place in this one is left to go to either.
+        if self.track_ended_by_seek()
+            && (position_ms >= self.duration || self.gapless_transition_info.lock().await.is_some())
+        {
+            debug!("🔍 [SEEK] The track is at its end already - nothing to seek");
+            return SeekBegun::Done(SeekOutcome::Settled);
+        }
+        // Inside a skip blend the track is the incoming, judged once it is
+        // promoted (`complete_seek`).
+        if !self.crossfade.skip_fade && self.is_another_tracks_place(position_ms) {
+            return SeekBegun::Done(SeekOutcome::Settled);
+        }
+
         // A seek is aimed at the track the UI shows. Inside a SKIP blend that
         // is the incoming (the queue already names it), so promote it and seek
         // the promoted decoder; the clamp below then reads the promoted
@@ -3548,8 +3582,8 @@ impl CustomAudioEngine {
         let Some(candidate) = self.reopen_candidate().await else {
             return SeekBegun::Done(self.complete_seek(position_ms, None, seek_start).await);
         };
-        // The repeat of a seek whose reopen just landed (one seek-bar click
-        // often sends two): the stream already stands there.
+        // The repeat of a seek whose reopen just landed (a drag let go where
+        // it was pressed sends two): the stream already stands there.
         if self.landed_reopen.is_some_and(|landed| {
             landed.pos == position_ms.min(self.duration)
                 && landed.generation == self.channels.source_generation.current()
@@ -3665,9 +3699,13 @@ impl CustomAudioEngine {
             return outcome;
         }
 
-        // Idempotent after the line above; kept for its renderer disarm (the
-        // re-arm at the end restores a prepared transition's trigger against
-        // the new position).
+        if self.is_another_tracks_place(position_ms) {
+            return outcome;
+        }
+
+        // Idempotent after `end_crossfade_on_queue_track`; kept for its
+        // renderer disarm (the re-arm at the end restores a prepared
+        // transition's trigger against the new position).
         self.cancel_crossfade().await;
 
         // Clear EOF — decoder will restart from seek position
@@ -3715,7 +3753,7 @@ impl CustomAudioEngine {
                 // reopened above: it changed under the seek.
                 debug!("🔍 [SEEK] Refused - the playing decoder can't seek in ranges");
             }
-            self.start_decoding_loop();
+            self.resume_decoding();
             self.seeking.store(false, Ordering::Release);
             self.rearm_crossfade_if_prepared().await;
             debug!(
@@ -3739,10 +3777,11 @@ impl CustomAudioEngine {
         );
 
         let blocking_start = std::time::Instant::now();
-        let seek_result = tokio::task::block_in_place(|| {
+        let landing = tokio::task::block_in_place(|| {
             trace!("🔍 [SEEK] Calling decoder.seek({})", pos);
             let seek_op_start = std::time::Instant::now();
-            let seek_ok = decoder.seek(pos);
+            let landing = decoder.seek_to(pos);
+            let seek_ok = landing == SeekLanding::Landed;
             debug!(
                 "🔍 [SEEK] decoder.seek() completed in {:?}, success={}",
                 seek_op_start.elapsed(),
@@ -3778,24 +3817,33 @@ impl CustomAudioEngine {
                 }
             }
 
-            seek_ok
+            landing
         });
         drop(decoder);
         debug!(
             "🔍 [SEEK] Seek + prebuffer completed in {:?}, success={}",
             blocking_start.elapsed(),
-            seek_result
+            landing == SeekLanding::Landed
         );
 
-        if seek_result {
-            self.position = pos;
-        } else {
-            warn!("🔍 [SEEK] Seek operation failed!");
+        match landing {
+            SeekLanding::Landed => {
+                self.leave_seeked_end();
+                self.position = pos;
+            }
+            // The decode loop joined the next track while the seek waited
+            // for it: the one it was aimed at is over, and the end found is
+            // the next one's.
+            SeekLanding::PastEnd if self.gapless_transition_info.lock().await.is_some() => {
+                debug!("🔍 [SEEK] The next track has joined - seek dropped");
+            }
+            SeekLanding::PastEnd => self.end_track_at(pos).await,
+            SeekLanding::Failed => warn!("🔍 [SEEK] Seek operation failed!"),
         }
 
         // Restart the decoding loop
         trace!("🔍 [SEEK] Restarting decoding loop");
-        self.start_decoding_loop();
+        self.resume_decoding();
 
         // Clear seeking flag
         trace!("🔍 [SEEK] Clearing seeking flag");
@@ -3805,7 +3853,7 @@ impl CustomAudioEngine {
         // cancelled the in-flight crossfade above (its timing was stale), but the
         // prepared decoder is still valid. Without this, seeking near the track
         // end disarms the crossfade and the transition falls back to a gapless
-        // hard-cut — and a single user seek often arrives as two seek events, so
+        // hard-cut — and a drag arrives as two seeks (its press, its release), so
         // a second seek cancels the arm a fresh prep just set while no new prep
         // re-arms (the slot is already prepared). Re-arming here closes that race.
         self.rearm_crossfade_if_prepared().await;
@@ -3891,9 +3939,7 @@ impl CustomAudioEngine {
     /// plan was made for: one the decode loop swapped in meanwhile (the old
     /// track reached its end while the new stream opened) is left alone,
     /// with the seek dropped, as it was aimed at a track that is over. Past
-    /// the song's end the playing decoder ends where it is and the renderer
-    /// jumps to the end, so the restarted decode loop takes the EOF path
-    /// (gapless swap or completion), as at a natural end. The track's
+    /// the song's end the track ends ([`Self::end_track_at`]). The track's
     /// source, duration and source generation stay; its stream facts record
     /// the new offset (on the swapped-in track whose completion has not
     /// promoted it yet, they ride its pending transition). The engine's
@@ -3908,11 +3954,8 @@ impl CustomAudioEngine {
         }
         let (reopened, pos) = match opened {
             ReopenOpened::PastEnd => {
-                decoder.end_here();
                 drop(decoder);
-                self.renderer.lock().seek(plan.whole_ms);
-                self.position = plan.whole_ms;
-                self.track_ended_by_seek = true;
+                self.end_track_at(plan.whole_ms).await;
                 return;
             }
             ReopenOpened::Ready { decoder, pos } => (decoder, pos),
@@ -3933,6 +3976,7 @@ impl CustomAudioEngine {
             }
         });
         drop(decoder);
+        self.leave_seeked_end();
         self.position = pos;
         self.live_sample_rate
             .store(format.sample_rate(), Ordering::Relaxed);
@@ -3955,6 +3999,71 @@ impl CustomAudioEngine {
         debug!("🔍 [SEEK] Reopened at {pos}ms");
     }
 
+    /// End the playing track at `end_ms`, its end, where a seek asked it to
+    /// go: its decoder reads no further and the renderer drops the old
+    /// place's buffered audio, its clock at the end. The decode loop then
+    /// takes the EOF path (gapless swap or completion), as at a natural end.
+    /// Called with that loop superseded, so nothing else holds the decoder;
+    /// [`Self::resume_decoding`] lets it go on.
+    async fn end_track_at(&mut self, end_ms: u64) {
+        debug!("🔍 [SEEK] {end_ms}ms is the song's end: the track ends");
+        self.decoder.lock().await.end_here();
+        self.renderer.lock().seek(end_ms);
+        self.position = end_ms;
+        self.set_track_ended_by_seek(true);
+    }
+
+    /// A seek landed in the track, which no longer sits at an end a seek had
+    /// taken it to. The render thread may have signalled that end by now,
+    /// with its callback waiting behind this seek for the engine lock: the
+    /// source generation moves so that it is dropped. Run against the new
+    /// place, it would fire the prepared track's crossfade there.
+    ///
+    /// The next-track epoch moves too, so that the UI's prep latch reopens:
+    /// no prep was made at the end, and the seek there may have ended a blend
+    /// that had taken the last one. One that is still prepared stays.
+    fn leave_seeked_end(&mut self) {
+        if self.track_ended_by_seek() {
+            self.set_track_ended_by_seek(false);
+            self.channels.source_generation.bump_for_user_action();
+            self.next_track_epoch = self.next_track_epoch.wrapping_add(1);
+        }
+    }
+
+    /// Let the decode loop go on after a seek. At an end that a paused seek
+    /// reached it waits for Play, which starts it: reading on would join the
+    /// next track and move the queue under the pause.
+    fn resume_decoding(&self) {
+        if self.track_ended_by_seek() && self.paused {
+            return;
+        }
+        self.start_decoding_loop();
+    }
+
+    /// Whether `position_ms` lies past the end of the engine's track, by more
+    /// than two readings of its length differ: the seek was asked for while a
+    /// longer track played (one that waited for its turn while the user
+    /// skipped). It is dropped. Clamped to this track's end instead, it would
+    /// end the track the user went to. A step past the end is clamped by its
+    /// caller (`PlaybackController::seek_relative`).
+    fn is_another_tracks_place(&self, position_ms: u64) -> bool {
+        let another = position_ms > self.duration.saturating_add(PAST_END_SLACK_MS);
+        if another {
+            debug!(
+                "🔍 [SEEK] {position_ms}ms is past this track ({}ms): aimed at another one, dropped",
+                self.duration
+            );
+        }
+        another
+    }
+
+    /// Whether the coming transition blends nothing: the policy says so for
+    /// this one (M4), or a seek ended the track, which leaves no audio of it
+    /// to blend out.
+    fn blend_suppressed(&self) -> bool {
+        self.crossfade.suppress_this_transition || self.track_ended_by_seek()
+    }
+
     /// Arm the renderer crossfade trigger from the engine's current crossfade
     /// settings against an incoming track of `incoming_duration_ms`.
     ///
@@ -3964,7 +4073,7 @@ impl CustomAudioEngine {
     /// sync `parking_lot` guard is born and dropped without ever straddling an
     /// `.await`. Callers keep both the eligibility (`crossfade_eligible`) and the
     /// non-zero-duration guards at their own sites; the one gate owned HERE is
-    /// the per-transition policy suppress flag (M4), because this helper is the
+    /// [`Self::blend_suppressed`], because this helper is the
     /// single funnel for BOTH arm sites — `store_prepared_decoder` and the
     /// rearm-after-seek `rearm_crossfade_if_prepared` (gating only at the store
     /// would let a seek re-arm a suppressed transition). A suppressed arm also
@@ -3974,9 +4083,10 @@ impl CustomAudioEngine {
     /// `crossfade_blocked` / min-duration gates decide whether the arm
     /// actually takes.
     fn arm_renderer_crossfade(&self, incoming_duration_ms: u64) {
-        if self.crossfade.suppress_this_transition {
+        if self.blend_suppressed() {
             debug!(
-                "🔀 [ENGINE] Crossfade arm SUPPRESSED for this transition (policy: gapless join)"
+                "🔀 [ENGINE] Crossfade arm SUPPRESSED for this transition (policy: gapless join, \
+                 or a seek ended the track)"
             );
             self.renderer.lock().disarm_crossfade();
             return;
@@ -4370,7 +4480,7 @@ impl CustomAudioEngine {
     ) {
         self.settling_seek = None;
         self.reopening = None;
-        self.track_ended_by_seek = false;
+        self.set_track_ended_by_seek(false);
         if self.next_source == source {
             self.next_source.clear();
         }
@@ -5940,15 +6050,15 @@ impl CustomAudioEngine {
             return false;
         }
 
-        // Per-transition policy suppression (M4: album continuation /
-        // too-short). Mirrors the gate in `arm_renderer_crossfade` — every
-        // arm/trigger site must agree (invariant 4) — so a suppressed
+        // Per-transition suppression (M4: album continuation / too-short; a
+        // track a seek ended). Mirrors the gate in `arm_renderer_crossfade` —
+        // every arm/trigger site must agree (invariant 4) — so a suppressed
         // transition can never blend through the EOF fallback. Returning
         // false falls through to the normal gapless/track-end path.
-        if self.crossfade.suppress_this_transition {
+        if self.blend_suppressed() {
             debug!(
                 "🔀 [RENDERER FINISHED] Crossfade SUPPRESSED for this transition \
-                 (policy: gapless join)"
+                 (policy: gapless join, or a seek ended the track)"
             );
             return false;
         }
@@ -6098,6 +6208,12 @@ impl CustomAudioEngine {
             debug!(" [DECODER FINISHED] Calling completion callback");
             callback(self.ended_now());
         }
+    }
+
+    /// Test-only: whether a crossfade blends, on either side.
+    #[cfg(test)]
+    pub(crate) fn crossfade_live_for_test(&self) -> bool {
+        self.crossfade.is_crossfade_live(&self.renderer)
     }
 
     /// Test-only: end the playing track as its natural end does when nothing
@@ -11862,6 +11978,140 @@ mod tests {
         }
     }
 
+    /// A seek to the song's end reads nothing of the file and drops the old
+    /// place's buffered audio. Asked for again (a held key), it leaves the
+    /// ended track alone: no new decode loop, no new output stream, so
+    /// nothing that would put the next song off. A seek back from there is
+    /// heard from its place on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_ends_the_track_once_and_a_seek_back_is_heard() {
+        let (mut engine, server, mut mixer) = engine_playing_the_clock(ClockReply::Flac).await;
+        engine.seek(4_000).await;
+        assert_eq!(next_heard_ms(&mut mixer), 4_000, "precondition");
+        let asked = server.requests().len();
+
+        engine.seek(CLOCK_MS).await;
+        let ended = (engine.position(), engine.track_ended_by_seek());
+        let silent = next_frame(&mut mixer);
+        let decode_loop = engine.decode_loop.current();
+        for repeat in [CLOCK_MS, CLOCK_MS + 1_000] {
+            engine.seek(repeat).await;
+        }
+        let repeated = (engine.position(), engine.decode_loop.current());
+        let requests = server.requests().len();
+        engine.seek(2_000).await;
+        let back = (engine.position(), engine.track_ended_by_seek());
+        let heard = next_heard_ms(&mut mixer);
+        engine.stop().await;
+
+        assert_eq!(ended, (CLOCK_MS, true));
+        assert_eq!(silent, [0.0, 0.0], "none of the old place's audio");
+        assert_eq!(repeated, (CLOCK_MS, decode_loop), "it stays ended");
+        assert_eq!(requests, asked, "nothing is read for the end");
+        assert_eq!(back, (2_000, false));
+        assert_eq!(heard, 2_000);
+    }
+
+    /// A transcode whose connection dropped plays on from what was read, and
+    /// a drag to its end in that time ends it like any other: the decode
+    /// loop, at the end of a stream that was cut, opened it again where it
+    /// had stopped, and the song went on from the old place. So did every
+    /// further drag to the end.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_to_the_end_of_a_dropped_transcode_ends_the_song() {
+        for paused in [false, true] {
+            let server = spawn_clock_server(ClockReply::Live).await;
+            server.cut_live_answers(clock_bytes_through(3_000), Some(1));
+            let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            if paused {
+                engine.lock().await.pause();
+            }
+
+            server.set_reply(ClockReply::PastEndOgg);
+            engine.lock().await.seek(CLOCK_MS).await;
+            server.set_reply(ClockReply::Live);
+            let asked = server.requests().len();
+            if paused {
+                engine.lock().await.play().await.expect("Play goes on");
+            }
+            let mut heard = None;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while ended.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+                for _ in 0..480 {
+                    // The output goes with the song's end.
+                    let (Some(left), Some(_)) = (mixer.next(), mixer.next()) else {
+                        break;
+                    };
+                    if left != 0.0 {
+                        heard.get_or_insert_with(|| clock_ms_of(left));
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            let resumed = server.requests().len() - asked;
+            engine.lock().await.stop().await;
+
+            assert_eq!(heard, None, "paused {paused}: the old place plays on");
+            assert_eq!(ended.load(Ordering::SeqCst), 1, "paused {paused}");
+            assert_eq!(resumed, 0, "paused {paused}: nothing is asked for");
+        }
+    }
+
+    /// A stream opened again after a drop means that its song plays on. An
+    /// end a seek had set does not outlive that, or every later drag to the
+    /// end would be taken for a repeat. (No seek leaves the two together any
+    /// more, so the end is set by hand here.)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_that_resumes_is_not_at_its_end() {
+        let server = spawn_clock_server(ClockReply::Live).await;
+        server.cut_live_answers(clock_bytes_through(1_000), Some(1));
+        let (engine, _ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+        engine.lock().await.set_track_ended_by_seek(true);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.requests().len() < 2 && std::time::Instant::now() < deadline {
+            play_out(&mut mixer, 10);
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let requests = server.requests().len();
+        let ended = engine.lock().await.track_ended_by_seek();
+        engine.lock().await.stop().await;
+
+        assert_eq!(requests, 2, "precondition: resumed once");
+        assert!(!ended);
+    }
+
+    /// A file cut short holds nothing past the cut, and its reader runs out
+    /// of bytes there: far from the song's end that is a failed seek, which
+    /// leaves the song playing where it was. Only the very end ends a song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_seek_past_a_cut_keeps_the_old_place() {
+        use crate::audio::decoder::tests::CLOCK_FLAC;
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("cut.flac");
+        std::fs::write(&path, &CLOCK_FLAC[..CLOCK_FLAC.len() / 2]).expect("the cut file");
+        let mut engine = CustomAudioEngine::new();
+        let mut mixer = clock_output(&mut engine).await;
+        engine
+            .load_track_with_rg(&path.to_string_lossy(), None, Some(CLOCK_MS), None)
+            .await;
+        engine.play().await.expect("the first half plays");
+        play_out(&mut mixer, 1_000);
+
+        engine.seek(7_000).await;
+        let ended = engine.track_ended_by_seek();
+        let position = engine.position();
+        let heard = next_heard_ms(&mut mixer);
+        engine.stop().await;
+
+        assert!(!ended, "7 s into 10 s is no end");
+        assert!(position.abs_diff(1_000) <= 20, "the old place: {position}");
+        assert!(heard.abs_diff(1_000) <= 20, "still heard there: {heard}");
+    }
+
     /// The server's transcode limit (429), or a network failure, on a seek's
     /// reopen leaves the old stream playing on from where it was, and says
     /// why once.
@@ -12143,7 +12393,7 @@ mod tests {
         let (failure, position, ended_by_seek) = {
             let mut e = engine.lock().await;
             e.seek(3_000).await;
-            (e.take_seek_failure(), e.position(), e.track_ended_by_seek)
+            (e.take_seek_failure(), e.position(), e.track_ended_by_seek())
         };
         let heard = next_heard_ms(&mut mixer);
         // An end would have ended the playing decoder where it was and
@@ -12572,7 +12822,7 @@ mod tests {
         }
     }
 
-    /// One click on the seek bar often reaches the engine as two seeks to
+    /// A drag let go where it was pressed reaches the engine as two seeks to
     /// the same spot. On a track that reopens, the second would be a second
     /// transcode on the server for a stream that already stands there: it
     /// is skipped. A seek to the same spot later on (the song has played on

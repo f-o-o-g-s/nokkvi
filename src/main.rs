@@ -1386,7 +1386,7 @@ impl Nokkvi {
     pub(crate) fn playhead(&self) -> crate::widgets::progress_bar::Playhead {
         use crate::{
             state::SeekRequest,
-            widgets::progress_bar::{Motion, Playhead},
+            widgets::progress_bar::{Motion, PlayId, Playhead},
         };
         let motion = match self.seek.awaited() {
             Some(SeekRequest::Absolute(_)) => Motion::Seeking,
@@ -1397,6 +1397,13 @@ impl Nokkvi {
         Playhead {
             secs: self.playback.playhead_secs(),
             motion,
+            play: PlayId {
+                row: self
+                    .queue_current
+                    .entry_id
+                    .filter(|_| self.active_playback.is_queue()),
+                lap: self.playback.laps,
+            },
         }
     }
 

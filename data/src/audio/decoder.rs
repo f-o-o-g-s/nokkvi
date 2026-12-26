@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use symphonia::core::{
     audio::Channels,
     codecs::audio::AudioDecoder as SymphoniaDecoder,
-    errors::Error as SymphoniaError,
+    errors::{Error as SymphoniaError, SeekErrorKind},
     formats::{
         FormatId, FormatReader, SeekMode, SeekTo, SeekedTo, Track,
         probe::Hint,
@@ -46,6 +46,18 @@ impl std::fmt::Display for StreamPastEnd {
 }
 
 impl std::error::Error for StreamPastEnd {}
+
+/// How a seek within the open stream came out ([`AudioDecoder::seek_to`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekLanding {
+    /// The next read starts at the target.
+    Landed,
+    /// The target is the song's end, or so near it that the format reader
+    /// finds no frame there: no audio is left to play from it.
+    PastEnd,
+    /// The seek failed (a read error, a stream that can't seek there).
+    Failed,
+}
 
 /// The server refused a transcode because it is busy: HTTP 429, its limit of
 /// concurrent transcodes. Worth trying again in a moment. Carries the
@@ -721,10 +733,13 @@ impl ReopenHints {
         let opened = decoder.open_at(&self.url, position_ms / 1000).await;
         decoder.set_answer_timeout(None);
         opened?;
-        if !tokio::task::block_in_place(|| decoder.land_on(position_ms)) {
-            anyhow::bail!("the stream could not move to {position_ms} ms");
+        match tokio::task::block_in_place(|| decoder.land_on(position_ms)) {
+            SeekLanding::Landed => Ok(decoder),
+            SeekLanding::PastEnd => Err(StreamPastEnd.into()),
+            SeekLanding::Failed => {
+                anyhow::bail!("the stream could not move to {position_ms} ms")
+            }
         }
-        Ok(decoder)
     }
 }
 
@@ -1060,11 +1075,12 @@ fn sized_answer_is_the_file(
     at_the_songs_size || answer_starts_at_song_start(probed_ms, whole_song_ms, offset_secs)
 }
 
-/// How near the whole song's end an offset must be for an answer with no
-/// audio in it to be the song's end ([`offset_is_past_end`]): the server's
-/// length is whole seconds of a DB value, and an encoder's last frames can
-/// run short of it.
-const PAST_END_SLACK_MS: u64 = 2_000;
+/// How near the whole song's end a place must be for no audio there to be
+/// the song's end, in an answer to a request at an offset
+/// ([`offset_is_past_end`]) and in a seek the format reader refuses
+/// ([`finds_no_frame_near_the_end`]): the server's length is whole seconds
+/// of a DB value, and an encoder's last frames can run short of it.
+pub(crate) const PAST_END_SLACK_MS: u64 = 2_000;
 
 /// Whether an answer with no audio in it, to a request at `offset_secs`,
 /// is the song's end: the offset is within [`PAST_END_SLACK_MS`] of the
@@ -1078,6 +1094,24 @@ fn offset_is_past_end(offset_secs: u64, whole_song_ms: Option<u64>) -> bool {
             .saturating_add(PAST_END_SLACK_MS)
             >= whole_ms
     })
+}
+
+/// Whether a format reader's refusal of a seek to `position_ms` says the
+/// song is over there: it found no frame from the target on, within
+/// [`PAST_END_SLACK_MS`] of the end. A reader takes a target up to its last
+/// frame and only then looks for it, so one inside that frame can run into
+/// the end of the bytes (FLAC says `UnexpectedEof`, the others
+/// `OutOfRange`). Neither says so by itself: the Ogg reader calls a failed
+/// read `OutOfRange` too, and a file cut short runs out anywhere. A read
+/// that failed on the network is another kind of error
+/// ([`RangeHttpReader`]).
+fn finds_no_frame_near_the_end(error: &SymphoniaError, position_ms: u64, duration_ms: u64) -> bool {
+    let no_frame = match error {
+        SymphoniaError::SeekError(kind) => matches!(kind, SeekErrorKind::OutOfRange),
+        SymphoniaError::IoError(e) => e.kind() == std::io::ErrorKind::UnexpectedEof,
+        _ => false,
+    };
+    no_frame && duration_ms > 0 && position_ms.saturating_add(PAST_END_SLACK_MS) >= duration_ms
 }
 
 /// Whether `bytes`, a whole answer, hold tags and nothing else: an ID3v2
@@ -1332,13 +1366,17 @@ impl AudioDecoder {
     /// offset, or a cache entry from the start) seeks within its bytes; one
     /// that starts at its offset drops the milliseconds between the offset
     /// and the target through its preroll. Blocking (a range seek can
-    /// fetch): run under `block_in_place`. False when the range seek failed.
-    pub fn land_on(&mut self, target_ms: u64) -> bool {
+    /// fetch): run under `block_in_place`.
+    pub fn land_on(&mut self, target_ms: u64) -> SeekLanding {
         if self.delivery == StreamDelivery::Sized && self.offset_secs == 0 {
-            target_ms == 0 || self.seek(target_ms)
+            if target_ms == 0 {
+                SeekLanding::Landed
+            } else {
+                self.seek_to(target_ms)
+            }
         } else {
             self.skip_ms(target_ms.saturating_sub(self.offset_secs.saturating_mul(1000)));
-            true
+            SeekLanding::Landed
         }
     }
 
@@ -1350,9 +1388,12 @@ impl AudioDecoder {
     }
 
     /// End the open stream where it is: the next read reports EOF, so the
-    /// track ends as it would at its natural end.
+    /// track ends as it would at its natural end. Also when its connection
+    /// has dropped, or drops yet: this end is no cut ([`Self::was_cut`]), or
+    /// the decode loop would open the song again where the stream stopped.
     pub fn end_here(&mut self) {
         self.eof = true;
+        self.stream_cut = None;
         self.frame_buffer.clear();
         self.seek_preroll_frames = 0;
     }
@@ -2456,8 +2497,16 @@ impl AudioDecoder {
         AudioBuffer::from_data(output_data, self.format.clone())
     }
 
-    /// Seek to position in track (milliseconds)
+    /// Seek to position in track (milliseconds). Whether it landed.
     pub fn seek(&mut self, position_ms: u64) -> bool {
+        self.seek_to(position_ms) == SeekLanding::Landed
+    }
+
+    /// Seek to position in track (milliseconds), told apart from a seek to
+    /// the song's end. The end itself is never asked of the format reader:
+    /// one takes it and reads nothing, another searches the stream's last
+    /// bytes for it and refuses.
+    pub fn seek_to(&mut self, position_ms: u64) -> SeekLanding {
         use tracing::{debug, trace};
 
         trace!("🔍 [DECODER SEEK] Starting seek to {}ms", position_ms);
@@ -2471,7 +2520,10 @@ impl AudioDecoder {
 
         if !self.initialized {
             debug!("🔍 [DECODER SEEK] Aborting - not initialized");
-            return false;
+            return SeekLanding::Failed;
+        }
+        if self.duration > 0 && position_ms >= self.duration {
+            return SeekLanding::PastEnd;
         }
 
         let (Some(format_reader), Some(decoder), Some(track_id)) = (
@@ -2480,7 +2532,7 @@ impl AudioDecoder {
             self.track_id,
         ) else {
             warn!("⚠️ [DECODER] seek called with uninitialized decoder state");
-            return false;
+            return SeekLanding::Failed;
         };
 
         let mode = seek_mode_for(format_reader.format_info().format);
@@ -2546,7 +2598,7 @@ impl AudioDecoder {
                 decoder.reset();
                 self.frame_buffer.clear();
                 self.eof = false;
-                true
+                SeekLanding::Landed
             }
             Err(e) => {
                 debug!(
@@ -2554,7 +2606,11 @@ impl AudioDecoder {
                     seek_start.elapsed(),
                     e
                 );
-                false
+                if finds_no_frame_near_the_end(&e, position_ms, self.duration) {
+                    SeekLanding::PastEnd
+                } else {
+                    SeekLanding::Failed
+                }
             }
         }
     }
@@ -4809,6 +4865,138 @@ pub(crate) mod tests {
         );
     }
 
+    /// The song's end is the end in every format, whether its reader takes
+    /// a target there and reads nothing (MP3, Opus, AAC, WAV) or refuses it
+    /// (FLAC): the seek says so, and the audio before it stays in place.
+    /// Just short of the end a seek lands on what is left, or finds the last
+    /// frame already gone; it never counts as a failed one. A seek back
+    /// after [`AudioDecoder::end_here`] reads on: ending a song there leaves
+    /// the reader alone. (One that has read to its own end is another
+    /// matter: Symphonia 0.6.1's MP4 reader gives no packet after it,
+    /// wherever it is sent.)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_songs_end_is_told_from_a_failed_seek_in_every_format() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let wav = dir.path().join("clock.wav");
+        std::fs::write(&wav, clock_wav_from(0)).expect("the WAV");
+        let testdata = |name: &str| format!("{}/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
+        let paths = [
+            testdata("clock.flac"),
+            testdata("clock_3s.mp3"),
+            testdata("clock_3s.opus"),
+            testdata("clock_3s.m4a"),
+            wav.to_string_lossy().into_owned(),
+        ];
+        for path in &paths {
+            let mut decoder = AudioDecoder::default();
+            decoder.init(path).await.expect("the fixture opens");
+            let end = decoder.duration();
+            assert!(end >= 2_900, "{path}: {end}");
+            // Up to a second of what the decoder reads from where it is.
+            let read_ms = |decoder: &mut AudioDecoder| {
+                let rate = u64::from(decoder.format().frame_rate());
+                let mut samples = 0;
+                while !decoder.is_eof() && samples < rate {
+                    samples += (decoder.read_buffer(64 * 1024).data().len() / 4) as u64;
+                }
+                samples * 1000 / rate
+            };
+
+            assert!(read_ms(&mut decoder) >= 900, "{path}: precondition");
+            for target in [end, end + 500] {
+                assert_eq!(decoder.seek_to(target), SeekLanding::PastEnd, "{path}");
+            }
+            assert!(!decoder.is_eof(), "{path}: asking moves nothing");
+            decoder.end_here();
+            assert_eq!(read_ms(&mut decoder), 0, "{path}: ended");
+            assert_eq!(decoder.seek_to(1_000), SeekLanding::Landed, "{path}");
+            assert!(!decoder.is_eof(), "{path}");
+            assert!(read_ms(&mut decoder) >= 900, "{path}: reads on");
+
+            for before in 1..=120 {
+                match decoder.seek_to(end - before) {
+                    SeekLanding::Landed => {
+                        let left = read_ms(&mut decoder);
+                        assert!(left <= before + 60, "{path}: {left} ms from -{before} ms");
+                    }
+                    SeekLanding::PastEnd => {}
+                    SeekLanding::Failed => panic!("{path}: -{before} ms is a failed seek"),
+                }
+            }
+        }
+    }
+
+    /// A FLAC's reader halves the file's bytes on its way to a target and
+    /// looks for the next frame from there. Halfway can be inside the last
+    /// frame, where there is no next one, when that frame is bigger than the
+    /// one before it: it then refuses a place the song still has. So close
+    /// to the end that is the end, not a failed seek. (Frames of 171 ms:
+    /// noise, noise, silence, noise.)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_flac_refused_inside_its_last_frame_is_at_its_end() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/loud_end.flac");
+        let mut decoder = AudioDecoder::default();
+        decoder.init(path).await.expect("the fixture opens");
+        let end = decoder.duration();
+        assert!((682..=683).contains(&end), "{end}");
+
+        for ms in 0..end {
+            let expected = if ms < 512 {
+                SeekLanding::Landed
+            } else {
+                SeekLanding::PastEnd
+            };
+            assert_eq!(decoder.seek_to(ms), expected, "{ms} ms");
+        }
+    }
+
+    /// Which refusals say that no frame is left: a reader's word that it ran
+    /// out, near the end. Not a failed read, however near, and not a target
+    /// further in.
+    #[test]
+    fn a_refused_seek_is_the_end_only_near_it() {
+        use std::io::{Error as IoError, ErrorKind};
+
+        let ran_out = || SymphoniaError::IoError(IoError::from(ErrorKind::UnexpectedEof));
+        let out_of_range = || SymphoniaError::SeekError(SeekErrorKind::OutOfRange);
+        let rows = [
+            (ran_out(), 239_990, true, "FLAC, inside the last frame"),
+            (out_of_range(), 239_990, true, "the other readers"),
+            (out_of_range(), 238_000, true, "the slack's edge"),
+            (out_of_range(), 237_999, false, "past the slack"),
+            (ran_out(), 120_000, false, "a file cut short"),
+            (
+                SymphoniaError::IoError(IoError::other("connection reset")),
+                239_990,
+                false,
+                "a failed read",
+            ),
+            (
+                SymphoniaError::IoError(IoError::from(ErrorKind::TimedOut)),
+                239_990,
+                false,
+                "no answer",
+            ),
+            (
+                SymphoniaError::SeekError(SeekErrorKind::Unseekable),
+                239_990,
+                false,
+                "a stream that can't seek",
+            ),
+        ];
+        for (error, position_ms, end, why) in rows {
+            assert_eq!(
+                finds_no_frame_near_the_end(&error, position_ms, 240_000),
+                end,
+                "{why}"
+            );
+        }
+        assert!(
+            !finds_no_frame_near_the_end(&ran_out(), 1_000, 0),
+            "an unknown length proves no end"
+        );
+    }
+
     /// A seek back to the start replays the whole opening: the decoder's
     /// gapless trim already drops the encoder delay (negative timestamps),
     /// so the seek must not drop it a second time.
@@ -4923,6 +5111,9 @@ pub(crate) mod tests {
         /// [`Self::Raw`], the file being 44.1 kHz where the transcode is
         /// 48 kHz.
         Raw44k,
+        /// [`Self::Raw`], the file being a FLAC ([`CLOCK_FLAC`]), whose
+        /// reader refuses a seek to its last frame where the WAV's takes it.
+        Flac,
         /// Past the song's end: the headers-only Ogg Navidrome sends for an
         /// Opus transcode (`Content-Length: 266`, `Accept-Ranges: none`).
         /// Only a request with an offset; any other is answered `Live`.
@@ -4966,7 +5157,7 @@ pub(crate) mod tests {
                 | Self::TooBusy
                 | Self::Stall
                 | Self::StallAfterFirstBytes => true,
-                Self::Live | Self::CachedAtOffset | Self::Raw | Self::Raw44k => false,
+                Self::Live | Self::CachedAtOffset | Self::Raw | Self::Raw44k | Self::Flac => false,
             }
         }
     }
@@ -5036,6 +5227,9 @@ pub(crate) mod tests {
             )
         }
     }
+
+    /// [`clock_wav_from`]`(0)` as a FLAC (`flac -8 --no-padding`).
+    pub(crate) const CLOCK_FLAC: &[u8] = include_bytes!("../../testdata/clock.flac");
 
     /// The headers-only Ogg (OpusHead + OpusTags, no audio) Navidrome 0.64.2
     /// answered `timeOffset=400` on a 360 s song with, as captured.
@@ -5157,11 +5351,15 @@ pub(crate) mod tests {
                                 body,
                             )
                         }
-                        ClockReply::CachedAtOffset | ClockReply::Raw | ClockReply::Raw44k => {
-                            let body = match reply {
-                                ClockReply::Raw => clock_wav_from(0),
-                                ClockReply::Raw44k => clock_wav_at(44_100, 0),
-                                _ => clock_wav_from(offset),
+                        ClockReply::CachedAtOffset
+                        | ClockReply::Raw
+                        | ClockReply::Raw44k
+                        | ClockReply::Flac => {
+                            let (body, kind) = match reply {
+                                ClockReply::Raw => (clock_wav_from(0), "wav"),
+                                ClockReply::Raw44k => (clock_wav_at(44_100, 0), "wav"),
+                                ClockReply::Flac => (CLOCK_FLAC.to_vec(), "flac"),
+                                _ => (clock_wav_from(offset), "wav"),
                             };
                             let last = body.len() - 1;
                             let (start, end) = request
@@ -5178,7 +5376,7 @@ pub(crate) mod tests {
                             (
                                 "206 Partial Content",
                                 format!(
-                                    "Content-Type: audio/wav\r\nAccept-Ranges: bytes\r\n{duration}\
+                                    "Content-Type: audio/{kind}\r\nAccept-Ranges: bytes\r\n{duration}\
                                      Content-Range: bytes {start}-{end}/{}\r\n\
                                      Content-Length: {}\r\n",
                                     body.len(),

@@ -11,11 +11,12 @@
 //! lands. Relative requests add up, so nothing a user pressed is lost.
 //!
 //! It also says who has the app's clock meanwhile. A seek to a known place
-//! takes ~150 ms (seconds when the server has to transcode from there), and
-//! until it lands the engine still reads the old place. So the clock goes to
-//! [`SeekState::target`] in the update that asks for it and rests there; the
-//! playback ticks get it back when the seek lands, or when the song it was
-//! aimed at is gone.
+//! takes 30 to 150 ms, or as long as the server does when the music there is
+//! not loaded yet (the engine is locked while it reads, so no tick gets
+//! through either). So the clock goes to [`SeekState::target`] in the update
+//! that asks for it and rests there; the playback ticks get it back when the
+//! seek lands, or when the song it was aimed at is gone. A landing nobody
+//! waits for any more ([`SeekState::awaited`]) then moves nothing.
 
 /// One seek request, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,8 +81,8 @@ impl SeekState {
         self.awaited.and_then(SeekRequest::place)
     }
 
-    /// Give the clock back to the ticks with the seeks left as they are:
-    /// playback stopped, or the same song started again from its top.
+    /// Give the clock back to the ticks with the seeks left as they are: the
+    /// same song started again from its top.
     pub fn release_clock(&mut self) {
         self.awaited = None;
     }
@@ -95,6 +96,14 @@ impl SeekState {
         let held = self.target().is_some();
         self.release_clock();
         held
+    }
+
+    /// Playback stopped: nothing still waiting goes out, a place or a step,
+    /// or it would move the song the next Play starts. Returns whether the
+    /// clock was resting at a place.
+    pub fn stopped(&mut self) -> bool {
+        self.queued = None;
+        self.song_changed()
     }
 
     /// Whether a request is waiting behind the outstanding one.
@@ -328,6 +337,22 @@ mod tests {
         assert_eq!(state.queued(), Some(SeekRequest::Relative(5.0)));
         let _ = state.applied();
         assert_eq!(state.awaited(), Some(SeekRequest::Relative(5.0)));
+    }
+
+    #[test]
+    fn a_stop_drops_everything_waiting() {
+        for waiting in [SeekRequest::Absolute(90.5), SeekRequest::Relative(5.0)] {
+            let mut state = SeekState::default();
+            let _ = state.request(SeekRequest::Absolute(30.0));
+            let _ = state.request(waiting);
+            assert!(state.stopped(), "{waiting:?}: the clock was held");
+            assert_eq!(state.awaited(), None, "{waiting:?}");
+            assert!(
+                state.in_flight(),
+                "{waiting:?}: its answer is still to come"
+            );
+            assert_eq!(state.applied(), None, "{waiting:?}");
+        }
     }
 
     #[test]
