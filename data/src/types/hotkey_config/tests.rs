@@ -226,11 +226,16 @@ fn all_actions_have_category() {
     }
 }
 
+/// Settings > Hotkeys and the conflict messages tell the actions apart by name.
 #[test]
-fn all_actions_have_display_name() {
+fn every_action_has_a_name_of_its_own() {
+    let mut named: HashMap<&str, HotkeyAction> = HashMap::new();
     for action in HotkeyAction::ALL {
         let name = action.display_name();
         assert!(!name.is_empty(), "Action {action:?} has empty display_name");
+        if let Some(other) = named.insert(name, *action) {
+            panic!("{action:?} and {other:?} are both called {name:?}");
+        }
     }
 }
 
@@ -604,6 +609,45 @@ fn no_conflict_with_self() {
 // ====================================================================
 // TOML key roundtrip (to_toml_key / from_toml_key)
 // ====================================================================
+
+/// config.toml's `[hotkeys]` names an action by this word: a renamed one loses
+/// everyone's own key for it.
+#[test]
+fn hotkey_actions_keep_their_saved_names() {
+    crate::types::saved_names::assert_frozen(
+        "hotkey_actions",
+        HotkeyAction::ALL
+            .iter()
+            .chain(HotkeyAction::RESERVED)
+            .copied(),
+        |action| action.to_toml_key().to_owned(),
+        HotkeyAction::from_toml_key,
+    );
+}
+
+/// The key a user bound is saved by its name, after its modifiers' names.
+#[test]
+fn keys_keep_their_saved_names() {
+    let every_key = crate::types::saved_names::section_of("keys");
+    let read = |name: &str| KeyCode::from_name(name).ok();
+    crate::types::saved_names::assert_frozen(
+        "keys",
+        every_key.keys().filter_map(|name| read(name)),
+        ToString::to_string,
+        read,
+    );
+
+    let every_modifier = KeyCombo {
+        key: KeyCode::Char('a'),
+        shift: true,
+        ctrl: true,
+        alt: true,
+        logo: true,
+    };
+    let saved = "Ctrl + Shift + Alt + Super + A";
+    assert_eq!(every_modifier.display(), saved);
+    assert_eq!(saved.parse(), Ok(every_modifier));
+}
 
 #[test]
 fn toml_key_roundtrip_all_actions() {

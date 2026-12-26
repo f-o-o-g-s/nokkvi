@@ -42,6 +42,8 @@ pub mod queue_sort_mode;
 pub mod radio_station;
 pub mod reactive;
 pub mod rules_session;
+#[cfg(test)]
+pub(crate) mod saved_names;
 pub mod setting_def;
 pub mod setting_item;
 pub mod setting_value;

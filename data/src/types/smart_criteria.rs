@@ -2305,13 +2305,46 @@ mod tests {
 
     // --- Operator enum ----------------------------------------------------
 
-    /// All 17 wire keys round-trip through the enum; the case-insensitive
-    /// parse matches the server's ToLower; unknown keys yield None.
+    /// What the smart playlist form calls each condition.
     #[test]
-    fn operator_wire_keys_roundtrip() {
+    fn every_condition_says_what_it_does() {
+        use RuleOperator as Op;
+        let labels = [
+            (Op::Is, "is"),
+            (Op::IsNot, "is not"),
+            (Op::Contains, "contains"),
+            (Op::NotContains, "doesn't contain"),
+            (Op::StartsWith, "starts with"),
+            (Op::EndsWith, "ends with"),
+            (Op::Gt, "is greater than"),
+            (Op::Lt, "is less than"),
+            (Op::InTheRange, "is in the range"),
+            (Op::Before, "is before"),
+            (Op::After, "is after"),
+            (Op::InTheLast, "in the last (days)"),
+            (Op::NotInTheLast, "not in the last (days)"),
+            (Op::InPlaylist, "is in playlist"),
+            (Op::NotInPlaylist, "is not in playlist"),
+            (Op::IsMissing, "is missing"),
+            (Op::IsPresent, "is present"),
+        ];
+        assert_eq!(RuleOperator::ALL.map(|op| (op, op.label())), labels);
+    }
+
+    /// The server reads an operator by its exact name (a rule under another is
+    /// refused), so the 17 names are held against the frozen list. The
+    /// case-insensitive parse matches the server's ToLower; unknown keys yield
+    /// None.
+    #[test]
+    fn rule_operators_keep_their_wire_names() {
         assert_eq!(RuleOperator::ALL.len(), 17);
+        crate::types::saved_names::assert_frozen(
+            "rule_operators",
+            RuleOperator::ALL,
+            |op| op.wire_key().to_owned(),
+            RuleOperator::from_wire_key,
+        );
         for op in RuleOperator::ALL {
-            assert_eq!(RuleOperator::from_wire_key(op.wire_key()), Some(op));
             assert_eq!(
                 RuleOperator::from_wire_key(&op.wire_key().to_uppercase()),
                 Some(op)

@@ -267,6 +267,18 @@ mod tests {
         }
     }
 
+    /// config.toml's `[views]` names a view's sort by this word: a renamed one
+    /// puts everyone who chose it back on the fallback sort.
+    #[test]
+    fn sorts_keep_their_saved_names() {
+        crate::types::saved_names::assert_frozen(
+            "sort_modes",
+            ALL_VARIANTS.iter().copied(),
+            |mode| mode.to_toml_key().to_owned(),
+            |name| Some(SortMode::from_toml_key(name)),
+        );
+    }
+
     proptest! {
         /// Round-trip: every variant survives `to_toml_key → from_toml_key`.
         #[test]

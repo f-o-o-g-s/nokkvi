@@ -4365,19 +4365,44 @@ mod tests {
     }
 
     #[test]
-    fn panel_keys_read_back() {
-        for kind in [
-            PanelKind::Main,
-            PanelKind::NowPlaying,
-            PanelKind::Empty,
-            PanelKind::View(PaneView::Queue),
-            PanelKind::View(PaneView::Harbour),
-            PanelKind::Visualizer,
-            PanelKind::Lyrics,
-            PanelKind::Artwork,
-        ] {
-            assert_eq!(PanelKind::from_key(kind.key()), Some(kind));
+    fn panels_keep_their_saved_names() {
+        use PanelKind as P;
+        // Refuses to compile until a new panel is listed below.
+        match P::Main {
+            P::Main
+            | P::View(_)
+            | P::NowPlaying
+            | P::Visualizer
+            | P::Lyrics
+            | P::Artwork
+            | P::TrackInfo
+            | P::MetadataStrip
+            | P::SeekBar
+            | P::PlayerBar
+            | P::NowPlayingCard
+            | P::Navigation
+            | P::Empty => {}
         }
+        let panels = [
+            P::Main,
+            P::NowPlaying,
+            P::Visualizer,
+            P::Lyrics,
+            P::Artwork,
+            P::TrackInfo,
+            P::MetadataStrip,
+            P::SeekBar,
+            P::PlayerBar,
+            P::NowPlayingCard,
+            P::Navigation,
+            P::Empty,
+        ];
+        crate::types::saved_names::assert_frozen(
+            "panels",
+            panels.into_iter().chain(PaneView::ALL.map(P::View)),
+            |panel| panel.key().to_owned(),
+            P::from_key,
+        );
         assert_eq!(PanelKind::from_key("nope"), None);
     }
 }

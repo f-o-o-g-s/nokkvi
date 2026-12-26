@@ -456,6 +456,17 @@ mod tests {
         );
     }
 
+    /// config.toml's `[views]` names the queue's sort by this word.
+    #[test]
+    fn queue_sorts_keep_their_saved_names() {
+        crate::types::saved_names::assert_frozen(
+            "queue_sort_modes",
+            ALL_VARIANTS.iter().copied(),
+            |mode| mode.to_toml_key().to_owned(),
+            |name| Some(QueueSortMode::from_toml_key(name)),
+        );
+    }
+
     proptest! {
         /// Round-trip: every variant survives `to_toml_key → from_toml_key`.
         #[test]
