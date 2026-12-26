@@ -344,68 +344,96 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// Compile-only smoke: dispatch routes to the albums service. Without a
-    /// live Navidrome server the call errors out, but reaching that error
-    /// proves the Album variant routed through `albums.load_album_songs`
-    /// (the only path that can hit the network here).
+    /// A logged-out resolve is an error that says so, for every source that
+    /// asks the server: never an empty list.
     #[tokio::test]
-    async fn resolve_dispatches_album_variant_to_albums_service() {
+    async fn resolving_while_logged_out_is_an_error() {
         let (auth, albums, artists) = make_orchestrator_fixtures();
         let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
 
-        let result = orch.resolve(SongSource::Album("nonexistent".into())).await;
-        assert!(
-            result.is_err(),
-            "unauthenticated album resolve should error"
-        );
+        for source in [
+            SongSource::Album("al1".into()),
+            SongSource::Artist("ar1".into()),
+            SongSource::Genre(GenreRef::new("g-jazz", "Jazz")),
+            SongSource::Playlist("pl1".into()),
+        ] {
+            let label = source.log_label();
+            let err = orch.resolve(source).await.expect_err("logged out");
+            assert!(
+                format!("{err:#}").contains("uthenticate"),
+                "{label}: {err:#}"
+            );
+        }
     }
 
-    /// Compile-only smoke: dispatch routes to the artists service.
-    #[tokio::test]
-    async fn resolve_dispatches_artist_variant_to_artists_service() {
-        let (auth, albums, artists) = make_orchestrator_fixtures();
-        let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
-
-        let result = orch.resolve(SongSource::Artist("nonexistent".into())).await;
-        assert!(
-            result.is_err(),
-            "unauthenticated artist resolve should error"
-        );
+    /// A server that answers each kind of entity with one song named after
+    /// what it was asked for: a song request for album `al1` holds
+    /// `album_id=al1`, artist `ar1`'s album list holds `al-of-ar1`.
+    async fn one_song_per_entity_server() -> ScriptedServer {
+        ScriptedServer::start(|r| {
+            let song = |id: String| serde_json::json!({"id": id, "title": "T", "duration": 200});
+            let asked = |name: &str| r.param(name).map(|value| format!("{name}={value}"));
+            match r.path.as_str() {
+                "/api/album" => {
+                    let artist = r.param("artist_id").unwrap_or_default();
+                    let albums =
+                        serde_json::json!([{"id": format!("al-of-{artist}"), "name": "A"}]);
+                    (200, albums.to_string())
+                }
+                "/api/song" => {
+                    let found: Vec<_> = asked("album_id")
+                        .or_else(|| asked("genre_id"))
+                        .map(song)
+                        .into_iter()
+                        .collect();
+                    (200, serde_json::Value::Array(found).to_string())
+                }
+                "/rest/getPlaylist" => {
+                    let entry = song(format!("playlist={}", r.param("id").unwrap_or_default()));
+                    let body = format!(r#""playlist":{{"id":"p","name":"P","entry":[{entry}]}}"#);
+                    (200, crate::services::api::test_server::subsonic_ok(&body))
+                }
+                _ => (404, "{}".to_owned()),
+            }
+        })
+        .await
     }
 
-    /// Exercises the on-demand `SongsApiService` construction path.
-    /// With no auth, the resolver short-circuits at the `get_client`
-    /// check with "Not authenticated" — proves the auth dance ran
-    /// before any network call.
-    #[tokio::test]
-    async fn resolve_genre_constructs_songs_api_on_demand() {
-        let (auth, albums, artists) = make_orchestrator_fixtures();
+    /// The song ids `source` resolves to on [`one_song_per_entity_server`].
+    async fn resolved_ids(source: SongSource) -> Vec<String> {
+        let server = one_song_per_entity_server().await;
+        let (auth, albums, artists) = resumed_fixtures(&server).await;
         let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
-
-        let err = orch
-            .resolve_genre(&GenreRef::new("g-jazz", "Jazz"))
-            .await
-            .expect_err("unauthenticated genre resolve must error");
-        assert!(
-            err.to_string().contains("Not authenticated"),
-            "expected auth-check error, got: {err}"
-        );
+        let songs = orch.resolve(source).await.expect("resolves");
+        songs.into_iter().map(|song| song.id).collect()
     }
 
-    /// Exercises the on-demand `PlaylistsApiService` construction path.
+    /// Playing an album loads the songs of that album.
     #[tokio::test]
-    async fn resolve_playlist_constructs_playlists_api_with_correct_id() {
-        let (auth, albums, artists) = make_orchestrator_fixtures();
-        let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
+    async fn an_album_resolves_to_the_songs_of_that_album() {
+        let ids = resolved_ids(SongSource::Album("al1".into())).await;
+        assert_eq!(ids, ["album_id=al1"]);
+    }
 
-        let err = orch
-            .resolve_playlist("playlist-id-123")
-            .await
-            .expect_err("unauthenticated playlist resolve must error");
-        assert!(
-            err.to_string().contains("Not authenticated"),
-            "expected auth-check error, got: {err}"
-        );
+    /// Playing an artist loads the songs of that artist's albums.
+    #[tokio::test]
+    async fn an_artist_resolves_to_the_songs_of_their_albums() {
+        let ids = resolved_ids(SongSource::Artist("ar1".into())).await;
+        assert_eq!(ids, ["album_id=al-of-ar1"]);
+    }
+
+    /// Playing a genre asks by its tag id, never by its name.
+    #[tokio::test]
+    async fn a_genre_resolves_by_its_tag_id() {
+        let ids = resolved_ids(SongSource::Genre(GenreRef::new("g-jazz", "Jazz"))).await;
+        assert_eq!(ids, ["genre_id=g-jazz"]);
+    }
+
+    /// Playing a playlist asks for that playlist.
+    #[tokio::test]
+    async fn a_playlist_resolves_to_the_songs_of_that_playlist() {
+        let ids = resolved_ids(SongSource::Playlist("pl1".into())).await;
+        assert_eq!(ids, ["playlist=pl1"]);
     }
 
     /// Empty `BatchPayload` must hit the "no songs found" hard-error branch
