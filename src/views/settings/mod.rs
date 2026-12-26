@@ -159,216 +159,6 @@ pub(crate) fn route_write(
     }
 }
 
-#[cfg(test)]
-mod route_write_tests {
-    use super::{SettingsAction, items::SettingValue, route_write};
-    use crate::config_writer::ConfigKey;
-
-    fn assert_write_general(action: &SettingsAction, expect_key: &str) {
-        match action {
-            SettingsAction::WriteGeneralSetting { key, .. } => {
-                assert_eq!(key, expect_key, "WriteGeneralSetting key mismatch");
-            }
-            other => panic!("expected WriteGeneralSetting, got {other:?}"),
-        }
-    }
-
-    fn assert_write_theme(action: &SettingsAction, expect_key: &str) {
-        match action {
-            SettingsAction::WriteConfig { key, .. } => {
-                assert!(
-                    matches!(key, ConfigKey::Theme(_)),
-                    "expected ConfigKey::Theme, got {key:?}"
-                );
-                assert!(key.is_theme(), "ConfigKey::is_theme() should be true");
-                assert_eq!(key.as_str(), expect_key, "theme key path mismatch");
-            }
-            other => panic!("expected WriteConfig, got {other:?}"),
-        }
-    }
-
-    fn assert_write_app(action: &SettingsAction, expect_key: &str) {
-        match action {
-            SettingsAction::WriteConfig { key, .. } => {
-                assert!(
-                    matches!(key, ConfigKey::AppScalar(_)),
-                    "expected ConfigKey::AppScalar, got {key:?}"
-                );
-                assert!(!key.is_theme(), "ConfigKey::is_theme() should be false");
-                assert_eq!(key.as_str(), expect_key, "app key path mismatch");
-            }
-            other => panic!("expected WriteConfig, got {other:?}"),
-        }
-    }
-
-    // ── general.* short-circuit ─────────────────────────────────────────
-
-    #[test]
-    fn general_prefix_with_theme_flag_routes_to_general() {
-        // Row tagged is_theme_key=true but keyed general.* (light_mode) — the
-        // `with_theme_key()` tag is dead because `general.` wins.
-        let action = route_write(
-            "general.light_mode".to_string(),
-            true,
-            SettingValue::Bool(true),
-            None,
-        );
-        assert_write_general(&action, "general.light_mode");
-    }
-
-    #[test]
-    fn general_prefix_no_theme_flag_routes_to_general() {
-        let action = route_write(
-            "general.rounded_mode".to_string(),
-            false,
-            SettingValue::Bool(true),
-            None,
-        );
-        assert_write_general(&action, "general.rounded_mode");
-    }
-
-    #[test]
-    fn general_prefix_opacity_gradient_routes_to_general() {
-        let action = route_write(
-            "general.opacity_gradient".to_string(),
-            false,
-            SettingValue::Bool(true),
-            None,
-        );
-        assert_write_general(&action, "general.opacity_gradient");
-    }
-
-    #[test]
-    fn general_prefix_toggleset_routes_to_general() {
-        let action = route_write(
-            "general.queue.show_album".to_string(),
-            false,
-            SettingValue::ToggleSet(vec![]),
-            None,
-        );
-        assert_write_general(&action, "general.queue.show_album");
-    }
-
-    // ── theme scalar (is_theme=true, non-general) ───────────────────────
-
-    #[test]
-    fn dark_theme_hexcolor_routes_to_theme_scalar() {
-        let action = route_write(
-            "dark.background.hard".to_string(),
-            true,
-            SettingValue::HexColor("#000000".to_string()),
-            None,
-        );
-        assert_write_theme(&action, "dark.background.hard");
-    }
-
-    #[test]
-    fn light_theme_hexcolor_routes_to_theme_scalar() {
-        let action = route_write(
-            "light.background.hard".to_string(),
-            true,
-            SettingValue::HexColor("#ffffff".to_string()),
-            None,
-        );
-        assert_write_theme(&action, "light.background.hard");
-    }
-
-    // ── app scalar (is_theme=false, non-general) ────────────────────────
-
-    #[test]
-    fn settings_visualizer_bool_routes_to_app_scalar() {
-        let action = route_write(
-            "settings.visualizer.bars".to_string(),
-            false,
-            SettingValue::Bool(true),
-            None,
-        );
-        assert_write_app(&action, "settings.visualizer.bars");
-    }
-
-    #[test]
-    fn settings_queue_enum_routes_to_app_scalar() {
-        let action = route_write(
-            "settings.queue.sort_mode".to_string(),
-            false,
-            SettingValue::Enum {
-                val: "Title".to_string(),
-                options: vec!["Title", "Artist"],
-            },
-            None,
-        );
-        assert_write_app(&action, "settings.queue.sort_mode");
-    }
-
-    // ── every row there is ──────────────────────────────────────────────
-
-    /// A badge is a setting whichever row it is on: under any other key a
-    /// click would only leave a line in config.toml that nothing reads.
-    #[test]
-    fn every_badge_is_written_as_a_setting() {
-        let mut badges = 0;
-        for row in super::search_coverage_tests::all_rows() {
-            let SettingValue::ToggleSet(set) = &row.value else {
-                continue;
-            };
-            for (_, key, on) in set {
-                let click = SettingValue::Bool(!on);
-                let action = route_write(key.clone(), row.is_theme_key, click, None);
-                assert_write_general(&action, key);
-                badges += 1;
-            }
-        }
-        assert!(badges > 0);
-    }
-
-    // ── HexInputSubmit-style forward protection ─────────────────────────
-
-    #[test]
-    fn hex_input_submit_general_with_theme_flag_short_circuits() {
-        // Forward-protective assertion: today no `general.*` key has a
-        // HexColor row, but if one is ever added, HexInputSubmit must route
-        // through WriteGeneralSetting (not WriteConfig).
-        let action = route_write(
-            "general.foo".to_string(),
-            true,
-            SettingValue::HexColor("#abcdef".to_string()),
-            None,
-        );
-        assert_write_general(&action, "general.foo");
-    }
-
-    // ── description plumbing ────────────────────────────────────────────
-
-    #[test]
-    fn description_is_attached_to_write_config_only() {
-        let action = route_write(
-            "settings.visualizer.bars".to_string(),
-            false,
-            SettingValue::Bool(true),
-            Some("desc".to_string()),
-        );
-        match action {
-            SettingsAction::WriteConfig { description, .. } => {
-                assert_eq!(description.as_deref(), Some("desc"));
-            }
-            other => panic!("expected WriteConfig, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn description_is_ignored_for_general_writes() {
-        let action = route_write(
-            "general.light_mode".to_string(),
-            true,
-            SettingValue::Bool(true),
-            Some("desc".to_string()),
-        );
-        // WriteGeneralSetting carries no description field; confirm the
-        // variant choice ignores it without erroring.
-        assert_write_general(&action, "general.light_mode");
-    }
-}
-
 // ============================================================================
 // Settings Tab Enum
 // ============================================================================
@@ -1803,5 +1593,215 @@ impl SettingsPage {
             .rposition(|e| !e.is_header());
         self.slot_list.viewport_offset =
             if forward { fwd.or(bwd) } else { bwd.or(fwd) }.unwrap_or(offset);
+    }
+}
+
+#[cfg(test)]
+mod route_write_tests {
+    use super::{SettingsAction, items::SettingValue, route_write};
+    use crate::config_writer::ConfigKey;
+
+    fn assert_write_general(action: &SettingsAction, expect_key: &str) {
+        match action {
+            SettingsAction::WriteGeneralSetting { key, .. } => {
+                assert_eq!(key, expect_key, "WriteGeneralSetting key mismatch");
+            }
+            other => panic!("expected WriteGeneralSetting, got {other:?}"),
+        }
+    }
+
+    fn assert_write_theme(action: &SettingsAction, expect_key: &str) {
+        match action {
+            SettingsAction::WriteConfig { key, .. } => {
+                assert!(
+                    matches!(key, ConfigKey::Theme(_)),
+                    "expected ConfigKey::Theme, got {key:?}"
+                );
+                assert!(key.is_theme(), "ConfigKey::is_theme() should be true");
+                assert_eq!(key.as_str(), expect_key, "theme key path mismatch");
+            }
+            other => panic!("expected WriteConfig, got {other:?}"),
+        }
+    }
+
+    fn assert_write_app(action: &SettingsAction, expect_key: &str) {
+        match action {
+            SettingsAction::WriteConfig { key, .. } => {
+                assert!(
+                    matches!(key, ConfigKey::AppScalar(_)),
+                    "expected ConfigKey::AppScalar, got {key:?}"
+                );
+                assert!(!key.is_theme(), "ConfigKey::is_theme() should be false");
+                assert_eq!(key.as_str(), expect_key, "app key path mismatch");
+            }
+            other => panic!("expected WriteConfig, got {other:?}"),
+        }
+    }
+
+    // ── general.* short-circuit ─────────────────────────────────────────
+
+    #[test]
+    fn general_prefix_with_theme_flag_routes_to_general() {
+        // Row tagged is_theme_key=true but keyed general.* (light_mode) — the
+        // `with_theme_key()` tag is dead because `general.` wins.
+        let action = route_write(
+            "general.light_mode".to_string(),
+            true,
+            SettingValue::Bool(true),
+            None,
+        );
+        assert_write_general(&action, "general.light_mode");
+    }
+
+    #[test]
+    fn general_prefix_no_theme_flag_routes_to_general() {
+        let action = route_write(
+            "general.rounded_mode".to_string(),
+            false,
+            SettingValue::Bool(true),
+            None,
+        );
+        assert_write_general(&action, "general.rounded_mode");
+    }
+
+    #[test]
+    fn general_prefix_opacity_gradient_routes_to_general() {
+        let action = route_write(
+            "general.opacity_gradient".to_string(),
+            false,
+            SettingValue::Bool(true),
+            None,
+        );
+        assert_write_general(&action, "general.opacity_gradient");
+    }
+
+    #[test]
+    fn general_prefix_toggleset_routes_to_general() {
+        let action = route_write(
+            "general.queue.show_album".to_string(),
+            false,
+            SettingValue::ToggleSet(vec![]),
+            None,
+        );
+        assert_write_general(&action, "general.queue.show_album");
+    }
+
+    // ── theme scalar (is_theme=true, non-general) ───────────────────────
+
+    #[test]
+    fn dark_theme_hexcolor_routes_to_theme_scalar() {
+        let action = route_write(
+            "dark.background.hard".to_string(),
+            true,
+            SettingValue::HexColor("#000000".to_string()),
+            None,
+        );
+        assert_write_theme(&action, "dark.background.hard");
+    }
+
+    #[test]
+    fn light_theme_hexcolor_routes_to_theme_scalar() {
+        let action = route_write(
+            "light.background.hard".to_string(),
+            true,
+            SettingValue::HexColor("#ffffff".to_string()),
+            None,
+        );
+        assert_write_theme(&action, "light.background.hard");
+    }
+
+    // ── app scalar (is_theme=false, non-general) ────────────────────────
+
+    #[test]
+    fn settings_visualizer_bool_routes_to_app_scalar() {
+        let action = route_write(
+            "settings.visualizer.bars".to_string(),
+            false,
+            SettingValue::Bool(true),
+            None,
+        );
+        assert_write_app(&action, "settings.visualizer.bars");
+    }
+
+    #[test]
+    fn settings_queue_enum_routes_to_app_scalar() {
+        let action = route_write(
+            "settings.queue.sort_mode".to_string(),
+            false,
+            SettingValue::Enum {
+                val: "Title".to_string(),
+                options: vec!["Title", "Artist"],
+            },
+            None,
+        );
+        assert_write_app(&action, "settings.queue.sort_mode");
+    }
+
+    // ── every row there is ──────────────────────────────────────────────
+
+    /// A badge is a setting whichever row it is on: under any other key a
+    /// click would only leave a line in config.toml that nothing reads.
+    #[test]
+    fn every_badge_is_written_as_a_setting() {
+        let mut badges = 0;
+        for row in super::search_coverage_tests::all_rows() {
+            let SettingValue::ToggleSet(set) = &row.value else {
+                continue;
+            };
+            for (_, key, on) in set {
+                let click = SettingValue::Bool(!on);
+                let action = route_write(key.clone(), row.is_theme_key, click, None);
+                assert_write_general(&action, key);
+                badges += 1;
+            }
+        }
+        assert!(badges > 0);
+    }
+
+    // ── HexInputSubmit-style forward protection ─────────────────────────
+
+    #[test]
+    fn hex_input_submit_general_with_theme_flag_short_circuits() {
+        // Forward-protective assertion: today no `general.*` key has a
+        // HexColor row, but if one is ever added, HexInputSubmit must route
+        // through WriteGeneralSetting (not WriteConfig).
+        let action = route_write(
+            "general.foo".to_string(),
+            true,
+            SettingValue::HexColor("#abcdef".to_string()),
+            None,
+        );
+        assert_write_general(&action, "general.foo");
+    }
+
+    // ── description plumbing ────────────────────────────────────────────
+
+    #[test]
+    fn description_is_attached_to_write_config_only() {
+        let action = route_write(
+            "settings.visualizer.bars".to_string(),
+            false,
+            SettingValue::Bool(true),
+            Some("desc".to_string()),
+        );
+        match action {
+            SettingsAction::WriteConfig { description, .. } => {
+                assert_eq!(description.as_deref(), Some("desc"));
+            }
+            other => panic!("expected WriteConfig, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn description_is_ignored_for_general_writes() {
+        let action = route_write(
+            "general.light_mode".to_string(),
+            true,
+            SettingValue::Bool(true),
+            Some("desc".to_string()),
+        );
+        // WriteGeneralSetting carries no description field; confirm the
+        // variant choice ignores it without erroring.
+        assert_write_general(&action, "general.light_mode");
     }
 }

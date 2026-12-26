@@ -701,40 +701,6 @@ fn collage_handles_with_mini(
     (mini, handles)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The first tile is the row mini (same handle, so one download and one
-    /// texture); failed tiles drop out of the collage.
-    #[test]
-    fn first_collage_tile_doubles_as_the_mini() {
-        let (mini, handles) = collage_handles_with_mini(vec![Some(vec![1]), None, Some(vec![3])]);
-        assert_eq!(handles.len(), 2);
-        let mini = mini.expect("first tile loaded, so the mini is set");
-        assert_eq!(mini.id(), handles[0].id());
-    }
-
-    /// The prefetch order walks outward from the centre, one below then one
-    /// above, and a centre past the end starts at the last row.
-    #[test]
-    fn nearest_first_walks_outward_from_the_centre() {
-        let order = |len, centre| nearest_first(len, centre).collect::<Vec<_>>();
-        assert_eq!(order(4, 1), [1, 2, 0, 3]);
-        assert_eq!(order(5, 0), [0, 1, 2, 3, 4]);
-        assert_eq!(order(5, 9), [4, 3, 2, 1, 0]);
-        assert!(order(0, 0).is_empty());
-    }
-
-    /// A failed first tile leaves no mini, even when later tiles loaded.
-    #[test]
-    fn failed_first_tile_leaves_no_mini() {
-        let (mini, handles) = collage_handles_with_mini(vec![None, Some(vec![2])]);
-        assert!(mini.is_none());
-        assert_eq!(handles.len(), 1);
-    }
-}
-
 /// What one collage id prefetch does with a list's rows.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct CollageIdPlan {
@@ -780,4 +746,38 @@ fn nearest_first(len: usize, centre: usize) -> impl Iterator<Item = usize> {
             below.into_iter().chain(above)
         })
         .take(len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first tile is the row mini (same handle, so one download and one
+    /// texture); failed tiles drop out of the collage.
+    #[test]
+    fn first_collage_tile_doubles_as_the_mini() {
+        let (mini, handles) = collage_handles_with_mini(vec![Some(vec![1]), None, Some(vec![3])]);
+        assert_eq!(handles.len(), 2);
+        let mini = mini.expect("first tile loaded, so the mini is set");
+        assert_eq!(mini.id(), handles[0].id());
+    }
+
+    /// The prefetch order walks outward from the centre, one below then one
+    /// above, and a centre past the end starts at the last row.
+    #[test]
+    fn nearest_first_walks_outward_from_the_centre() {
+        let order = |len, centre| nearest_first(len, centre).collect::<Vec<_>>();
+        assert_eq!(order(4, 1), [1, 2, 0, 3]);
+        assert_eq!(order(5, 0), [0, 1, 2, 3, 4]);
+        assert_eq!(order(5, 9), [4, 3, 2, 1, 0]);
+        assert!(order(0, 0).is_empty());
+    }
+
+    /// A failed first tile leaves no mini, even when later tiles loaded.
+    #[test]
+    fn failed_first_tile_leaves_no_mini() {
+        let (mini, handles) = collage_handles_with_mini(vec![None, Some(vec![2])]);
+        assert!(mini.is_none());
+        assert_eq!(handles.len(), 1);
+    }
 }

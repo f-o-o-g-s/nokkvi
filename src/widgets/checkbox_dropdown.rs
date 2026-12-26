@@ -2244,10 +2244,11 @@ mod tests {
         /// The last text of a row: where it ends and how wide it is.
         fn last_text(tree: &iced::advanced::widget::Tree, at: f32) -> (f32, f32) {
             let at = at + tree.translation.x;
-            tree.children.last().map_or_else(
-                || (at + tree.size.width, tree.size.width),
-                |last| last_text(last, at),
-            )
+            tree.children
+                .last()
+                .map_or((at + tree.size.width, tree.size.width), |last| {
+                    last_text(last, at)
+                })
         }
         let renderer = software_renderer().await;
         let _guard = theme::THEME_MODE_LOCK.lock();

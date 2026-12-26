@@ -96,6 +96,50 @@ impl PendingExpand {
     }
 }
 
+/// Item to re-pin the highlight onto after `set_children` fires.
+///
+/// `try_resolve_pending_expand_*` sets this after dispatching
+/// `FocusAndExpand`, naming the target id and which library to look it
+/// up in. When the corresponding children-load message lands
+/// (`TracksLoaded` for albums, `AlbumsLoaded` for artists/genres), the
+/// handler re-runs `set_selected` on the target's flat-list index so the
+/// highlight stays on the focused item rather than drifting to whatever
+/// happens to live at the center slot.
+///
+/// Cleared on the same triggers as `pending_expand_*_target`.
+#[derive(Debug, Clone)]
+pub enum PendingTopPin {
+    Album(String),
+    Artist(String),
+    Genre(String),
+}
+
+/// Find-and-expand chain cluster: the in-flight target plus its two
+/// satellites. Groups the three formerly-loose `Nokkvi` fields so the chain
+/// arms / resolves / cancels through one substruct.
+#[derive(Debug, Clone, Default)]
+pub struct PendingExpandState {
+    /// In-flight find-and-expand target — at most one chain runs at a time
+    /// across album / artist / genre / song. Set by the matching
+    /// `handle_navigate_and_expand_*` (click-driven) or by the
+    /// `handle_center_on_playing` fallback (Shift+C), and consumed by the
+    /// matching `try_resolve_pending_expand_*` after the load resolves
+    /// (paginated for album/artist/song, single-shot for genre).
+    pub target: Option<PendingExpand>,
+    /// When `true`, the active `target` chain was started by CenterOnPlaying
+    /// (Shift+C): `try_resolve_pending_expand_*` should CENTER the target on
+    /// the viewport (not pin it to slot 0) and skip the `FocusAndExpand`
+    /// dispatch so the row stays collapsed. Cleared alongside `target` in
+    /// `cancel_pending_expand` and in each `try_resolve_*` once the target
+    /// is resolved.
+    pub center_only: bool,
+    /// Re-pin the highlight onto the find-chain target after `set_children`
+    /// runs. Set by `try_resolve_pending_expand_*` once the target is
+    /// found; consumed by the matching children-loaded handler
+    /// (`TracksLoaded` for albums, `AlbumsLoaded` for artists).
+    pub top_pin: Option<PendingTopPin>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,48 +220,4 @@ mod tests {
             "s7",
         );
     }
-}
-
-/// Item to re-pin the highlight onto after `set_children` fires.
-///
-/// `try_resolve_pending_expand_*` sets this after dispatching
-/// `FocusAndExpand`, naming the target id and which library to look it
-/// up in. When the corresponding children-load message lands
-/// (`TracksLoaded` for albums, `AlbumsLoaded` for artists/genres), the
-/// handler re-runs `set_selected` on the target's flat-list index so the
-/// highlight stays on the focused item rather than drifting to whatever
-/// happens to live at the center slot.
-///
-/// Cleared on the same triggers as `pending_expand_*_target`.
-#[derive(Debug, Clone)]
-pub enum PendingTopPin {
-    Album(String),
-    Artist(String),
-    Genre(String),
-}
-
-/// Find-and-expand chain cluster: the in-flight target plus its two
-/// satellites. Groups the three formerly-loose `Nokkvi` fields so the chain
-/// arms / resolves / cancels through one substruct.
-#[derive(Debug, Clone, Default)]
-pub struct PendingExpandState {
-    /// In-flight find-and-expand target — at most one chain runs at a time
-    /// across album / artist / genre / song. Set by the matching
-    /// `handle_navigate_and_expand_*` (click-driven) or by the
-    /// `handle_center_on_playing` fallback (Shift+C), and consumed by the
-    /// matching `try_resolve_pending_expand_*` after the load resolves
-    /// (paginated for album/artist/song, single-shot for genre).
-    pub target: Option<PendingExpand>,
-    /// When `true`, the active `target` chain was started by CenterOnPlaying
-    /// (Shift+C): `try_resolve_pending_expand_*` should CENTER the target on
-    /// the viewport (not pin it to slot 0) and skip the `FocusAndExpand`
-    /// dispatch so the row stays collapsed. Cleared alongside `target` in
-    /// `cancel_pending_expand` and in each `try_resolve_*` once the target
-    /// is resolved.
-    pub center_only: bool,
-    /// Re-pin the highlight onto the find-chain target after `set_children`
-    /// runs. Set by `try_resolve_pending_expand_*` once the target is
-    /// found; consumed by the matching children-loaded handler
-    /// (`TracksLoaded` for albums, `AlbumsLoaded` for artists).
-    pub top_pin: Option<PendingTopPin>,
 }

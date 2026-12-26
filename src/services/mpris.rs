@@ -198,7 +198,7 @@ impl PublishedTrack {
         let accepted = self.can_seek
             && track_id == self.track_id
             && (0..=self.length_us).contains(&position_us);
-        accepted.then(|| (position_us as f64 / 1_000_000.0) as f32)
+        accepted.then_some((position_us as f64 / 1_000_000.0) as f32)
     }
 }
 
