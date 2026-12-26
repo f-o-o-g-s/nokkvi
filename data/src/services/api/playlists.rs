@@ -889,7 +889,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        services::api::subsonic::tests::{FAILED_ENVELOPE, NOT_FOUND_ENVELOPE, one_shot_server},
+        services::api::{
+            subsonic::tests::{FAILED_ENVELOPE, NOT_FOUND_ENVELOPE, one_shot_server},
+            test_server::{ScriptedServer, subsonic_ok},
+        },
         types::error::NokkviError,
     };
 
@@ -1664,23 +1667,247 @@ mod tests {
         assert_eq!(without.song.cover_art, None);
     }
 
-    /// The smart-create POST body carries name/comment/public/rules — and
-    /// the full-state PUT adds `sync` only when a detach is requested.
-    #[test]
-    fn put_full_body_carries_sync_only_when_requested() {
-        let rules = json!({ "all": [ { "is": { "loved": true } } ] });
-        let base = build_update_playlist_body("Mix", "c", false, Some(&rules));
-        assert!(base.get("sync").is_none());
+    // ---- What the playlist writes send ----
 
-        // put_playlist_full assembles base + sync — mirror its insertion.
-        let mut with_sync = base;
-        with_sync
-            .as_object_mut()
-            .expect("object")
-            .insert("sync".to_owned(), serde_json::Value::Bool(false));
-        assert_eq!(with_sync["sync"], json!(false));
-        assert_eq!(with_sync["rules"], rules);
-        assert_eq!(with_sync["name"], "Mix");
+    /// A server that holds one playlist, `stored`, and answers every write
+    /// with its id.
+    async fn server_holding(stored: serde_json::Value) -> ScriptedServer {
+        ScriptedServer::start(move |request| {
+            let body = if request.method == "GET" {
+                stored.to_string()
+            } else {
+                r#"{"id":"pl1"}"#.to_owned()
+            };
+            (200, body)
+        })
+        .await
+    }
+
+    fn song_ids() -> Vec<String> {
+        ["c", "a", "b", "a"].map(str::to_owned).to_vec()
+    }
+
+    /// New Playlist sends the name, the comment and the visibility picked,
+    /// then every song in order (one listed twice, twice) to the playlist the
+    /// server made.
+    #[tokio::test]
+    async fn a_new_playlist_keeps_its_visibility_and_every_song() {
+        for public in [false, true] {
+            let server = server_holding(json!({})).await;
+            let id = service_at(&server.base_url)
+                .create_playlist("Mix", "for the road", &song_ids(), public)
+                .await
+                .expect("created");
+            assert_eq!(id, "pl1");
+
+            let sent = server.requests();
+            assert_eq!(sent.len(), 2);
+            assert!(sent[0].is("POST", "/api/playlist"), "{:?}", sent[0]);
+            assert_eq!(
+                sent[0].json(),
+                json!({ "name": "Mix", "comment": "for the road", "public": public })
+            );
+            assert!(sent[1].is("POST", "/api/playlist/pl1/tracks"));
+            assert_eq!(sent[1].json(), json!({ "ids": ["c", "a", "b", "a"] }));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_smart_playlist_sends_its_rules() {
+        let server = server_holding(json!({})).await;
+        let rules = json!({ "all": [ { "is": { "loved": true } } ] });
+        let id = service_at(&server.base_url)
+            .create_smart_playlist("Loved", "c", false, &rules)
+            .await
+            .expect("created");
+        assert_eq!(id, "pl1");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].is("POST", "/api/playlist"));
+        assert_eq!(
+            sent[0].json(),
+            json!({ "name": "Loved", "comment": "c", "public": false, "rules": rules })
+        );
+    }
+
+    /// Navidrome replaces the whole record, so a rename sends back the
+    /// comment and the visibility it has now: left out, it would lose the
+    /// comment and turn private.
+    #[tokio::test]
+    async fn a_rename_sends_the_comment_and_visibility_it_has_now() {
+        let server = server_holding(
+            json!({ "id": "pl1", "name": "Old", "comment": "keep", "public": true }),
+        )
+        .await;
+        service_at(&server.base_url)
+            .update_playlist("pl1", Some("New"), None, None)
+            .await
+            .expect("renamed");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 2, "a read, then the write");
+        assert!(sent[1].is("PUT", "/api/playlist/pl1"), "{:?}", sent[1]);
+        assert_eq!(
+            sent[1].json(),
+            json!({ "name": "New", "comment": "keep", "public": true })
+        );
+    }
+
+    /// The same for a smart playlist's rules: without them Navidrome 0.61
+    /// turns it into an empty regular playlist.
+    #[tokio::test]
+    async fn a_smart_playlists_rename_sends_its_rules_back() {
+        let rules = json!({ "all": [ { "is": { "loved": true } } ] });
+        let server = server_holding(
+            json!({ "id": "pl1", "name": "Old", "comment": "", "public": false, "rules": rules }),
+        )
+        .await;
+        service_at(&server.base_url)
+            .update_playlist("pl1", Some("New"), None, None)
+            .await
+            .expect("renamed");
+        assert_eq!(server.requests()[1].json()["rules"], rules);
+    }
+
+    /// A rules save sends the full state, and `sync` only when Auto-Sync was
+    /// changed: the key alone detaches a playlist from its file.
+    #[tokio::test]
+    async fn put_full_body_carries_sync_only_when_requested() {
+        let server = server_holding(json!({})).await;
+        let rules = json!({ "all": [ { "is": { "loved": true } } ] });
+        for sync in [None, Some(false), Some(true)] {
+            service_at(&server.base_url)
+                .put_playlist_full("pl1", "Mix", "c", false, Some(&rules), sync)
+                .await
+                .expect("saved");
+        }
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 3);
+        for (request, sync) in sent.iter().zip([None, Some(false), Some(true)]) {
+            assert!(request.is("PUT", "/api/playlist/pl1"), "{request:?}");
+            let mut body = request.json();
+            let sent_sync = body.as_object_mut().and_then(|o| o.remove("sync"));
+            assert_eq!(sent_sync, sync.map(serde_json::Value::Bool));
+            assert_eq!(
+                body,
+                json!({ "name": "Mix", "comment": "c", "public": false, "rules": rules })
+            );
+        }
+    }
+
+    /// Add to Playlist appends every song, in order.
+    #[tokio::test]
+    async fn adding_to_a_playlist_sends_every_song() {
+        let server = server_holding(json!({})).await;
+        service_at(&server.base_url)
+            .add_songs_to_playlist("pl1", &song_ids())
+            .await
+            .expect("added");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].is("POST", "/api/playlist/pl1/tracks"));
+        assert_eq!(sent[0].json(), json!({ "ids": ["c", "a", "b", "a"] }));
+    }
+
+    /// Saving a playlist's order overwrites its tracks with this list, so a
+    /// song left out is a song lost.
+    #[tokio::test]
+    async fn overwriting_a_playlist_sends_every_song_in_order() {
+        let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
+        service_at(&server.base_url)
+            .replace_playlist_tracks("pl1", &song_ids())
+            .await
+            .expect("written");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].is("POST", "/rest/createPlaylist"));
+        assert_eq!(sent[0].form("playlistId").as_deref(), Some("pl1"));
+        let ids: Vec<String> = url::form_urlencoded::parse(sent[0].body.as_bytes())
+            .filter(|(key, _)| key == "songId")
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(ids, song_ids());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_playlist_deletes_that_one() {
+        let server = server_holding(json!({})).await;
+        service_at(&server.base_url)
+            .delete_playlist("pl1")
+            .await
+            .expect("deleted");
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].is("DELETE", "/api/playlist/pl1"), "{:?}", sent[0]);
+    }
+
+    /// Navidrome answers a removal it ignored with 200 and without the id
+    /// back; only the echoed id means the track is gone.
+    #[tokio::test]
+    async fn a_removal_the_server_ignored_is_an_error() {
+        for (echo, removed) in [(r#"{"id":"3"}"#, true), ("{}", false)] {
+            let server = ScriptedServer::start(move |_| (200, echo.to_owned())).await;
+            let answer = service_at(&server.base_url)
+                .remove_playlist_track_at("pl1", 3)
+                .await;
+            assert_eq!(answer.is_ok(), removed, "{echo}: {answer:?}");
+
+            let sent = server.requests();
+            assert!(sent[0].is("DELETE", "/api/playlist/pl1/tracks"));
+            assert_eq!(sent[0].param("id").as_deref(), Some("3"));
+        }
+    }
+
+    // ---- What the playlist reads give back ----
+
+    /// The rules editor's unsaved drafts live on the server as playlists;
+    /// none may show in a list.
+    #[tokio::test]
+    async fn a_draft_on_the_server_is_not_listed() {
+        let server = ScriptedServer::start(|_| {
+            let rows = json!([
+                { "id": "pl1", "name": "Mix", "comment": "" },
+                {
+                    "id": "draft", "name": "nokkvi draft (safe to ignore)",
+                    "comment": crate::types::playlist::DraftMarker::format(1, 42, 1_752_800_000),
+                    "rules": { "all": [ { "is": { "loved": true } } ] },
+                },
+            ]);
+            (200, rows.to_string())
+        })
+        .await;
+        let (listed, total) = service_at(&server.base_url)
+            .load_playlists_with_libraries("name", "ASC", None, &[])
+            .await
+            .expect("loads");
+        let ids: Vec<&str> = listed.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["pl1"]);
+        assert_eq!(total, 1);
+    }
+
+    /// A playlist opens and plays with every song it has, in its order.
+    #[tokio::test]
+    async fn a_playlist_loads_with_its_songs() {
+        let server = ScriptedServer::start(|_| {
+            let entries = r#""playlist":{"id":"pl1","readonly":true,"entry":[{"id":"b","title":"B"},{"id":"a","title":"A"}]}"#;
+            (200, subsonic_ok(entries))
+        })
+        .await;
+        let (songs, attrs) = service_at(&server.base_url)
+            .load_playlist_songs("pl1")
+            .await
+            .expect("loads");
+        let ids: Vec<&str> = songs.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert_eq!(attrs.readonly, Some(true));
+
+        let sent = server.requests();
+        assert!(sent[0].is("POST", "/rest/getPlaylist"), "{:?}", sent[0]);
+        assert_eq!(sent[0].form("id").as_deref(), Some("pl1"));
     }
 
     /// The single-track removal wire shape: position id rides the `id`

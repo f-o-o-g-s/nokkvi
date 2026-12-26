@@ -146,7 +146,55 @@ impl PlayQueueApiService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::api::subsonic::SubsonicEnvelope;
+    use crate::services::api::{
+        subsonic::SubsonicEnvelope,
+        test_server::{ScriptedServer, subsonic_failed, subsonic_ok},
+    };
+
+    fn api_at(server: &ScriptedServer) -> PlayQueueApiService {
+        let url = url::Url::parse(&server.base_url).expect("server url");
+        PlayQueueApiService::new(
+            ApiClient::new(url, String::new()),
+            server.base_url.clone(),
+            "u=x".into(),
+        )
+    }
+
+    /// Push Queue sends every row in order, a song queued twice twice, with
+    /// the playing row and the place in it: another player resumes there.
+    #[tokio::test]
+    async fn a_pushed_queue_names_the_playing_row_and_the_position() {
+        let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
+
+        api_at(&server)
+            .save_play_queue_by_index(&["a", "b", "a"], Some(2), 42_000)
+            .await
+            .expect("saved");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].is("POST", "/rest/savePlayQueueByIndex"));
+        let ids: Vec<String> = url::form_urlencoded::parse(sent[0].body.as_bytes())
+            .filter(|(key, _)| key == "id")
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(ids, ["a", "b", "a"]);
+        assert_eq!(sent[0].form("currentIndex").as_deref(), Some("2"));
+        assert_eq!(sent[0].form("position").as_deref(), Some("42000"));
+    }
+
+    /// Pull Queue replaces the queue with the answer, so a refusal (HTTP 200
+    /// with a failed envelope) must not read as "nothing was saved".
+    #[tokio::test]
+    async fn a_failed_pull_is_an_error_not_an_empty_server_queue() {
+        let server =
+            ScriptedServer::start(|_| (200, subsonic_failed(0, "database is locked"))).await;
+        let err = api_at(&server)
+            .get_play_queue_by_index()
+            .await
+            .expect_err("a failed envelope must be an error");
+        assert!(format!("{err:#}").contains("database is locked"), "{err:#}");
+    }
 
     #[test]
     fn clamp_pulled_index_edges() {

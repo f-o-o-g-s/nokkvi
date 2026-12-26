@@ -181,7 +181,10 @@ impl RadiosApiService {
 mod tests {
     use super::*;
     use crate::{
-        services::api::subsonic::tests::{FAILED_ENVELOPE, NOT_FOUND_ENVELOPE, one_shot_server},
+        services::api::{
+            subsonic::tests::{FAILED_ENVELOPE, NOT_FOUND_ENVELOPE, one_shot_server},
+            test_server::{ScriptedServer, subsonic_ok},
+        },
         types::error::NokkviError,
     };
 
@@ -227,8 +230,6 @@ mod tests {
     /// the station's own back.
     #[tokio::test]
     async fn a_station_update_carries_its_home_page() {
-        use crate::services::api::test_server::{ScriptedServer, subsonic_ok};
-
         for home_page_url in [Some("https://station.invalid".to_string()), None] {
             let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
             let url = url::Url::parse(&server.base_url).expect("server url");
@@ -259,5 +260,34 @@ mod tests {
             );
             assert_eq!(sent.form("homepageUrl"), home_page_url);
         }
+    }
+
+    /// A new station goes out with each field under its own name, and a
+    /// delete names the station. An edit is
+    /// [`a_station_update_carries_its_home_page`].
+    #[tokio::test]
+    async fn adding_and_deleting_a_station_send_its_fields() {
+        let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
+        let url = url::Url::parse(&server.base_url).expect("server url");
+        let api = RadiosApiService::new(
+            ApiClient::new(url, String::new()),
+            server.base_url.clone(),
+            "u=x".into(),
+        );
+        let (stream, home) = ("http://a.invalid/stream", "http://a.invalid/");
+
+        api.create_radio_station("Groove", stream, Some(home))
+            .await
+            .expect("created");
+        api.delete_radio_station("r1").await.expect("deleted");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].is("POST", "/rest/createInternetRadioStation"));
+        assert_eq!(sent[0].form("name").as_deref(), Some("Groove"));
+        assert_eq!(sent[0].form("streamUrl").as_deref(), Some(stream));
+        assert_eq!(sent[0].form("homepageUrl").as_deref(), Some(home));
+        assert!(sent[1].is("POST", "/rest/deleteInternetRadioStation"));
+        assert_eq!(sent[1].form("id").as_deref(), Some("r1"));
     }
 }
