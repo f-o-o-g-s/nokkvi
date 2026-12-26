@@ -9,6 +9,7 @@ use nokkvi_data::{
 use crate::{
     Message, Nokkvi,
     test_helpers::test_app,
+    test_session::Session,
     views::RadiosMessage,
     widgets::text_input_dialog::{
         PlaylistOption, TextInputDialogAction as A, TextInputDialogMessage as D,
@@ -210,4 +211,23 @@ fn edit_station_keeps_the_whole_station() {
         "{:?}",
         dialog.action
     );
+}
+
+/// A station renamed in the dialog reaches the server with the home page it
+/// had.
+#[test]
+fn a_renamed_station_keeps_its_home_page_on_the_server() {
+    let mut session = Session::start();
+    session.send(Message::Radios(RadiosMessage::EditStationDialog(station())));
+    session.send(Message::TextInputDialog(D::ValueChanged(
+        "New name".to_string(),
+    )));
+    session.send(Message::TextInputDialog(D::Submit));
+
+    let sent = session.asked("updateInternetRadioStation");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].form("id").as_deref(), Some("r1"));
+    assert_eq!(sent[0].form("name").as_deref(), Some("New name"));
+    assert_eq!(sent[0].form("streamUrl"), Some(station().stream_url));
+    assert_eq!(sent[0].form("homepageUrl"), station().home_page_url);
 }
