@@ -769,3 +769,22 @@ fn picker_excludes_smart_playlists() {
         "smart rows are not append targets"
     );
 }
+
+/// `picker_activate_center_selects_centered_entry` sees the picker close;
+/// this, that the row under the cursor became the default and stays it.
+#[test]
+fn enter_in_the_picker_saves_the_playlist_under_the_cursor() {
+    use crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage;
+    let mut session = crate::test_session::Session::start();
+    seed_playlists(&mut session.app, vec![("p1", "Workout"), ("p2", "Chill")]);
+    for step in [
+        DefaultPlaylistPickerMessage::Open,
+        DefaultPlaylistPickerMessage::SlotListDown,
+        DefaultPlaylistPickerMessage::ActivateCenter,
+    ] {
+        session.run(|app| app.handle_default_playlist_picker(step));
+    }
+    session.until("p1 is the default playlist", |s| {
+        s.saved().default_playlist_id.as_deref() == Some("p1")
+    });
+}

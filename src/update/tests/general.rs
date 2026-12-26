@@ -1610,3 +1610,26 @@ fn resume_shows_the_stored_username() {
     let _ = app.update(crate::app_message::Message::ResumeSession);
     assert_eq!(app.login_page.username, "a+b@x.com");
 }
+
+/// The launch reads the database: a session saved there logs in by itself.
+#[test]
+fn a_saved_session_logs_in_by_itself_at_launch() {
+    use nokkvi_data::{
+        accounts::activate_session, credentials::SessionOwner,
+        services::state_storage::StateStorage,
+    };
+    let path = test_db_path("test_launch");
+    let storage = StateStorage::new(path.clone()).expect("a database");
+    let owner = SessionOwner {
+        server_url: "http://127.0.0.1:9".to_owned(),
+        username: "tester".to_owned(),
+    };
+    let config = || Some((owner.server_url.clone(), owner.username.clone()));
+
+    let before = crate::Nokkvi::launched(config(), Some(storage.clone()));
+    assert!(!before.should_auto_login, "nothing is saved yet");
+    activate_session(&storage, &owner, "not-a-jwt", "u=tester&t=x&s=y").expect("saved");
+    let after = crate::Nokkvi::launched(config(), Some(storage));
+    assert!(after.should_auto_login);
+    let _ = std::fs::remove_file(path);
+}

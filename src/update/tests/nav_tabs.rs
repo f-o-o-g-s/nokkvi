@@ -1020,3 +1020,32 @@ async fn a_tab_dragged_over_the_app_menu_opens_no_tooltip() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn a_hidden_nav_item_is_saved() {
+    use crate::widgets::nav_bar::NavItem;
+    let mut session = crate::test_session::Session::start();
+    let was = session.saved().nav_hidden_items;
+    session.run(|app| {
+        app.set_nav_item_hidden(NavItem::Harbour, true);
+        iced::Task::none()
+    });
+    let now = session.app.settings.nav_hidden_items.clone();
+    assert_ne!(now, was, "precondition: it was shown");
+    session.until("the hidden item is saved", |s| {
+        s.saved().nav_hidden_items == now
+    });
+}
+
+#[test]
+fn a_dragged_tabs_new_place_is_saved() {
+    use crate::app_message::{Message, NavigationMessage};
+    let mut session = crate::test_session::Session::start();
+    let was = session.saved().nav_tab_order;
+    let item = session.app.nav_items()[0];
+    let moved = NavigationMessage::MoveNavItem { item, to: 2 };
+    session.send(Message::Navigation(moved));
+    let now = session.app.settings.nav_tab_order.clone();
+    assert_ne!(now, was, "precondition: it moved");
+    session.until("the new order is saved", |s| s.saved().nav_tab_order == now);
+}

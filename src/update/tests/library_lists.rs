@@ -447,3 +447,40 @@ fn a_badge_of_show_as_a_list_turns_its_view() {
         }
     }
 }
+
+/// Each choice of a view's menu writes its own setting:
+/// `every_views_menu_sets_the_row_height_and_spacing` only sees that one was
+/// written.
+#[test]
+fn a_views_menu_saves_the_choice_that_was_picked() {
+    use crate::{test_session::Session, views::SongsMessage};
+    let songs = |pick| Message::Songs(SongsMessage::List(pick));
+
+    let mut session = Session::start();
+    let was = session.saved();
+    let height = match was.list_row_height {
+        ListRowHeight::OneLine => ListRowHeight::TwoLines,
+        ListRowHeight::TwoLines => ListRowHeight::OneLine,
+    };
+    session.send(songs(ListMenuMessage::RowHeight(height)));
+    session.until("the row height is saved", |s| {
+        s.saved().list_row_height == height
+    });
+    assert_eq!(session.saved().list_spacing, was.list_spacing);
+
+    let spacing = match was.list_spacing {
+        ListSpacing::Roomy => ListSpacing::Tight,
+        ListSpacing::Tight | ListSpacing::Medium => ListSpacing::Roomy,
+    };
+    session.send(songs(ListMenuMessage::Spacing(spacing)));
+    session.until("the spacing is saved", |s| {
+        s.saved().list_spacing == spacing
+    });
+    assert_eq!(session.saved().list_row_height, height);
+
+    session.send(songs(ListMenuMessage::Column(SongsListColumn::Album)));
+    session.until("the column is saved", |s| {
+        s.saved().songs_list_columns.has(SongsListColumn::Album)
+            != was.songs_list_columns.has(SongsListColumn::Album)
+    });
+}

@@ -1348,3 +1348,20 @@ mod autoeq {
         assert_eq!(generation(&app), in_flight.wrapping_add(1));
     }
 }
+
+/// A slider plays at once and is written when it is let go, or when the
+/// window closes on one that was not (a wheel step, a lost release).
+#[test]
+fn a_moved_gain_is_saved_at_the_release_and_at_close() {
+    use crate::app_message::Message;
+    for (at, last) in [("the release", M::GainCommitted), ("Close", M::Close)] {
+        let mut session = crate::test_session::Session::start();
+        assert_ne!(session.saved().eq_gains[3], 4.0, "precondition");
+        for step in [M::Open, M::GainChanged(3, 4.0), last] {
+            session.send(Message::EqModal(step));
+        }
+        session.until(&format!("the gain is saved at {at}"), |s| {
+            s.saved().eq_gains[3] == 4.0
+        });
+    }
+}
