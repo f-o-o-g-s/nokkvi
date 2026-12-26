@@ -782,32 +782,17 @@ mod tests {
         assert!(picker(2, 0).is_some());
     }
 
-    #[test]
-    fn library_count_zero_returns_space_element() {
-        // AppService starts at 0 libraries until `refresh_libraries`
-        // lands; this gate is what prevents a flicker of the trigger
-        // before the count is known.
+    /// Nothing to pick from, no button (no libraries are known until the
+    /// server answers).
+    #[tokio::test]
+    async fn the_button_opens_the_picker_where_there_are_libraries_to_pick_from() {
+        let renderer = crate::test_helpers::software_renderer().await;
         let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(0, 0, false, n, f, dummy_callback());
-    }
-
-    #[test]
-    fn library_count_one_is_suppressed() {
-        // Single-library servers never show the filter — there's
-        // nothing to toggle.
-        let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(1, 1, false, n, f, dummy_callback());
-    }
-
-    #[test]
-    fn library_count_five_renders_trigger() {
-        // Sanity check that the multi-library case constructs without
-        // panic.
-        let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(5, 5, false, n, f, dummy_callback());
+        for (libraries, sent) in [(0, vec![]), (1, vec![]), (5, vec![true])] {
+            let trigger = library_filter_trigger(libraries, libraries, false, n, f, |open, _| open);
+            let mut hand = crate::test_helpers::Hand::new(&renderer, trigger, (32.0, 32.0));
+            assert_eq!(hand.across(None), sent, "with {libraries} libraries");
+        }
     }
 
     #[test]
@@ -847,15 +832,19 @@ mod tests {
             library_filter_trigger(5, 3, true, n, f, dummy_callback());
     }
 
-    #[test]
-    fn active_count_overshoot_clamps_to_neutral() {
-        // Active set carries IDs for libraries that have since been
-        // deleted server-side — `active > total` until the prune pass
-        // runs. Render as if `active == total` (neutral) instead of
-        // producing nonsensical "7/5" output.
+    /// A library deleted on the server stays in the active set until the prune
+    /// pass runs: 7 of 5 reads as all of them, never as a filter.
+    #[tokio::test]
+    async fn active_count_overshoot_clamps_to_neutral() {
+        let renderer = crate::test_helpers::software_renderer().await;
         let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(5, 7, false, n, f, dummy_callback());
+        let width = |active| {
+            let trigger = library_filter_trigger(5, active, false, n, f, dummy_callback());
+            crate::test_helpers::laid_out(&renderer, trigger, iced::Size::new(200.0, 32.0)).width
+        };
+        assert_eq!(RenderMode::of(7, 5).label(), "");
+        assert_eq!(width(7), width(5));
+        assert!(width(2) > width(5), "a filter shows its count");
     }
 
     #[test]

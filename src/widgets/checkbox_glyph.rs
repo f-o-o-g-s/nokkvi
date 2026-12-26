@@ -234,17 +234,20 @@ const _: () = assert!(
 mod tests {
     use super::*;
 
-    #[test]
-    fn element_builds_checked() {
-        // Exercises the checked container + svg branch and Into<Element>
-        // plumbing with a unit Message (proves the looser `Message: 'a`
-        // bound resolves without a Clone bound).
-        let _e: Element<'_, ()> = element::<()>(true);
-    }
-
-    #[test]
-    fn element_builds_unchecked() {
-        let _e: Element<'_, ()> = element::<()>(false);
+    /// The tick is drawn on the full box, and nothing in the empty one.
+    #[tokio::test]
+    async fn a_ticked_box_shows_its_tick() {
+        let mut renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let mut tones = |checked| {
+            let size = iced::Size::new(16, 16);
+            let shot = crate::test_helpers::picture(&mut renderer, element::<()>(checked), size);
+            // The middle, clear of the border.
+            let middle = (4..12).flat_map(|y| (4..12).map(move |x| 4 * (16 * y + x)));
+            let tones = middle.map(|at| [shot[at], shot[at + 1], shot[at + 2]]);
+            tones.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert!(tones(true) > 1 && tones(false) == 1);
     }
 
     #[test]

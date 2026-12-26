@@ -638,17 +638,11 @@ mod tests {
     /// compiles and threads the on_press through cleanly. A future regression
     /// that switches back to bare `button(svg)` would silently lose the
     /// hover-overlay affordance, so we pin the helper's existence here.
-    #[test]
-    fn modal_icon_button_accepts_close_message() {
-        let _el: Element<'_, InfoModalMessage> = modal_icon_button(
-            "assets/icons/x.svg",
-            MODAL_ICON_SIZE_LARGE,
-            InfoModalMessage::Close,
-        );
-        let _el2: Element<'_, InfoModalMessage> = modal_icon_button(
-            "assets/icons/copy.svg",
-            MODAL_ICON_SIZE_SMALL,
-            InfoModalMessage::CopyAll,
-        );
+    #[tokio::test]
+    async fn a_modal_icon_button_sends_its_message() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let close = modal_icon_button("assets/icons/x.svg", MODAL_ICON_SIZE_LARGE, "close");
+        let mut hand = crate::test_helpers::Hand::new(&renderer, close, (28.0, 28.0));
+        assert_eq!(hand.click(), ["close"]);
     }
 }

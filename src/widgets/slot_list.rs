@@ -3126,26 +3126,85 @@ mod tests {
         crate::theme::set_dynamic_accent(None);
     }
 
-    #[test]
-    fn select_checkbox_produces_element_in_both_states() {
-        // Compile + panic guard for the shared box-visual recipe.
+    #[tokio::test]
+    async fn a_rows_check_box_ticks_that_row() {
+        let renderer = software_renderer().await;
         for checked in [false, true] {
-            let _el: Element<'_, String> =
-                slot_list_select_checkbox(checked, 0, |i| format!("toggle {i}"));
+            let cell = slot_list_select_checkbox(checked, 3, |row| row);
+            assert_eq!(Hand::new(&renderer, cell, (40.0, 40.0)).across(None), [3]);
         }
     }
 
-    #[test]
-    fn select_header_produces_element_across_tri_state() {
+    #[tokio::test]
+    async fn the_select_all_box_sends_its_message_in_every_state() {
         use crate::widgets::slot_list_page::SelectAllState;
 
+        let renderer = software_renderer().await;
         for state in [
             SelectAllState::None,
             SelectAllState::Some,
             SelectAllState::All,
         ] {
-            let _el: Element<'_, String> = slot_list_select_header(state, "select all".to_string());
+            let header = slot_list_select_header(state, "all");
+            let mut hand = Hand::new(&renderer, header, (300.0, 24.0));
+            assert_eq!(hand.across(None), ["all"]);
         }
+    }
+
+    /// The size of the mark in the full check box of `element`, `None` where
+    /// the box is empty.
+    fn mark(
+        renderer: &mut iced::Renderer,
+        element: Element<'_, ()>,
+        size: iced::Size<u32>,
+    ) -> Option<(u32, u32)> {
+        let shot = crate::test_helpers::picture(renderer, element, size);
+        let fill = theme::accent_bright().into_rgba8();
+        let is_fill = |x: u32, y: u32| {
+            let at = 4 * (y * size.width + x) as usize;
+            shot[at..at + 3] == fill[..3]
+        };
+        // What `of` holds for, as its left, top, right and bottom.
+        let span = |of: &dyn Fn(u32, u32) -> bool| {
+            let all = (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y)));
+            all.filter(|(x, y)| of(*x, *y)).fold(None, |span, (x, y)| {
+                let (l, t, r, b) = span.unwrap_or((x, y, x, y));
+                Some((l.min(x), t.min(y), r.max(x), b.max(y)))
+            })
+        };
+        let (l, t, r, b) = span(&is_fill)?;
+        // Clear of the box's rounded corners.
+        let inside = |x, y| x > l + 1 && x + 1 < r && y > t + 1 && y + 1 < b;
+        let (l, t, r, b) = span(&|x, y| inside(x, y) && !is_fill(x, y))?;
+        Some((r - l + 1, b - t + 1))
+    }
+
+    /// A tick for a ticked row and for all rows, a dash for some of them.
+    #[tokio::test]
+    async fn a_check_box_shows_a_tick_a_dash_or_nothing() {
+        use crate::widgets::slot_list_page::SelectAllState;
+
+        let mut renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let [empty, ticked] = [false, true].map(|checked| {
+            let cell = slot_list_select_checkbox(checked, 0, |_| ());
+            mark(&mut renderer, cell, iced::Size::new(40, 40))
+        });
+        let [none, some, all] = [
+            SelectAllState::None,
+            SelectAllState::Some,
+            SelectAllState::All,
+        ]
+        .map(|state| {
+            let header = slot_list_select_header(state, ());
+            mark(&mut renderer, header, iced::Size::new(300, 24))
+        });
+        assert_eq!((empty, none), (None, None));
+        let (width, height) = ticked.expect("no mark in a ticked row's box");
+        assert!(width > 6 && height > 6, "a tick, not {width} x {height}");
+        assert_eq!(all, ticked);
+        let (width, height) = some.expect("no mark in the box with some rows ticked");
+        assert!(width > 3 * height, "a dash, not {width} x {height}");
     }
 
     #[tokio::test]

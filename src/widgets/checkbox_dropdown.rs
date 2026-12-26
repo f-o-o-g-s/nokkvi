@@ -2293,35 +2293,70 @@ mod tests {
         .boxed();
     }
 
-    #[test]
-    fn library_selector_popover_compiles_with_three_items() {
-        // Typical input: three rows with owned name + right-label strings —
-        // the shape the nav-bar library-filter popover produces. Mixed
-        // checked / unchecked covers both row-icon code paths.
-        let items: Vec<(i32, String, String, bool)> = vec![
-            (1, "Music Library".to_string(), "13,627".to_string(), true),
-            (
-                2,
-                "Longmont Potion Castle".to_string(),
-                "412".to_string(),
-                false,
-            ),
-            (3, "Field Recordings".to_string(), "58".to_string(), true),
+    /// Every library with its song count, how many are on, and a tick at those.
+    #[tokio::test]
+    async fn the_library_menu_names_counts_and_ticks_the_libraries() {
+        use crate::{
+            test_helpers::{Hand, picture, software_renderer},
+            views::header_row::shown::texts,
+        };
+
+        let mut renderer = software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let libraries = [
+            (1, "Music Library", "13,627", true),
+            (2, "Longmont Potion Castle", "412", false),
+            (3, "Field Recordings", "58", true),
         ];
-        let _el: Element<'_, TestMessage> = library_selector_popover(
-            items,
-            2, // active_count: two of three checked above
-            3, // total_count
+        let items = libraries.map(|(key, name, songs, on)| (key, name.into(), songs.into(), on));
+        let popover = library_selector_popover(
+            items.to_vec(),
+            2,
+            3,
             TestMessage::Toggle,
             TestMessage::OpenChange,
             true,
-            Some(iced::Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: 40.0,
-                height: 40.0,
-            }),
-        )
-        .boxed();
+            Some(Rectangle::with_size(Size::new(40.0, 40.0))),
+        );
+        let menu = || {
+            let (items, header) = (&popover.items, popover.header.as_ref());
+            build_menu_element(items, header, popover.menu_width, &*popover.on_item_toggle)
+        };
+        let size = Size::new(LIBRARY_SELECTOR_WIDTH, 200.0);
+        let shown = texts(menu(), size.width, size.height, &renderer);
+        let said: Vec<_> = shown.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(said[..2], ["Active Libraries", "2 / 3"]);
+        let rows = libraries
+            .iter()
+            .flat_map(|(_, name, songs, _)| [*name, *songs]);
+        assert_eq!(said[2..], rows.collect::<Vec<_>>());
+
+        let shot = picture(
+            &mut renderer,
+            menu(),
+            Size::new(LIBRARY_SELECTOR_WIDTH as u32, 200),
+        );
+        let fill = theme::accent_fill().into_rgba8();
+        for (_, name, _, on) in libraries {
+            let (_, bounds) = shown
+                .iter()
+                .find(|(text, _)| text == name)
+                .expect("its row");
+            // The pixels before the name, along its middle.
+            let line = bounds.center_y() as usize * LIBRARY_SELECTOR_WIDTH as usize;
+            let before = &shot[4 * line..4 * (line + bounds.x as usize)];
+            let ticked = before.chunks(4).any(|px| px[..3] == fill[..3]);
+            assert_eq!(ticked, on, "whether {name} is ticked");
+        }
+        let sent = Hand::new(&renderer, menu(), size).down(None);
+        let toggled = matches!(
+            sent[..],
+            [
+                TestMessage::Toggle(1),
+                TestMessage::Toggle(2),
+                TestMessage::Toggle(3)
+            ]
+        );
+        assert!(toggled, "{sent:?}");
     }
 }
