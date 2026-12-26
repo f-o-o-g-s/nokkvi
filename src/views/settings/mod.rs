@@ -481,8 +481,9 @@ pub enum SettingsMessage {
     SearchChanged(String),
     /// Toggle search overlay on/off (triggered by `/` key)
     ToggleSearch,
-    /// Directly set a value by string (from clickable badges: bool On/Off, enum options)
-    EditSetValue(String),
+    /// A chip clicked, On / Off or an enum's option, on the focused row or
+    /// another: focus the row and set its value to the chip's, in one click.
+    EditSetValue(usize, String),
     /// Drag the centered Float/Int value to a fraction in `[0.0, 1.0]`.
     /// Emitted by the draggable settings slider; the handler quantizes to
     /// the item's `step` and clamps to `[min, max]`.
@@ -495,8 +496,9 @@ pub enum SettingsMessage {
     /// Save the number typed so far (sent ahead of a message that leaves it,
     /// `SettingsPage::saves_number_first`)
     NumberBoxSave,
-    /// Toggle a single badge in a ToggleSet (key = the setting_key of the toggled badge)
-    ToggleSetToggle(String),
+    /// A badge of a ToggleSet clicked, on the focused row or another: focus the
+    /// row and flip the badge (named by its setting key), in one click.
+    ToggleSetToggle(usize, String),
     /// Move sidebar focus to the next category (Shift+Tab default)
     SidebarDown,
     /// Move sidebar focus to the previous category (Shift+Backspace default)
@@ -979,12 +981,12 @@ impl SettingsPage {
                 // keyboard to the rows, then goes on to them.
                 SettingsMessage::SlotListSetOffset(..)
                 | SettingsMessage::SlotListClickItem(_)
-                | SettingsMessage::EditSetValue(_)
+                | SettingsMessage::EditSetValue(..)
                 | SettingsMessage::EditSetFraction(_)
                 | SettingsMessage::NumberBoxClicked(_)
                 | SettingsMessage::NumberBoxKey(_)
                 | SettingsMessage::NumberBoxSave
-                | SettingsMessage::ToggleSetToggle(_)
+                | SettingsMessage::ToggleSetToggle(..)
                 | SettingsMessage::HexInputChanged(_)
                 | SettingsMessage::HexInputSubmit
                 | SettingsMessage::SearchChanged(_)
@@ -1248,7 +1250,8 @@ impl SettingsPage {
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.decrement())
             }
-            SettingsMessage::EditSetValue(val_str) => {
+            SettingsMessage::EditSetValue(row, val_str) => {
+                self.focus_clicked_row(row);
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.parse_from_str(&val_str))
             }
@@ -1257,10 +1260,9 @@ impl SettingsPage {
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.set_fraction(fraction))
             }
-            SettingsMessage::ToggleSetToggle(toggle_key) => {
-                // Find the center item and flip the matching toggle badge
-                if let Some(center_idx) = self.slot_list.get_effective_center_index(total)
-                    && let Some(SettingsEntry::Item(item)) = self.cached_entries.get_mut(center_idx)
+            SettingsMessage::ToggleSetToggle(row, toggle_key) => {
+                self.focus_clicked_row(row);
+                if let Some(SettingsEntry::Item(item)) = self.cached_entries.get_mut(row)
                     && let SettingValue::ToggleSet(ref mut items) = item.value
                     && let Some(entry) = items.iter_mut().find(|(_, k, _)| k == &toggle_key)
                 {
@@ -1561,6 +1563,20 @@ impl SettingsPage {
 
     /// Auto-enter edit mode on the center item if not already editing.
     /// Called by EditLeft/EditRight so the user doesn't need to press Enter first.
+    /// Bring the focus to the row whose chip was clicked. An edit or a badge
+    /// cursor still open in another row ends there, or the click would land in
+    /// it.
+    fn focus_clicked_row(&mut self, row: usize) {
+        let total = self.cached_entries.len();
+        if self.editing_index != Some(row) {
+            self.editing_index = None;
+        }
+        if self.slot_list.get_effective_center_index(total) != Some(row) {
+            self.toggle_cursor = None;
+            self.slot_list.set_offset(row, total);
+        }
+    }
+
     fn auto_enter_edit_if_needed(&mut self) {
         if self.editing_index.is_some() {
             return; // Already editing

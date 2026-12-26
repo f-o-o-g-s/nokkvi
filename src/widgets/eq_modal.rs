@@ -761,7 +761,6 @@ fn mode_switch<'a>(mode: EqMode) -> Element<'a, EqModalMessage> {
         PillVariant::Single,
         PillRowParams {
             font_size: 11.0,
-            is_center: true,
             opacity: 1.0,
         },
         |key: String| {

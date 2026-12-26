@@ -400,8 +400,8 @@ fn the_select_all_bar_follows_the_layout_on_screen() {
     assert!(bar(&app));
 }
 
-/// Settings open at its row Show as a List.
-fn at_show_as_a_list() -> Nokkvi {
+/// Settings open at its row Show as a List, and the row's place.
+fn at_show_as_a_list() -> (Nokkvi, usize) {
     let mut app = test_app();
     app.current_view = View::Settings;
     app.settings_page.active_category = SettingsTab::Interface;
@@ -411,7 +411,7 @@ fn at_show_as_a_list() -> Nokkvi {
         .position(|entry| lit_badges(entry).is_some())
         .expect("the row");
     let _ = app.handle_settings(SettingsMessage::SlotListClickItem(row));
-    app
+    (app, row)
 }
 
 /// The keys of the lit badges, of the row Show as a List alone.
@@ -431,11 +431,11 @@ fn lit_badges(entry: &SettingsEntry) -> Option<Vec<&str>> {
 #[test]
 fn a_badge_of_show_as_a_list_turns_its_view() {
     let _rows = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = at_show_as_a_list();
+    let (mut app, row) = at_show_as_a_list();
     for &view in LibraryList::ALL {
         for list in [true, false] {
             let badge = view.setting_key();
-            let _ = app.handle_settings(SettingsMessage::ToggleSetToggle(badge.to_string()));
+            let _ = app.handle_settings(SettingsMessage::ToggleSetToggle(row, badge.to_string()));
             let lists: Vec<_> = LibraryList::ALL
                 .iter()
                 .copied()

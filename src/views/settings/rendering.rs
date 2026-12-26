@@ -384,7 +384,9 @@ fn render_value_display<'a>(
     let opacity = ctx.opacity;
 
     let value_widget: Element<'a, SettingsMessage> = match value {
-        SettingValue::Bool(v) => render_bool_pills(*v, font_size, is_center, opacity),
+        SettingValue::Bool(v) => {
+            render_bool_pills(ctx.item_index, *v, font_size, is_center, opacity)
+        }
 
         SettingValue::HexColor(hex) => {
             if is_editing {
@@ -403,10 +405,11 @@ fn render_value_display<'a>(
         }
 
         SettingValue::Enum { val, options } => {
-            render_enum_pills(options, val, font_size, is_center, opacity)
+            render_enum_pills(ctx.item_index, options, val, font_size, is_center, opacity)
         }
 
         SettingValue::ToggleSet(items) => render_toggle_set_pills(
+            ctx.item_index,
             items,
             font_size,
             is_center,
@@ -589,12 +592,12 @@ fn numeric_normalized_fraction(value: &SettingValue) -> Option<f32> {
 // These thin wrappers translate the legacy `SettingValue` shape into the
 // shared `pill_segmented_button` widget. They produce 1px-bordered chips in
 // flat mode and pill-rounded chips in rounded mode, with selected chips
-// filling in `theme::accent_bright()`. Non-center rows render the chips
-// non-interactively (the parent slot list row handles up/down/click
-// navigation).
+// filling in `theme::accent_bright()`. A chip takes the first click on any
+// row and names the row it is on; the rest of the row only takes the focus.
 
 /// Render a Bool setting as a two-chip On/Off group.
 fn render_bool_pills<'a>(
+    row: usize,
     val: bool,
     font_size: f32,
     is_center: bool,
@@ -617,15 +620,15 @@ fn render_bool_pills<'a>(
         PillVariant::Single,
         PillRowParams {
             font_size: chip_label_size(font_size),
-            is_center,
-            opacity,
+            opacity: if is_center { 1.0 } else { opacity },
         },
-        SettingsMessage::EditSetValue,
+        move |value| SettingsMessage::EditSetValue(row, value),
     )
 }
 
 /// Render an Enum setting as a single-select chip group, one chip per option.
 fn render_enum_pills<'a>(
+    row: usize,
     options: &[&'a str],
     selected: &str,
     font_size: f32,
@@ -645,10 +648,9 @@ fn render_enum_pills<'a>(
         PillVariant::Single,
         PillRowParams {
             font_size: chip_label_size(font_size),
-            is_center,
-            opacity,
+            opacity: if is_center { 1.0 } else { opacity },
         },
-        SettingsMessage::EditSetValue,
+        move |value| SettingsMessage::EditSetValue(row, value),
     )
 }
 
@@ -656,6 +658,7 @@ fn render_enum_pills<'a>(
 /// keyboard arrow navigation within the toggle set) gets the accent outline
 /// even when it isn't on, signaling which chip Enter will toggle.
 fn render_toggle_set_pills<'a>(
+    row: usize,
     items: &[(String, String, bool)],
     font_size: f32,
     is_center: bool,
@@ -675,10 +678,9 @@ fn render_toggle_set_pills<'a>(
         PillVariant::Multi { cursor_index },
         PillRowParams {
             font_size: chip_label_size(font_size),
-            is_center,
-            opacity,
+            opacity: if is_center { 1.0 } else { opacity },
         },
-        SettingsMessage::ToggleSetToggle,
+        move |badge| SettingsMessage::ToggleSetToggle(row, badge),
     )
 }
 

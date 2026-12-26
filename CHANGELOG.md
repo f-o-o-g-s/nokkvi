@@ -58,6 +58,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- One click on a switch or a choice in Settings now changes it; the first click only selected its row.
 - On some themes and on light Frosted cards, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - With Over the Cover on, the player no longer vanishes where no cover on screen has room for it; it stays docked.
 - With the player in a pane along the top of a layout, messages and the Bottom Band visualizer now show at the window's bottom.

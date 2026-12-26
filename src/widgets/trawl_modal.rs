@@ -993,7 +993,6 @@ fn render_tray<'a>(
         pill_segmented_button::PillVariant::Single,
         pill_segmented_button::PillRowParams {
             font_size: 12.0,
-            is_center: true,
             opacity: 1.0,
         },
         |key: String| {

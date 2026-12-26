@@ -97,6 +97,7 @@ mod rules_editor;
 mod scrobble;
 mod session;
 mod settings;
+mod settings_chips;
 mod settings_number_box;
 mod settings_sidebar;
 mod settings_slider;

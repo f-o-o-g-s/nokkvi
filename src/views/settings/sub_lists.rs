@@ -372,14 +372,14 @@ impl SettingsPage {
             }
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
-            | SettingsMessage::EditSetValue(_)
+            | SettingsMessage::EditSetValue(..)
             | SettingsMessage::EditSetFraction(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HotkeyCaptured(..)
             | SettingsMessage::SubListSearchChanged(_)
             | SettingsMessage::SearchChanged(_)
             | SettingsMessage::ToggleSearch
-            | SettingsMessage::ToggleSetToggle(_)
+            | SettingsMessage::ToggleSetToggle(..)
             | SettingsMessage::SidebarUp
             | SettingsMessage::SidebarDown
             | SettingsMessage::SidebarSetOffset(_, _)
@@ -442,7 +442,7 @@ impl SettingsPage {
             // Not applicable in font sub-list:
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
-            | SettingsMessage::EditSetValue(_)
+            | SettingsMessage::EditSetValue(..)
             | SettingsMessage::EditSetFraction(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HexInputChanged(_)
@@ -450,7 +450,7 @@ impl SettingsPage {
             | SettingsMessage::HotkeyCaptured(..)
             | SettingsMessage::SearchChanged(_)
             | SettingsMessage::ToggleSearch
-            | SettingsMessage::ToggleSetToggle(_)
+            | SettingsMessage::ToggleSetToggle(..)
             | SettingsMessage::SidebarUp
             | SettingsMessage::SidebarDown
             | SettingsMessage::SidebarSetOffset(_, _)
@@ -518,7 +518,7 @@ impl SettingsPage {
             // Not applicable in theme sub-list:
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
-            | SettingsMessage::EditSetValue(_)
+            | SettingsMessage::EditSetValue(..)
             | SettingsMessage::EditSetFraction(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HexInputChanged(_)
@@ -526,7 +526,7 @@ impl SettingsPage {
             | SettingsMessage::HotkeyCaptured(..)
             | SettingsMessage::SearchChanged(_)
             | SettingsMessage::ToggleSearch
-            | SettingsMessage::ToggleSetToggle(_)
+            | SettingsMessage::ToggleSetToggle(..)
             | SettingsMessage::SidebarUp
             | SettingsMessage::SidebarDown
             | SettingsMessage::SidebarSetOffset(_, _)

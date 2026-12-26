@@ -109,9 +109,9 @@ impl SettingsPage {
                 | SettingsMessage::SlotListClickItem(_)
                 | SettingsMessage::EditLeft
                 | SettingsMessage::EditRight
-                | SettingsMessage::EditSetValue(_)
+                | SettingsMessage::EditSetValue(..)
                 | SettingsMessage::EditSetFraction(_)
-                | SettingsMessage::ToggleSetToggle(_)
+                | SettingsMessage::ToggleSetToggle(..)
                 | SettingsMessage::SearchChanged(_)
                 | SettingsMessage::ToggleSearch
                 | SettingsMessage::SidebarDown

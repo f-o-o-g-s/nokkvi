@@ -865,7 +865,6 @@ fn dropdown_choice<'a, Key: Copy, Message: Clone + 'a>(
         PillVariant::Single,
         PillRowParams {
             font_size: CHOICE_TEXT_SIZE,
-            is_center: true,
             opacity: 1.0,
         },
         |index: String| {
