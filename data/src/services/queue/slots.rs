@@ -118,6 +118,23 @@ fn unreadable_key(owner_key: &str, part: SlotPart) -> String {
     )
 }
 
+/// Every key one owner's queue can be stored under, for the test that pins
+/// the names on disk.
+#[cfg(test)]
+pub(crate) fn stored_keys_for_test(owner: &QueueOwner) -> Vec<String> {
+    let parked = [
+        SlotPart::Order,
+        SlotPart::Songs,
+        SlotPart::Playlist,
+        SlotPart::Libraries,
+    ];
+    parked
+        .map(|part| slot_key(owner.key(), part))
+        .into_iter()
+        .chain([SlotPart::Order, SlotPart::Songs].map(|part| unreadable_key(owner.key(), part)))
+        .collect()
+}
+
 /// Copy the live queue's blobs, one of which couldn't be read, to keys of
 /// their own ([`unreadable`](crate::services::unreadable)) before the queue
 /// that starts empty in their place is saved over them.
@@ -743,14 +760,13 @@ mod tests {
         save_live_queue(&storage, &["l1"]);
         let (order, songs) = break_the_song_list(&storage, 1);
 
-        // Every write fails from here on, the rescue copy's included; a
-        // rescue that only skipped the copy would still write the empty
-        // queue, so the manager must not save either once writes are back.
-        storage.fail_writes_for_test(true);
+        // The rescue copy is the first write, and only it fails: a save of the
+        // empty queue behind it would go through, over the one original.
+        storage.fail_these_writes_for_test(0..1);
         let queue = QueueManager::new(storage.clone()).expect("queue manager");
-        storage.fail_writes_for_test(false);
 
         assert!(queue.is_queue_empty());
+        assert_eq!(kept(&storage, "", SlotPart::Order), None, "no copy");
         assert_eq!(
             storage.load_raw(KEY_QUEUE_ORDER).expect("read"),
             Some(order)

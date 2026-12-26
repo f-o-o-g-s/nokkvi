@@ -21,10 +21,10 @@ pub struct StateStorage {
     /// then fails. A fresh [`Self::session_view`] of the same database is
     /// unaffected.
     retired: Arc<std::sync::atomic::AtomicBool>,
-    /// Test-only fault switch, shared by every clone: while set, every write
-    /// fails before it starts.
+    /// Test-only fault switch, shared by every clone: which of the writes
+    /// from now on fail before they start.
     #[cfg(test)]
-    fail_writes: Arc<std::sync::atomic::AtomicBool>,
+    failing_writes: Arc<std::sync::Mutex<std::ops::Range<usize>>>,
     /// Test-only count of what each key was written with, shared by every
     /// clone ([`Self::writes_to_for_test`]).
     #[cfg(test)]
@@ -101,7 +101,7 @@ impl StateStorage {
             db: Arc::new(db),
             retired: Arc::default(),
             #[cfg(test)]
-            fail_writes: Arc::default(),
+            failing_writes: Arc::default(),
             #[cfg(test)]
             write_log: WriteLog::default(),
         })
@@ -118,7 +118,7 @@ impl StateStorage {
             db: self.db.clone(),
             retired: Arc::default(),
             #[cfg(test)]
-            fail_writes: self.fail_writes.clone(),
+            failing_writes: self.failing_writes.clone(),
             #[cfg(test)]
             write_log: self.write_log.clone(),
         }
@@ -144,8 +144,17 @@ impl StateStorage {
             anyhow::bail!("not saved: the session this belongs to has ended");
         }
         #[cfg(test)]
-        if self.fail_writes.load(std::sync::atomic::Ordering::Relaxed) {
-            anyhow::bail!("injected write failure");
+        {
+            let mut failing = self
+                .failing_writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let fails = failing.contains(&0);
+            *failing = failing.start.saturating_sub(1)..match failing.end {
+                usize::MAX => usize::MAX,
+                end => end.saturating_sub(1),
+            };
+            anyhow::ensure!(!fails, "injected write failure");
         }
         Ok(self.db.begin_write()?)
     }
@@ -154,8 +163,17 @@ impl StateStorage {
     /// switched back off.
     #[cfg(test)]
     pub(crate) fn fail_writes_for_test(&self, fail: bool) {
-        self.fail_writes
-            .store(fail, std::sync::atomic::Ordering::Relaxed);
+        self.fail_these_writes_for_test(0..if fail { usize::MAX } else { 0 });
+    }
+
+    /// Make only `writes` fail, counted from the next one (0), so a test can
+    /// break one write of several.
+    #[cfg(test)]
+    pub(crate) fn fail_these_writes_for_test(&self, writes: std::ops::Range<usize>) {
+        *self
+            .failing_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = writes;
     }
 
     /// How often `key` was written through this storage, its clones and its
@@ -444,6 +462,27 @@ mod tests {
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "app.redb must be created 0600, got {mode:o}");
+    }
+
+    /// The table and the two encodings an app.redb is read with: under
+    /// another name or another encoding every saved thing reads as absent.
+    #[test]
+    fn the_file_keeps_its_table_and_its_encodings() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("app.redb");
+        let storage = StateStorage::new(path.clone()).unwrap();
+        storage.save("json", &["a", "b"]).unwrap();
+        storage
+            .save_binary("binary", &(300_u32, "a".to_owned()))
+            .unwrap();
+        drop(storage);
+
+        let table: TableDefinition<&str, &[u8]> = TableDefinition::new("queue");
+        let txn = Database::open(&path).unwrap().begin_read().unwrap();
+        let table = txn.open_table(table).expect("the table is still named so");
+        let raw = |key: &str| table.get(key).unwrap().unwrap().value().to_vec();
+        assert_eq!(raw("json"), br#"["a","b"]"#);
+        assert_eq!(raw("binary"), [251, 44, 1, 1, b'a']);
     }
 
     /// A transaction's reads see its own writes, everything commits

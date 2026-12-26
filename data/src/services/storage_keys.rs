@@ -121,4 +121,102 @@ mod tests {
         assert_eq!(LASTFM_SESSION_KEY, "radio_lastfm_session_key");
         assert_eq!(LASTFM_USERNAME, "radio_lastfm_username");
     }
+
+    /// The keys built from a prefix, an owner and a part, whole: the parts
+    /// and the separator between them are as much a name on disk as the
+    /// constants are.
+    #[test]
+    fn the_keys_of_each_accounts_saved_queue_are_pinned() {
+        use crate::services::queue::slots::{QueueOwner, stored_keys_for_test};
+
+        let owner = QueueOwner::new("https://Music.example/", "Ann");
+        assert_eq!(owner.key(), "https://music.example\u{1f}ann");
+        assert_eq!(
+            stored_keys_for_test(&owner),
+            [
+                "queue_slot\u{1f}https://music.example\u{1f}ann\u{1f}order",
+                "queue_slot\u{1f}https://music.example\u{1f}ann\u{1f}songs",
+                "queue_slot\u{1f}https://music.example\u{1f}ann\u{1f}playlist",
+                "queue_slot\u{1f}https://music.example\u{1f}ann\u{1f}libraries",
+                "queue_unreadable\u{1f}https://music.example\u{1f}ann\u{1f}order",
+                "queue_unreadable\u{1f}https://music.example\u{1f}ann\u{1f}songs",
+            ]
+        );
+    }
+
+    /// The small JSON records beside the queue and the settings, byte for
+    /// byte as released versions wrote them: who is logged in, every saved
+    /// account and its session, the API-key player and a parked queue's
+    /// playlist. A field renamed in one reads as "none", which signs the
+    /// user out or forgets an account without an error.
+    #[test]
+    fn the_saved_account_records_of_an_older_app_redb_still_read() {
+        use crate::{
+            accounts, credentials,
+            services::{
+                api_key,
+                queue::slots::{LegacyVerdict, QueueClaim, QueueOwner, claim},
+                state_storage::StateStorage,
+            },
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = StateStorage::new(dir.path().join("app.redb")).expect("storage");
+        let written: [(&str, &[u8]); 8] = [
+            ("jwt_token", br#""live-jwt""#),
+            ("subsonic_credential", br#""u=ann&s=1&t=2""#),
+            (
+                "session_owner",
+                br#"{"server_url":"http://a.example","username":"ann"}"#,
+            ),
+            (
+                "saved_accounts",
+                br#"[{"server_url":"http://c.example","username":"cid"},{"server_url":"http://a.example","username":"ann"},{"server_url":"http://b.example","username":"bob"}]"#,
+            ),
+            (
+                "account_session\u{1f}http://b.example\u{1f}bob",
+                br#"{"jwt_token":"parked-jwt","subsonic_credential":"apiKey=k"}"#,
+            ),
+            (
+                "api_key_players",
+                b"{\"http://b.example\\u001fbob\":{\"player_id\":\"p1\",\"user_id\":\"u1\"}}",
+            ),
+            ("queue_owner", br#""http://a.example\u001fann""#),
+            (
+                "queue_slot\u{1f}http://b.example\u{1f}bob\u{1f}playlist",
+                br#"{"id":"pl1","name":"Mix","comment":"c","duration_secs":61.5,"updated":"2026-01-02","public":true,"song_count":3}"#,
+            ),
+        ];
+        storage.write_batch(&written, &[]).expect("seed");
+
+        let live = credentials::load_session_from(&storage).expect("the live session");
+        let ann = live.owner.expect("its owner");
+        assert_eq!(ann.server_url, "http://a.example");
+        assert_eq!(ann.username, "ann");
+        assert_eq!(live.jwt_token, "live-jwt");
+
+        let accounts = accounts::load(&storage).expect("the saved accounts");
+        let names: Vec<&str> = accounts.iter().map(|a| a.username.as_str()).collect();
+        assert_eq!(names, ["cid", "ann", "bob"], "each, in the order added");
+
+        let bob = accounts::saved_session(&storage, &accounts[2].owner())
+            .expect("read")
+            .expect("bob's parked session");
+        assert_eq!(bob.jwt_token, "parked-jwt");
+        assert_eq!(bob.subsonic_credential, "apiKey=k");
+
+        let bob = QueueOwner::new("http://b.example", "bob");
+        assert_eq!(
+            api_key::recorded_player_id(&storage, &bob, "u1").expect("read"),
+            Some("p1".to_owned())
+        );
+        let QueueClaim::Replaced { playlist, .. } =
+            claim(&storage, &bob, None, LegacyVerdict::Unknown).expect("claim")
+        else {
+            panic!("another owner's queue comes in");
+        };
+        let playlist = playlist.expect("the parked queue's playlist");
+        assert_eq!((playlist.id.as_str(), playlist.song_count), ("pl1", 3));
+        assert_eq!((playlist.duration_secs, playlist.public), (61.5, true));
+    }
 }
