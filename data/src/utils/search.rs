@@ -330,11 +330,10 @@ mod tests {
         assert_eq!(result.len(), 1);
     }
 
-    /// 5,000-item filter correctness regression net (carried over from Phase 0).
-    /// Locks down that the precomputed `searchable_lower` produces identical
-    /// match results to the prior per-field lowercase loop.
+    /// A search finds a part of any field, whatever its case; an empty one
+    /// hands the whole list back uncopied.
     #[test]
-    fn filter_alloc_count_smoke_5000_items() {
+    fn a_search_finds_a_part_of_any_field_in_a_long_list() {
         let items: Vec<TestItem> = (0..5_000)
             .map(|i| {
                 if i % 100 == 0 {

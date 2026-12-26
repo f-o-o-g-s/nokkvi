@@ -1276,13 +1276,31 @@ mod tests {
         );
     }
 
-    /// A parked session's blob never prints its tokens.
+    /// Nothing that holds a session's tokens prints them: what a launch
+    /// resumes leaves them out, and a parked session can't be printed at all.
     #[test]
-    fn saved_account_debug_holds_no_tokens() {
+    fn no_session_prints_its_tokens() {
+        use std::{fmt::Debug, marker::PhantomData};
+
         let (storage, _dir) = storage();
         let hidden = "apiKey=nds_HIDE";
         activate_session(&storage, &alice(), "JWT_HIDE.x.y", hidden).unwrap();
-        let debug = format!("{:?}", load(&storage).unwrap());
-        assert!(!debug.contains("HIDE"));
+        let launch = startup(&storage, None);
+        assert!(launch.resume.is_some(), "the launch carries the session");
+        let debug = format!("{launch:?}");
+        assert!(debug.contains("alice"));
+        assert!(!debug.contains("HIDE"), "{debug}");
+
+        // For a type that has Debug the inherent const wins over the trait's.
+        trait Unprintable {
+            const PRINTS: bool = false;
+        }
+        struct Type<T>(PhantomData<T>);
+        impl<T> Unprintable for Type<T> {}
+        impl<T: Debug> Type<T> {
+            const PRINTS: bool = true;
+        }
+        let prints = [Type::<SavedAccount>::PRINTS, Type::<ParkedSession>::PRINTS];
+        assert_eq!(prints, [true, false], "a parked session has no Debug");
     }
 }

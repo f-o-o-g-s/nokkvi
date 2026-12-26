@@ -735,14 +735,6 @@ impl TomlSettings {
 mod tests {
     use super::*;
 
-    /// Sparse-config round-trip safety: a `[settings]` table with every
-    /// default-valued key stripped out must read back as exactly
-    /// `TomlSettings::default()`. Equivalent to: an empty table deserializes to
-    /// the struct default. If any field's serde fill default (a field-level
-    /// `#[serde(default)]` or the container default) diverges from the struct
-    /// `Default` impl, this fails — that field would silently drift when the
-    /// sparse writer omits it. (This guard caught `strip_separator` flipping
-    /// Slash → Dot.)
     /// A hand-written `nav_tab_order` of the wrong type must not fail the
     /// section it sits in.
     #[test]
@@ -786,6 +778,14 @@ mod tests {
         }
     }
 
+    /// Sparse-config round-trip safety: a `[settings]` table with every
+    /// default-valued key stripped out must read back as exactly
+    /// `TomlSettings::default()`. Equivalent to: an empty table deserializes to
+    /// the struct default. If any field's serde fill default (a field-level
+    /// `#[serde(default)]` or the container default) diverges from the struct
+    /// `Default` impl, this fails — that field would silently drift when the
+    /// sparse writer omits it. (This guard caught `strip_separator` flipping
+    /// Slash → Dot.)
     #[test]
     fn empty_table_deserializes_to_struct_default() {
         let empty: TomlSettings = toml::from_str("").expect("deserialize empty [settings]");

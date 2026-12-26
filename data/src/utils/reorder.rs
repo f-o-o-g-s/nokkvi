@@ -236,7 +236,9 @@ mod tests {
 
     #[test]
     fn gathered_brings_an_album_to_its_first_song() {
-        let albums = ["a", "b", "", "a", "", "c", "b"];
+        // The two songs without an album (at 2 and 5) stay apart: they share
+        // no album, so nothing brings them together.
+        let albums = ["a", "b", "", "a", "c", "", "b"];
         assert_eq!(gathered(&albums, 0, false), [0, 3, 1, 6, 2, 4, 5]);
     }
 

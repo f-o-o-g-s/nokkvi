@@ -123,17 +123,35 @@ mod tests {
 
     #[test]
     fn from_partial_truncates_every_group_to_limit() {
+        /// Four rows of one group, as the server sends them.
+        fn four<T: serde::de::DeserializeOwned>() -> Vec<T> {
+            let row = |id| serde_json::json!({"id": id, "name": id, "title": id});
+            ["a", "b", "c", "d"]
+                .map(|id| serde_json::from_value(row(id)).expect("a row"))
+                .into()
+        }
         let results = LibrarySearchResults::from_partial(
-            Ok(Vec::new()),
-            Ok(Vec::new()),
-            Ok(Vec::new()),
-            Ok(vec![genre("a"), genre("b"), genre("c"), genre("d")]),
-            Ok(Vec::new()),
+            Ok(four()),
+            Ok(four()),
+            Ok(four()),
+            Ok(four()),
+            Ok(four()),
             2,
         )
         .expect("partial merge with successes must be Ok");
-        assert_eq!(results.genres.len(), 2);
-        assert_eq!(results.genres[0].name, "a");
+
+        fn ids<T>(rows: &[T], id: impl Fn(&T) -> &str) -> Vec<&str> {
+            rows.iter().map(id).collect()
+        }
+        assert_eq!(ids(&results.artists, |row| &row.id), ["a", "b"], "artists");
+        assert_eq!(ids(&results.albums, |row| &row.id), ["a", "b"], "albums");
+        assert_eq!(ids(&results.songs, |row| &row.id), ["a", "b"], "songs");
+        assert_eq!(ids(&results.genres, |row| &row.id), ["a", "b"], "genres");
+        assert_eq!(
+            ids(&results.playlists, |row| &row.id),
+            ["a", "b"],
+            "playlists"
+        );
     }
 
     #[test]

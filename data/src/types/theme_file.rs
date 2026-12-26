@@ -415,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn test_visualizer_colors_round_trip() {
+    fn the_default_visualizer_colors_have_borders_in_the_dark_only() {
         let colors = VisualizerColors::default();
         assert_eq!(colors.bar_gradient_colors.len(), 3);
         assert_eq!(colors.peak_gradient_colors.len(), 3);
