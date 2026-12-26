@@ -3496,3 +3496,23 @@ fn remove_from_queue_settles_the_slot_list_after_a_large_removal() {
         "the viewport must not sit past the end, where every slot renders empty"
     );
 }
+
+/// The rows leave the view at once; the queue that plays must lose the same
+/// ones, or they still play and are back at the next start.
+#[test]
+fn removing_ticked_songs_removes_every_one_from_the_queue_that_plays() {
+    use crate::{
+        app_message::Message,
+        views::{QueueMessage, queue::QueueContextEntry},
+        widgets::SlotListPageMessage,
+    };
+    let mut session = crate::test_session::Session::start();
+    session.queue(4, 0);
+    for row in [1, 2] {
+        let tick = SlotListPageMessage::SelectionToggle(row);
+        session.send(Message::Queue(QueueMessage::SlotList(tick)));
+    }
+    let remove = QueueMessage::ContextMenuAction(1, QueueContextEntry::RemoveFromQueue);
+    session.send(Message::Queue(remove));
+    session.until("s0 and s3 are left", |s| s.queued() == ["s0", "s3"]);
+}

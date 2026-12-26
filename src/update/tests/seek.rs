@@ -667,3 +667,17 @@ async fn mpris_position_is_the_target_at_once() {
     let _ = app.handle_seek_relative(5.0);
     assert_eq!(heard(), (None, vec![]));
 }
+
+#[test]
+fn a_seek_step_keeps_its_direction() {
+    use crate::{app_message::PlaybackMessage, state::SeekRequest, test_session::Session};
+    for step in [-10.0, 10.0] {
+        let mut session = Session::start();
+        session.queue(1, 0);
+        session.run(|app| {
+            let task = app.update(Message::Playback(PlaybackMessage::SeekRelative(step)));
+            assert_eq!(app.seek.awaited(), Some(SeekRequest::Relative(step)));
+            task
+        });
+    }
+}

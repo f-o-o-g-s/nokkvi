@@ -38,6 +38,12 @@ fn make_incoming_with_args(
     (incoming, rx)
 }
 
+/// `nokkvi <command>` as the message the app gets, for a test of what the
+/// verb does rather than of its reply.
+pub(super) fn verb(command: &str, args: serde_json::Value) -> Message {
+    Message::Ipc(Box::new(make_incoming_with_args(command, args).0))
+}
+
 fn drive_with_args(command: &str, args: serde_json::Value) -> IpcResponse {
     let mut app = home_app();
     let (incoming, rx) = make_incoming_with_args(command, args);
@@ -2649,4 +2655,96 @@ fn status_for_a_queue_song_names_no_station() {
     assert_eq!(data.get("title"), Some(&json!("Queued")));
     assert_eq!(data.get("artist"), Some(&json!("Queue Artist")));
     assert_eq!(data.get("station"), Some(&serde_json::Value::Null));
+}
+
+/// The verbs that only name a message, and the message.
+#[test]
+fn a_verb_sends_the_message_it_is_named_for() {
+    use crate::{
+        View,
+        app_message::{NavigationMessage, PlaybackMessage, SlotListMessage},
+        test_session::ready,
+    };
+
+    let sent = |command, args| ready(home_app().update(verb(command, args)));
+    let none = serde_json::Value::Null;
+
+    let next = sent("next", none.clone());
+    assert!(
+        matches!(next[..], [Message::Playback(PlaybackMessage::NextTrack)]),
+        "{next:?}"
+    );
+    let previous = sent("previous", none.clone());
+    assert!(
+        matches!(
+            previous[..],
+            [Message::Playback(PlaybackMessage::PrevTrack)]
+        ),
+        "{previous:?}"
+    );
+    let up = sent("nav-up", none.clone());
+    assert!(
+        matches!(up[..], [Message::SlotList(SlotListMessage::NavigateUp)]),
+        "{up:?}"
+    );
+    let down = sent("nav-down", none);
+    assert!(
+        matches!(down[..], [Message::SlotList(SlotListMessage::NavigateDown)]),
+        "{down:?}"
+    );
+    for (name, view) in [("queue", View::Queue), ("artists", View::Artists)] {
+        let switch = sent("switch-view", json!({ "view": name }));
+        assert!(
+            matches!(switch[..], [Message::Navigation(NavigationMessage::SwitchView(to))] if to == view),
+            "{name}: {switch:?}"
+        );
+    }
+}
+
+#[test]
+fn volume_with_a_sign_is_a_step_from_the_volume_now() {
+    use crate::{app_message::PlaybackMessage, test_session::ready};
+
+    for (step, expected) in [("+0.05", 0.55), ("-0.05", 0.45), ("0.05", 0.05)] {
+        let mut app = home_app();
+        app.settings.volume = 0.5;
+        let sent = ready(app.update(verb("volume", json!({ "value": step }))));
+        let [Message::Playback(PlaybackMessage::VolumeCommitted(volume))] = sent[..] else {
+            panic!("{step}: {sent:?}");
+        };
+        assert!((volume - expected).abs() < 0.001, "{step}: {volume}");
+    }
+}
+
+#[test]
+fn rate_with_a_sign_is_a_step_from_the_rating_now() {
+    use crate::test_session::Session;
+
+    for (step, expected) in [("+1", "4"), ("-1", "2"), ("1", "1")] {
+        let mut session = Session::start();
+        session.queue(1, 0);
+        session.app.scrobble.tracked_song_id = Some("s0".to_owned());
+        let mut rows = Vec::clone(&session.app.library.queue_songs);
+        rows[0].rating = Some(3);
+        session.app.library.queue_songs = rows.into();
+        session.send(verb("rate", json!({ "delta": step })));
+        let rated = session.asked("setRating");
+        assert_eq!(rated.len(), 1, "{step}");
+        assert_eq!(rated[0].param("id").as_deref(), Some("s0"), "{step}");
+        assert_eq!(
+            rated[0].param("rating").as_deref(),
+            Some(expected),
+            "{step}"
+        );
+    }
+}
+
+/// The key needs the Queue on screen; the verb does not.
+#[test]
+fn the_clear_queue_verb_empties_the_queue_from_any_view() {
+    let mut session = crate::test_session::Session::start();
+    session.queue(3, 0);
+    session.app.current_view = crate::View::Albums;
+    session.follow(verb("clear-queue", serde_json::Value::Null));
+    session.until("the queue is empty", |s| s.queued().is_empty());
 }

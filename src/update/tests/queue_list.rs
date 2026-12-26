@@ -2533,3 +2533,37 @@ async fn a_drop_that_brings_nothing_is_forgotten() {
         assert_eq!(app.queue_page.dropped_at, None, "{layout:?}: signed out");
     }
 }
+
+/// The row under the pointer, not the one after it.
+#[test]
+fn a_double_click_plays_the_row_it_is_on() {
+    let mut session = crate::test_session::Session::start();
+    session.queue(4, 0);
+    let click = SlotListPageMessage::ClickPlay(2);
+    session.send(Message::Queue(QueueMessage::SlotList(click)));
+    assert_eq!(session.streamed(), ["s2"]);
+}
+
+/// An album picked up by its header is a block of rows nobody ticked: the
+/// cursor goes along with it, as it does with ticked ones.
+#[test]
+fn the_cursor_goes_with_an_album_dragged_by_its_header() {
+    let mut session = crate::test_session::Session::start();
+    session.queue(9, 0);
+    let [first, second] = [1, 2].map(|row| session.app.library.queue_songs[row].entry_id);
+    let before = focused(&session.app);
+    session.app.queue_page.drag_source = Some(vec![first, second]);
+    let last_row = session.app.queue_page.common.slot_list.slot_count - 1;
+
+    session.send(Message::Queue(QueueMessage::DragReorder(
+        DragEvent::Dropped {
+            index: 0,
+            target_index: last_row,
+        },
+    )));
+
+    let at = order(&session.app).iter().position(|&id| id == first);
+    assert_ne!(at, Some(1), "it moved");
+    assert_ne!(at, before, "and off the row the cursor was on");
+    assert_eq!(focused(&session.app), at);
+}

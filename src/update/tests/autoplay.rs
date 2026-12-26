@@ -728,3 +728,47 @@ fn not_needed_after_a_run_out_drops_the_resume() {
     );
     assert!(!app.autoplay.resume_pending);
 }
+
+/// The batch is not only added: its first song plays.
+#[test]
+fn a_batch_that_lands_after_the_run_out_plays() {
+    use crate::app_message::{Message, PlaybackMessage};
+    let mut session = crate::test_session::Session::start();
+    session.queue(3, 0);
+    let batch_starts_at = session.app.library.queue_songs[1].entry_id;
+    let queue = session.shell.queue().queue_manager();
+    let _ = queue.blocking_lock().reposition_to_index(None);
+    session.app.settings.autoplay_enabled = true;
+    session.app.autoplay.resume_pending = true;
+
+    session.send(Message::Playback(PlaybackMessage::AutoplayFilled {
+        after_run_out: true,
+        fill: AutoplayFill::Outcome(AutoplayOutcome::Added {
+            count: 2,
+            first_entry_id: batch_starts_at,
+            ran_out: None,
+        }),
+    }));
+
+    assert_eq!(session.streamed(), ["s1"]);
+}
+
+/// `a_run_out_with_a_fill_in_flight_keeps_that_fill` sees the flags; this
+/// counts the asks.
+#[test]
+fn a_run_out_asks_for_one_batch_at_a_time() {
+    use crate::app_message::{Message, PlaybackMessage};
+    let mut session = crate::test_session::Session::start();
+    session.app.settings.autoplay_enabled = true;
+    session.run(|app| app.handle_playback_state_updated(ran_out_tick(0)));
+    let mut asks = |epoch, in_flight| {
+        session.app.autoplay.in_flight = in_flight;
+        let sent = session.run(|app| app.handle_playback_state_updated(ran_out_tick(epoch)));
+        let answers = sent
+            .iter()
+            .filter(|m| matches!(m, Message::Playback(PlaybackMessage::AutoplayFilled { .. })));
+        answers.count()
+    };
+    assert_eq!(asks(1, false), 1, "nothing is out");
+    assert_eq!(asks(2, true), 0, "one is out already");
+}

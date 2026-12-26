@@ -3081,3 +3081,98 @@ fn a_station_that_still_connects_shows_no_time_of_the_song_before() {
     assert_eq!(app.playback.position, 33);
     assert_eq!(app.playback.format_suffix, "mp3");
 }
+
+// ============================================================================
+// What the controls ask the player for
+// ============================================================================
+
+mod asked_of_the_player {
+    use nokkvi_data::{audio::engine::PlaybackState, types::radio_station::RadioStation};
+
+    use super::super::ipc::verb;
+    use crate::{
+        app_message::{Message, PlaybackMessage},
+        services::{mpris::MprisEvent, tray::TrayEvent},
+        test_helpers::seed_radio_playback,
+        test_session::Session,
+        views::QueueMessage,
+        widgets::SlotListPageMessage,
+    };
+
+    #[test]
+    fn next_plays_the_next_song_from_every_control() {
+        for (control, next) in [
+            ("nokkvi next", verb("next", serde_json::Value::Null)),
+            ("the media key", Message::Mpris(MprisEvent::Next)),
+            ("the tray", Message::Tray(TrayEvent::Next)),
+        ] {
+            let mut session = Session::start();
+            session.queue(3, 1);
+            session.follow(next);
+            assert_eq!(session.streamed(), ["s2"], "{control}");
+        }
+    }
+
+    #[test]
+    fn stop_stops_the_engine_from_every_control() {
+        for (control, stop) in [
+            ("nokkvi stop", verb("stop", serde_json::Value::Null)),
+            ("the media key", Message::Mpris(MprisEvent::Stop)),
+            ("the player bar", Message::Playback(PlaybackMessage::Stop)),
+        ] {
+            let mut session = Session::start();
+            let engine = session.shell.playback().audio_engine();
+            engine.blocking_lock().force_playing_for_test();
+            session.send(stop);
+            let engine = engine.blocking_lock();
+            assert!(!engine.playing(), "{control}");
+            // Not paused either: a pause keeps the place.
+            assert_eq!(engine.state(), PlaybackState::Stopped, "{control}");
+        }
+    }
+
+    #[test]
+    fn play_after_a_stop_starts_the_song_the_engine_holds() {
+        let mut session = Session::start();
+        session.queue(3, 0);
+        let click = SlotListPageMessage::ClickPlay(1);
+        session.send(Message::Queue(QueueMessage::SlotList(click)));
+        assert_eq!(session.streamed(), ["s1"], "precondition");
+        let asked = session.asked("stream").len();
+        // What the tick after that play reports.
+        session.app.playback.engine_loaded = true;
+
+        session.send(Message::Playback(PlaybackMessage::Play));
+
+        assert!(session.asked("stream").len() > asked, "s1 starts again");
+        assert_eq!(session.streamed(), ["s1"]);
+    }
+
+    #[test]
+    fn next_and_previous_on_a_station_tune_to_its_neighbours() {
+        for (press, neighbour) in [
+            (PlaybackMessage::NextTrack, 2),
+            (PlaybackMessage::PrevTrack, 0),
+        ] {
+            let mut session = Session::start();
+            let stations = ["a", "b", "c"].map(|id| RadioStation {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                stream_url: format!("{}/station/{id}", session.server.base_url),
+                home_page_url: None,
+                cover_art: None,
+            });
+            seed_radio_playback(&mut session.app);
+            if let crate::state::ActivePlayback::Radio(radio) = &mut session.app.active_playback {
+                radio.station = stations[1].clone();
+            }
+            session.app.library.radio_stations = stations.to_vec().into();
+
+            session.send(Message::Playback(press));
+
+            let engine = session.shell.playback().audio_engine();
+            let tuned_to = engine.blocking_lock().source().to_owned();
+            assert_eq!(tuned_to, stations[neighbour].stream_url);
+        }
+    }
+}
