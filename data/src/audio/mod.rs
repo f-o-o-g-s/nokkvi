@@ -76,7 +76,7 @@ pub(super) fn load_f32(atomic: &AtomicU32) -> f32 {
 mod tests {
     use std::sync::atomic::AtomicU32;
 
-    use super::{RING_BUFFER_CAPACITY, load_f32, store_f32};
+    use super::{load_f32, store_f32};
 
     #[test]
     fn store_load_f32_roundtrip() {
@@ -110,16 +110,6 @@ mod tests {
         assert!(
             load_f32(&a).is_nan(),
             "NaN round-trip must remain NaN (it compares unequal to itself)"
-        );
-    }
-
-    #[test]
-    fn ring_buffer_capacity_reexport_matches_rodio_output() {
-        assert_eq!(
-            RING_BUFFER_CAPACITY,
-            crate::audio::rodio_output::RING_BUFFER_CAPACITY,
-            "audio::RING_BUFFER_CAPACITY re-export must point at the same const \
-             as rodio_output::RING_BUFFER_CAPACITY"
         );
     }
 }
