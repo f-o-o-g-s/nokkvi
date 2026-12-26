@@ -555,4 +555,15 @@ mod tests {
         assert!((step(mouse::ScrollDelta::Lines { x: 0.0, y: -2.0 }) + 0.02).abs() < 1e-6);
         assert!((step(mouse::ScrollDelta::Pixels { x: 0.0, y: 1.0 }) - 0.001).abs() < 1e-6);
     }
+
+    #[tokio::test]
+    async fn a_vertical_bar_is_loudest_at_its_top() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let bar = super::volume_slider(0.5, |volume| volume);
+        let volumes = crate::test_helpers::Hand::new(&renderer, bar, (8.0, 44.0)).down(None);
+        assert!(
+            volumes.len() > 3 && volumes.is_sorted_by(|a, b| a > b),
+            "from the top down: {volumes:?}"
+        );
+    }
 }

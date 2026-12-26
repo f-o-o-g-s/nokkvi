@@ -2687,6 +2687,21 @@ mod on_screen {
         }
     }
 
+    /// While a song plays the same button pauses it.
+    #[tokio::test]
+    async fn the_cards_button_pauses_a_song_that_plays() {
+        let renderer = software_renderer().await;
+        let mut bar = playing_bar();
+        for (playing, says) in [(false, "Play"), (true, "Pause")] {
+            bar.playback_playing = playing;
+            // The wide card's transport is in its middle.
+            let card = cover_card(keyed(&bar, WIDE, NO_KEYS));
+            let mut hand = crate::test_helpers::Hand::new(&renderer, card, (1274.0, 132.0));
+            let sent = hand.down(None);
+            assert!(sent.iter().any(|m| format!("{m:?}") == says), "{sent:?}");
+        }
+    }
+
     /// With every mode on a key the three dots go, and the heart moves up to
     /// the rows' end; a narrow card keeps them for shuffle and repeat.
     #[tokio::test]

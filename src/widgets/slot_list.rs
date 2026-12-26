@@ -3086,7 +3086,10 @@ mod tests {
     use iced::widget::Space;
 
     use super::*;
-    use crate::theme::RoundedModeGuard;
+    use crate::{
+        test_helpers::{Hand, software_renderer},
+        theme::RoundedModeGuard,
+    };
 
     /// Stars and hearts follow the cover accent, and on a loud-fill row
     /// (now playing, expanded parent, drag ghost) they take the row's ink, so
@@ -3142,6 +3145,58 @@ mod tests {
             SelectAllState::All,
         ] {
             let _el: Element<'_, String> = slot_list_select_header(state, "select all".to_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn each_star_of_a_row_rates_what_it_stands_for() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
+        let stars = slot_list_star_rating(2, 14.0, style, None, Some(|star| star));
+        let sent = Hand::new(&renderer, stars, (200.0, 14.0)).across(None);
+        assert_eq!(sent, [1, 2, 3, 4, 5]);
+    }
+
+    /// How much of `element` is painted.
+    fn ink(renderer: &mut iced::Renderer, element: Element<'_, ()>) -> u32 {
+        let shot = crate::test_helpers::picture(renderer, element, iced::Size::new(90, 16));
+        let lit = |px: &[u8]| px[..3].iter().map(|c| u32::from(*c)).sum::<u32>();
+        shot.chunks(4).map(lit).sum()
+    }
+
+    #[tokio::test]
+    async fn a_loved_rows_heart_is_full_and_every_star_of_a_rating_shows() {
+        let mut renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
+        let [plain, loved] = [false, true].map(|starred| {
+            let kind = FavoriteIconKind::Heart;
+            let heart = slot_list_favorite_icon(starred, style, 14.0, kind, None);
+            ink(&mut renderer, heart)
+        });
+        assert!(loved > plain, "{loved} loved, {plain} not");
+        let stars = [0, 1, 2, 3, 4, 5].map(|rating| {
+            let stars = slot_list_star_rating(rating, 14.0, style, None, None::<fn(usize)>);
+            ink(&mut renderer, stars)
+        });
+        assert!(stars.is_sorted_by(|fewer, more| fewer < more), "{stars:?}");
+    }
+
+    #[tokio::test]
+    async fn the_wheel_turned_down_goes_down_a_slot_list() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let (sl, config) = (SlotListView::new(), five_slot_config());
+        let row = |_: &u8, _| Space::new().boxed();
+        let list =
+            slot_list_view_with_scroll(&sl, &[0; 9], &config, "up", "down", |_| "seek", None, row);
+        let mut hand = Hand::new(&renderer, list, (300.0, 400.0));
+        let at = hand.middle(None);
+        for (y, says) in [(1.0, "up"), (-1.0, "down")] {
+            let delta = iced::mouse::ScrollDelta::Lines { x: 0.0, y };
+            let turned = iced::mouse::Event::WheelScrolled { delta };
+            assert_eq!(hand.gesture(&[(turned, at)]), [says]);
         }
     }
 
@@ -4009,6 +4064,18 @@ mod tests {
         // would break. Pair with #[test] below that constructs an element
         // and verifies it builds at compile time.
         primary_slot_click_message(item_index, is_center, modifiers, stable_viewport)
+    }
+
+    #[tokio::test]
+    async fn a_click_on_the_highlighted_row_of_an_opened_album_plays_it() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let style = SlotListSlotStyle::for_slot(true, false, false, false, false, 1.0, 1);
+        let ctx = dummy_row_context(true, Modifiers::default());
+        let row = iced::widget::Row::new().push(iced::widget::text("a song").boxed());
+        let row = child_slot_button(row, &ctx, style, true, |message| message);
+        let sent = Hand::new(&renderer, row, (300.0, 40.0)).click_on("a song");
+        assert_eq!(format!("{sent:?}"), "[ActivateCenter(false)]");
     }
 
     #[test]

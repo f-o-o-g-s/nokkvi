@@ -854,4 +854,15 @@ mod tests {
         assert_eq!(label_at(c_top + middle).as_deref(), Some("c"));
         assert_eq!(label_at(MENU_PADDING / 2.0), None, "top padding");
     }
+
+    #[tokio::test]
+    async fn a_click_on_a_row_toggles_its_mode_and_closes_the_menu() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let rows = vec![make_item("a", false), make_item("b", true)];
+        let menu =
+            PlayerModesMenu::new(rows, |open| format!("open {open}"), true).prefer_below(true);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, menu, (300.0, 300.0));
+        let sent = hand.down(None).join(", ");
+        assert!(sent.contains("a, open false, b, open false"), "{sent}");
+    }
 }

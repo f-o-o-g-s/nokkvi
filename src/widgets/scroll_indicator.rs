@@ -603,6 +603,17 @@ mod tests {
         assert_eq!(bar(0.005, true).ratio(&free), 0.005);
     }
 
+    #[tokio::test]
+    async fn a_press_further_down_the_bar_goes_further_down_the_list() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let bar = bar(0.1, false);
+        let sought = crate::test_helpers::Hand::new(&renderer, bar, (8.0, 300.0)).down(None);
+        assert!(
+            sought.first() < sought.last() && sought.is_sorted(),
+            "how far down the list each press goes, from the top: {sought:?}"
+        );
+    }
+
     /// Slots, and a list with all its rows: the Queue, which grows and shrinks
     /// under a held handle too, is dragged by the length it has.
     #[test]

@@ -831,6 +831,39 @@ mod tests {
         theme::set_strip_in_pane(was.3);
     }
 
+    /// Each field of its own, or one line: a click on the song runs the
+    /// Click Action.
+    #[tokio::test]
+    async fn a_click_on_the_song_is_sent() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let was = (theme::strip_merged_mode(), theme::strip_show_title());
+        theme::set_strip_show_title(true);
+        let data = TrackInfoStripData {
+            title: "A Song",
+            artist: "An Artist",
+            album: "An Album",
+            format_suffix: "",
+            sample_rate: 0,
+            bit_perfect_status: BitPerfectStatus::Off,
+            bit_perfect_holder: None,
+            bitrate: 0,
+            radio_name: None,
+            radio_url: None,
+            icy_artist: None,
+            icy_title: None,
+        };
+        let clicked = [false, true].map(|merged| {
+            theme::set_strip_merged_mode(merged);
+            let strip = track_info_strip(&data, Some("clicked"));
+            let mut hand = crate::test_helpers::Hand::new(&renderer, strip, (900.0, 24.0));
+            hand.across(None).first().copied()
+        });
+        theme::set_strip_merged_mode(was.0);
+        theme::set_strip_show_title(was.1);
+        assert_eq!(clicked, [Some("clicked"); 2]);
+    }
+
     #[test]
     fn badge_label_per_status() {
         let label = |s, h| bit_perfect_badge(s, h).map(|(l, _)| l);

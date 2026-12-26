@@ -726,6 +726,23 @@ mod tests {
         assert_eq!(said, ["one", "two"]);
     }
 
+    #[tokio::test]
+    async fn a_shaky_click_on_a_row_drags_nothing() {
+        use iced::Widget as _;
+        let renderer = software_renderer().await;
+        let rows = (0..3).map(|_| iced::widget::Space::new().width(100.0).height(20.0).boxed());
+        let column: DragColumn<'_, String, iced::Theme, iced::Renderer> =
+            DragColumn::from_vec(rows.collect()).on_drag(|event| format!("{event:?}"));
+        let mut hand = crate::test_helpers::Hand::new(&renderer, column, (100.0, 60.0));
+        let sent = hand.drag((50.0, 10.0).into(), (50.0, 13.0).into());
+        assert!(sent.is_empty(), "{sent:?}");
+        let sent = hand.drag((50.0, 10.0).into(), (50.0, 55.0).into());
+        assert_eq!(
+            sent.last().map(String::as_str),
+            Some("Dropped { index: 0, target_index: 3 }")
+        );
+    }
+
     // bounds: top = 100, height = 400 → bottom = 500, edge band = 48px.
     const TOP: f32 = 100.0;
     const HEIGHT: f32 = 400.0;

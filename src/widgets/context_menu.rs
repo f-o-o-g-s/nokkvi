@@ -2105,6 +2105,73 @@ mod tests {
         }
     }
 
+    /// The words of a row are the action it sends, in the menus of the
+    /// library's rows, of the playing song and of a station.
+    #[tokio::test]
+    async fn a_menu_row_does_what_it_says() {
+        use LibraryContextEntry as Row;
+        use RadioContextEntry as Station;
+        use StripContextEntry as Song;
+
+        use crate::test_helpers::{Hand, software_renderer};
+
+        let renderer = software_renderer().await;
+        let sends = |view: Element<'static, String>, says, action: String| {
+            let sent = Hand::new(&renderer, view, (400.0, 40.0)).click_on(says);
+            assert_eq!(sent, [action], "{says:?}");
+        };
+        let unfold = |holds, open| Row::Unfold { holds, open };
+        for (says, row) in [
+            ("Shuffle Play", Row::ShufflePlay),
+            ("Instant Mix", Row::InstantMix),
+            ("Add to Queue", Row::AddToQueue),
+            ("Add to Playlist", Row::AddToPlaylist),
+            ("Add to Mix", Row::AddToMix),
+            ("Get Info", Row::GetInfo),
+            ("Show in File Manager", Row::ShowInFolder),
+            ("Find Similar", Row::FindSimilar),
+            ("Top Songs", Row::TopSongs),
+            ("Similar Artists", Row::SimilarArtists),
+            ("Show Songs", unfold(RowHolds::Songs, false)),
+            ("Hide Albums", unfold(RowHolds::Albums, true)),
+            ("Remove from Playlist", Row::RemoveFromPlaylist),
+            (
+                "Replace Queue with All Found",
+                Row::ReplaceQueueWithAllFound,
+            ),
+            ("Add All Found to Queue", Row::AddAllFoundToQueue),
+            ("Create Playlist from All Found", Row::AddAllFoundToPlaylist),
+        ] {
+            let view = library_entry_view(row, Length::Fill, |row| format!("{row:?}"));
+            sends(view, says, format!("{row:?}"));
+        }
+        for (says, row) in [
+            ("Go to Queue", Song::GoToQueue),
+            ("Go to Album", Song::GoToAlbum),
+            ("Go to Artist", Song::GoToArtist),
+            ("Copy Track Info", Song::CopyTrackInfo),
+            ("Love", Song::ToggleStar),
+            ("Show in File Manager", Song::ShowInFolder),
+            ("Instant Mix", Song::InstantMix),
+            ("Find Similar", Song::FindSimilar),
+            ("Top Songs", Song::TopSongs),
+        ] {
+            let view = strip_entry_view(row, Length::Fill, false, |row| format!("{row:?}"));
+            sends(view, says, format!("{row:?}"));
+        }
+        for (says, row) in [
+            ("Edit Station", Station::Edit),
+            ("Copy Stream URL", Station::CopyStreamUrl),
+            ("Set Custom Artwork…", Station::SetArtwork),
+            ("Reset Artwork", Station::ResetArtwork),
+            ("Refresh Artwork", Station::RefreshArtwork),
+            ("Delete Station", Station::Delete),
+        ] {
+            let view = radio_entry_view(row, Length::Fill, |row| format!("{row:?}"));
+            sends(view, says, format!("{row:?}"));
+        }
+    }
+
     // --- artwork_panel_open_state ------------------------------------------
 
     /// Tiny stand-in message type so the helper's generic-message bound

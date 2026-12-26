@@ -789,9 +789,14 @@ fn gains_match(a: &[f32; 10], b: &[f32; 10]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use iced::Element;
+    use nokkvi_data::audio::eq::{EQ_BAND_COUNT, EqBand, EqBandKind, EqMode};
+
     use super::{
-        BAND_FREQS, PROFILE_LABEL_MAX_W, PROFILE_TEXT_SIZE, TextFace, gains_match,
-        profile_label_in, text_width,
+        BAND_FREQS, EqModalMessage, EqModalState, EqModalViewData, PROFILE_LABEL_MAX_W,
+        PROFILE_TEXT_SIZE, TextFace, eq_modal_overlay, gains_match, profile_label_in, text_width,
     };
 
     /// Profiles of one family differ at the end of their names: cut at the
@@ -877,6 +882,74 @@ mod tests {
                 "display label for band {i} changed; review the DSP frequency mapping",
             );
         }
+    }
+
+    /// An open modal showing `mode`, over a flat graphic EQ and three bands.
+    fn open(state: &EqModalState, mode: EqMode) -> Element<'_, EqModalMessage> {
+        let band = EqBand::new(EqBandKind::Peak, 1_000.0, 3.0, 1.0);
+        let data = EqModalViewData {
+            state,
+            enabled: true,
+            mode,
+            gains: [0.0; EQ_BAND_COUNT],
+            bands: Arc::new(vec![band; 3]),
+        };
+        eq_modal_overlay(data).expect("an open modal")
+    }
+
+    /// The slider over each label moves that label's band, and is saved.
+    #[tokio::test]
+    async fn each_slider_moves_the_band_it_is_labelled_with() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let state = EqModalState {
+            open: true,
+            ..EqModalState::default()
+        };
+        let modal = open(&state, EqMode::Graphic);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (1000.0, 800.0));
+        for (band, label) in BAND_FREQS.iter().enumerate() {
+            let sent = hand.down(Some(label));
+            let moved = sent.iter().filter_map(|message| match message {
+                EqModalMessage::GainChanged(moved, _) => Some(*moved),
+                _ => None,
+            });
+            let moved: Vec<_> = moved.collect();
+            assert!(
+                !moved.is_empty() && moved.iter().all(|moved| *moved == band),
+                "{label}: {moved:?}"
+            );
+            assert!(
+                sent.iter()
+                    .any(|m| matches!(m, EqModalMessage::GainCommitted)),
+                "{label}"
+            );
+        }
+    }
+
+    /// The buttons on a band's row are that band's.
+    #[tokio::test]
+    async fn a_bands_row_switches_and_removes_that_band() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let state = EqModalState {
+            open: true,
+            ..EqModalState::default()
+        };
+        let modal = open(&state, EqMode::Parametric);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (1000.0, 800.0));
+        let sent = hand.across(Some("2"));
+        let one = |of: fn(&EqModalMessage) -> bool| sent.iter().filter(|m| of(m)).count();
+        assert_eq!(
+            one(|m| matches!(m, EqModalMessage::RemoveBand(1))),
+            1,
+            "{sent:?}"
+        );
+        assert_eq!(
+            one(|m| matches!(m, EqModalMessage::ToggleBand(1))),
+            1,
+            "{sent:?}"
+        );
     }
 
     /// Pair lifted from a real config.toml: rounded top-level `eq_gains`
