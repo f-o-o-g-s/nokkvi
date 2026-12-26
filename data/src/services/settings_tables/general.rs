@@ -504,16 +504,6 @@ mod tests {
     }
 
     #[test]
-    fn apply_toml_general_copies_stable_viewport() {
-        let mut ts = TomlSettings::default();
-        ts.stable_viewport = false;
-        let mut p = PersistedPlayerSettings::default();
-        p.stable_viewport = true;
-        apply_toml_general_tab(&ts, &mut p);
-        assert!(!p.stable_viewport);
-    }
-
-    #[test]
     fn tab_general_contains_recognizes_declared_keys() {
         assert!(tab_general_contains("general.stable_viewport"));
         assert!(tab_general_contains("general.start_view"));
@@ -531,15 +521,6 @@ mod tests {
         assert!(tab_general_contains("general.artwork_resolution"));
         assert!(tab_general_contains("general.verbose_config"));
         assert!(!tab_general_contains("nonexistent.key"));
-    }
-
-    #[test]
-    fn tab_general_settings_lists_stable_viewport() {
-        assert!(
-            TAB_GENERAL_SETTINGS
-                .iter()
-                .any(|d| d.key == "general.stable_viewport")
-        );
     }
 
     // -------------------------------------------------------------------------

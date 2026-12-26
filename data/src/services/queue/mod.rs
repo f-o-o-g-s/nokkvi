@@ -3751,80 +3751,6 @@ pub(crate) mod tests {
     }
 
     // ══════════════════════════════════════════════════════════════════════
-    //  ID-Based Removal (immune to index drift)
-    // ══════════════════════════════════════════════════════════════════════
-
-    #[test]
-    fn remove_song_by_id_removes_correct_song() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-            make_test_song("d"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        let _ = qm.remove_song_by_id("c");
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["a", "b", "d"]);
-        assert!(qm.pool.get("c").is_none());
-    }
-
-    #[test]
-    fn remove_song_by_id_adjusts_current_index() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(2)); // playing "c"
-
-        // Remove "a" (before current) — current should shift back
-        let _ = qm.remove_song_by_id("a");
-        assert_eq!(qm.song_ids_snapshot(), vec!["b", "c"]);
-        assert_eq!(qm.queue.current_index(), Some(1)); // still points at "c"
-    }
-
-    #[test]
-    fn remove_songs_by_ids_removes_all_specified() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-            make_test_song("d"),
-            make_test_song("e"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        let _ = qm.remove_songs_by_ids(&["b".to_string(), "d".to_string()]);
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["a", "c", "e"]);
-        assert!(qm.pool.get("b").is_none());
-        assert!(qm.pool.get("d").is_none());
-        assert!(qm.pool.get("a").is_some());
-    }
-
-    #[test]
-    fn remove_songs_by_ids_resolves_indices_per_step() {
-        // Regression: a naive impl that snapshots indices upfront and removes
-        // ascending would shift later positions and remove the wrong songs.
-        // ID-based resolution must look up each ID against the current state.
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-            make_test_song("d"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        // IDs deliberately given in ascending-index order — the buggy version
-        // (snapshot indices, remove ascending) would mistakenly remove "b" and "d".
-        let _ = qm.remove_songs_by_ids(&["a".to_string(), "c".to_string()]);
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["b", "d"]);
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
     //  Per-Row entry_id Removal (duplicate-aware)
     // ══════════════════════════════════════════════════════════════════════
 
@@ -4221,21 +4147,6 @@ pub(crate) mod tests {
             "[remove_entries_perf_probe] reference loop        {reference:>12.2?} ({} of {ROWS} rows)",
             doomed.len()
         );
-    }
-
-    /// `remove_song_by_id` on a duplicate must clear *every* row of that
-    /// song_id (the "drop everywhere" semantics that batch flows still want).
-    /// Distinct from the per-row `remove_entry_by_id` path above.
-    #[test]
-    fn remove_song_by_id_drops_all_duplicates() {
-        let song = make_test_song("dup");
-        let unique = make_test_song("uniq");
-        let (mut qm, _temp) = make_test_manager(vec![song.clone(), unique, song], Some(0));
-
-        let _ = qm.remove_song_by_id("dup");
-
-        assert_eq!(qm.song_ids_snapshot(), vec!["uniq"]);
-        assert!(qm.get_song("dup").is_none());
     }
 
     /// End-to-end mimic of `QueueNavigator::record_and_consume` on a

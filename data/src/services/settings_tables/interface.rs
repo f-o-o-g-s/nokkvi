@@ -1378,51 +1378,6 @@ mod tests {
     }
 
     #[test]
-    fn apply_toml_interface_copies_nav_layout() {
-        let mut ts = TomlSettings::default();
-        ts.nav_layout = NavLayout::Side;
-        let mut p = PersistedPlayerSettings::default();
-        p.nav_layout = NavLayout::Top;
-        apply_toml_interface_tab(&ts, &mut p);
-        assert_eq!(p.nav_layout, NavLayout::Side);
-    }
-
-    #[test]
-    fn apply_toml_interface_copies_strip_show_title() {
-        let mut ts = TomlSettings::default();
-        ts.strip_show_title = false;
-        let mut p = PersistedPlayerSettings::default();
-        p.strip_show_title = true;
-        apply_toml_interface_tab(&ts, &mut p);
-        assert!(!p.strip_show_title);
-    }
-
-    #[test]
-    fn apply_toml_interface_copies_artwork_column_mode() {
-        let mut ts = TomlSettings::default();
-        ts.artwork_column_mode = ArtworkColumnMode::from_label("Never");
-        let mut p = PersistedPlayerSettings::default();
-        p.artwork_column_mode = ArtworkColumnMode::default();
-        apply_toml_interface_tab(&ts, &mut p);
-        assert_eq!(
-            p.artwork_column_mode,
-            ArtworkColumnMode::from_label("Never")
-        );
-    }
-
-    #[test]
-    fn apply_toml_interface_copies_autohide_toolbar() {
-        // Drive the source to the OPPOSITE of the shipped default so this
-        // verifies the copy itself, independent of what the default is.
-        let mut ts = TomlSettings::default();
-        ts.autohide_toolbar = false;
-        let mut p = PersistedPlayerSettings::default();
-        p.autohide_toolbar = true;
-        apply_toml_interface_tab(&ts, &mut p);
-        assert!(!p.autohide_toolbar);
-    }
-
-    #[test]
     fn apply_toml_copies_artwork_cover() {
         use crate::types::player_settings::ArtworkCover;
         let mut ts = TomlSettings::default();

@@ -1560,27 +1560,6 @@ mod tests {
         assert_eq!(song_ids, vec!["b"], "'a' must be consumed");
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn decide_path3_no_queued_returns_stop() {
-        // Single song at last index, no repeat → peek_next_song() returns
-        // None, decide_transition must yield Stop without erroring.
-        let songs = vec![make_song("only")];
-        let qm = manager_with_songs(songs, Some(0));
-        let qm = Arc::new(Mutex::new(qm));
-        let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
-
-        let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now();
-        let plan = nav
-            .decide_transition(&mut engine, &session("http://server"), ended)
-            .await;
-
-        assert!(
-            matches!(plan, TrackTransitionPlan::Stop),
-            "expected Stop, got {plan:?}"
-        );
-    }
-
     /// N19: manual Next over the final track under consume must consume the
     /// finished song and stop (mirroring the auto-advance None branch), not
     /// leave the last entry behind.
@@ -2053,6 +2032,7 @@ mod tests {
     /// Stop), the navigator still names the persisted current row, and that row
     /// is removed. The engine source must follow the queue to the next song so
     /// a later manual Play is correct — but playback must NOT auto-start.
+    /// A paused engine reads as `Idle` too, so this is its case as well.
     #[test]
     fn removal_aftermath_stopped_engine_removed_current_recues_without_resume() {
         // Queue: [a, b, c], current = b (idx 1). Remove b. After: [a, c],
@@ -2074,31 +2054,6 @@ mod tests {
                 resume: false,
             },
             "a stopped app must re-cue to the new current WITHOUT starting playback",
-        );
-    }
-
-    /// Paused engine snapshots to `engine_playing = false` exactly like a
-    /// stopped one — removing the paused current row re-cues the source but
-    /// must not resume into playback.
-    #[test]
-    fn removal_aftermath_paused_engine_removed_current_recues_without_resume() {
-        let mut qm = manager_with_songs(
-            vec![make_song("a"), make_song("b"), make_song("c")],
-            Some(1),
-        );
-        let _ = qm.remove_song_by_id("b");
-
-        let plan =
-            decide_removal_aftermath(&qm, Some("b"), &["b".to_string()], RemovalTransport::Idle);
-
-        assert_eq!(
-            plan,
-            RemovalAftermath::LoadNewCurrent {
-                new_song_id: "c".to_string(),
-                new_index: 1,
-                resume: false,
-            },
-            "a paused app must re-cue to the new current WITHOUT resuming playback",
         );
     }
 

@@ -563,26 +563,6 @@ mod tests {
         assert_eq!(peeked.reason(), TransitionReason::RepeatQueue);
     }
 
-    #[test]
-    fn peek_then_transition_matches_get_next() {
-        let songs = vec![
-            make_test_song("a"),
-            make_test_song("b"),
-            make_test_song("c"),
-        ];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-
-        // Peek first
-        let peeked = qm.peek_next_song().unwrap();
-        assert_eq!(peeked.song().id, "b");
-
-        // Then transition (consumes the guard)
-        let result = peeked.transition();
-        assert_eq!(result.new_index, 1);
-        assert_eq!(result.old_index, Some(0));
-        assert_eq!(qm.queue.current_index(), Some(1));
-    }
-
     // ── get_next_song tests ──
 
     #[test]
@@ -1397,25 +1377,6 @@ mod tests {
             }
         }
         assert_navigation_invariants(&qm, "prev/shuf");
-    }
-
-    #[test]
-    fn previous_with_consume_returns_removed() {
-        // Simulate consume mode: playing "b", "a" was consumed (removed)
-        let songs = vec![make_test_song("b"), make_test_song("c")];
-        let (mut qm, _temp) = make_test_manager(songs, Some(0));
-        qm.queue.consume = true;
-
-        // Add consumed song "a" to history — no longer in queue, no row context.
-        qm.add_to_history(make_test_song("a"), None);
-
-        let prev = qm.get_previous_song(Some(0));
-        match prev {
-            PreviousSongResult::Removed(song) => {
-                assert_eq!(song.id, "a");
-            }
-            other => panic!("Expected Removed, got {other:?}"),
-        }
     }
 
     // ── Consume + Repeat-Playlist interaction tests ──

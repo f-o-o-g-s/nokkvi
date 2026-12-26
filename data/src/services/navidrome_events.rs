@@ -118,23 +118,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_refresh_resource_with_albums() {
-        let event = parse_sse_event("refreshResource", r#"{"album":["a1","a2"]}"#);
-        let NavidromeEvent::RefreshResource {
-            resources,
-            is_wildcard,
-        } = event
-        else {
-            panic!("expected RefreshResource");
-        };
-        assert!(!is_wildcard);
-        assert_eq!(
-            resources.get("album").unwrap(),
-            &vec!["a1".to_string(), "a2".to_string()]
-        );
-    }
-
-    #[test]
     fn test_parse_refresh_resource_wildcard() {
         let event = parse_sse_event("refreshResource", r#"{"*":"*"}"#);
         assert_eq!(

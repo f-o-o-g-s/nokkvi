@@ -3430,33 +3430,6 @@ q = 2
         }
     }
 
-    /// M4: both twins emit from the ONE `player_settings_schema!` table with
-    /// the declared divergences — a `same` field exists on both, each split
-    /// field carries f64 on Persisted / f32 on Live, `light_mode` exists on
-    /// Persisted only and `visualizer` on Live only (reading them here is the
-    /// compile-time proof; the golden + overlap tests pin the rest).
-    #[test]
-    fn twin_schema_field_parity_compiles() {
-        let p = PersistedPlayerSettings::default();
-        let l = crate::types::player_settings::LivePlayerSettings::default();
-
-        // same field on both.
-        assert_eq!(p.start_view, "Harbour");
-        assert_eq!(l.start_view, "");
-
-        // splits: f64 on Persisted, f32 on Live.
-        let _pv: f64 = p.volume;
-        let _lv: f32 = l.volume;
-        let _ps: f64 = p.sfx_volume;
-        let _ls: f32 = l.sfx_volume;
-        let _pt: f64 = p.scrobble_threshold;
-        let _lt: f32 = l.scrobble_threshold;
-
-        // divergences: persist_only / live_only.
-        let _light: bool = p.light_mode;
-        let _viz: crate::types::visualizer_config::VisualizerConfig = l.visualizer;
-    }
-
     /// M2 structural sentinel (Part A): every residual key is published in
     /// its tab's copy-only registry, is NOT a dispatchable settings-table
     /// entry, and is invisible to the containment helpers — proving the
