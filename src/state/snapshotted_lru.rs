@@ -24,7 +24,7 @@ use lru::LruCache;
 /// LRU cache that maintains a read-only `HashMap` snapshot for `view()`
 /// borrowing.
 ///
-/// Every mutation (`put` / `pop` / `get_touch`) refreshes the snapshot
+/// Every mutation (`put` / `pop`) refreshes the snapshot
 /// automatically — callers can't forget the pairing. The snapshot is a `pub`
 /// field rather than a method so existing field-style access patterns
 /// (`state.cache.snapshot.get(&id)`, `&state.cache.snapshot`) work without
@@ -73,19 +73,6 @@ impl<K: Eq + Hash + Clone, V: Clone> SnapshottedLru<K, V> {
     /// triggered. Matches `LruCache::peek`'s no-touch semantics.
     pub fn peek(&self, key: &K) -> Option<&V> {
         self.snapshot.get(key)
-    }
-
-    /// Read an entry AND bump LRU recency, then refresh the snapshot.
-    /// Returns an owned clone because the underlying `LruCache::get` borrow
-    /// would conflict with the subsequent snapshot rebuild. Only call when
-    /// LRU recency actually matters for the workload; otherwise use
-    /// `peek()`.
-    pub fn get_touch(&mut self, key: &K) -> Option<V> {
-        let value = self.lru.get(key).cloned();
-        if value.is_some() {
-            self.refresh_snapshot();
-        }
-        value
     }
 
     /// True if the cache contains `key`. Delegates to `LruCache::contains`.
@@ -192,25 +179,6 @@ mod tests {
         );
         assert!(cache.snapshot.contains_key("middle"));
         assert!(cache.snapshot.contains_key("newest"));
-    }
-
-    #[test]
-    fn get_touch_promotes_and_refreshes() {
-        // get_touch must bump recency so the just-read entry survives the
-        // next eviction. Without the touch the LRU would evict it next.
-        let mut cache: SnapshottedLru<String, u32> = SnapshottedLru::new(cap(2));
-        cache.put("a".to_string(), 1);
-        cache.put("b".to_string(), 2);
-
-        // Touch "a" so it becomes the most-recently-used, demoting "b".
-        let touched = cache.get_touch(&"a".to_string());
-        assert_eq!(touched, Some(1));
-
-        // Insert a third entry — "b" should be evicted, not "a".
-        cache.put("c".to_string(), 3);
-        assert!(cache.snapshot.contains_key("a"), "touched entry survived");
-        assert!(!cache.snapshot.contains_key("b"), "untouched entry evicted");
-        assert!(cache.snapshot.contains_key("c"));
     }
 
     #[test]
