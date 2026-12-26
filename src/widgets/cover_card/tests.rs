@@ -1365,6 +1365,7 @@ mod on_screen {
         bar.has_queue = true;
         bar.playback_duration = 200;
         bar.playback_position = 20;
+        bar.playhead.secs = 20.0;
         bar
     }
 

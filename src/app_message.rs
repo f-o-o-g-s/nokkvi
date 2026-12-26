@@ -382,7 +382,6 @@ pub enum PlaybackMessage {
         /// PipeWire graph could be read) — the "who" of the blocker diagnostic.
         holder: Option<String>,
     },
-    Seek(f32),
     /// Move the playhead by this many seconds from wherever the ENGINE is
     /// (negative rewinds). The arithmetic happens in the backend under one
     /// engine-lock acquisition — see `PlaybackController::seek_relative` — so

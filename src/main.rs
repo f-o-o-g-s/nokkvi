@@ -1382,6 +1382,24 @@ impl Nokkvi {
         !self.active_playback.is_radio() && self.playback.seekable
     }
 
+    /// The playhead every seek bar draws: the clock, and whether it moves.
+    pub(crate) fn playhead(&self) -> crate::widgets::progress_bar::Playhead {
+        use crate::{
+            state::SeekRequest,
+            widgets::progress_bar::{Motion, Playhead},
+        };
+        let motion = match self.seek.awaited() {
+            Some(SeekRequest::Absolute(_)) => Motion::Seeking,
+            None if self.transport_running() => Motion::Running,
+            // A step's place is not known until it lands.
+            Some(SeekRequest::Relative(_)) | None => Motion::Resting,
+        };
+        Playhead {
+            secs: self.playback.playhead_secs(),
+            motion,
+        }
+    }
+
     pub fn toast_info(&mut self, msg: impl Into<String>) {
         self.toast.push(nokkvi_data::types::toast::Toast::new(
             msg,

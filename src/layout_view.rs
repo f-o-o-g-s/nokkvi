@@ -1340,8 +1340,8 @@ impl Nokkvi {
         };
         let data = player_bar::SeekPanelData {
             position: self.playback.position,
+            playhead: self.playhead(),
             duration: self.playback.duration,
-            playing: self.playback.playing && !self.playback.paused,
             is_radio: self.active_playback.is_radio(),
             seekable: self.seek_available(),
             waveform: self.waveform_for_bar(),

@@ -916,6 +916,7 @@ impl Nokkvi {
 
         let mut player_bar_data = widgets::PlayerBarViewData {
             playback_position: self.playback.position,
+            playhead: self.playhead(),
             playback_duration: self.playback.duration,
             playback_playing: self.playback.playing,
             playback_paused: self.playback.paused,

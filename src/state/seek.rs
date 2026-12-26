@@ -9,6 +9,13 @@
 //! [`SeekState`] keeps exactly one request outstanding and folds the rest into
 //! a single `queued` request, which is dispatched when the outstanding one
 //! lands. Relative requests add up, so nothing a user pressed is lost.
+//!
+//! It also says who has the app's clock meanwhile. A seek to a known place
+//! takes ~150 ms (seconds when the server has to transcode from there), and
+//! until it lands the engine still reads the old place. So the clock goes to
+//! [`SeekState::target`] in the update that asks for it and rests there; the
+//! playback ticks get it back when the seek lands, or when the song it was
+//! aimed at is gone.
 
 /// One seek request, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +33,14 @@ impl SeekRequest {
     fn is_noop(self) -> bool {
         matches!(self, SeekRequest::Relative(delta) if delta == 0.0)
     }
+
+    /// The place this request names; a step names none until it lands.
+    fn place(self) -> Option<f32> {
+        match self {
+            SeekRequest::Absolute(pos) => Some(pos),
+            SeekRequest::Relative(_) => None,
+        }
+    }
 }
 
 /// Seek arbitration state. The Seek Step the keys jump by is
@@ -36,6 +51,8 @@ pub struct SeekState {
     in_flight: bool,
     /// Everything requested while `in_flight`, merged into one request.
     queued: Option<SeekRequest>,
+    /// See [`Self::awaited`].
+    awaited: Option<SeekRequest>,
     /// Bumped whenever a seek is dispatched and again when one lands. A
     /// `PlaybackStateUpdate` carries the epoch its tick read the engine under,
     /// so an update built before (or during) a seek is recognisable as stale
@@ -47,6 +64,37 @@ impl SeekState {
     /// Whether a dispatched seek is still outstanding.
     pub fn in_flight(&self) -> bool {
         self.in_flight
+    }
+
+    /// The seek the playhead waits for: the last place asked for, whether it
+    /// is out or still waiting, else the step that is out. `None` with
+    /// nothing out, and once playback has left the song a seek was aimed at,
+    /// however long its answer takes.
+    pub fn awaited(&self) -> Option<SeekRequest> {
+        self.awaited
+    }
+
+    /// The place the clock rests at until the seek there lands. `None` leaves
+    /// the clock to the ticks (a step's landing is not known ahead).
+    pub fn target(&self) -> Option<f32> {
+        self.awaited.and_then(SeekRequest::place)
+    }
+
+    /// Give the clock back to the ticks with the seeks left as they are:
+    /// playback stopped, or the same song started again from its top.
+    pub fn release_clock(&mut self) {
+        self.awaited = None;
+    }
+
+    /// Another song plays: the places asked for were in the one before, so
+    /// one still waiting is dropped with it. Steps still waiting stay (a
+    /// held key goes on across the boundary). Returns whether the clock was
+    /// resting at such a place.
+    pub fn song_changed(&mut self) -> bool {
+        self.queued = self.queued.filter(|req| req.place().is_none());
+        let held = self.target().is_some();
+        self.release_clock();
+        held
     }
 
     /// Whether a request is waiting behind the outstanding one.
@@ -64,22 +112,25 @@ impl SeekState {
     pub fn request(&mut self, req: SeekRequest) -> Option<SeekRequest> {
         if self.in_flight {
             self.queued = merge(self.queued, req);
+            if let Some(place @ SeekRequest::Absolute(_)) = self.queued {
+                self.awaited = Some(place);
+            }
             return None;
         }
         if req.is_noop() {
             return None;
         }
         self.in_flight = true;
+        self.awaited = Some(req);
         Some(req)
     }
 
     /// Record that the outstanding seek landed. Returns the queued request,
     /// which the caller must dispatch (it is already marked outstanding).
     pub fn applied(&mut self) -> Option<SeekRequest> {
-        self.in_flight = false;
-        let next = self.queued.take()?;
-        self.in_flight = true;
-        Some(next)
+        self.awaited = self.queued.take();
+        self.in_flight = self.awaited.is_some();
+        self.awaited
     }
 
     /// Drop everything outstanding on logout / session expiry. The dispatched
@@ -88,6 +139,7 @@ impl SeekState {
     pub fn reset_for_session(&mut self) {
         self.in_flight = false;
         self.queued = None;
+        self.awaited = None;
         self.epoch.bump();
     }
 }
@@ -214,13 +266,90 @@ mod tests {
     }
 
     #[test]
+    fn an_absolute_seek_holds_the_clock_until_it_lands() {
+        let mut state = SeekState::default();
+        let _ = state.request(SeekRequest::Absolute(42.5));
+        assert_eq!(state.target(), Some(42.5));
+        assert_eq!(state.applied(), None);
+        assert_eq!(state.target(), None);
+        // A step names no place, and is waited for all the same.
+        let _ = state.request(SeekRequest::Relative(5.0));
+        assert_eq!(state.target(), None);
+        assert_eq!(state.awaited(), Some(SeekRequest::Relative(5.0)));
+        assert_eq!(state.applied(), None);
+        assert_eq!(state.awaited(), None);
+    }
+
+    #[test]
+    fn the_clock_stands_at_the_last_place_asked_for() {
+        let mut state = SeekState::default();
+        let _ = state.request(SeekRequest::Absolute(30.0));
+        let _ = state.request(SeekRequest::Absolute(90.5));
+        assert_eq!(state.target(), Some(90.5));
+        let _ = state.request(SeekRequest::Relative(-5.0));
+        assert_eq!(state.target(), Some(85.5), "a step onto a waiting place");
+        assert_eq!(state.applied(), Some(SeekRequest::Absolute(85.5)));
+        assert_eq!(state.target(), Some(85.5), "on its way now");
+        assert_eq!(state.applied(), None);
+        assert_eq!(state.target(), None);
+
+        // Behind a step still out, a place holds the clock too.
+        let mut state = in_flight();
+        let _ = state.request(SeekRequest::Absolute(90.5));
+        assert_eq!(state.target(), Some(90.5));
+    }
+
+    #[test]
+    fn a_step_waiting_behind_a_place_leaves_the_clock_there() {
+        let mut state = SeekState::default();
+        let _ = state.request(SeekRequest::Absolute(30.0));
+        let _ = state.request(SeekRequest::Relative(5.0));
+        assert_eq!(state.target(), Some(30.0));
+        assert_eq!(state.applied(), Some(SeekRequest::Relative(5.0)));
+        assert_eq!(state.target(), None);
+    }
+
+    #[test]
+    fn a_song_change_drops_the_places_asked_for_and_keeps_the_steps() {
+        let mut state = SeekState::default();
+        assert!(!state.song_changed(), "nothing held the clock");
+        let _ = state.request(SeekRequest::Absolute(30.0));
+        let _ = state.request(SeekRequest::Absolute(90.5));
+        assert!(state.song_changed());
+        assert_eq!(state.target(), None);
+        assert_eq!(state.queued(), None);
+        assert!(state.in_flight(), "its answer is still to come");
+
+        // A key held across the boundary goes on in the next song.
+        let mut state = in_flight();
+        let _ = state.request(SeekRequest::Relative(5.0));
+        assert!(!state.song_changed());
+        assert_eq!(state.awaited(), None, "that was the last song's step");
+        assert_eq!(state.queued(), Some(SeekRequest::Relative(5.0)));
+        let _ = state.applied();
+        assert_eq!(state.awaited(), Some(SeekRequest::Relative(5.0)));
+    }
+
+    #[test]
+    fn a_released_clock_leaves_the_seeks_alone() {
+        let mut state = SeekState::default();
+        let _ = state.request(SeekRequest::Absolute(30.0));
+        let _ = state.request(SeekRequest::Absolute(90.5));
+        state.release_clock();
+        assert_eq!(state.target(), None);
+        assert_eq!(state.queued(), Some(SeekRequest::Absolute(90.5)));
+        assert!(state.in_flight());
+    }
+
+    #[test]
     fn reset_for_session_clears_the_cluster_and_bumps_the_epoch() {
         let mut state = in_flight();
-        assert_eq!(state.request(SeekRequest::Relative(5.0)), None);
+        assert_eq!(state.request(SeekRequest::Absolute(5.0)), None);
         let epoch = state.epoch.current();
         state.reset_for_session();
         assert!(!state.in_flight());
         assert_eq!(state.queued(), None);
+        assert_eq!(state.awaited(), None);
         assert_eq!(state.epoch.current(), epoch.wrapping_add(1));
     }
 }

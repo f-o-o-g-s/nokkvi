@@ -20,9 +20,10 @@ impl Nokkvi {
             PlayerBarMessage::PrevTrack => {
                 Task::done(Message::Playback(PlaybackMessage::PrevTrack))
             }
-            PlayerBarMessage::Seek(pos) => {
-                Task::done(Message::Playback(PlaybackMessage::Seek(pos)))
-            }
+            // In place, so the bar the release leaves behind already has the
+            // new clock: a drag's end stops drawing the cursor's place in the
+            // same step.
+            PlayerBarMessage::Seek(pos) => self.handle_seek(pos),
             PlayerBarMessage::VolumeChanged(vol) => {
                 Task::done(Message::Playback(PlaybackMessage::VolumeChanged(vol)))
             }

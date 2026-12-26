@@ -14,7 +14,10 @@ use nokkvi_data::types::player_settings::CoverCardKeys;
 
 use crate::{
     theme, widgets,
-    widgets::{hover_overlay::HoverOverlay, progress_bar::CapLabel},
+    widgets::{
+        hover_overlay::HoverOverlay,
+        progress_bar::{CapLabel, Playhead},
+    },
 };
 
 // Player bar dimensions (flat redesign). 72 px in both modes — the design
@@ -396,9 +399,9 @@ pub(crate) fn seek_times(position: u32, duration: u32, is_radio: bool) -> (Strin
 /// What the pane layout's Seek Bar panel draws from.
 pub(crate) struct SeekPanelData {
     pub position: u32,
+    /// See [`PlayerBarViewData::playhead`].
+    pub playhead: Playhead,
     pub duration: u32,
-    /// Playing and not paused: the Waveform style's motion.
-    pub playing: bool,
     pub is_radio: bool,
     /// See [`PlayerBarViewData::seekable`].
     pub seekable: bool,
@@ -416,20 +419,15 @@ pub(crate) fn seek_bar_panel<'a>(
     height: f32,
 ) -> Element<'a, PlayerBarMessage> {
     let (elapsed, length) = seek_times(data.position, data.duration, data.is_radio);
-    widgets::progress_bar::progress_bar(
-        data.position as f32,
-        data.duration as f32,
-        PlayerBarMessage::Seek,
-    )
-    .style(theme::active_seekbar_style())
-    .waveform(data.waveform.clone())
-    .is_playing(data.playing)
-    .time_labels(CapLabel::time_only(elapsed), CapLabel::time_only(length))
-    .hide_handle(!data.seekable)
-    .interactive(data.seekable)
-    .width(Length::Fill)
-    .height(height)
-    .boxed()
+    widgets::progress_bar::progress_bar(data.playhead, data.duration as f32, PlayerBarMessage::Seek)
+        .style(theme::active_seekbar_style())
+        .waveform(data.waveform.clone())
+        .time_labels(CapLabel::time_only(elapsed), CapLabel::time_only(length))
+        .hide_handle(!data.seekable)
+        .interactive(data.seekable)
+        .width(Length::Fill)
+        .height(height)
+        .boxed()
 }
 
 /// The narrowest the player bar is ever laid out because it was scaled up
@@ -1484,7 +1482,11 @@ pub(crate) fn effective_player_bar_layout(base: PlayerBarLayout) -> PlayerBarLay
 /// Pure view data passed from root (no direct VM access)
 #[derive(Debug, Clone)]
 pub(crate) struct PlayerBarViewData {
+    /// The clock the times read, in whole seconds.
     pub playback_position: u32,
+    /// The clock the seek bar draws: the same place, with a seek's part of a
+    /// second, and whether it moves (`Nokkvi::playhead`).
+    pub playhead: Playhead,
     pub playback_duration: u32,
     pub playback_playing: bool,
     pub playback_paused: bool, // Distinguish paused from stopped
@@ -2158,7 +2160,6 @@ pub(crate) fn player_bar<'a>(
 
     // Progress bar section
     let duration = data.playback_duration as f32;
-    let position = data.playback_position as f32;
 
     let (pos_str, dur_str) = seek_times(
         data.playback_position,
@@ -2176,13 +2177,13 @@ pub(crate) fn player_bar<'a>(
     let is_mini_player_mode = theme::is_mini_player();
 
     let bar_style = theme::seekbar_style();
-    let seek_bar = widgets::progress_bar::progress_bar(position, duration, PlayerBarMessage::Seek)
-        .style(bar_style)
-        .waveform(data.waveform.clone())
-        .is_playing(data.playback_playing && !data.playback_paused)
-        .hide_handle(!data.seekable)
-        .interactive(data.seekable)
-        .width(Length::Fill);
+    let seek_bar =
+        widgets::progress_bar::progress_bar(data.playhead, duration, PlayerBarMessage::Seek)
+            .style(bar_style)
+            .waveform(data.waveform.clone())
+            .hide_handle(!data.seekable)
+            .interactive(data.seekable)
+            .width(Length::Fill);
 
     let progress_row: Element<'_, PlayerBarMessage> = if !seek_on_bar {
         // The stretch the seek bar had, so the modes and the volume keep
@@ -2437,10 +2438,9 @@ pub(crate) fn player_bar<'a>(
                 data.bit_perfect_status,
                 data.bit_perfect_holder.as_deref(),
             );
-            widgets::progress_bar::progress_bar(position, duration, PlayerBarMessage::Seek)
+            widgets::progress_bar::progress_bar(data.playhead, duration, PlayerBarMessage::Seek)
                 .style(theme::mini_player_seekbar_style())
                 .waveform(data.waveform.clone())
-                .is_playing(data.playback_playing && !data.playback_paused)
                 .time_labels(cap_left, cap_right)
                 // Radio and a live transcode are non-seekable.
                 .hide_handle(!data.seekable)
@@ -3495,6 +3495,7 @@ pub(crate) mod mode_descriptor_tests {
         CULL_ORDER, KEBAB_GROUPS, ModeFace, ModeId, PlayerBarLayout, PlayerBarMessage,
         PlayerBarViewData, capsule_scrub_labels, inline_modes, kebab_rows, mode_descriptor,
     };
+    use crate::widgets::progress_bar::{Motion, Playhead};
 
     const BP_OFF: crate::state::BitPerfectStatus = crate::state::BitPerfectStatus::Off;
 
@@ -3504,6 +3505,10 @@ pub(crate) mod mode_descriptor_tests {
     pub(crate) fn sample_data() -> PlayerBarViewData {
         PlayerBarViewData {
             playback_position: 0,
+            playhead: Playhead {
+                secs: 0.0,
+                motion: Motion::Resting,
+            },
             playback_duration: 0,
             playback_playing: false,
             playback_paused: false,

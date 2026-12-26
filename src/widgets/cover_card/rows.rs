@@ -619,20 +619,15 @@ pub(super) fn seek_row(
             tips.sideways,
             Position::Left,
         ),
-        widgets::progress_bar::progress_bar(
-            position as f32,
-            duration as f32,
-            PlayerBarMessage::Seek,
-        )
-        .style(theme::active_seekbar_style())
-        .waveform(bar.waveform.clone())
-        .is_playing(bar.playback_playing)
-        .hide_handle(!bar.seekable)
-        .interactive(bar.seekable)
-        .played(ink.played)
-        .unplayed(Some(ink.unplayed))
-        .width(Length::Fill)
-        .height(SEEK_ROW),
+        widgets::progress_bar::progress_bar(bar.playhead, duration as f32, PlayerBarMessage::Seek)
+            .style(theme::active_seekbar_style())
+            .waveform(bar.waveform.clone())
+            .hide_handle(!bar.seekable)
+            .interactive(bar.seekable)
+            .played(ink.played)
+            .unplayed(Some(ink.unplayed))
+            .width(Length::Fill)
+            .height(SEEK_ROW),
         time_tip(
             time_label(remaining, width, Alignment::End, ink),
             tips.remaining,

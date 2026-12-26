@@ -216,7 +216,15 @@ pub struct QueueCurrent {
 /// and the next session's first update overwrites them.
 #[derive(Debug, Clone)]
 pub struct PlaybackState {
+    /// The clock, in whole seconds: what every time shown and every rule
+    /// about the playhead reads. Moved by [`Self::tick_to`] and
+    /// [`Self::seek_to`].
     pub position: u32,
+    /// Where a seek put the playhead, to the part of a second, until the
+    /// clock's next second. Only the seek bars draw that finely
+    /// ([`Self::playhead_secs`]): on a one-minute song a second is 23 px of a
+    /// 1400 px bar.
+    pub sought: Option<f32>,
     pub duration: u32,
     pub playing: bool,
     pub paused: bool,
@@ -320,6 +328,32 @@ impl PlaybackState {
         self.playing || self.paused
     }
 
+    /// The clock as a tick reads it. The second a seek landed in is still
+    /// that one, so its part of a second stands.
+    pub fn tick_to(&mut self, secs: u32) {
+        if secs != self.position {
+            self.sought = None;
+        }
+        self.position = secs;
+    }
+
+    /// The clock moved by a seek.
+    pub fn seek_to(&mut self, secs: f32) {
+        self.position = secs as u32;
+        self.sought = Some(secs);
+    }
+
+    /// The clock back at 0:00, for an item that has not been heard yet.
+    pub fn reset_clock(&mut self) {
+        self.position = 0;
+        self.sought = None;
+    }
+
+    /// The clock as the seek bars draw it, in seconds.
+    pub fn playhead_secs(&self) -> f32 {
+        self.sought.unwrap_or(self.position as f32)
+    }
+
     /// Logout: a play that fails after this must not hand back the old
     /// session's station, so the attempt counter carries forward and the
     /// station record goes. The reset also stops the engine, and the tick
@@ -336,7 +370,7 @@ impl PlaybackState {
         self.play_attempt.bump();
         self.playing = false;
         self.paused = false;
-        self.position = 0;
+        self.reset_clock();
         // Nothing plays any more, so no stream is described.
         self.stream = StreamStatus::default();
     }
@@ -346,6 +380,7 @@ impl Default for PlaybackState {
     fn default() -> Self {
         Self {
             position: 0,
+            sought: None,
             duration: 0,
             playing: false,
             paused: false,

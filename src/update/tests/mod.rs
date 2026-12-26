@@ -95,6 +95,7 @@ mod roulette;
 mod row_menus;
 mod rules_editor;
 mod scrobble;
+mod seek;
 mod session;
 mod settings;
 mod settings_chips;
