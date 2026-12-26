@@ -2958,6 +2958,45 @@ mod tests {
         Ok(())
     }
 
+    /// Shuffle, Repeat and Consume each decide which song comes next, so
+    /// pressing one throws away the song prepared before it. Kept, that song
+    /// would play at the coming join whatever the button says.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_mode_button_drops_the_prepared_next_song() -> Result<()> {
+        for button in ["Shuffle", "Repeat", "Consume"] {
+            let fx = click_fixture().await?;
+            let _ = fx
+                .queue
+                .set_queue(vec![click_song("a"), click_song("b")], Some(0))
+                .await;
+            let engine = fx.playback.audio_engine();
+            engine
+                .lock()
+                .await
+                .store_prepared_decoder(
+                    crate::audio::AudioDecoder::default(),
+                    "http://127.0.0.1:9/rest/stream?id=b".to_owned(),
+                    None,
+                    crate::audio::engine::PreparedTransitionDirectives::default(),
+                )
+                .await;
+            assert!(engine.lock().await.is_next_track_prepared().await);
+
+            let on = match button {
+                "Shuffle" => fx.playback.toggle_random().await,
+                "Repeat" => fx.playback.cycle_repeat().await.0,
+                _ => fx.playback.toggle_consume().await,
+            };
+
+            assert!(on, "{button} is on");
+            assert!(
+                !engine.lock().await.is_next_track_prepared().await,
+                "{button}: the song prepared before it is gone"
+            );
+        }
+        Ok(())
+    }
+
     /// Queue click (play-from-here) in Crossfade mode while playing: the
     /// controller must route through the skip-fade plan — queue repositioned,
     /// the clicked song named at plan time, and (after the unreachable build

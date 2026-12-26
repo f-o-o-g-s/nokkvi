@@ -3654,6 +3654,190 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
     }
 
+    /// Prepare song `id` as the engine's next track, as the gapless prep does.
+    async fn prepare_next_song(app: &AppService, id: &str) {
+        let engine = app.audio_engine();
+        let mut engine = engine.lock().await;
+        engine
+            .store_prepared_decoder(
+                crate::audio::AudioDecoder::default(),
+                format!("http://127.0.0.1:9/rest/stream?id={id}"),
+                None,
+                crate::audio::engine::PreparedTransitionDirectives::default(),
+            )
+            .await;
+        assert!(engine.is_next_track_prepared().await, "precondition");
+    }
+
+    async fn next_song_is_prepared(app: &AppService) -> bool {
+        let engine = app.audio_engine();
+        let engine = engine.lock().await;
+        engine.is_next_track_prepared().await
+    }
+
+    /// Remove Duplicates can drop the row that was prepared as the next song.
+    /// The preparation goes with it, or the removed song plays anyway.
+    #[tokio::test]
+    async fn removing_duplicates_drops_the_prepared_next_song() {
+        let (app, db_path) = test_app().await;
+        let seeded = app
+            .queue_service
+            .set_queue(dispatch_test_songs(&["a", "b", "a", "c"]), Some(1))
+            .await;
+        seeded.apply_to(&app.audio_engine()).await;
+        // "b" plays, and the second "a" is next.
+        prepare_next_song(&app, "a").await;
+
+        let dropped = app.remove_queue_duplicates().await;
+
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dispatch_queue_ids(&app).await, ["a", "b", "c"]);
+        assert!(!next_song_is_prepared(&app).await, "the removed song plays");
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Five songs, `t1` to `t5`, for whichever album or playlist is asked for.
+    async fn five_track_server() -> crate::services::api::test_server::ScriptedServer {
+        crate::services::api::test_server::ScriptedServer::start(|r| {
+            let songs: Vec<_> = (1..=5)
+                .map(|n| {
+                    serde_json::json!({
+                        "id": format!("t{n}"), "title": "T", "duration": 200, "trackNumber": n,
+                    })
+                })
+                .collect();
+            let songs = serde_json::Value::Array(songs).to_string();
+            match r.path.as_str() {
+                "/api/song" => (200, songs),
+                "/rest/getPlaylist" => (
+                    200,
+                    crate::services::api::test_server::subsonic_ok(&format!(
+                        r#""playlist":{{"id":"p","name":"P","entry":{songs}}}"#
+                    )),
+                ),
+                // No audio: the play fails after the queue is set and the
+                // song is loaded, which is what the tests read.
+                _ => (404, String::new()),
+            }
+        })
+        .await
+    }
+
+    /// Playing an album, a playlist or a list from its fourth track starts
+    /// that track, in the list's order, or with Shuffle at the head of a
+    /// shuffled list.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn playing_from_a_track_starts_that_track() {
+        for shuffle in [OneShotShuffle::None, OneShotShuffle::AnchorFirst] {
+            for from in ["album", "playlist", "list"] {
+                // A shuffled list comes with the clicked song first already.
+                if from == "list" && shuffle.shuffles() {
+                    continue;
+                }
+                let server = five_track_server().await;
+                let (app, db_path) = test_app().await;
+                resume_as(&app, &server.base_url, "alice").await;
+
+                let _ = match from {
+                    "album" => app.play_album_from_track("al1", 3, shuffle).await,
+                    "playlist" => app.play_playlist_from_track("pl1", 3, shuffle).await,
+                    _ => {
+                        let songs = dispatch_test_songs(&["t1", "t2", "t3", "t4", "t5"]);
+                        app.play_songs(songs, 3, shuffle).await
+                    }
+                };
+
+                let case = format!("{from}, {shuffle:?}");
+                let ids = queue_song_ids(&app).await;
+                let current = app.queue().queue_manager().lock().await.current_index();
+                assert_eq!(
+                    current.map(|row| ids[row].as_str()),
+                    Some("t4"),
+                    "{case}: {ids:?}"
+                );
+                let (source, _) = app.playback.engine_source_snapshot().await;
+                assert!(source.contains("id=t4&"), "{case}: {source}");
+                let mut all = ids.clone();
+                all.sort();
+                assert_eq!(all, ["t1", "t2", "t3", "t4", "t5"], "{case}");
+                if !shuffle.shuffles() {
+                    assert_eq!(ids, all, "{case}: the list keeps its order");
+                }
+                drop(app);
+                let _ = std::fs::remove_file(&db_path);
+            }
+        }
+    }
+
+    /// Push Queue saves the songs in order, the row that plays and how far
+    /// into it playback is.
+    #[tokio::test]
+    async fn push_queue_sends_the_playing_row_and_its_position() {
+        use crate::services::api::test_server::{ScriptedServer, subsonic_ok};
+        let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
+        let (app, db_path) = test_app().await;
+        resume_as(&app, &server.base_url, "alice").await;
+        let _ = app
+            .queue_service
+            .set_queue(dispatch_test_songs(&["a", "b", "c"]), Some(1))
+            .await;
+        // The clock reads 42 s.
+        app.audio_engine().lock().await.defer_seek(42_000);
+
+        assert_eq!(app.push_queue().await.expect("push"), 3);
+
+        let requests = server.requests();
+        let push = requests
+            .iter()
+            .find(|r| r.path == "/rest/savePlayQueueByIndex")
+            .expect("the push");
+        let ids: Vec<String> = url::form_urlencoded::parse(push.body.as_bytes())
+            .filter(|(key, _)| key == "id")
+            .map(|(_, id)| id.into_owned())
+            .collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(push.param("currentIndex").as_deref(), Some("1"));
+        assert_eq!(push.param("position").as_deref(), Some("42000"));
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Pull Queue puts the server's songs in the queue and stands on the song
+    /// and position it saved.
+    #[tokio::test]
+    async fn a_pulled_queue_stands_on_the_song_the_server_saved() {
+        use crate::services::api::test_server::{ScriptedServer, subsonic_ok};
+        let server = ScriptedServer::start(|r| {
+            if r.path != "/rest/getPlayQueueByIndex" {
+                return (404, String::new());
+            }
+            let songs = ["a", "b", "c"]
+                .map(|id| format!(r#"{{"id":"{id}","title":"{id}","duration":180}}"#))
+                .join(",");
+            let queue = format!(r#"{{"entry":[{songs}],"currentIndex":2,"position":5000}}"#);
+            (200, subsonic_ok(&format!(r#""playQueueByIndex":{queue}"#)))
+        })
+        .await;
+        let (app, db_path) = test_app().await;
+        resume_as(&app, &server.base_url, "alice").await;
+
+        let pulled = app.pull_queue(|| {}).await.expect("pulled");
+
+        assert_eq!((pulled.restored, pulled.current_index), (3, Some(2)));
+        assert_eq!(pulled.position_ms, 5_000);
+        assert_eq!(queue_song_ids(&app).await, ["a", "b", "c"]);
+        let current = app.queue().queue_manager().lock().await.current_index();
+        assert_eq!(current, Some(2));
+        let engine = app.audio_engine();
+        let engine = engine.lock().await;
+        assert!(engine.source().contains("id=c&"), "{}", engine.source());
+        assert_eq!(engine.pending_start_ms(), Some(5_000));
+        drop(engine);
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
     const CLEAR_STATION: &str = "http://127.0.0.1:9/stream.mp3";
 
     /// A test app whose queue holds a/b/c with the navigator on "a" and the
@@ -4335,9 +4519,14 @@ mod tests {
         let (server, app, db_path) = instant_mix_app("seed").await;
         set_autoplay(&app, true).await;
         queue_of(&app, &["a", "seed"], Some(1)).await;
+        prepare_next_song(&app, "a").await;
 
         let outcome = app.autoplay_top_up(false).await.expect("top up");
 
+        assert!(
+            !next_song_is_prepared(&app).await,
+            "the batch comes next, not the song prepared before it"
+        );
         let qm = app.queue().queue_manager();
         let qm = qm.lock().await;
         let first = qm.entry_id_at(2).expect("a new row");

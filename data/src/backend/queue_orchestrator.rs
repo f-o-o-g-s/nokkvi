@@ -248,6 +248,49 @@ mod tests {
         Ok(())
     }
 
+    /// Every edit that puts a song right behind the playing one throws away
+    /// the song that was prepared before it. Kept, the old next song plays at
+    /// the coming join and the edit is skipped over.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_edit_behind_the_playing_song_drops_the_prepared_next_song() -> Result<()> {
+        for edit in ["Play Next", "a drop into the queue", "Add to Queue"] {
+            let fx = fixture().await?;
+            let orch = QueueOrchestrator::new(&fx.queue, &fx.playback);
+            // The last row plays and the queue repeats: its first song is
+            // prepared as the next one.
+            let _ = fx.queue.set_queue(make_songs(&["a", "b"]), Some(1)).await;
+            fx.playback
+                .set_repeat_mode(crate::types::queue::RepeatMode::Playlist)
+                .await;
+            let engine = fx.playback.audio_engine();
+            engine
+                .lock()
+                .await
+                .store_prepared_decoder(
+                    crate::audio::AudioDecoder::default(),
+                    "http://127.0.0.1:9/rest/stream?id=a".to_owned(),
+                    None,
+                    crate::audio::engine::PreparedTransitionDirectives::default(),
+                )
+                .await;
+            assert!(engine.lock().await.is_next_track_prepared().await);
+
+            let x = make_songs(&["x"]);
+            match edit {
+                "Play Next" => orch.play_next(x).await?,
+                "Add to Queue" => orch.enqueue(x).await?,
+                _ => orch.insert_at(x, 2).await?,
+            }
+
+            assert_eq!(queue_ids(&fx).await, ["a", "b", "x"], "{edit}");
+            assert!(
+                !engine.lock().await.is_next_track_prepared().await,
+                "{edit}: the song prepared before it is gone"
+            );
+        }
+        Ok(())
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn play_next_when_no_current_inserts_at_zero() -> Result<()> {
         let fx = fixture().await?;
