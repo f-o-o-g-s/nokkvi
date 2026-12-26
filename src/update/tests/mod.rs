@@ -111,6 +111,7 @@ mod split_view;
 mod star_rating;
 mod state;
 mod tab_numbers;
+mod text_input_dialog;
 mod theater;
 mod theater_card;
 mod toolbar;

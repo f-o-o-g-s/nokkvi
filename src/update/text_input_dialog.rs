@@ -120,12 +120,16 @@ impl Nokkvi {
 
     /// Handle text input dialog submission — dispatch based on the current action.
     fn handle_text_input_submit(&mut self) -> Task<Message> {
+        // Every arm either closes the dialog or puts its action back: one left
+        // open without it ignores the next Enter.
         let action = self.text_input_dialog.action.take();
 
         match action {
             Some(TextInputDialogAction::RenamePlaylist(playlist_id)) => {
                 let value = self.text_input_dialog.value.trim().to_string();
                 if value.is_empty() {
+                    self.text_input_dialog.action =
+                        Some(TextInputDialogAction::RenamePlaylist(playlist_id));
                     self.toast_warn("Name cannot be empty");
                     return Task::none();
                 }
@@ -160,6 +164,8 @@ impl Nokkvi {
             Some(TextInputDialogAction::CreatePlaylistFromQueue) => {
                 let value = self.text_input_dialog.value.trim().to_string();
                 if value.is_empty() {
+                    self.text_input_dialog.action =
+                        Some(TextInputDialogAction::CreatePlaylistFromQueue);
                     self.toast_warn("Name cannot be empty");
                     return Task::none();
                 }
@@ -234,6 +240,8 @@ impl Nokkvi {
             Some(TextInputDialogAction::CreatePlaylistWithSongs(song_ids)) => {
                 let value = self.text_input_dialog.value.trim().to_string();
                 if value.is_empty() {
+                    self.text_input_dialog.action =
+                        Some(TextInputDialogAction::CreatePlaylistWithSongs(song_ids));
                     self.toast_warn("Name cannot be empty");
                     return Task::none();
                 }
@@ -399,6 +407,7 @@ impl Nokkvi {
                     .to_string();
 
                 if name.is_empty() || stream_url.is_empty() {
+                    self.text_input_dialog.action = Some(TextInputDialogAction::CreateRadioStation);
                     self.toast_warn("Name and Stream URL are required");
                     return Task::none();
                 }
@@ -432,6 +441,8 @@ impl Nokkvi {
                     .to_string();
 
                 if name.is_empty() || stream_url.is_empty() {
+                    self.text_input_dialog.action =
+                        Some(TextInputDialogAction::EditRadioStation(station_id));
                     self.toast_warn("Name and Stream URL are required");
                     return Task::none();
                 }
