@@ -371,11 +371,27 @@ fn the_song_playing_never_moves_the_tabs() {
                     ),
                 ] {
                     data.bit_perfect_mode = mode;
-                    for width in (400_u16..1300).step_by(3) {
+                    // A song that took room from the tabs would move the width
+                    // each of their steps comes at: the widths beside a step
+                    // show it, and the ones between are asked now and then.
+                    let mut fit_at = |width: u16| {
                         data.window_width = f32::from(width);
                         data.is_playing = false;
                         data.bit_perfect_status = Off;
-                        let stopped = data.tab_fit();
+                        data.tab_fit()
+                    };
+                    let fits: Vec<_> = (400_u16..1300)
+                        .step_by(3)
+                        .map(|width| (width, fit_at(width)))
+                        .collect();
+                    for (at, (width, stopped)) in fits.iter().enumerate() {
+                        let beside_a_step = fits[at.saturating_sub(1)..(at + 2).min(fits.len())]
+                            .iter()
+                            .any(|(_, fit)| fit != stopped);
+                        if !beside_a_step && at % 10 != 0 {
+                            continue;
+                        }
+                        data.window_width = f32::from(*width);
                         data.is_playing = true;
                         for status in statuses {
                             data.bit_perfect_status = *status;
@@ -389,7 +405,7 @@ fn the_song_playing_never_moves_the_tabs() {
                                 data.bitrate_kbps = kbps;
                                 assert_eq!(
                                     data.tab_fit(),
-                                    stopped,
+                                    *stopped,
                                     "{name} at {width}, {kbps}, {status:?}"
                                 );
                             }

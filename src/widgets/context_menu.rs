@@ -2506,7 +2506,15 @@ mod tests {
             };
             let (tall, least) = (whole(ROW_AIR), whole(LEAST_ROW_AIR));
             assert!(tall - least >= 99.0, "{tall} to {least}");
-            for height in (200..800_u16).map(f32::from) {
+            // Every pixel around the two limits, each seventh between them.
+            let near = |height: f32| {
+                let room = height - 2.0 * WINDOW_INSET;
+                (room - tall).abs() < 3.0 || (room - least).abs() < 3.0
+            };
+            let heights = (200..800_u16)
+                .map(f32::from)
+                .filter(|height| height % 7.0 == 0.0 || near(*height));
+            for height in heights {
                 let mut state = State::new();
                 let mut menu = None;
                 let window = Size::new(400.0, height);

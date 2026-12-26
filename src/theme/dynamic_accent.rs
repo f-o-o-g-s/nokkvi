@@ -724,25 +724,53 @@ mod tests {
         seeds
     }
 
+    /// The accent fitted to one shipped palette, for every seed of
+    /// [`seed_sweep`] and for the palette's own `bg0_hard` and `bg2`: a cover
+    /// the color of the background is the worst one.
+    struct Fitted {
+        theme: String,
+        palette: ResolvedTheme,
+        fits: Vec<(AccentSeed, FittedAccent)>,
+    }
+
+    /// [`Fitted`] for every shipped palette, worked out once for all the tests
+    /// that go through it: the fit is what they take their time for.
+    fn fitted_to_every_theme() -> &'static [Fitted] {
+        static ALL: std::sync::LazyLock<Vec<Fitted>> = std::sync::LazyLock::new(|| {
+            let fitted = |(name, mode, palette): (String, &str, ResolvedTheme)| {
+                let mut seeds = seed_sweep();
+                seeds.extend([palette.bg0_hard, palette.bg2].map(AccentSeed::from_color));
+                let fit = |seed| (seed, fit_accent(seed, &palette));
+                Fitted {
+                    theme: format!("{name}/{mode}"),
+                    fits: seeds.into_iter().map(fit).collect(),
+                    palette,
+                }
+            };
+            all_builtin_palettes().into_iter().map(fitted).collect()
+        });
+        &ALL
+    }
+
     /// The feature's promise: whatever the cover, both accent tokens clear
     /// every accent floor on every shipped theme in both modes.
     #[test]
     fn fitted_accent_clears_every_floor_on_every_theme() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            // A seed that IS the palette's own background is the worst cover.
-            let mut seeds = seed_sweep();
-            seeds.push(AccentSeed::from_color(palette.bg0_hard));
-            seeds.push(AccentSeed::from_color(palette.bg2));
-            for seed in seeds {
-                let fitted = fit_accent(seed, &palette);
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            for (seed, fitted) in fits {
                 for (token, color) in [
                     ("accent", fitted.accent),
                     ("accent_bright", fitted.accent_bright),
                     ("accent_border_light", fitted.accent_border_light),
                 ] {
                     assert!(
-                        clears_accent_floors(color, &palette),
-                        "{name}/{mode} {token} {color:?} from {seed:?} misses a floor \
+                        clears_accent_floors(color, palette),
+                        "{theme} {token} {color:?} from {seed:?} misses a floor \
                          (bg0_hard {:.2}:1, bg1 {:.2}:1, bg3 {:.2}:1)",
                         contrast_ratio(color, palette.bg0_hard),
                         contrast_ratio(color, palette.bg1),
@@ -758,14 +786,18 @@ mod tests {
     /// it by name so the reason the fit exists stays on the page.
     #[test]
     fn chrome_ink_reads_on_fitted_accent_fills() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            for seed in seed_sweep() {
-                let fitted = fit_accent(seed, &palette);
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            for (_, fitted) in fits {
                 for fill in [fitted.accent, fitted.accent_bright] {
                     let cr = contrast_ratio(palette.bg0_hard, fill);
                     assert!(
                         cr >= LEGIBLE_TEXT_CONTRAST,
-                        "{name}/{mode} bg0_hard ink on fill {fill:?} only {cr:.2}:1"
+                        "{theme} bg0_hard ink on fill {fill:?} only {cr:.2}:1"
                     );
                 }
             }
@@ -776,13 +808,17 @@ mod tests {
     /// derived highlight fills keep their loud/ambient hierarchy.
     #[test]
     fn accent_bright_is_never_closer_to_the_background() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            for seed in seed_sweep() {
-                let fitted = fit_accent(seed, &palette);
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            for (seed, fitted) in fits {
                 assert!(
                     contrast_ratio(fitted.accent_bright, palette.bg0_hard) + 1e-3
                         >= contrast_ratio(fitted.accent, palette.bg0_hard),
-                    "{name}/{mode} accent_bright recedes behind accent for {seed:?}"
+                    "{theme} accent_bright recedes behind accent for {seed:?}"
                 );
             }
         }
@@ -792,9 +828,13 @@ mod tests {
     /// pair and must stay tellable apart, as the static themes' are.
     #[test]
     fn fitted_highlight_fills_stay_distinct() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            for seed in seed_sweep() {
-                let fitted = fit_accent(seed, &palette);
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            for (seed, fitted) in fits {
                 let (play, sel) = resolve_highlight_fills(
                     fitted.accent_fill_calm,
                     fitted.accent_fill,
@@ -803,7 +843,7 @@ mod tests {
                 let cr = contrast_ratio(play, sel);
                 assert!(
                     cr >= crate::theme::FILL_DISTINCT_CONTRAST - 1e-3,
-                    "{name}/{mode} fills only {cr:.2}:1 apart for {seed:?}"
+                    "{theme} fills only {cr:.2}:1 apart for {seed:?}"
                 );
             }
         }
@@ -813,18 +853,20 @@ mod tests {
     /// on every shipped theme, whatever the cover.
     #[test]
     fn fills_clear_the_fill_floor_on_every_theme() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            let mut seeds = seed_sweep();
-            seeds.push(AccentSeed::from_color(palette.bg0_hard));
-            for seed in seeds {
-                let fitted = fit_accent(seed, &palette);
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            for (seed, fitted) in fits {
                 for (token, fill) in [
                     ("accent_fill", fitted.accent_fill),
                     ("accent_fill_calm", fitted.accent_fill_calm),
                 ] {
                     assert!(
-                        clears_fill_floor(fill, &palette),
-                        "{name}/{mode} {token} {fill:?} from {seed:?} blends into the chrome \
+                        clears_fill_floor(fill, palette),
+                        "{theme} {token} {fill:?} from {seed:?} blends into the chrome \
                          (bg0_hard {:.2}:1, bg2 {:.2}:1)",
                         contrast_ratio(fill, palette.bg0_hard),
                         contrast_ratio(fill, palette.bg2),
@@ -838,11 +880,8 @@ mod tests {
     /// toggle glyphs, pill labels, the progress time) read on BOTH fills.
     #[test]
     fn fill_ink_reads_on_both_fills_on_every_theme() {
-        for (name, mode, palette) in all_builtin_palettes() {
-            let mut seeds = seed_sweep();
-            seeds.push(AccentSeed::from_color(palette.bg0_hard));
-            for seed in seeds {
-                let f = fit_accent(seed, &palette);
+        for Fitted { theme, fits, .. } in fitted_to_every_theme() {
+            for (seed, f) in fits {
                 for (token, fill) in [
                     ("accent_fill", f.accent_fill),
                     ("accent_fill_calm", f.accent_fill_calm),
@@ -850,7 +889,7 @@ mod tests {
                     let cr = contrast_ratio(f.on_accent_fill, fill);
                     assert!(
                         cr >= LEGIBLE_TEXT_CONTRAST,
-                        "{name}/{mode} ink {:?} on {token} {fill:?} only {cr:.2}:1 for {seed:?}",
+                        "{theme} ink {:?} on {token} {fill:?} only {cr:.2}:1 for {seed:?}",
                         f.on_accent_fill
                     );
                 }
@@ -863,10 +902,14 @@ mod tests {
     /// the calm fill may push it), and it keeps the cover's hue.
     #[test]
     fn the_fill_shade_stays_closer_to_the_cover() {
-        for (name, mode, palette) in all_builtin_palettes() {
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
             let dark_bg = legible_text_on(palette.bg0_hard) == Color::WHITE;
-            for seed in seed_sweep() {
-                let f = fit_accent(seed, &palette);
+            for (seed, f) in fits {
                 let (fill, text) = (f.accent_fill.into_oklch(), f.accent.into_oklch());
                 // The lightness both fits aim at: the cover's own, pulled
                 // into the band where a hue still reads.
@@ -877,12 +920,12 @@ mod tests {
                 };
                 assert!(
                     (fill.l - aim).abs() <= (text.l - aim).abs() + BRIGHT_STEP + 0.01,
-                    "{name}/{mode} fill drifted further than text for {seed:?}"
+                    "{theme} fill drifted further than text for {seed:?}"
                 );
                 if fill.c > 0.05 && seed.chroma > 0.05 {
                     let d = (fill.h - seed.hue).rem_euclid(std::f32::consts::TAU);
                     let drift = d.min(std::f32::consts::TAU - d);
-                    assert!(drift < 0.15, "{name}/{mode} fill hue drifted {drift:.3}");
+                    assert!(drift < 0.15, "{theme} fill hue drifted {drift:.3}");
                 }
             }
         }

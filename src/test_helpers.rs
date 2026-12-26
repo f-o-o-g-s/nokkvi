@@ -1133,13 +1133,22 @@ impl Ui {
 
     /// The list's top edge in the window: the first height with a row under it.
     pub(crate) fn top(&mut self) -> f32 {
-        (0..700)
+        // Every height asked is a layout of the whole window. A row is taller
+        // than a step, so the first step with one under it is at most a step
+        // past the edge; single pixels find it from there.
+        const STEP: usize = 12;
+        let mut on_a_row = |y: usize| {
+            self.move_to(y as f32 + 0.5);
+            self.hovered().is_some()
+        };
+        let past = (0..700)
+            .step_by(STEP)
+            .find(|y| on_a_row(*y))
+            .expect("a list on screen");
+        (past.saturating_sub(STEP)..=past)
+            .find(|y| on_a_row(*y))
             .map(|y| y as f32)
-            .find(|y| {
-                self.move_to(y + 0.5);
-                self.hovered().is_some()
-            })
-            .expect("a list on screen")
+            .expect("the edge in the last step")
     }
 }
 
