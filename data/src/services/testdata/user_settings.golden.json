@@ -1,0 +1,51 @@
+{
+  "player": {
+    "volume": 0.42
+  },
+  "views": {
+    "albums": {
+      "sort_mode": "AlbumArtist",
+      "sort_ascending": true
+    },
+    "artists": {
+      "sort_mode": "MostPlayed",
+      "sort_ascending": false
+    },
+    "songs": {
+      "sort_mode": "Bpm",
+      "sort_ascending": true
+    },
+    "genres": {
+      "sort_mode": "SongCount",
+      "sort_ascending": false
+    },
+    "playlists": {
+      "sort_mode": "UpdatedAt",
+      "sort_ascending": true
+    },
+    "queue": {
+      "sort_mode": "Rating",
+      "sort_ascending": false
+    }
+  },
+  "hotkeys": {
+    "bindings": {
+      "ToggleLyrics": {
+        "key": {
+          "Char": "9"
+        },
+        "shift": false,
+        "ctrl": true,
+        "alt": false,
+        "logo": false
+      },
+      "PrevSortMode": {
+        "key": "ArrowUp",
+        "shift": true,
+        "ctrl": false,
+        "alt": true,
+        "logo": true
+      }
+    }
+  }
+}

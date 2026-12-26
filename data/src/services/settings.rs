@@ -2083,7 +2083,7 @@ fn apply_toml_settings_to_internal(
     // Consolidated view-column applier (define_settings! `view_columns:`
     // clause) — all 57 column booleans, including queue_show_genre /
     // songs_show_genre whose silent drop the original hand-written body
-    // caused (pinned by queue_and_songs_genre_columns_apply_correctly).
+    // caused (pinned by all_view_columns_survive_full_orchestrator_roundtrip).
     crate::services::settings_tables::apply_toml_columns_tab(ts, p);
 
     // A hand-edited value never went through a setter's clamp — apply the
@@ -2484,566 +2484,110 @@ mod sentinel_roundtrip_tests {
         }
     }
 
-    /// Full-field round-trip: build exhaustive `PersistedPlayerSettings`, dump
-    /// to UI-facing `LivePlayerSettings`, convert to `TomlSettings`,
-    /// serialize, deserialize, apply back onto a fresh
-    /// `PersistedPlayerSettings`, dump again — and confirm every persisted
-    /// field survives. The 6 f32 fields routed through `round_f32` /
-    /// `round_f32_array` use 1e-4 tolerance (they are quantized to 4 decimals
-    /// on TOML emit).
-    #[test]
-    fn player_settings_toml_roundtrip_full_field_coverage() {
-        let internal_src = build_exhaustive_persisted_player_settings();
+    /// The settings that live in app.redb alone (`light_mode` goes to
+    /// config.toml through the UI's theme switch, tested on its own).
+    const NOT_IN_CONFIG_TOML: [&str; 10] = [
+        "volume",
+        "default_playlist_id",
+        "default_playlist_name",
+        "active_playlist_id",
+        "active_playlist_name",
+        "active_playlist_comment",
+        "active_playlist_duration",
+        "active_playlist_updated",
+        "active_playlist_public",
+        "active_playlist_song_count",
+    ];
 
-        // Stamp the exhaustive sentinel onto a SettingsManager and dump.
-        let (sm, _tmp) = make_test_manager_with_player(internal_src);
-        let ui_ps1 = sm.get_player_settings();
+    /// The settings as app.redb spells them, by name: whatever the schema
+    /// table holds is in here, so nothing can be left out of a comparison.
+    fn by_name(settings: &PersistedPlayerSettings) -> serde_json::Map<String, serde_json::Value> {
+        match serde_json::to_value(settings).expect("serialize") {
+            serde_json::Value::Object(fields) => fields,
+            other => panic!("not an object: {other}"),
+        }
+    }
 
-        // UI → TOML → bytes → TOML.
+    /// Equal, with numbers compared to the four decimals config.toml keeps.
+    fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+        match (a, b) {
+            (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
+                (a.as_f64().unwrap_or(f64::NAN) - b.as_f64().unwrap_or(f64::NAN)).abs() < 1e-4
+            }
+            (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(key, a)| b.get(key).is_some_and(|b| same(a, b)))
+            }
+            _ => a == b,
+        }
+    }
+
+    /// What a launch loads after `source` was saved: the live settings,
+    /// `[settings]` written and read back, and the settings that brings.
+    fn through_config_toml(source: &PersistedPlayerSettings) -> PersistedPlayerSettings {
+        let live = crate::services::settings_tables::live_from_persisted(
+            source,
+            &crate::types::visualizer_config::VisualizerConfig::default(),
+        );
         // The seedable `_with_existing(.., None)` variant keeps the round-trip
         // hermetic: the no-arg entry point reads `[settings].light_mode` off
-        // the real on-disk config (see the light_mode no-leak test below).
-        let ts1 = TomlSettings::from_player_settings_with_existing(&ui_ps1, None);
-        let serialized = toml::to_string(&ts1).expect("serialize TomlSettings");
-        let ts2: TomlSettings = toml::from_str(&serialized).expect("deserialize TomlSettings");
+        // the config on disk (see the light_mode no-leak test below).
+        let written = TomlSettings::from_player_settings_with_existing(&live, None);
+        let text = toml::to_string(&written).expect("serialize TomlSettings");
+        let read: TomlSettings = toml::from_str(&text).expect("deserialize TomlSettings");
+        let mut loaded = PersistedPlayerSettings::default();
+        apply_toml_settings_to_internal(&read, &mut loaded);
+        loaded
+    }
 
-        // Apply onto a fresh `PersistedPlayerSettings`, then dump again via a
-        // fresh manager — this exercises the same get_player_settings flow as
-        // production startup.
-        let mut internal_dst = PersistedPlayerSettings::default();
-        apply_toml_settings_to_internal(&ts2, &mut internal_dst);
-        let (sm2, _tmp2) = make_test_manager_with_player(internal_dst);
-        let ui_ps2 = sm2.get_player_settings();
+    /// Every setting there is, one at a time away from its default, through a
+    /// save to config.toml and the next launch. The names come from the
+    /// settings themselves and the sentinel can't leave one out, so a new
+    /// setting whose table row forgets a copy step fails here without anyone
+    /// adding it.
+    ///
+    /// Each is tried at its default too (in every other setting's turn): a
+    /// step that is missing gives the same value whatever was saved, and it
+    /// can't be right both times. One that copies its neighbour's value
+    /// changes a setting whose turn it is not.
+    #[test]
+    fn player_settings_toml_roundtrip_full_field_coverage() {
+        let sentinel = by_name(&build_exhaustive_persisted_player_settings());
+        let mut absent = PersistedPlayerSettings::default();
+        apply_toml_settings_to_internal(&TomlSettings::default(), &mut absent);
+        let absent = by_name(&absent);
+        let in_config = |name: &str| name != "light_mode" && !NOT_IN_CONFIG_TOML.contains(&name);
 
-        // Field-by-field — every persisted UI field except the runtime ones
-        // (volume / active_playlist_* / default_playlist_*, which live in
-        // redb only).
+        let mut tried = 0;
+        for (name, value) in sentinel.iter().filter(|(name, _)| in_config(name)) {
+            tried += 1;
+            let value = match &absent[name] {
+                serde_json::Value::Bool(on) => &serde_json::Value::Bool(!on),
+                _ => value,
+            };
+            assert!(
+                !same(value, &absent[name]),
+                "{name}: the sentinel holds the default, so losing it would not show"
+            );
+            let mut want = absent.clone();
+            want.insert(name.clone(), value.clone());
+            let source = serde_json::from_value(serde_json::Value::Object(want.clone()))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
 
-        // Audio knobs
-        assert!(
-            (ui_ps1.sfx_volume - ui_ps2.sfx_volume).abs() < 1e-4,
-            "sfx_volume: {} vs {}",
-            ui_ps1.sfx_volume,
-            ui_ps2.sfx_volume
-        );
-        assert_eq!(ui_ps1.sound_effects_enabled, ui_ps2.sound_effects_enabled);
-        assert_eq!(ui_ps1.visualization_mode, ui_ps2.visualization_mode);
-        assert_eq!(ui_ps1.scrobbling_enabled, ui_ps2.scrobbling_enabled);
-        assert!(
-            (ui_ps1.scrobble_threshold - ui_ps2.scrobble_threshold).abs() < 1e-4,
-            "scrobble_threshold: {} vs {}",
-            ui_ps1.scrobble_threshold,
-            ui_ps2.scrobble_threshold
-        );
-
-        // General
-        assert_eq!(ui_ps1.start_view, ui_ps2.start_view);
-        assert_eq!(ui_ps1.stable_viewport, ui_ps2.stable_viewport);
-        assert_eq!(ui_ps1.auto_follow_playing, ui_ps2.auto_follow_playing);
-        assert_eq!(ui_ps1.enter_behavior, ui_ps2.enter_behavior);
-        assert_eq!(ui_ps1.local_music_path, ui_ps2.local_music_path);
-        assert_eq!(ui_ps1.rounded_mode, ui_ps2.rounded_mode);
-        assert_eq!(ui_ps1.nav_layout, ui_ps2.nav_layout);
-        assert_eq!(ui_ps1.nav_display_mode, ui_ps2.nav_display_mode);
-        assert_eq!(ui_ps1.track_info_display, ui_ps2.track_info_display);
-        assert_eq!(ui_ps1.slot_row_height, ui_ps2.slot_row_height);
-        assert_eq!(ui_ps1.opacity_gradient, ui_ps2.opacity_gradient);
-        assert_eq!(ui_ps1.dynamic_accent, ui_ps2.dynamic_accent);
-        assert_eq!(ui_ps1.dynamic_visualizer, ui_ps2.dynamic_visualizer);
-        assert_eq!(ui_ps1.slot_text_links, ui_ps2.slot_text_links);
-        assert_eq!(
-            ui_ps1.number_keys_follow_tab_order,
-            ui_ps2.number_keys_follow_tab_order
-        );
-        assert_eq!(ui_ps1.scrollbar_visibility, ui_ps2.scrollbar_visibility);
-        assert_eq!(ui_ps1.queue_layout, ui_ps2.queue_layout);
-        assert_eq!(ui_ps1.list_row_height, ui_ps2.list_row_height);
-        assert_eq!(ui_ps1.list_spacing, ui_ps2.list_spacing);
-        assert_eq!(ui_ps1.icon_set, ui_ps2.icon_set);
-
-        // Playback / crossfade
-        assert_eq!(ui_ps1.crossfade_enabled, ui_ps2.crossfade_enabled);
-        assert_eq!(
-            ui_ps1.crossfade_duration_secs,
-            ui_ps2.crossfade_duration_secs
-        );
-        assert_eq!(ui_ps1.crossfade_curve, ui_ps2.crossfade_curve);
-        assert_eq!(
-            ui_ps1.crossfade_min_track_secs,
-            ui_ps2.crossfade_min_track_secs
-        );
-        assert_eq!(
-            ui_ps1.crossfade_album_gapless,
-            ui_ps2.crossfade_album_gapless
-        );
-
-        // Transport fades / smooth starts (M5)
-        assert_eq!(ui_ps1.smooth_track_starts, ui_ps2.smooth_track_starts);
-        assert_eq!(ui_ps1.fade_on_pause, ui_ps2.fade_on_pause);
-        assert_eq!(ui_ps1.fade_pause_ms, ui_ps2.fade_pause_ms);
-        assert_eq!(ui_ps1.fade_on_stop, ui_ps2.fade_on_stop);
-        assert_eq!(ui_ps1.fade_stop_ms, ui_ps2.fade_stop_ms);
-        assert_eq!(ui_ps1.fade_radio_transitions, ui_ps2.fade_radio_transitions);
-        assert_eq!(ui_ps1.fade_on_skip, ui_ps2.fade_on_skip);
-        assert_eq!(ui_ps1.fade_skip_secs, ui_ps2.fade_skip_secs);
-
-        // Content-aware overlap (M8)
-        assert_eq!(ui_ps1.skip_silence, ui_ps2.skip_silence);
-        assert_eq!(ui_ps1.crossfade_offset_secs, ui_ps2.crossfade_offset_secs);
-        assert_eq!(ui_ps1.crossfade_bar_snap, ui_ps2.crossfade_bar_snap);
-        assert!(ui_ps1.autoplay_enabled);
-        assert_eq!(ui_ps1.autoplay_enabled, ui_ps2.autoplay_enabled);
-        assert_eq!(ui_ps1.skip_low_rated, ui_ps2.skip_low_rated);
-
-        // Streaming quality: the sentinel's values reach the live settings
-        // and survive config.toml.
-        assert_eq!(ui_ps1.stream_format, StreamFormat::Mp3);
-        assert_eq!(ui_ps1.stream_max_bitrate, StreamMaxBitrate::Kbps320);
-        assert_eq!(ui_ps1.stream_format, ui_ps2.stream_format);
-        assert_eq!(ui_ps1.stream_max_bitrate, ui_ps2.stream_max_bitrate);
-
-        // Rating reminder
-        assert_eq!(
-            ui_ps1.rating_reminder_enabled,
-            ui_ps2.rating_reminder_enabled
-        );
-        assert_eq!(
-            ui_ps1.rating_change_notification_enabled,
-            ui_ps2.rating_change_notification_enabled
-        );
-        assert_eq!(
-            ui_ps1.love_change_notification_enabled,
-            ui_ps2.love_change_notification_enabled
-        );
-        assert_eq!(
-            ui_ps1.song_change_notification,
-            ui_ps2.song_change_notification
-        );
-        assert_eq!(
-            ui_ps1.rating_reminder_trigger,
-            ui_ps2.rating_reminder_trigger
-        );
-        assert_eq!(
-            ui_ps1.rating_reminder_percent,
-            ui_ps2.rating_reminder_percent
-        );
-        assert_eq!(ui_ps1.discord_presence, ui_ps2.discord_presence);
-        assert_eq!(ui_ps1.discord_app_id, ui_ps2.discord_app_id);
-
-        // Playlists
-        assert_eq!(ui_ps1.quick_add_to_playlist, ui_ps2.quick_add_to_playlist);
-        assert_eq!(
-            ui_ps1.queue_show_default_playlist,
-            ui_ps2.queue_show_default_playlist
-        );
-        assert_eq!(ui_ps1.horizontal_volume, ui_ps2.horizontal_volume);
-        assert_eq!(ui_ps1.autohide_toolbar, ui_ps2.autohide_toolbar);
-        assert_eq!(
-            ui_ps1.autohide_toolbar_height,
-            ui_ps2.autohide_toolbar_height
-        );
-        assert_eq!(ui_ps1.autohide_toolbar_grip, ui_ps2.autohide_toolbar_grip);
-        assert_eq!(
-            ui_ps1.autohide_collapsed_appearance,
-            ui_ps2.autohide_collapsed_appearance
-        );
-        assert_eq!(ui_ps1.toolbar_style, ui_ps2.toolbar_style);
-        assert_eq!(
-            ui_ps1.mini_player_show_volume,
-            ui_ps2.mini_player_show_volume
-        );
-        assert_eq!(ui_ps1.mini_player_show_modes, ui_ps2.mini_player_show_modes);
-        assert_eq!(
-            ui_ps1.mini_player_show_artwork,
-            ui_ps2.mini_player_show_artwork
-        );
-        assert_eq!(ui_ps1.seekbar_style, ui_ps2.seekbar_style);
-        assert_eq!(
-            ui_ps1.mini_player_seekbar_style,
-            ui_ps2.mini_player_seekbar_style
-        );
-        assert_eq!(
-            ui_ps1.player_bar_over_cover_style,
-            ui_ps2.player_bar_over_cover_style
-        );
-        assert_eq!(
-            ui_ps1.player_bar_card_surface,
-            ui_ps2.player_bar_card_surface
-        );
-        assert_eq!(
-            ui_ps1.player_bar_card_corners,
-            ui_ps2.player_bar_card_corners
-        );
-        assert_eq!(
-            ui_ps1.player_bar_card_position,
-            ui_ps2.player_bar_card_position
-        );
-        assert_eq!(ui_ps1.player_bar_card_rating, ui_ps2.player_bar_card_rating);
-        assert_eq!(ui_ps1.player_bar_card_keys, ui_ps2.player_bar_card_keys);
-        assert_eq!(
-            ui_ps1.player_bar_over_cover_auto_hide,
-            ui_ps2.player_bar_over_cover_auto_hide
-        );
-        assert_eq!(ui_ps1.font_family, ui_ps2.font_family);
-
-        // Volume normalization
-        assert_eq!(ui_ps1.volume_normalization, ui_ps2.volume_normalization);
-        assert_eq!(ui_ps1.normalization_level, ui_ps2.normalization_level);
-        assert!(
-            (ui_ps1.replay_gain_preamp_db - ui_ps2.replay_gain_preamp_db).abs() < 1e-4,
-            "replay_gain_preamp_db: {} vs {}",
-            ui_ps1.replay_gain_preamp_db,
-            ui_ps2.replay_gain_preamp_db
-        );
-        assert!(
-            (ui_ps1.replay_gain_fallback_db - ui_ps2.replay_gain_fallback_db).abs() < 1e-4,
-            "replay_gain_fallback_db: {} vs {}",
-            ui_ps1.replay_gain_fallback_db,
-            ui_ps2.replay_gain_fallback_db
-        );
-        assert_eq!(
-            ui_ps1.replay_gain_fallback_to_agc,
-            ui_ps2.replay_gain_fallback_to_agc
-        );
-        assert_eq!(
-            ui_ps1.replay_gain_prevent_clipping,
-            ui_ps2.replay_gain_prevent_clipping
-        );
-
-        // Metadata strip
-        assert_eq!(ui_ps1.strip_show_title, ui_ps2.strip_show_title);
-        assert_eq!(ui_ps1.strip_show_artist, ui_ps2.strip_show_artist);
-        assert_eq!(ui_ps1.strip_show_album, ui_ps2.strip_show_album);
-        assert_eq!(ui_ps1.strip_show_format_info, ui_ps2.strip_show_format_info);
-        assert_eq!(ui_ps1.strip_merged_mode, ui_ps2.strip_merged_mode);
-        assert_eq!(ui_ps1.strip_click_action, ui_ps2.strip_click_action);
-        assert_eq!(ui_ps1.strip_show_labels, ui_ps2.strip_show_labels);
-        assert_eq!(ui_ps1.strip_separator, ui_ps2.strip_separator);
-
-        // EQ
-        assert_eq!(ui_ps1.eq_enabled, ui_ps2.eq_enabled);
-        for (i, (a, b)) in ui_ps1
-            .eq_gains
-            .iter()
-            .zip(ui_ps2.eq_gains.iter())
-            .enumerate()
-        {
-            assert!((a - b).abs() < 1e-4, "eq_gains[{i}]: {a} vs {b}");
-        }
-        assert_eq!(
-            ui_ps1.custom_eq_presets.len(),
-            ui_ps2.custom_eq_presets.len(),
-            "custom_eq_presets length"
-        );
-        for (idx, (pa, pb)) in ui_ps1
-            .custom_eq_presets
-            .iter()
-            .zip(ui_ps2.custom_eq_presets.iter())
-            .enumerate()
-        {
-            assert_eq!(pa.name, pb.name, "custom_eq_presets[{idx}].name");
-            for (band, (a, b)) in pa.gains.iter().zip(pb.gains.iter()).enumerate() {
+            let got = by_name(&through_config_toml(&source));
+            for (key, want) in want.iter().filter(|(key, _)| in_config(key)) {
                 assert!(
-                    (a - b).abs() < 1e-4,
-                    "custom_eq_presets[{idx}].gains[{band}]: {a} vs {b}",
+                    same(want, &got[key]),
+                    "with {name} at {value}, {key} went from {want} to {}",
+                    got[key]
                 );
             }
         }
-        assert_eq!(ui_ps1.eq_mode, ui_ps2.eq_mode, "eq_mode");
-        assert_eq!(ui_ps1.eq_bands, ui_ps2.eq_bands, "eq_bands");
-        assert_eq!(ui_ps1.eq_profiles, ui_ps2.eq_profiles, "eq_profiles");
-
-        // Library / verbose
-        assert_eq!(ui_ps1.verbose_config, ui_ps2.verbose_config);
-        assert_eq!(ui_ps1.library_page_size, ui_ps2.library_page_size);
-        assert_eq!(ui_ps1.artwork_resolution, ui_ps2.artwork_resolution);
-        assert_eq!(
-            ui_ps1.show_album_artists_only,
-            ui_ps2.show_album_artists_only
-        );
-        assert_eq!(
-            ui_ps1.suppress_library_refresh_toasts,
-            ui_ps2.suppress_library_refresh_toasts
-        );
-
-        // Queue columns
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_stars,
-            ui_ps2.view_columns.queue_show_stars
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_album,
-            ui_ps2.view_columns.queue_show_album
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_duration,
-            ui_ps2.view_columns.queue_show_duration
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_love,
-            ui_ps2.view_columns.queue_show_love
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_plays,
-            ui_ps2.view_columns.queue_show_plays
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_index,
-            ui_ps2.view_columns.queue_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_thumbnail,
-            ui_ps2.view_columns.queue_show_thumbnail
-        );
-        // queue_show_genre was silently dropped on apply prior to commit 5
-        // (the field ships in TomlSettings with serde wiring but was missing
-        // from both the hand-written apply body and every per-tab macro
-        // entry). Commit 5's macro-helper collapse picks it up through the
-        // queue-columns helpers, closing the silent-drop bug. This assertion
-        // is the fold-in: it now requires a real round-trip rather than
-        // pinning the buggy default-snap-back behavior.
-        assert!(
-            ui_ps1.view_columns.queue_show_genre,
-            "sentinel sets queue_show_genre=true"
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_genre, ui_ps2.view_columns.queue_show_genre,
-            "queue_show_genre must round-trip through TOML→internal apply",
-        );
-        assert_eq!(
-            ui_ps1.view_columns.queue_show_select,
-            ui_ps2.view_columns.queue_show_select
-        );
-
-        // Albums columns
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_stars,
-            ui_ps2.view_columns.albums_show_stars
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_songcount,
-            ui_ps2.view_columns.albums_show_songcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_plays,
-            ui_ps2.view_columns.albums_show_plays
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_love,
-            ui_ps2.view_columns.albums_show_love
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_index,
-            ui_ps2.view_columns.albums_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_thumbnail,
-            ui_ps2.view_columns.albums_show_thumbnail
-        );
-        assert_eq!(
-            ui_ps1.view_columns.albums_show_select,
-            ui_ps2.view_columns.albums_show_select
-        );
-
-        // Songs columns
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_stars,
-            ui_ps2.view_columns.songs_show_stars
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_album,
-            ui_ps2.view_columns.songs_show_album
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_duration,
-            ui_ps2.view_columns.songs_show_duration
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_plays,
-            ui_ps2.view_columns.songs_show_plays
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_love,
-            ui_ps2.view_columns.songs_show_love
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_index,
-            ui_ps2.view_columns.songs_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_thumbnail,
-            ui_ps2.view_columns.songs_show_thumbnail
-        );
-        // songs_show_genre was silently dropped on apply prior to commit 5
-        // (same shape as queue_show_genre — the field ships in TomlSettings
-        // with serde wiring but was missing from both the hand-written apply
-        // body and every per-tab macro entry). The macro-helper collapse
-        // picks it up through the songs-columns helpers. Fold-in: real
-        // round-trip assertion instead of the buggy-default pin.
-        assert!(
-            ui_ps1.view_columns.songs_show_genre,
-            "sentinel sets songs_show_genre=true"
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_genre, ui_ps2.view_columns.songs_show_genre,
-            "songs_show_genre must round-trip through TOML→internal apply",
-        );
-        assert_eq!(
-            ui_ps1.view_columns.songs_show_select,
-            ui_ps2.view_columns.songs_show_select
-        );
-
-        // Artists columns
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_stars,
-            ui_ps2.view_columns.artists_show_stars
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_albumcount,
-            ui_ps2.view_columns.artists_show_albumcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_songcount,
-            ui_ps2.view_columns.artists_show_songcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_plays,
-            ui_ps2.view_columns.artists_show_plays
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_love,
-            ui_ps2.view_columns.artists_show_love
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_index,
-            ui_ps2.view_columns.artists_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_thumbnail,
-            ui_ps2.view_columns.artists_show_thumbnail
-        );
-        assert_eq!(
-            ui_ps1.view_columns.artists_show_select,
-            ui_ps2.view_columns.artists_show_select
-        );
-
-        // Genres columns
-        assert_eq!(
-            ui_ps1.view_columns.genres_show_index,
-            ui_ps2.view_columns.genres_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.genres_show_thumbnail,
-            ui_ps2.view_columns.genres_show_thumbnail
-        );
-        assert_eq!(
-            ui_ps1.view_columns.genres_show_albumcount,
-            ui_ps2.view_columns.genres_show_albumcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.genres_show_songcount,
-            ui_ps2.view_columns.genres_show_songcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.genres_show_select,
-            ui_ps2.view_columns.genres_show_select
-        );
-
-        // Playlists columns
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_index,
-            ui_ps2.view_columns.playlists_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_thumbnail,
-            ui_ps2.view_columns.playlists_show_thumbnail
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_songcount,
-            ui_ps2.view_columns.playlists_show_songcount
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_duration,
-            ui_ps2.view_columns.playlists_show_duration
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_updatedat,
-            ui_ps2.view_columns.playlists_show_updatedat
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_select,
-            ui_ps2.view_columns.playlists_show_select
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_stars,
-            ui_ps2.view_columns.playlists_show_stars
-        );
-        assert_eq!(
-            ui_ps1.view_columns.playlists_show_love,
-            ui_ps2.view_columns.playlists_show_love
-        );
-
-        // Similar columns
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_index,
-            ui_ps2.view_columns.similar_show_index
-        );
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_thumbnail,
-            ui_ps2.view_columns.similar_show_thumbnail
-        );
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_album,
-            ui_ps2.view_columns.similar_show_album
-        );
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_duration,
-            ui_ps2.view_columns.similar_show_duration
-        );
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_love,
-            ui_ps2.view_columns.similar_show_love
-        );
-        assert_eq!(
-            ui_ps1.view_columns.similar_show_select,
-            ui_ps2.view_columns.similar_show_select
-        );
-
-        // Per-view artwork overlay
-        assert_eq!(ui_ps1.albums_artwork_overlay, ui_ps2.albums_artwork_overlay);
-        assert_eq!(
-            ui_ps1.artists_artwork_overlay,
-            ui_ps2.artists_artwork_overlay
-        );
-        assert_eq!(ui_ps1.songs_artwork_overlay, ui_ps2.songs_artwork_overlay);
-        assert_eq!(
-            ui_ps1.playlists_artwork_overlay,
-            ui_ps2.playlists_artwork_overlay
-        );
-
-        // Artwork column layout
-        assert_eq!(ui_ps1.artwork_column_mode, ui_ps2.artwork_column_mode);
-        assert_eq!(
-            ui_ps1.artwork_column_stretch_fit,
-            ui_ps2.artwork_column_stretch_fit
-        );
-        assert!(
-            (ui_ps1.artwork_column_width_pct - ui_ps2.artwork_column_width_pct).abs() < 1e-4,
-            "artwork_column_width_pct"
-        );
-        assert!(
-            (ui_ps1.artwork_auto_max_pct - ui_ps2.artwork_auto_max_pct).abs() < 1e-4,
-            "artwork_auto_max_pct"
-        );
-        assert!(
-            (ui_ps1.artwork_vertical_height_pct - ui_ps2.artwork_vertical_height_pct).abs() < 1e-4,
-            "artwork_vertical_height_pct"
-        );
-        assert!((ui_ps1.ui_scale - ui_ps2.ui_scale).abs() < 1e-4, "ui_scale");
-
-        // System tray
-        assert_eq!(ui_ps1.show_tray_icon, ui_ps2.show_tray_icon);
-        assert_eq!(ui_ps1.close_to_tray, ui_ps2.close_to_tray);
+        assert!(tried > 150, "only {tried} settings tried");
     }
 
     /// Current real-world `config.toml` shape (sanitized: paths/font/etc.
@@ -3698,6 +3242,33 @@ name = "sentinel preset"
             DEFAULT_GOLDEN,
             "a default VALUE changed (compat surface for old stores)"
         );
+    }
+
+    /// The whole blob saved under `user_settings`, beside the player part the
+    /// goldens above pin: the names of the sort choices and the hotkeys. A
+    /// name that changes reads as "nothing saved", which is a default and no
+    /// error, so everyone's choice is gone without a word.
+    #[test]
+    fn a_saved_blob_keeps_its_sorts_and_hotkeys() {
+        use crate::types::{hotkey_config::KeyCode, sort_mode::SortMode};
+
+        const GOLDEN: &str = include_str!("testdata/user_settings.golden.json");
+        let saved: UserSettings = serde_json::from_str(GOLDEN).expect("the blob reads whole");
+
+        assert_eq!(saved.player.volume, 0.42);
+        assert_eq!(saved.views.albums.sort_mode, SortMode::AlbumArtist);
+        assert!(saved.views.albums.sort_ascending);
+        assert_eq!(saved.views.queue.sort_mode, QueueSortMode::Rating);
+        assert_eq!(
+            saved.hotkeys.get_binding(&HotkeyAction::ToggleLyrics),
+            KeyCombo::ctrl(KeyCode::Char('9'))
+        );
+
+        let golden: serde_json::Value = serde_json::from_str(GOLDEN).expect("golden");
+        let mut again = serde_json::to_value(&saved).expect("serialize");
+        // The player part is pinned key by key above; here only its name is.
+        again["player"] = golden["player"].clone();
+        assert_eq!(again, golden, "app.redb's names changed");
     }
 
     /// A legacy partial redb JSON (old app version: few keys, legacy bool
@@ -4719,6 +4290,41 @@ mod eq_setter_tests {
         assert_eq!(stored(&sm).player.eq_profiles.len(), 2);
     }
 
+    /// The delete button of a Graphic preset takes that one.
+    #[test]
+    fn delete_custom_eq_preset_removes_that_one() {
+        let (mut sm, _tmp) = manager();
+        for name in ["A", "B", "C"] {
+            sm.save_custom_eq_preset(name.to_string(), [0.0; 10])
+                .expect("save_custom_eq_preset");
+        }
+        sm.delete_custom_eq_preset(1).expect("delete");
+        sm.delete_custom_eq_preset(7)
+            .expect("a stale index is a no-op");
+        let left = |presets: Vec<crate::audio::eq::CustomEqPreset>| -> Vec<String> {
+            presets.into_iter().map(|preset| preset.name).collect()
+        };
+        assert_eq!(left(sm.get_player_settings().custom_eq_presets), ["A", "C"]);
+        assert_eq!(left(stored(&sm).player.custom_eq_presets), ["A", "C"]);
+    }
+
+    /// The volume and the default playlist are kept in app.redb alone.
+    #[test]
+    fn the_volume_and_the_default_playlist_are_stored() {
+        let (mut sm, _tmp) = manager();
+        sm.set_volume(0.37).expect("set_volume");
+        sm.set_default_playlist(Some("pl1".to_string()), "Mix".to_string())
+            .expect("set_default_playlist");
+        let player = stored(&sm).player;
+        assert_eq!(player.volume, 0.37);
+        assert_eq!(player.default_playlist_id.as_deref(), Some("pl1"));
+        assert_eq!(player.default_playlist_name, "Mix");
+
+        // A volume step saves on its own, with no other setting to carry it.
+        sm.set_volume(0.2).expect("set_volume");
+        assert_eq!(stored(&sm).player.volume, 0.2);
+    }
+
     #[test]
     fn set_eq_mode_persists() {
         let (mut sm, _tmp) = manager();
@@ -4763,6 +4369,65 @@ mod reload_tests {
             assert!(notice.is_none_or(|text| text.contains("scope.radius")));
             assert_eq!(manager.take_load_notice(), None, "once");
         }
+    }
+
+    /// The user's own keys in config.toml are in effect at launch, and a
+    /// reset of one brings back that one's default, in the file too.
+    #[test]
+    fn a_launch_takes_the_hotkeys_from_config_toml() {
+        use crate::types::hotkey_config::{HotkeyAction, KeyCode, KeyCombo};
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+        std::fs::write(
+            &path,
+            "[settings]\n\n[hotkeys]\nswitch_to_settings = \"Ctrl + 9\"\ntoggle_play = \"F8\"\n",
+        )
+        .expect("seed");
+
+        let mut manager = opened(&redb, &path);
+        let bound =
+            |manager: &SettingsManager, action| manager.get_hotkey_config().get_binding(&action);
+        assert_eq!(
+            bound(&manager, HotkeyAction::SwitchToSettings),
+            KeyCombo::ctrl(KeyCode::Char('9'))
+        );
+        assert_eq!(
+            bound(&manager, HotkeyAction::TogglePlay),
+            KeyCombo::key(KeyCode::F8)
+        );
+
+        manager
+            .reset_hotkey(&HotkeyAction::SwitchToSettings)
+            .expect("reset");
+        drop(manager);
+        let manager = opened(&redb, &path);
+        assert_eq!(
+            bound(&manager, HotkeyAction::SwitchToSettings),
+            HotkeyAction::SwitchToSettings.default_binding()
+        );
+        assert_eq!(
+            bound(&manager, HotkeyAction::TogglePlay),
+            KeyCombo::key(KeyCode::F8),
+            "the other one stays"
+        );
+    }
+
+    /// A config.toml naming a default that has moved since (a verbose one
+    /// from before the move does) is put right in the file by one launch.
+    #[test]
+    fn a_launch_rewrites_a_default_key_that_moved() {
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+        std::fs::write(
+            &path,
+            "[settings]\n\n[hotkeys]\nprev_sort_mode = \"Left\"\n",
+        )
+        .expect("seed");
+        drop(opened(&redb, &path));
+        let written = std::fs::read_to_string(&path).expect("config.toml");
+        assert!(!written.contains("prev_sort_mode"), "{written}");
     }
 
     fn opened(redb: &std::path::Path, toml: &std::path::Path) -> SettingsManager {

@@ -1138,14 +1138,28 @@ mod tests {
         );
     }
 
+    /// Verbose Config On writes every key with its default, into a file that
+    /// has no `[settings]` yet and into one that has a few keys of it.
     #[test]
     fn verbose_settings_keeps_every_key() {
         use crate::types::toml_settings::TomlSettings;
-        let full = super::settings_value(&TomlSettings::default(), true).expect("verbose");
-        assert!(
-            full.as_table().expect("table").len() > 50,
-            "verbose must keep the full settings table (no pruning)"
-        );
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let every_key = toml::Table::try_from(TomlSettings::default()).expect("a table");
+        assert!(every_key.len() > 50, "{}", every_key.len());
+        for before in ["", "[settings]\nauto_follow_playing = false\n"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("config.toml");
+            std::fs::write(&path, before).expect("seed");
+            super::write_toml_settings(&path, &TomlSettings::default(), true, None).expect("write");
+            let written: toml::Table =
+                toml::from_str(&std::fs::read_to_string(&path).expect("read")).expect("parse");
+            let settings = written["settings"].as_table().expect("[settings]");
+            let missing: Vec<&String> = every_key
+                .keys()
+                .filter(|key| !settings.contains_key(*key))
+                .collect();
+            assert!(missing.is_empty(), "over {before:?}: {missing:?} left out");
+        }
     }
 
     #[test]

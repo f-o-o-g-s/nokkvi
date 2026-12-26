@@ -796,7 +796,7 @@ mod tests {
         let result = dispatch_general_tab_setting(
             "general.artwork_resolution",
             SettingValue::Enum {
-                val: "Ultra".to_string(),
+                val: "Ultra (2000px)".to_string(),
                 options: vec![],
             },
             &mut mgr,
@@ -816,7 +816,7 @@ mod tests {
         }
         assert_eq!(
             mgr.get_player_settings().artwork_resolution,
-            ArtworkResolution::from_label("Ultra"),
+            ArtworkResolution::Ultra,
             "redb side-effect of the setter must still run"
         );
     }
@@ -850,8 +850,8 @@ mod tests {
     }
 
     /// Macro-emitted helper returns one entry per ui_meta-bearing setting.
-    /// 18 of the 19 declared keys carry ui_meta — light_mode does not (it
-    /// renders on the Theme tab, not General), so the helper emits 18 rows.
+    /// 19 of the 20 declared keys carry ui_meta: light_mode does not (it
+    /// renders on the Theme tab, not General), so the helper emits 19 rows.
     #[test]
     fn build_general_tab_settings_items_emits_one_row_per_ui_meta_entry() {
         let data = default_general_data();

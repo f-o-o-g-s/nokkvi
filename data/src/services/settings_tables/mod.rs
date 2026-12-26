@@ -100,6 +100,231 @@ pub fn shipped_live_settings() -> LivePlayerSettings {
     )
 }
 
+/// Every row of the three settings tabs, one at a time: what it is sent
+/// lands in the setting it is named after and nowhere else, and it shows it.
+#[cfg(test)]
+mod every_row_tests {
+    use serde_json::{Map, Value};
+
+    use super::{
+        TAB_GENERAL_SETTINGS, TAB_INTERFACE_SETTINGS, TAB_PLAYBACK_SETTINGS,
+        dispatch_general_tab_setting, dispatch_interface_tab_setting,
+        dispatch_playback_tab_setting,
+    };
+    use crate::{
+        services::{settings::SettingsManager, state_storage::StateStorage, storage_keys},
+        types::{
+            player_settings::{
+                ArtworkStretchFit, LivePlayerSettings, NormalizationLevel, RoundedMode,
+            },
+            setting_def::SettingDef,
+            setting_item::SettingsEntry,
+            setting_value::SettingValue,
+            settings_data::{GeneralSettingsData, InterfaceSettingsData, PlaybackSettingsData},
+        },
+    };
+
+    /// The two keys that are no one setting's: `light_mode` picks the theme's
+    /// half on the UI side and stores nothing here, and the Player Style row
+    /// is the card switch and the bar's style together
+    /// (`a_player_style_pick_and_back_leaves_config_toml_as_it_was`).
+    const NOT_ONE_SETTING: [&str; 2] = ["general.light_mode", "general.player_bar_style"];
+
+    /// The setting a key is named after, as app.redb spells it: the key's
+    /// last word, with or without its unit.
+    fn field_of(key: &str, saved: &Map<String, Value>) -> String {
+        // Two were a switch before they were a mode: one kept the switch's
+        // saved name, the other left it for a new one.
+        match key {
+            "general.lyrics_mode" => return "lyrics_enabled".to_owned(),
+            "general.volume_normalization" => return "volume_normalization_mode".to_owned(),
+            _ => {}
+        }
+        let name = key.rsplit('.').next().unwrap_or(key);
+        ["", "_secs", "_ms", "_db"]
+            .iter()
+            .map(|unit| format!("{name}{unit}"))
+            .find(|field| saved.contains_key(field))
+            .unwrap_or_else(|| panic!("{key} names no saved setting"))
+    }
+
+    /// The rows of all three tabs over `live`, by key.
+    fn rows(live: &LivePlayerSettings) -> std::collections::BTreeMap<String, SettingValue> {
+        [
+            super::general::build_general_tab_settings_items(&GeneralSettingsData::from_live(live)),
+            super::interface::build_interface_tab_settings_items(
+                &InterfaceSettingsData::from_live(live),
+            ),
+            super::playback::build_playback_tab_settings_items(&PlaybackSettingsData::from_live(
+                live,
+            )),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| match entry {
+            SettingsEntry::Item(item) => Some((item.key.into_owned(), item.value)),
+            SettingsEntry::Header { .. } => None,
+        })
+        .collect()
+    }
+
+    /// Everything app.redb's settings hold, by field.
+    fn saved(storage: &StateStorage) -> Map<String, Value> {
+        let blob: Value = storage
+            .load(storage_keys::USER_SETTINGS)
+            .expect("read")
+            .expect("saved");
+        blob["player"].as_object().expect("the player part").clone()
+    }
+
+    /// Values the row can be sent that differ from the one it has.
+    fn other_values(value: &SettingValue) -> Vec<SettingValue> {
+        match value {
+            SettingValue::Bool(on) => vec![SettingValue::Bool(!on)],
+            SettingValue::Enum { val, options } => options
+                .iter()
+                .filter(|option| *option != val)
+                .map(|option| SettingValue::Enum {
+                    val: (*option).to_owned(),
+                    options: options.clone(),
+                })
+                .collect(),
+            SettingValue::Int {
+                val,
+                min,
+                max,
+                step,
+                unit,
+            } => {
+                let val = if val == min { *max } else { *min };
+                let (min, max, step) = (*min, *max, *step);
+                vec![SettingValue::Int {
+                    val,
+                    min,
+                    max,
+                    step,
+                    unit,
+                }]
+            }
+            SettingValue::Float {
+                val,
+                min,
+                max,
+                step,
+                unit,
+            } => {
+                let val = if (val - min).abs() < 1e-6 { *max } else { *min };
+                let (min, max, step) = (*min, *max, *step);
+                vec![SettingValue::Float {
+                    val,
+                    min,
+                    max,
+                    step,
+                    unit,
+                }]
+            }
+            SettingValue::Text(_) => vec![SettingValue::Text("typed".to_owned())],
+            SettingValue::HexColor(_)
+            | SettingValue::ColorArray(_)
+            | SettingValue::Hotkey(_)
+            | SettingValue::ToggleSet(_) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn every_row_changes_its_own_setting_and_no_other() {
+        let declared: Vec<&SettingDef> = [
+            TAB_GENERAL_SETTINGS,
+            TAB_INTERFACE_SETTINGS,
+            TAB_PLAYBACK_SETTINGS,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        assert!(declared.len() > 100, "only {} rows", declared.len());
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let storage = StateStorage::new(tmp.path().join("rows.redb")).expect("storage");
+        for def in declared {
+            if NOT_ONE_SETTING.contains(&def.key) {
+                continue;
+            }
+            let mut mgr = SettingsManager::for_test(storage.clone());
+            // A first save, so there is something to compare with.
+            mgr.set_volume(0.5).expect("save");
+            let before = saved(&storage);
+            let live = mgr.get_player_settings();
+            let shown_before = rows(&live);
+            let field = field_of(def.key, &before);
+
+            // A key without a row of its own is one chip of a set, a switch,
+            // or a choice whose row the Settings page builds itself.
+            let now = shown_before.get(def.key).cloned().unwrap_or_else(|| {
+                let choice = |val: &str, options: &[&'static str]| SettingValue::Enum {
+                    val: val.to_owned(),
+                    options: options.to_vec(),
+                };
+                match def.key {
+                    "general.artwork_column_stretch_fit" => choice(
+                        live.artwork_column_stretch_fit.as_label(),
+                        ArtworkStretchFit::LABELS,
+                    ),
+                    "general.normalization_level" => choice(
+                        live.normalization_level.as_label(),
+                        NormalizationLevel::LABELS,
+                    ),
+                    "general.rounded_mode" => {
+                        choice(live.rounded_mode.as_label(), RoundedMode::LABELS)
+                    }
+                    "general.replay_gain_preamp_db" | "general.replay_gain_fallback_db" => {
+                        SettingValue::Int {
+                            val: 0,
+                            min: 2,
+                            max: 3,
+                            step: 1,
+                            unit: " dB",
+                        }
+                    }
+                    _ => match before.get(&field).and_then(Value::as_bool) {
+                        Some(on) => SettingValue::Bool(on),
+                        None => panic!("{}: no row, no switch", def.key),
+                    },
+                }
+            });
+            let sent = other_values(&now);
+            assert!(!sent.is_empty(), "{}: nothing to send it", def.key);
+
+            for value in sent {
+                let what = format!("{} set to {}", def.key, value.display());
+                let mut mgr = SettingsManager::for_test(storage.clone());
+                mgr.set_volume(0.5).expect("save");
+                let done = dispatch_general_tab_setting(def.key, value.clone(), &mut mgr)
+                    .or_else(|| dispatch_interface_tab_setting(def.key, value.clone(), &mut mgr))
+                    .or_else(|| dispatch_playback_tab_setting(def.key, value.clone(), &mut mgr));
+                assert!(matches!(done, Some(Ok(_))), "{what}: {done:?}");
+
+                let after = saved(&storage);
+                let changed: Vec<&String> = after
+                    .iter()
+                    .filter(|(key, value)| before.get(*key) != Some(*value))
+                    .map(|(key, _)| key)
+                    .collect();
+                assert_eq!(changed, [&field], "{what} changed these");
+
+                let shown = rows(&mgr.get_player_settings());
+                for (key, now) in &shown {
+                    let want = if key == def.key {
+                        &value
+                    } else {
+                        &shown_before[key]
+                    };
+                    assert_eq!(now.display(), want.display(), "{what}: the row {key}");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod reset_tests {
     use crate::types::{

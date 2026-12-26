@@ -1761,8 +1761,8 @@ mod tests {
 
         for (key, val) in [
             ("general.player_bar_over_cover_style", "Bar"),
-            ("general.player_bar_card_surface", "Theme"),
-            ("general.player_bar_card_corners", "Square"),
+            ("general.player_bar_card_surface", "Frosted"),
+            ("general.player_bar_card_corners", "Round"),
             ("general.player_bar_card_position", "Top"),
             ("general.player_bar_card_keys", "Only Active"),
         ] {
@@ -1788,8 +1788,8 @@ mod tests {
         }
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Bar);
-        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Theme);
-        assert_eq!(live.player_bar_card_corners, CoverCardCorners::Square);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Frosted);
+        assert_eq!(live.player_bar_card_corners, CoverCardCorners::Round);
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Top);
         assert!(!live.player_bar_over_cover_auto_hide);
         assert!(!live.player_bar_card_rating);
