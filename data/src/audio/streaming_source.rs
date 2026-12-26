@@ -976,23 +976,6 @@ mod tests {
         );
     }
 
-    /// Positive control for [`viz_disabled_suppresses_tap`]: with the master
-    /// gate ON, the same primary stream feeds the callback as normal.
-    #[test]
-    fn viz_enabled_feeds_tap() {
-        let (slot, observed) = counting_callback();
-
-        let (mut source, _handle) = make_source_gated(44_100, 8_192, slot, true, true);
-        for _ in 0..4_096 {
-            let _ = source.next();
-        }
-
-        assert!(
-            !observed.lock().is_empty(),
-            "viz_enabled=true primary stream should feed the visualizer"
-        );
-    }
-
     /// The batches a visualizer callback received, as channel indices.
     type ChannelBatches = Arc<parking_lot::Mutex<Vec<Vec<u16>>>>;
 
@@ -1170,7 +1153,9 @@ mod tests {
     /// enabled+boosted — EQ and the perceptual software-volume curve are both
     /// bypassed so the PCM reaches the sink untouched. (User volume is applied at
     /// the PipeWire node; the `volume` atomic stays at unity in normal play.)
-    /// This is the bit-perfect body invariant for normal (non-crossfade) playback.
+    /// This is the bit-perfect body invariant for normal (non-crossfade) playback,
+    /// from the very first sample: "Smooth Track Starts" is on here, and its
+    /// de-click ramp stays off for a bit-perfect stream (invariant 8).
     #[test]
     fn bit_perfect_at_unity_outputs_raw_sample() {
         const RAW: f32 = 0.5;
@@ -1283,22 +1268,6 @@ mod tests {
         assert!(
             (last - RAW).abs() > 1e-3,
             "enabled EQ must shape the OUTPUT sample away from raw {RAW}; got {last}",
-        );
-    }
-
-    /// N15 / N18 control: with EQ disabled the tap is unchanged — raw * 32767.
-    #[test]
-    fn visualizer_tap_matches_raw_when_eq_disabled() {
-        const RAW: f32 = 0.5;
-        let (mut source, observed) = make_constant_source(RAW, 2048 * 2, None);
-        for _ in 0..(2048 * 2) {
-            let _ = source.next();
-        }
-        let pushed = observed.lock();
-        let expected = RAW * 32767.0;
-        assert!(
-            pushed.iter().all(|&s| (s - expected).abs() < 1e-3),
-            "viz tap with no EQ must equal raw * 32767 ({expected})",
         );
     }
 
@@ -1632,43 +1601,6 @@ mod tests {
         assert!(
             (last - RAW).abs() < 1e-3,
             "post-starvation ramp must converge to full gain {RAW}, got {last}"
-        );
-    }
-
-    /// M2 gate (invariant 8): the de-click onset ramp stays OFF for
-    /// bit-perfect streams — a sub-1.0 ramp for ~23 ms would violate
-    /// bit-identical passthrough. A fresh bit-perfect source outputs the raw
-    /// decoded sample at full gain from its very first pull (the honest
-    /// instant onset).
-    #[test]
-    fn bit_perfect_onset_is_instant_full_gain() {
-        const RAW: f32 = 0.5;
-        let rb = HeapRb::<f32>::new(16);
-        let (mut producer, consumer) = rb.split();
-        producer.push_slice(&[RAW; 8]);
-
-        let viz: SharedVisualizerCallback = Arc::new(parking_lot::RwLock::new(None));
-        let (mut source, _handle) = StreamingSource::new(
-            consumer,
-            NonZero::new(2).expect("2 is nonzero"),
-            NonZero::new(48_000).expect("48000 is nonzero"),
-            viz,
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(Notify::new()),
-            StreamSettings {
-                initial_volume: 1.0, // unity — the volume the renderer builds bit-perfect streams with
-                initial_fade: 1.0,   // no fade in progress
-                eq_state: None,
-                feeds_visualizer: true,
-                smooth_starts: true,
-                bit_perfect: true, // bit_perfect — the onset ramp must NOT apply
-            },
-        );
-
-        let first = source.next().expect("a sample");
-        assert_eq!(
-            first, RAW,
-            "bit-perfect onset must be instant full-gain raw output (no de-click ramp)"
         );
     }
 

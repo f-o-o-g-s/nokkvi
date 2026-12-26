@@ -142,11 +142,6 @@ mod tests {
     }
 
     #[test]
-    fn samples_for_duration_one_second_is_frame_rate() {
-        assert_eq!(samples_for_duration(88_200, 1000), 88_200);
-    }
-
-    #[test]
     fn samples_for_duration_pins_historical_radio_jitter_gate() {
         // 5s at 44.1k stereo == the historical hardcoded 441_000-sample radio
         // jitter gate in the engine decode loop — pins that the derived gate

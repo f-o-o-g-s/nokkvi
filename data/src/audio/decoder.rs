@@ -3382,11 +3382,13 @@ pub(crate) mod tests {
     /// a new listener at the next Ogg page, so the first audio can lag the
     /// response headers by a page's worth of time (Radio SEGA measured
     /// 260–500 ms, so its first play attempt failed about half the time).
+    /// Its ICY headers make it a live stream even loaded as a track.
     #[tokio::test(flavor = "multi_thread")]
     async fn radio_open_waits_for_a_slow_first_audio_byte() {
         let url = spawn_slow_start_station(AfterAudio::Stall).await;
 
         let mut decoder = AudioDecoder::default();
+        decoder.set_source_kind(SourceKind::Track);
         let result = decoder.init(&url).await;
 
         assert!(
@@ -4845,21 +4847,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A station is live however its server answers: one with no length and
-    /// no ICY headers (the same response shape as a live transcode) stays a
-    /// live stream when the caller loaded it as a station.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_station_without_icy_headers_stays_live() {
-        let (url, _requests) = spawn_live_transcode(None).await;
-
-        let mut decoder = AudioDecoder::default();
-        decoder.set_source_kind(SourceKind::Station);
-        decoder.init(&url).await.expect("the station must open");
-
-        assert!(decoder.is_infinite_stream());
-        assert_eq!(decoder.delivery(), StreamDelivery::Live);
-    }
-
     /// A station whose server answers with a Content-Length (no ICY
     /// headers, a plain HTTP server or proxy) is still a live stream: read
     /// as a sized file it would end at that length and never reconnect.
@@ -4896,19 +4883,6 @@ pub(crate) mod tests {
 
         let mut decoder = AudioDecoder::default();
         decoder.set_source_kind(SourceKind::Station);
-        decoder.init(&url).await.expect("the station must open");
-
-        assert_eq!(decoder.delivery(), StreamDelivery::Live);
-    }
-
-    /// ICY headers make a stream live even when the caller loaded it as a
-    /// track: radio detection by header is unchanged.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn icy_headers_make_a_track_load_live() {
-        let url = spawn_slow_start_station(AfterAudio::HangUp).await;
-
-        let mut decoder = AudioDecoder::default();
-        decoder.set_source_kind(SourceKind::Track);
         decoder.init(&url).await.expect("the station must open");
 
         assert_eq!(decoder.delivery(), StreamDelivery::Live);

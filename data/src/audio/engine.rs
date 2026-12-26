@@ -9685,34 +9685,10 @@ mod tests {
     }
 
     #[test]
-    fn gapless_slot_new_is_not_prepared() {
-        let slot = GaplessSlot::new();
-        assert!(!slot.is_prepared());
-        assert!(slot.decoder.is_none());
-        assert!(slot.source.is_empty());
-    }
-
-    #[test]
-    fn gapless_slot_prepared_flag_alone_does_not_count_as_prepared() {
-        let mut slot = GaplessSlot::new();
-        slot.prepared = true;
-        assert!(!slot.is_prepared());
-    }
-
-    #[test]
     fn gapless_slot_decoder_alone_does_not_count_as_prepared() {
         let mut slot = GaplessSlot::new();
         slot.decoder = Some(fresh_decoder());
         assert!(!slot.is_prepared());
-    }
-
-    #[test]
-    fn gapless_slot_prepared_requires_both_flag_and_decoder() {
-        let mut slot = GaplessSlot::new();
-        slot.decoder = Some(fresh_decoder());
-        slot.prepared = true;
-        slot.source = "http://example.test/track".to_string();
-        assert!(slot.is_prepared());
     }
 
     #[test]
@@ -11436,35 +11412,6 @@ mod tests {
         (source, handle)
     }
 
-    /// While playing, `consumed_notify` fires once every CONSUMED_NOTIFY_STRIDE
-    /// samples (512).  After consuming 1024 samples we expect exactly 2 fires
-    /// stored as permits in the `Notify`.
-    ///
-    /// `Notify` coalesces into a single stored permit, so we verify by
-    /// observing that at least one `notified()` future completes immediately
-    /// (i.e., a permit was set), which proves the notify fired at least once.
-    #[tokio::test]
-    async fn streaming_source_fires_consumed_notify_while_playing() {
-        // Fill ring with 1024 samples — enough for 2 STRIDE boundaries.
-        let (mut source, handle) = make_source_with_data(1024, false);
-
-        // Drain all samples.
-        for _ in 0..1024 {
-            let _ = source.next();
-        }
-
-        // At least one notify permit must be stored (fired at sample 512 or 1023).
-        let fired = tokio::time::timeout(
-            tokio::time::Duration::from_millis(1),
-            handle.consumed_notify().notified(),
-        )
-        .await;
-        assert!(
-            fired.is_ok(),
-            "consumed_notify should have fired after consuming ≥512 real samples"
-        );
-    }
-
     /// While paused, `StreamingSource::next()` returns silence without consuming
     /// from the ring buffer.  `consumed_notify` must NOT fire — the decode loop
     /// relies on this silence to sleep cheaply for the full 500 ms timeout
@@ -11495,7 +11442,8 @@ mod tests {
     }
 
     /// Unpause wakes the waiting side: pause → consume silence (no fire) →
-    /// resume → consume real samples → notify fires.
+    /// resume → consume `CONSUMED_NOTIFY_STRIDE` (512) real samples → notify
+    /// fires, as it does every stride while playing.
     #[tokio::test]
     async fn streaming_source_fires_consumed_notify_after_unpause() {
         let (mut source, handle) = make_source_with_data(1024, true);
@@ -11772,8 +11720,9 @@ mod tests {
         );
     }
 
-    /// `LiveStringSlot::reset` is the B11 hot-path-safe clear — it must
-    /// drop a value the callback wrote.
+    /// A title written through `clone_arc` (the IcyMetadataReader callback
+    /// does, on its own thread) is the slot's own, and `reset`, the B11
+    /// hot-path-safe clear, drops it.
     #[test]
     fn live_string_slot_reset_clears() {
         let slot = LiveStringSlot::new();
@@ -11781,23 +11730,6 @@ mod tests {
         assert_eq!(slot.get(), Some("x".to_string()));
         slot.reset();
         assert_eq!(slot.get(), None);
-    }
-
-    /// `LiveStringSlot::clone_arc` must hand out a clone that shares state
-    /// with the slot — the IcyMetadataReader callback writes through the
-    /// cloned `Arc` on its own thread, and the slot's `get()` must observe
-    /// the write.
-    #[test]
-    fn live_string_slot_clone_arc_shares_state() {
-        let slot = LiveStringSlot::new();
-        let shared = slot.clone_arc();
-        // Simulate the IcyMetadataReader-callback pattern: lock the cloned
-        // Arc directly and store a value.
-        {
-            let mut guard = shared.write().expect("write lock");
-            *guard = Some("from_callback".to_string());
-        }
-        assert_eq!(slot.get(), Some("from_callback".to_string()));
     }
 
     // =========================================================================

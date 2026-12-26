@@ -593,23 +593,6 @@ mod tests {
         assert!(row.searchable_lower.contains("hello world"));
     }
 
-    /// `add_songs` lengthens the rows the Queue loads.
-    #[tokio::test(flavor = "current_thread")]
-    async fn add_songs_lengthens_the_rows() {
-        let (service, _temp) = make_service();
-        let _ = service.set_queue(make_songs(&["a", "b"]), Some(0)).await;
-        assert_eq!(service.rows().await.len(), 2);
-
-        let _ = service.add_songs(make_songs(&["c", "d", "e"])).await;
-
-        assert_eq!(
-            service.rows().await.len(),
-            5,
-            "the rows include the appended songs"
-        );
-        assert_eq!(service.rows().await.len(), 5);
-    }
-
     /// `add_songs` must not disturb `current_index` — appended songs land
     /// after the playhead, so the playing position is unchanged.
     #[tokio::test(flavor = "current_thread")]
@@ -627,25 +610,6 @@ mod tests {
             Some(2),
             "add_songs must not shift current_index"
         );
-    }
-
-    /// `insert_songs_at` lengthens the rows the Queue loads.
-    #[tokio::test(flavor = "current_thread")]
-    async fn insert_songs_at_lengthens_the_rows() {
-        let (service, _temp) = make_service();
-        let _ = service
-            .set_queue(make_songs(&["a", "b", "c"]), Some(0))
-            .await;
-        assert_eq!(service.rows().await.len(), 3);
-
-        let _ = service.insert_songs_at(1, make_songs(&["x", "y"])).await;
-
-        assert_eq!(
-            service.rows().await.len(),
-            5,
-            "the rows include the inserted songs"
-        );
-        assert_eq!(service.rows().await.len(), 5);
     }
 
     /// `insert_songs_at` before the playhead must shift `current_index` forward

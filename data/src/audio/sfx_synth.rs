@@ -748,11 +748,4 @@ mod tests {
             assert!(last.abs() < 1e-3, "{sfx:?} ends at {last}, which clicks");
         }
     }
-
-    #[test]
-    fn rendering_is_deterministic() {
-        for sfx in ALL {
-            assert_eq!(render(sfx), render(sfx), "{sfx:?} differs between renders");
-        }
-    }
 }

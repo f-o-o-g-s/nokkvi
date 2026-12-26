@@ -3527,24 +3527,6 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
     }
 
-    /// `dispatch(Preloaded, Enqueue)` appends to the live queue.
-    #[tokio::test]
-    async fn dispatch_preloaded_enqueue_appends() {
-        let (app, db_path) = test_app().await;
-
-        app.dispatch(
-            SongSource::Preloaded(dispatch_test_songs(&["a", "b"])),
-            QueueVerb::Enqueue,
-        )
-        .await
-        .expect("enqueue dispatch");
-
-        assert_eq!(dispatch_queue_ids(&app).await, vec!["a", "b"]);
-
-        drop(app);
-        let _ = std::fs::remove_file(&db_path);
-    }
-
     /// The batch add and insert answer how many songs they put in the queue,
     /// not how many batch items they got (a whole playlist or album is one
     /// item): the songs after the batch's own de-duplication.

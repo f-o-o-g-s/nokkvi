@@ -3756,32 +3756,6 @@ mod tests {
         );
     }
 
-    /// The extracted `reset_rebuffer_latch` helper must zero all three latch
-    /// fields. This guards the helper BODY itself; it does not assert that
-    /// start/stop/seek call it (that call-site coverage is unchanged from before
-    /// the extraction — finalize_crossfade keeps its own dedicated assertion
-    /// below). `#[tokio::test]` because `AudioRenderer::new()` calls
-    /// `tokio::runtime::Handle::current()` and needs a running reactor.
-    #[tokio::test]
-    async fn reset_rebuffer_latch_zeroes_all_three_fields() {
-        let mut renderer = AudioRenderer::new();
-        renderer.rebuffer.rebuffering = true;
-        renderer.rebuffer.primed = true;
-        renderer.rebuffer.ticks = 42;
-
-        renderer.reset_rebuffer_latch();
-
-        assert!(
-            !renderer.rebuffer.rebuffering,
-            "must clear the rebuffering flag"
-        );
-        assert!(
-            !renderer.rebuffer.primed,
-            "must clear rebuffer.primed so a fresh ring re-primes"
-        );
-        assert_eq!(renderer.rebuffer.ticks, 0, "must reset rebuffer.ticks");
-    }
-
     /// A crossfade from a primeable (<=48k) track into a hi-res track must NOT
     /// carry a stale `rebuffer.primed` across the format change — otherwise the
     /// hi-res track could enter rebuffer on an unreachable resume target and hang

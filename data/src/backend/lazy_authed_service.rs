@@ -127,21 +127,6 @@ mod tests {
     /// the cached `TestApi` matters for cache-identity assertions.
     const TEST_FACTORY: ServiceFactory<TestApi> = |_client| TestApi { marker: 42 };
 
-    /// Constructing a `LazyAuthedService<TestApi>` must NOT invoke the
-    /// factory — it only runs on first `get()` after `with_auth()`.
-    /// Verified indirectly: the inner cell stays uninitialized so `get()`
-    /// without `with_auth` errors instead of silently materialising a
-    /// stub.
-    #[tokio::test]
-    async fn lazy_authed_service_new_does_not_init() {
-        let svc: LazyAuthedService<TestApi> = LazyAuthedService::new(TEST_FACTORY);
-        // No `with_auth` ⇒ the cell must be empty, so `get()` errors.
-        assert!(
-            svc.get().await.is_err(),
-            "fresh LazyAuthedService must error on get() before with_auth"
-        );
-    }
-
     /// Calling `.get().await` before `.with_auth()` returns the
     /// "not initialized" error.
     #[tokio::test]
