@@ -6,18 +6,24 @@ use iced::{Font, font::Weight};
 use nokkvi_data::services::font_discovery::{is_system_font_key, system_sans_family};
 use parking_lot::RwLock;
 
+use crate::per_thread::per_thread;
+
 // ============================================================================
 // Font Configuration (independent of theme — stored in config.toml)
 // ============================================================================
 
-/// Font family name, stored separately from themes so theme switches
-/// don't change the user's font preference.
-static FONT_FAMILY: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
+per_thread! {
+    /// Font family name, stored separately from themes so theme switches
+    /// don't change the user's font preference.
+    static FONT_FAMILY: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
+}
 
-/// Cached font storage to avoid leaking memory on every reload.
-/// Stores (font_name, resolved_font) pairs.
-static FONT_CACHE: LazyLock<RwLock<(String, Font)>> =
-    LazyLock::new(|| RwLock::new((String::new(), Font::DEFAULT)));
+per_thread! {
+    /// Cached font storage to avoid leaking memory on every reload.
+    /// Stores (font_name, resolved_font) pairs.
+    static FONT_CACHE: LazyLock<RwLock<(String, Font)>> =
+        LazyLock::new(|| RwLock::new((String::new(), Font::DEFAULT)));
+}
 
 /// The line height of every text site. iced's own widgets read it from the
 /// daemon `Settings` (set in `main`); nokkvi's custom text widgets name it

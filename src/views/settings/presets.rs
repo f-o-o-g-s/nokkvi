@@ -34,6 +34,8 @@ pub(crate) fn all_theme_files() -> Vec<(ThemeInfo, nokkvi_data::types::theme_fil
 /// The watcher ignores this write (it is ours), so the caller reloads the
 /// theme itself with `theme::reload_theme()`.
 pub(crate) fn apply_theme(stem: &str) -> Result<()> {
+    #[cfg(test)]
+    crate::test_helpers::ConfigFile::assert_held();
     theme_loader::write_theme_name_to_config(stem)?;
     debug!(" [PRESETS] Applied theme: {stem}");
     Ok(())

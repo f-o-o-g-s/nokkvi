@@ -168,6 +168,11 @@ impl SharedVisualizerConfigExt for SharedVisualizerConfig {
 /// `PlayerSettingsLoaded`, the SettingsManager's in-memory copy is the
 /// authority and keeps this in lockstep via the unified settings path.
 pub(crate) fn create_shared_config() -> SharedVisualizerConfig {
+    // Without the file a test's app would start on what another one saved.
+    #[cfg(test)]
+    if !crate::test_helpers::ConfigFile::is_held() {
+        return SharedVisualizerConfig::default();
+    }
     let config = nokkvi_data::services::toml_settings_io::read_toml_visualizer()
         .unwrap_or_else(|e| {
             warn!("  Failed to read [visualizer] from config.toml: {e}");

@@ -110,6 +110,7 @@ fn side_effect_load_artists_does_not_push_a_toast() {
 
 #[test]
 fn side_effect_set_light_mode_atomic_does_not_push_a_toast() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The legacy `general.light_mode` arm only flipped the theme atomic and
     // wrote `config.toml`; it never surfaced a toast. The audit warns
@@ -1205,6 +1206,7 @@ fn hot_reload_visualizer_via_unified_path() {
 
 #[test]
 fn toggle_light_mode_marks_settings_dirty_when_not_on_settings() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let prior = crate::theme::is_light_mode();
     let mut app = test_app();
@@ -1230,6 +1232,7 @@ fn toggle_light_mode_marks_settings_dirty_when_not_on_settings() {
 
 #[test]
 fn light_mode_write_rebuilds_cached_entries_against_new_atomic() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let prior_atomic = crate::theme::is_light_mode();
     let prior_config = crate::theme_config::load_light_mode_from_config();
@@ -1495,10 +1498,10 @@ fn each_views_overlay_switch_loads_its_own_value() {
 }
 
 /// Both ways to change it write the file, or the next start is in the other
-/// mode. The file is the one every test of this process shares, so the theme
-/// lock is held over it too.
+/// mode.
 #[test]
 fn light_mode_is_written_from_the_menu_and_from_settings() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let was = crate::theme::is_light_mode();
     let written = |on: bool| {

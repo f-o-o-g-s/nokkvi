@@ -34,6 +34,7 @@ mod config_writer;
 mod embedded_svg;
 mod hotkeys;
 mod layout_view;
+mod per_thread;
 mod process_liveness;
 mod services;
 mod state;

@@ -18,7 +18,10 @@ use super::{
     UI_MODE, cover_visualizer, cover_visualizer::CoverMilkdrop, dynamic_accent,
     dynamic_accent::CoverPalette,
 };
-use crate::theme_config::{ResolvedDualTheme, ResolvedTheme, load_active_theme_file};
+use crate::{
+    per_thread::per_thread,
+    theme_config::{ResolvedDualTheme, ResolvedTheme, load_active_theme_file},
+};
 
 // ============================================================================
 // Global theme state (with hot-reload support via lock-free ArcSwap)
@@ -205,12 +208,19 @@ impl ThemeBefore {
     }
 }
 
-/// Global resolved dual theme — parsed `iced::Color` values for rendering.
-///
-/// Uses `ArcSwap` for lock-free reads from the render path. Each color
-/// accessor performs an atomic Arc clone (~1 ns) instead of acquiring a
-/// reader lock or cloning the whole 22-field struct.
-static DUAL_THEME: LazyLock<ArcSwap<ActiveTheme>> = LazyLock::new(|| {
+per_thread! {
+    /// Global resolved dual theme — parsed `iced::Color` values for rendering.
+    ///
+    /// Uses `ArcSwap` for lock-free reads from the render path. Each color
+    /// accessor performs an atomic Arc clone (~1 ns) instead of acquiring a
+    /// reader lock or cloning the whole 22-field struct.
+    static DUAL_THEME: LazyLock<ArcSwap<ActiveTheme>> =
+        LazyLock::new(|| ArcSwap::from(Arc::clone(&LAUNCH_THEME)));
+}
+
+/// The theme the process starts on, read from disk once: every test thread's
+/// [`DUAL_THEME`] starts from it.
+static LAUNCH_THEME: LazyLock<Arc<ActiveTheme>> = LazyLock::new(|| {
     // Seed any missing built-in themes to ~/.config/nokkvi/themes/ on first access
     // (not from tests, which read the embedded default and leave the user's
     // config dir alone: `load_active_theme_file`)
@@ -220,23 +230,25 @@ static DUAL_THEME: LazyLock<ArcSwap<ActiveTheme>> = LazyLock::new(|| {
     }
     let file = load_active_theme_file();
     debug!(" Loaded theme '{}'", file.name);
-    ArcSwap::from(Arc::new(ActiveTheme::compose(
+    Arc::new(ActiveTheme::compose(
         ResolvedDualTheme::from_theme_file(&file),
         DualVisualizer::of(&file),
         None,
         CoverFollow::default(),
-    )))
+    ))
 });
 
-/// Monotonic counter bumped every time the active palette changes — by
-/// `reload_theme()` (theme file edit, preset switch, color picker),
-/// `set_light_mode()` (light/dark toggle) or `set_cover_colors()` (new cover
-/// colors, about once per track; the MilkDrop palette check rides on it even
-/// when only the visualizer follows the cover). Widgets that cache theme-derived
-/// content (e.g. the boat's substituted SVG handle) snapshot this on build
-/// and rebuild when it advances. Without this counter, every new code path
-/// that mutates the active theme is a fresh chance to leave a stale cache.
-static THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
+per_thread! {
+    /// Monotonic counter bumped every time the active palette changes — by
+    /// `reload_theme()` (theme file edit, preset switch, color picker),
+    /// `set_light_mode()` (light/dark toggle) or `set_cover_colors()` (new cover
+    /// colors, about once per track; the MilkDrop palette check rides on it even
+    /// when only the visualizer follows the cover). Widgets that cache theme-derived
+    /// content (e.g. the boat's substituted SVG handle) snapshot this on build
+    /// and rebuild when it advances. Without this counter, every new code path
+    /// that mutates the active theme is a fresh chance to leave a stale cache.
+    static THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
+}
 
 /// Read the current theme generation. Pair with a stored snapshot to detect
 /// "active palette changed since I last built my cache."
@@ -472,14 +484,16 @@ pub(crate) fn set_light_mode(enabled: bool) {
     }
 }
 
-/// Crate-wide serialization guard for tests that flip process-global theme
-/// state: `set_light_mode`, the `UI_MODE` atomics (rounded mode, nav layout,
-/// track-info display, artwork column, ...), and the handler paths that
-/// persist them. The SINGLE lock for every such test family — chrome-math
-/// (`update::tests::redesign_chrome`), player-bar strip, themed-SVG + boat
-/// handle-cache, artwork-column layout, slot-count resync, the
-/// player-settings-loaded mirror tests, and the update-handler light-mode
-/// tests all take this same guard, so no two can interleave. `parking_lot`
-/// avoids std-lock poisoning if one test panics.
 #[cfg(test)]
-pub(crate) static THEME_MODE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+per_thread! {
+    /// Held by a test that sets the theme's flags: `set_light_mode`, the
+    /// `UI_MODE` atomics (rounded mode, nav layout, track-info display, artwork
+    /// column, ...) and the handler paths that persist them.
+    ///
+    /// One per thread, like the state it stands for, so it keeps no test
+    /// waiting: the look another test sets is never this one's. It was one lock
+    /// for the whole process while the flags were, and the tests spent
+    /// three quarters of their time queueing for it. The one thing they still
+    /// share is config.toml on disk (`test_helpers::ConfigFile`).
+    pub(crate) static THEME_MODE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+}

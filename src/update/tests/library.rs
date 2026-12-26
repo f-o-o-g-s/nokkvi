@@ -31,6 +31,8 @@ use crate::{
 /// isolated tempfile redb. Returns the redb path so the caller can clean
 /// up after the assertions run.
 pub(crate) async fn test_app_with_shell() -> (crate::Nokkvi, std::path::PathBuf) {
+    // The backend reads config.toml as it starts and writes every save to it.
+    crate::test_helpers::ConfigFile::hold();
     let db_path = crate::test_helpers::test_db_path("test_lane_d_library");
     let storage = StateStorage::new(db_path.clone()).expect("redb open");
     let shell = AppService::new_with_storage(storage)

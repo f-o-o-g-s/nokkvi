@@ -234,6 +234,11 @@ pub(crate) fn load_active_theme_file() -> ThemeFile {
 /// (e.g. visualizer_showcase.py --both-modes) toggle dark/light mode
 /// programmatically without user interaction.
 pub(crate) fn load_light_mode_from_config() -> bool {
+    // Without the file this test would load the mode another one is saving.
+    #[cfg(test)]
+    if !crate::test_helpers::ConfigFile::is_held() {
+        return false;
+    }
     // light_mode is now in [settings], not in the theme.
     // Read from settings directly.
     match nokkvi_data::services::toml_settings_io::read_toml_settings() {

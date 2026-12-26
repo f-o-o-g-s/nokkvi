@@ -7,14 +7,18 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use nokkvi_data::types::player_settings::{RoundedMode, TrackInfoDisplay};
 use tracing::debug;
 
-use crate::atomic_u8_enum::{AtomicU8Enum, atomic_u8_enum};
+use crate::{
+    atomic_u8_enum::{AtomicU8Enum, atomic_u8_enum},
+    per_thread::per_thread,
+};
 
 // ============================================================================
 // UI Mode Flags (grouped to avoid scattered statics)
 // ============================================================================
 
 /// All runtime-togglable UI mode flags, consolidated into one struct.
-/// Each flag uses interior atomics for thread-safe lock-free access.
+/// Each flag uses interior atomics for thread-safe lock-free access. A test
+/// build has one set per thread ([`per_thread`]).
 pub(super) struct UiModeFlags {
     /// Light/dark theme toggle
     pub(super) light_mode: AtomicBool,
@@ -33,10 +37,6 @@ pub(super) struct UiModeFlags {
     pub(super) seek_in_pane: AtomicBool,
     /// What the player does at its dock right now (`PlayerDock`
     /// discriminant, see [`player_dock`])
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the test build keeps the flag per thread")
-    )]
     pub(super) player_dock: AtomicU8,
     /// Navigation layout (`NavLayout` discriminant: Top / Side / None)
     pub(super) nav_layout: AtomicU8,
@@ -45,10 +45,6 @@ pub(super) struct UiModeFlags {
     pub(super) nav_in_pane: AtomicBool,
     /// Whether the top bar is the one line it shares with a list's toolbar
     /// right now (see [`nav_on_line`])
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the test build keeps the flag per thread")
-    )]
     pub(super) nav_on_line: AtomicBool,
     /// Navigation display (`NavDisplayMode` discriminant)
     pub(super) nav_display_mode: AtomicU8,
@@ -143,71 +139,78 @@ pub(super) struct UiModeFlags {
     pub(super) artwork_vertical_height_pct: AtomicU32,
 }
 
-pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
-    light_mode: AtomicBool::new(false),
-    // What a process holds before `apply_settings_look` runs: the launch
-    // applies config.toml's look over the shipped one before the window
-    // opens, and every settings load applies it again.
-    rounded_mode: AtomicU8::new(RoundedMode::Off as u8),
-    track_info_display: AtomicU8::new(TrackInfoDisplay::Off as u8),
-    strip_in_pane: AtomicBool::new(false),
-    player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
-    seek_in_pane: AtomicBool::new(false),
-    player_dock: AtomicU8::new(PlayerDock::Bar as u8),
-    nav_layout: AtomicU8::new(NavLayout::Top as u8),
-    nav_in_pane: AtomicBool::new(false),
-    nav_on_line: AtomicBool::new(false),
-    nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
-    // What the shipped settings load, so a test's settings load changes no
-    // height under another test.
-    slot_row_height: AtomicU8::new(SlotRowHeight::Compact as u8),
-    opacity_gradient: AtomicBool::new(true),
-    slot_text_links: AtomicBool::new(false),
-    scrollbar_visibility: AtomicU8::new(ScrollbarVisibility::Always as u8),
-    icon_set: AtomicU8::new(IconSet::Phosphor as u8),
-    horizontal_volume: AtomicBool::new(false),
-    autohide_toolbar: AtomicBool::new(false),
-    autohide_toolbar_height: AtomicU8::new(6),
-    autohide_toolbar_grip: AtomicBool::new(true),
-    autohide_collapsed_appearance: AtomicU8::new(CollapsedAppearance::Hairline as u8),
-    toolbar_style: AtomicU8::new(ToolbarStyle::Compact as u8),
-    mini_player_show_volume: AtomicBool::new(true),
-    mini_player_show_modes: AtomicBool::new(true),
-    mini_player_show_artwork: AtomicBool::new(true),
-    seekbar_style: AtomicU8::new(SeekbarStyle::Classic as u8),
-    mini_player_seekbar_style: AtomicU8::new(SeekbarStyle::MINI_PLAYER_DEFAULT as u8),
-    strip_show_title: AtomicBool::new(true),
-    strip_show_artist: AtomicBool::new(true),
-    strip_show_album: AtomicBool::new(true),
-    strip_show_format_info: AtomicBool::new(true),
-    strip_merged_mode: AtomicBool::new(false),
-    strip_click_action: AtomicU8::new(StripClickAction::GoToQueue as u8),
-    strip_show_labels: AtomicBool::new(true),
-    strip_separator: AtomicU8::new(StripSeparator::Slash as u8),
-    albums_artwork_overlay: AtomicBool::new(true),
-    artists_artwork_overlay: AtomicBool::new(true),
-    songs_artwork_overlay: AtomicBool::new(true),
-    playlists_artwork_overlay: AtomicBool::new(true),
-    artwork_column_mode: AtomicU8::new(ArtworkColumnMode::Auto as u8),
-    artwork_column_stretch_fit: AtomicU8::new(ArtworkStretchFit::Cover as u8),
-    artwork_cover: AtomicU8::new(ArtworkCover::Show as u8),
-    cover_pane_fit: AtomicU8::new(CoverPaneFit::Native as u8),
-    theater_cover_fit: AtomicU8::new(CoverPaneFit::Native as u8),
-    cover_extend_edges: AtomicBool::new(true),
-    track_artwork: AtomicU8::new(TrackArtwork::AlbumCover as u8),
-    // Initial values mirror the data-crate defaults in
-    // `nokkvi_data::types::player_settings::artwork`. `f32::to_bits` is `const`
-    // so the bit pattern is derived at compile time — no magic hex.
-    artwork_column_width_pct: AtomicU32::new(
-        nokkvi_data::types::player_settings::ARTWORK_COLUMN_WIDTH_PCT_DEFAULT.to_bits(),
-    ),
-    artwork_auto_max_pct: AtomicU32::new(
-        nokkvi_data::types::player_settings::ARTWORK_AUTO_MAX_PCT_DEFAULT.to_bits(),
-    ),
-    artwork_vertical_height_pct: AtomicU32::new(
-        nokkvi_data::types::player_settings::ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT.to_bits(),
-    ),
-};
+per_thread! {
+    pub(super) static UI_MODE: UiModeFlags = UiModeFlags::at_launch();
+}
+
+impl UiModeFlags {
+    /// What a process holds before `apply_settings_look` runs: the launch
+    /// applies config.toml's look over the shipped one before the window
+    /// opens, and every settings load applies it again.
+    const fn at_launch() -> Self {
+        Self {
+            light_mode: AtomicBool::new(false),
+            rounded_mode: AtomicU8::new(RoundedMode::Off as u8),
+            track_info_display: AtomicU8::new(TrackInfoDisplay::Off as u8),
+            strip_in_pane: AtomicBool::new(false),
+            player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
+            seek_in_pane: AtomicBool::new(false),
+            player_dock: AtomicU8::new(PlayerDock::Bar as u8),
+            nav_layout: AtomicU8::new(NavLayout::Top as u8),
+            nav_in_pane: AtomicBool::new(false),
+            nav_on_line: AtomicBool::new(false),
+            nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
+            // What the shipped settings load.
+            slot_row_height: AtomicU8::new(SlotRowHeight::Compact as u8),
+            opacity_gradient: AtomicBool::new(true),
+            slot_text_links: AtomicBool::new(false),
+            scrollbar_visibility: AtomicU8::new(ScrollbarVisibility::Always as u8),
+            icon_set: AtomicU8::new(IconSet::Phosphor as u8),
+            horizontal_volume: AtomicBool::new(false),
+            autohide_toolbar: AtomicBool::new(false),
+            autohide_toolbar_height: AtomicU8::new(6),
+            autohide_toolbar_grip: AtomicBool::new(true),
+            autohide_collapsed_appearance: AtomicU8::new(CollapsedAppearance::Hairline as u8),
+            toolbar_style: AtomicU8::new(ToolbarStyle::Compact as u8),
+            mini_player_show_volume: AtomicBool::new(true),
+            mini_player_show_modes: AtomicBool::new(true),
+            mini_player_show_artwork: AtomicBool::new(true),
+            seekbar_style: AtomicU8::new(SeekbarStyle::Classic as u8),
+            mini_player_seekbar_style: AtomicU8::new(SeekbarStyle::MINI_PLAYER_DEFAULT as u8),
+            strip_show_title: AtomicBool::new(true),
+            strip_show_artist: AtomicBool::new(true),
+            strip_show_album: AtomicBool::new(true),
+            strip_show_format_info: AtomicBool::new(true),
+            strip_merged_mode: AtomicBool::new(false),
+            strip_click_action: AtomicU8::new(StripClickAction::GoToQueue as u8),
+            strip_show_labels: AtomicBool::new(true),
+            strip_separator: AtomicU8::new(StripSeparator::Slash as u8),
+            albums_artwork_overlay: AtomicBool::new(true),
+            artists_artwork_overlay: AtomicBool::new(true),
+            songs_artwork_overlay: AtomicBool::new(true),
+            playlists_artwork_overlay: AtomicBool::new(true),
+            artwork_column_mode: AtomicU8::new(ArtworkColumnMode::Auto as u8),
+            artwork_column_stretch_fit: AtomicU8::new(ArtworkStretchFit::Cover as u8),
+            artwork_cover: AtomicU8::new(ArtworkCover::Show as u8),
+            cover_pane_fit: AtomicU8::new(CoverPaneFit::Native as u8),
+            theater_cover_fit: AtomicU8::new(CoverPaneFit::Native as u8),
+            cover_extend_edges: AtomicBool::new(true),
+            track_artwork: AtomicU8::new(TrackArtwork::AlbumCover as u8),
+            // Initial values mirror the data-crate defaults in
+            // `nokkvi_data::types::player_settings::artwork`. `f32::to_bits` is `const`
+            // so the bit pattern is derived at compile time — no magic hex.
+            artwork_column_width_pct: AtomicU32::new(
+                nokkvi_data::types::player_settings::ARTWORK_COLUMN_WIDTH_PCT_DEFAULT.to_bits(),
+            ),
+            artwork_auto_max_pct: AtomicU32::new(
+                nokkvi_data::types::player_settings::ARTWORK_AUTO_MAX_PCT_DEFAULT.to_bits(),
+            ),
+            artwork_vertical_height_pct: AtomicU32::new(
+                nokkvi_data::types::player_settings::ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT.to_bits(),
+            ),
+        }
+    }
+}
 
 atomic_u8_enum! {
     TrackInfoDisplay {
@@ -329,11 +332,6 @@ atomic_u8_enum! {
 /// What the player does at its dock right now. The room every page keeps for
 /// it (`widgets::player_bar::player_bar_reserve`) and the metadata strip it
 /// carries ([`player_bar_strip_edge`]) follow it.
-///
-/// The test build keeps it per thread (each test runs on its own): a test
-/// that lifts the bar changes every page's room, and the suite's slot-count
-/// tests read that room while the Over the Cover tests run beside them.
-#[cfg(not(test))]
 #[inline]
 pub(crate) fn player_dock() -> PlayerDock {
     PlayerDock::from_u8(UI_MODE.player_dock.load(Ordering::Relaxed))
@@ -341,28 +339,9 @@ pub(crate) fn player_dock() -> PlayerDock {
 
 /// Say what the player does at its dock. `Nokkvi::sync_bar_host` is the one
 /// caller.
-#[cfg(not(test))]
 #[inline]
 pub(crate) fn set_player_dock(dock: PlayerDock) {
     UI_MODE.player_dock.store(dock.to_u8(), Ordering::Relaxed);
-}
-
-#[cfg(test)]
-thread_local! {
-    static PLAYER_DOCK: std::cell::Cell<PlayerDock> =
-        const { std::cell::Cell::new(PlayerDock::Bar) };
-}
-
-/// [`player_dock`], per test thread.
-#[cfg(test)]
-pub(crate) fn player_dock() -> PlayerDock {
-    PLAYER_DOCK.with(std::cell::Cell::get)
-}
-
-/// [`set_player_dock`], per test thread.
-#[cfg(test)]
-pub(crate) fn set_player_dock(dock: PlayerDock) {
-    PLAYER_DOCK.with(|kept| kept.set(dock));
 }
 
 /// The edge of the player bar the strip mode puts the metadata strip on,
@@ -594,10 +573,6 @@ pub(crate) fn set_nav_in_pane(in_pane: bool) {
 /// under it (One Strip), so it is as tall as that line and the list draws no
 /// header of its own. What is drawn right now: the pane grid is measured with
 /// `Nokkvi::grid_line_pane`.
-///
-/// Like [`player_dock`], a test build keeps the flag per thread: it changes
-/// the height every page is sized by, and the tests run side by side.
-#[cfg(not(test))]
 #[inline]
 pub(crate) fn nav_on_line() -> bool {
     UI_MODE.nav_on_line.load(Ordering::Relaxed)
@@ -605,27 +580,9 @@ pub(crate) fn nav_on_line() -> bool {
 
 /// Say whether the top bar is that line. `Nokkvi::sync_nav_line` is the one
 /// caller.
-#[cfg(not(test))]
 #[inline]
 pub(crate) fn set_nav_on_line(on_line: bool) {
     UI_MODE.nav_on_line.store(on_line, Ordering::Relaxed);
-}
-
-#[cfg(test)]
-thread_local! {
-    static NAV_ON_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// [`nav_on_line`], per test thread.
-#[cfg(test)]
-pub(crate) fn nav_on_line() -> bool {
-    NAV_ON_LINE.with(std::cell::Cell::get)
-}
-
-/// [`set_nav_on_line`], per test thread.
-#[cfg(test)]
-pub(crate) fn set_nav_on_line(on_line: bool) {
-    NAV_ON_LINE.with(|flag| flag.set(on_line));
 }
 
 // ============================================================================

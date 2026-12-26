@@ -54,6 +54,50 @@ pub(crate) fn test_db_path(prefix: &str) -> std::path::PathBuf {
     path
 }
 
+/// The one config.toml the tests of a process share (`paths::TEST_DIRS`).
+///
+/// A test that saves a setting keeps the file to itself until it ends, or
+/// another one's save lands in it halfway. An app with a real backend
+/// (`tests::library::test_app_with_shell`) already holds it; a test that
+/// writes config.toml without one calls [`ConfigFile::hold`] first, and
+/// `config_writer` panics if it does not. A test that does not hold it runs
+/// on a first run's settings, not on what another one has in the file.
+///
+/// Take `sse_slot_guard` before either: two tests that take the two in
+/// opposite orders wait forever.
+pub(crate) struct ConfigFile;
+
+thread_local! {
+    /// This test's hold on [`ConfigFile`], let go as its thread ends: after
+    /// the runtime and the app, whose last saves it covers.
+    static CONFIG_FILE: std::cell::RefCell<Option<parking_lot::MutexGuard<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl ConfigFile {
+    /// Wait for the file and keep it until this test ends. Asked again, it
+    /// already has it.
+    pub(crate) fn hold() {
+        static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        CONFIG_FILE.with_borrow_mut(|held| {
+            held.get_or_insert_with(|| LOCK.lock());
+        });
+    }
+
+    /// Whether this test holds the file.
+    pub(crate) fn is_held() -> bool {
+        CONFIG_FILE.with_borrow(Option::is_some)
+    }
+
+    /// Fail a test that is about to write a file it does not hold.
+    pub(crate) fn assert_held() {
+        assert!(
+            Self::is_held(),
+            "this test writes the config.toml every test shares: call ConfigFile::hold() first"
+        );
+    }
+}
+
 /// Create a default `Nokkvi` for testing.
 /// No network calls are made; `app_service` is `None`. Its player is the bar,
 /// which every page's room is written down for here: a test of the card picks
@@ -919,9 +963,9 @@ pub(crate) fn mount<M>(
 
 /// The Full toolbar for a test that measures it; the shipped Compact (what
 /// the test binary starts on, and what every settings load of the shipped
-/// settings writes) comes back when it drops. The style is process-global:
-/// [`FullToolbar::locked`] takes `THEME_MODE_LOCK` for the guard's life,
-/// [`FullToolbar::under_held_lock`] is for a test that already holds it.
+/// settings writes) comes back when it drops. [`FullToolbar::locked`] takes
+/// `THEME_MODE_LOCK` for the guard's life, [`FullToolbar::under_held_lock`] is
+/// for a test that already holds it.
 pub(crate) struct FullToolbar {
     _lock: Option<parking_lot::MutexGuard<'static, ()>>,
 }
@@ -978,8 +1022,8 @@ pub(crate) struct Ui {
     tree: Option<Tree>,
     renderer: iced::Renderer,
     id: window::Id,
-    /// Bars and rows are measured across several events, and other tests change
-    /// their process-wide sizes. `None` where the test holds the lock itself.
+    /// `THEME_MODE_LOCK`, which the bars' and rows' sizes are under. `None`
+    /// where the test holds it itself.
     _sizes: Option<parking_lot::MutexGuard<'static, ()>>,
 }
 

@@ -113,6 +113,8 @@ pub(crate) fn update_config_value(
     value: &SettingValue,
     comment: Option<&str>,
 ) -> Result<()> {
+    #[cfg(test)]
+    crate::test_helpers::ConfigFile::assert_held();
     let config_path =
         nokkvi_data::utils::paths::get_config_path().context("Failed to get config path")?;
     edit_config_doc(&config_path, |doc| {
@@ -163,6 +165,9 @@ pub(crate) fn update_theme_color_array_entry(
 
 /// Resolve the filesystem path to the active theme file.
 fn get_active_theme_path() -> Result<std::path::PathBuf> {
+    // Both callers are about to write that file, which the tests share too.
+    #[cfg(test)]
+    crate::test_helpers::ConfigFile::assert_held();
     let name = nokkvi_data::services::theme_loader::read_theme_name_from_config();
     let themes_dir =
         nokkvi_data::utils::paths::get_themes_dir().context("Failed to get themes dir")?;
@@ -302,6 +307,7 @@ mod tests {
             utils::paths::{get_config_path, get_themes_dir},
         };
 
+        crate::test_helpers::ConfigFile::hold();
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         seed_builtin_themes().unwrap();
         let config = get_config_path().unwrap();
@@ -355,6 +361,17 @@ mod tests {
             None => std::fs::remove_file(&config).unwrap(),
         }
         std::fs::remove_file(&theme).unwrap();
+    }
+
+    /// Every test shares one config.toml. A test that saves to it without
+    /// holding it (`ConfigFile::hold`) would do so in the middle of another
+    /// one's save, and fail that one, once in a while: it fails itself.
+    #[test]
+    fn a_test_that_does_not_hold_config_toml_cannot_write_it() {
+        let elsewhere = std::thread::spawn(|| {
+            ConfigKey::app_scalar("unheld.write".to_string()).write(&SettingValue::Bool(true), None)
+        });
+        assert!(elsewhere.join().is_err(), "the write went through");
     }
 
     /// Caller discipline guard — every config-write must funnel through the

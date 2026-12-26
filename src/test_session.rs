@@ -82,7 +82,7 @@ use nokkvi_data::{
 use crate::{
     Nokkvi, View,
     app_message::Message,
-    test_helpers::{home_app, test_db_path},
+    test_helpers::{ConfigFile, home_app, test_db_path},
 };
 
 /// How long a [`Session`] waits for something before the test fails. Nothing
@@ -198,6 +198,9 @@ impl Session {
                 (404, String::new())
             }
         };
+        // The backend starts on config.toml, before it gets a file of its own
+        // below, and light mode and the theme are always saved there.
+        ConfigFile::hold();
         // Not a current-thread runtime: the decoder reads its stream in
         // `block_in_place`.
         let runtime = tokio::runtime::Builder::new_multi_thread()

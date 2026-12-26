@@ -430,6 +430,7 @@ fn settled(app: &mut Nokkvi) {
 /// own accent is on screen until the first song.
 #[test]
 fn picking_a_theme_says_what_the_album_art_still_colors() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = THEME_MODE_LOCK.lock();
     for (accent, visualizer, says) in [
         (false, false, "Applied theme: Svalbard"),

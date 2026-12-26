@@ -631,6 +631,7 @@ fn picker_nav_key_passes_through_when_picker_open() {
 
 #[test]
 fn toggle_light_mode_persists_to_settings_key() {
+    crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // Ensure a known baseline (atomic is global, so set it explicitly)
     crate::theme::set_light_mode(false);

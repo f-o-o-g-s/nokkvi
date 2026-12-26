@@ -32,6 +32,8 @@ use iced::{
     widget::text::Wrapping,
 };
 
+use crate::per_thread::per_thread;
+
 // ---------------------------------------------------------------------------
 // Animation constants
 // ---------------------------------------------------------------------------
@@ -50,8 +52,10 @@ const LOOP_GAP: f32 = 60.0;
 const MARQUEE_FRAME: std::time::Duration =
     std::time::Duration::from_millis((500.0 / SCROLL_PX_PER_SEC) as u64);
 
-/// Whether overflowing marquees scroll on their own: the transport runs.
-static MOTION: AtomicBool = AtomicBool::new(false);
+per_thread! {
+    /// Whether overflowing marquees scroll on their own: the transport runs.
+    static MOTION: AtomicBool = AtomicBool::new(false);
+}
 
 /// Let overflowing marquees scroll on their own (`true`) or only under the
 /// cursor (`false`). The root view sets it from the transport each render.

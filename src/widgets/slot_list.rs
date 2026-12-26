@@ -20,6 +20,7 @@ use iced::{
 };
 
 use crate::{
+    per_thread::per_thread,
     theme,
     widgets::{HoveredSlot, SlotListPageMessage, SlotListView},
 };
@@ -321,15 +322,19 @@ const SHIMMER_SWEEP_FRACTION: f32 = 0.45;
 const INNER_GLOW_LIGHT_LIFT: f32 = 0.55;
 const SHIMMER_LIGHT_LIFT: f32 = 0.85;
 
-/// Global breathing/shimmer phase in `0.0..1.0`, advanced by the glow layer
-/// while the transport runs and frozen while it doesn't. A process global
-/// (like the theme tokens) so a row rebuilt elsewhere in the list picks up
-/// the same phase instead of restarting its breath.
-static NOW_PLAYING_PHASE: AtomicU32 = AtomicU32::new(0);
+per_thread! {
+    /// Global breathing/shimmer phase in `0.0..1.0`, advanced by the glow layer
+    /// while the transport runs and frozen while it doesn't. A process global
+    /// (like the theme tokens) so a row rebuilt elsewhere in the list picks up
+    /// the same phase instead of restarting its breath.
+    static NOW_PLAYING_PHASE: AtomicU32 = AtomicU32::new(0);
+}
 
-/// Whether the glow breathes: the transport runs. The root view sets it each
-/// render (`set_glow_motion`).
-static GLOW_MOTION: AtomicBool = AtomicBool::new(false);
+per_thread! {
+    /// Whether the glow breathes: the transport runs. The root view sets it each
+    /// render (`set_glow_motion`).
+    static GLOW_MOTION: AtomicBool = AtomicBool::new(false);
+}
 
 /// The breath's time origin, shared by every glow layer.
 static GLOW_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
