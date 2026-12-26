@@ -188,6 +188,36 @@ tokio = { version = "1.53.3", features = ["test-util"] }
 # crate: `iced` is built on it. Keep the rev equal to `iced`'s above.
 iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71" }
 
+# The dependencies the UI tests spend their time in, optimized in test builds
+# only: drawing (tiny-skia, image), text shaping (cosmic-text, harfrust and the
+# font readers), iced's own core, the database and TOML. It takes two fifths of
+# the work out of a test run and adds about two minutes of CPU to a test build
+# from scratch. All of them ("*") gained little more for twice such a build.
+[profile.test.package.tiny-skia]
+opt-level = 2
+[profile.test.package.tiny-skia-path]
+opt-level = 2
+[profile.test.package.iced_tiny_skia]
+opt-level = 2
+[profile.test.package.iced_core]
+opt-level = 2
+[profile.test.package.image]
+opt-level = 2
+[profile.test.package.harfrust]
+opt-level = 2
+[profile.test.package.read-fonts]
+opt-level = 2
+[profile.test.package.skrifa]
+opt-level = 2
+[profile.test.package.cosmic-text]
+opt-level = 2
+[profile.test.package.redb]
+opt-level = 2
+[profile.test.package.toml_parser]
+opt-level = 2
+[profile.test.package.toml]
+opt-level = 2
+
 # wgpu-core 30.0.1 with one fix, from the project's fork of gfx-rs/wgpu (branch
 # nokkvi-v30-configure: the `wgpu-core-v30.0.1` tag plus two commits). Reconfiguring the window's
 # surface (a resize, fullscreen) while another thread submits GPU work (a MilkDrop preset build,
