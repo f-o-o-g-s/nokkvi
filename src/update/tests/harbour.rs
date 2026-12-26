@@ -4511,3 +4511,40 @@ fn the_first_instant_mix_seed_warms_its_thumbnail_with_the_shelves() {
         "the panel previews the first seed only, and needs its thumbnail until the cover lands"
     );
 }
+
+/// Each shelf is filled from the list it is named for.
+#[test]
+fn a_loaded_harbour_fills_each_shelf_from_its_own_list() {
+    use crate::{Message, test_session::Session};
+
+    // One row for each list, named after the order it was asked in.
+    let mut session = Session::answering(|request| {
+        let order = request.param("_sort")?;
+        ["/api/song", "/api/album", "/api/artist"]
+            .contains(&request.path.as_str())
+            .then(|| {
+                let row = serde_json::json!([{
+                    "id": order, "name": order, "title": order,
+                    "playDate": "2026-12-01T12:00:00Z",
+                }]);
+                row.to_string()
+            })
+    });
+
+    session.follow(Message::LoadHarbour);
+
+    let harbour = &session.app.harbour;
+    assert!(!harbour.shelves_loading, "the load ended");
+    let songs = |shelf: &[nokkvi_data::types::song::Song]| -> Vec<String> {
+        shelf.iter().map(|song| song.id.clone()).collect()
+    };
+    let albums = |shelf: &[nokkvi_data::backend::albums::AlbumUIViewData]| -> Vec<String> {
+        shelf.iter().map(|album| album.id.clone()).collect()
+    };
+    assert_eq!(songs(&harbour.recently_played), ["playDate"]);
+    assert_eq!(songs(&harbour.most_played_songs), ["playCount"]);
+    assert_eq!(albums(&harbour.recently_added), ["recently_added"]);
+    assert_eq!(albums(&harbour.most_played_albums), ["play_count"]);
+    let artists: Vec<_> = harbour.most_played_artists.iter().map(|a| &a.id).collect();
+    assert_eq!(artists, ["play_count"]);
+}

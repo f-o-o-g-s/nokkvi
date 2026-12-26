@@ -1014,3 +1014,51 @@ fn a_quick_add_landing_after_logout_starts_nothing() {
     assert_eq!(app.playlist_appends.running_ticket("pl1"), None);
     assert!(app.playlist_appends.waiting("pl1").is_empty());
 }
+
+/// Remove from Playlist takes out the song that was clicked. When the songs
+/// moved on the server since, another one stands at that place: nothing is
+/// removed.
+#[test]
+fn remove_from_playlist_takes_no_other_song_than_the_one_clicked() {
+    use nokkvi_data::services::api::test_server::subsonic_ok;
+
+    use crate::test_session::Session;
+
+    for (on_the_server, stands) in [(["s1", "s2", "s3"], true), (["s3", "s1", "s2"], false)] {
+        let mut session = Session::answering(move |request| {
+            if request.path == "/rest/getPlaylist" {
+                let songs = on_the_server
+                    .map(|id| format!(r#"{{"id":"{id}","title":"{id}","duration":100}}"#))
+                    .join(",");
+                let playlist = format!(r#""playlist":{{"id":"pl1","name":"P","entry":[{songs}]}}"#);
+                return Some(subsonic_ok(&playlist));
+            }
+            // Navidrome echoes the position it removed.
+            (request.method == "DELETE").then(|| r#"{"id":"3"}"#.to_owned())
+        });
+        seed_expanded_playlist(&mut session.app, false);
+
+        let clicked = LibraryContextEntry::RemoveFromPlaylist;
+        let sent = session.send(Message::Playlists(
+            views::PlaylistsMessage::ContextMenuAction(3, clicked),
+        ));
+
+        let removed = sent.iter().find_map(|message| match message {
+            Message::Playlists(views::PlaylistsMessage::TrackRemovalSettled {
+                removed, ..
+            }) => Some(*removed),
+            _ => None,
+        });
+        assert_eq!(removed, Some(stands), "{on_the_server:?}: {sent:?}");
+        let deleted: Vec<_> = session
+            .server
+            .requests()
+            .iter()
+            .filter(|request| request.method == "DELETE")
+            .map(|request| (request.path.clone(), request.param("id")))
+            .collect();
+        let the_third = ("/api/playlist/pl1/tracks".to_owned(), Some("3".to_owned()));
+        let expected = if stands { vec![the_third] } else { Vec::new() };
+        assert_eq!(deleted, expected, "{on_the_server:?}");
+    }
+}

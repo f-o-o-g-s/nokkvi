@@ -2613,3 +2613,51 @@ fn right_and_left_step_a_rules_condition_forward_and_back() {
     let _ = app.update(Message::RulesEditor(R::CycleCell { forward: false }));
     assert_eq!(condition(&app), first);
 }
+
+/// Save looks at the playlist on the server first: what someone else changed
+/// since it was opened is not overwritten, and an untouched one is saved.
+#[test]
+fn saving_rules_someone_else_changed_overwrites_nothing() {
+    use crate::test_session::Session;
+
+    for (server_name, changed) in [("Loved", false), ("Renamed elsewhere", true)] {
+        let mut session = Session::answering(move |request| {
+            (request.path == "/api/playlist/sp1").then(|| {
+                let mut held = serde_json::json!({
+                    "id": "sp1", "name": server_name, "comment": "", "public": true,
+                });
+                held["rules"] = smart_row("sp1", "Loved", "user-9").rules.expect("rules");
+                held.to_string()
+            })
+        });
+        session.app.rules_editor.caps_state =
+            CapsState::Fetched(ServerCaps::from_version_str("0.63.2"));
+        session.app.session_user_id = "user-9".into();
+        session
+            .app
+            .library
+            .playlists
+            .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
+        session.send(Message::SplitView(SplitViewMessage::EnterRulesMode {
+            target: RulesEntryTarget::Edit {
+                playlist_id: "sp1".into(),
+            },
+        }));
+
+        let sent = session.send(Message::RulesEditor(R::Save));
+
+        let conflict = sent
+            .iter()
+            .any(|m| matches!(m, Message::RulesEditor(R::SaveConflict)));
+        let completed = sent
+            .iter()
+            .any(|m| matches!(m, Message::RulesEditor(R::SaveCompleted { .. })));
+        assert_eq!((conflict, completed), (changed, !changed), "{sent:?}");
+        let written = session
+            .server
+            .requests()
+            .iter()
+            .any(|request| request.is("PUT", "/api/playlist/sp1"));
+        assert_eq!(written, !changed, "{server_name}");
+    }
+}
