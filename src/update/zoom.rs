@@ -92,6 +92,7 @@ impl Nokkvi {
     pub(crate) fn zoom_to(&mut self, factor: f32) -> Task<Message> {
         let previous = self.ui_scale();
         let next = settle_ui_scale(factor);
+        self.settings_page.drop_shown_value();
         self.settings.ui_scale = next;
         let resized = self.ui_scale_changed(previous);
         self.toast_info(format!("Interface Scale: {}%", ui_scale_percent(next)));

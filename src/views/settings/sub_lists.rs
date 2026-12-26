@@ -373,7 +373,7 @@ impl SettingsPage {
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
             | SettingsMessage::EditSetValue(..)
-            | SettingsMessage::EditSetFraction(_)
+            | SettingsMessage::SliderDrag(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HotkeyCaptured(..)
             | SettingsMessage::SubListSearchChanged(_)
@@ -443,7 +443,7 @@ impl SettingsPage {
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
             | SettingsMessage::EditSetValue(..)
-            | SettingsMessage::EditSetFraction(_)
+            | SettingsMessage::SliderDrag(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HexInputChanged(_)
             | SettingsMessage::HexInputSubmit
@@ -519,7 +519,7 @@ impl SettingsPage {
             SettingsMessage::EditLeft
             | SettingsMessage::EditRight
             | SettingsMessage::EditSetValue(..)
-            | SettingsMessage::EditSetFraction(_)
+            | SettingsMessage::SliderDrag(_)
             | SettingsMessage::ResetToDefault
             | SettingsMessage::HexInputChanged(_)
             | SettingsMessage::HexInputSubmit

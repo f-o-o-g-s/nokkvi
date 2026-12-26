@@ -11,7 +11,7 @@ use iced::{
 };
 
 use super::{
-    NumberBox, SettingsMessage, ThemeRow,
+    HeldSlider, NumberBox, SettingsMessage, ThemeRow,
     items::{SettingItem, SettingValue},
 };
 use crate::{
@@ -376,9 +376,7 @@ fn render_value_display<'a>(
     font_size: f32,
     style: &slot_list::SlotListSlotStyle,
     ctx: &SlotRenderContext<'_>,
-    is_editing: bool,
-    hex_input: &str,
-    number_box: Option<&NumberBox>,
+    state: DetailRowState<'_>,
 ) -> Element<'a, SettingsMessage> {
     let is_center = ctx.is_center;
     let opacity = ctx.opacity;
@@ -389,12 +387,12 @@ fn render_value_display<'a>(
         }
 
         SettingValue::HexColor(hex) => {
-            if is_editing {
+            if state.is_editing {
                 // Inline text input for hex editing in the main slot list. The
                 // editor still uses its own (square) preview swatch; design
                 // parity for the editor surface is handled in `render_hex_editor`.
                 let swatch_size = (font_size * 1.2).clamp(12.0, 20.0);
-                render_hex_editor(hex_input, font_size, swatch_size)
+                render_hex_editor(state.hex_input, font_size, swatch_size)
             } else {
                 render_hex_value_chip(hex, font_size, is_center, opacity, style.subtext_color)
             }
@@ -426,7 +424,7 @@ fn render_value_display<'a>(
             // Numeric rows pin the badge to a fixed width so 7 / 0.77 / 22050 Hz
             // line up across rows; Text rows keep shrink-to-content.
             if value.is_incrementable() {
-                render_number_box(value, number_box, ctx, font_size)
+                render_number_box(value, state.number_box, ctx, font_size)
             } else {
                 render_badge(value.display(), font_size, is_center, opacity)
             }
@@ -436,7 +434,14 @@ fn render_value_display<'a>(
     // Show chevron arrows + mini-slider for numeric values only.
     // Bool / Enum / ToggleSet use chip widgets instead.
     if value.is_incrementable() {
-        render_numeric_row(value, value_widget, font_size, is_center, opacity)
+        render_numeric_row(
+            value,
+            value_widget,
+            font_size,
+            is_center,
+            opacity,
+            state.held_slider.is_some(),
+        )
     } else {
         value_widget
     }
@@ -453,6 +458,7 @@ fn render_numeric_row<'a>(
     font_size: f32,
     is_center: bool,
     opacity: f32,
+    held: bool,
 ) -> Element<'a, SettingsMessage> {
     let eff_opacity = if is_center { 1.0 } else { opacity };
 
@@ -472,7 +478,7 @@ fn render_numeric_row<'a>(
     );
 
     let track: Option<Element<'a, SettingsMessage>> = numeric_normalized_fraction(value)
-        .map(|frac| numeric_slider_track(frac, is_center, eff_opacity));
+        .map(|frac| numeric_slider_track(frac, is_center, eff_opacity, held));
 
     let mut layout = row![
         left_arrow,
@@ -556,10 +562,12 @@ fn numeric_slider_track<'a>(
     fraction: f32,
     is_center: bool,
     eff_opacity: f32,
+    held: bool,
 ) -> Element<'a, SettingsMessage> {
-    crate::widgets::settings_slider::SettingsSlider::new(fraction, SettingsMessage::EditSetFraction)
+    crate::widgets::settings_slider::SettingsSlider::new(fraction, SettingsMessage::SliderDrag)
         .width(Length::Fixed(NUMERIC_TRACK_WIDTH))
         .enabled(is_center)
+        .held(held)
         .opacity(eff_opacity)
         .boxed()
 }
@@ -1352,6 +1360,8 @@ pub(crate) struct DetailRowState<'s> {
     pub(crate) hex_input: &'s str,
     /// The row's number box while it is open.
     pub(crate) number_box: Option<&'s NumberBox>,
+    /// The row's slider while the pointer holds it.
+    pub(crate) held_slider: Option<&'s HeldSlider>,
     pub(crate) toggle_cursor: Option<usize>,
     pub(crate) conflict_text: Option<&'s str>,
     /// Search-match ranges to highlight in the label.
@@ -1370,11 +1380,11 @@ pub(crate) fn render_detail_row<'a>(
         is_focused,
         is_editing,
         is_capturing,
-        hex_input,
-        number_box,
+        held_slider,
         toggle_cursor,
         conflict_text,
         match_spans,
+        ..
     } = state;
     let label_size = 13.0;
     let help_size = 11.0;
@@ -1450,15 +1460,10 @@ pub(crate) fn render_detail_row<'a>(
         .align_y(Alignment::Center);
 
     let show_hint = item_needs_enter_hint(item) && is_focused && !is_editing && !is_capturing;
-    let value_widget = render_value_display(
-        &item.value,
-        value_size,
-        &style,
-        &ctx,
-        is_editing,
-        hex_input,
-        number_box,
-    );
+    let shown = held_slider
+        .and_then(HeldSlider::shown)
+        .unwrap_or(&item.value);
+    let value_widget = render_value_display(shown, value_size, &style, &ctx, state);
     let value_block: Element<'a, SettingsMessage> = if show_hint {
         row![
             value_widget,
@@ -1620,6 +1625,7 @@ mod tests {
             is_theme_key: false,
             needs_enter_hint: false,
             on_activate: None,
+            applies_on_release: false,
         }
     }
 

@@ -587,6 +587,21 @@ pub(crate) fn press<M>(
     send(renderer, element, max, &click, at)
 }
 
+/// A left press the window's [`PressShield`] holds back, with its
+/// `CrossPaneDragMessage::Pressed` still to come.
+///
+/// [`PressShield`]: crate::widgets::press_shield::PressShield
+pub(crate) async fn press_held_back() {
+    use iced::Widget as _;
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let shield = crate::widgets::press_shield::PressShield::new(Some(until));
+    let renderer = software_renderer().await;
+    let size = iced::Size::new(80.0, 24.0);
+    let pressed = press::<()>(&renderer, shield.boxed(), size, (10.0, 10.0));
+    assert!(pressed.captured);
+}
+
 /// What a click, the left button down and up again at `(x, y)`, sends from
 /// `element`, laid out in at most `max`.
 pub(crate) fn click<M>(

@@ -198,12 +198,33 @@ impl Nokkvi {
     /// looks open. Runs after every message, since each of those comes by many
     /// routes. A dialog over the page keeps the box as it is for the way back.
     pub(crate) fn settle_number_box(&mut self) -> Option<Task<Message>> {
-        let keys_elsewhere = self.current_view != crate::View::Settings
+        (self.keys_off_settings() && self.settings_page.open_number_box().is_some())
+            .then(|| self.leave_number_box())
+    }
+
+    /// Whether the keyboard steers something other than the Settings page: a
+    /// menu, the tab highlight, Theater Mode or another view.
+    fn keys_off_settings(&self) -> bool {
+        self.current_view != crate::View::Settings
             || self.open_menu.is_some()
             || self.nav_focus.is_some()
-            || self.theater.active;
-        (keys_elsewhere && self.settings_page.open_number_box().is_some())
-            .then(|| self.leave_number_box())
+            || self.theater.active
+    }
+
+    /// Drop the drag of a Settings slider that will not come to its release:
+    /// what [`Self::settle_number_box`] closes a box for, a dialog over the
+    /// page, the window hidden to the tray, or a row no longer edited. Runs
+    /// after every message for the same reason, so a value only shown so far is
+    /// never applied by a button that comes up later.
+    pub(crate) fn settle_held_slider(&mut self) {
+        if self.settings_page.held_slider().is_none() {
+            return;
+        }
+        let elsewhere = self.keys_off_settings()
+            || self.screen != crate::Screen::Home
+            || self.tray_window_hidden
+            || self.top_modal().is_some();
+        self.settings_page.settle_held_slider(elsewhere);
     }
 
     /// Save what is typed in an open number box and close it, as a text field
@@ -240,7 +261,7 @@ impl Nokkvi {
     /// write to its typed handler (general dispatch chain, WriteConfig,
     /// hotkeys, presets, logout).
     pub(crate) fn handle_settings(&mut self, msg: crate::views::SettingsMessage) -> Task<Message> {
-        use crate::views::SettingsMessage;
+        use crate::{views::SettingsMessage, widgets::settings_slider::SliderDrag};
 
         // A click elsewhere, a step or another row: the number typed so far is
         // saved before the message has its turn, as a field left would be.
@@ -328,16 +349,19 @@ impl Nokkvi {
             self.settings_page.config_dirty = false;
         }
         let had_box = self.settings_page.open_number_box().is_some();
-        // Enter on a typed Interface Scale lays the rows out anew, and the one
-        // being typed on could end up below the window.
-        let scale_before =
-            (had_box && matches!(msg, SettingsMessage::EditActivate)).then(|| self.ui_scale());
+        let slider_pressed = matches!(msg, SettingsMessage::SliderDrag(SliderDrag::Pressed(_)));
+        // Enter on a typed Interface Scale, or its slider let go, lays the rows
+        // out anew, and the one being edited could end up below the window.
+        let scale_before = ((had_box && matches!(msg, SettingsMessage::EditActivate))
+            || matches!(msg, SettingsMessage::SliderDrag(SliderDrag::Released)))
+        .then(|| self.ui_scale());
         let action = self.settings_page.update(msg, &data);
         // A box opened with Enter from the search field takes the keyboard
         // from it, or the digits go on into the search.
         let box_takes_keys = !had_box && self.settings_page.open_number_box().is_some();
-        if box_takes_keys {
-            // The click that opens it ends these too, one message later.
+        if box_takes_keys || slider_pressed {
+            // The click that opens it, or holds the slider, ends these too, one
+            // message later.
             self.nav_focus = None;
             self.open_menu = None;
         }

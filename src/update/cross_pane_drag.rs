@@ -124,6 +124,10 @@ impl Nokkvi {
     ) -> Task<Message> {
         match msg {
             CrossPaneDragMessage::Pressed => {
+                // Nothing in the window got this press, and nothing here does.
+                if crate::widgets::press_shield::take_held_back() {
+                    return Task::none();
+                }
                 // Any left click ends keyboard focus on the nav bar (a click on
                 // a tab switches the view, which clears it too).
                 self.nav_focus = None;

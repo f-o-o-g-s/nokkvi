@@ -13,6 +13,7 @@ use crate::{
     },
     test_helpers::*,
     views::settings::{SettingsMessage, items::SettingsEntry},
+    widgets::settings_slider::SliderDrag,
 };
 
 const SCALE: &str = "general.ui_scale";
@@ -277,9 +278,16 @@ fn the_rows_own_step_and_slider_leave_the_box_open() {
     assert!(stepped != "125 Hz" && stepped.starts_with('1'), "{stepped}");
 
     // The slider answers the press, and every move after it.
-    let _ = app.update(Message::Settings(SettingsMessage::EditSetFraction(0.4)));
+    let _ = app.update(Message::Settings(SettingsMessage::SliderDrag(
+        SliderDrag::Pressed(0.4),
+    )));
     let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
-    let _ = app.update(Message::Settings(SettingsMessage::EditSetFraction(0.5)));
+    let _ = app.update(Message::Settings(SettingsMessage::SliderDrag(
+        SliderDrag::Moved(0.5),
+    )));
+    let _ = app.update(Message::Settings(SettingsMessage::SliderDrag(
+        SliderDrag::Released,
+    )));
     release(&mut app);
     type_in(&mut app, "60");
     assert_eq!(typed(&app), Some(Some("60")));
@@ -287,6 +295,25 @@ fn the_rows_own_step_and_slider_leave_the_box_open() {
     // The next click elsewhere still leaves it.
     click(&mut app, None);
     assert_eq!((shown(&app, TWO[0]).as_str(), typed(&app)), ("60 Hz", None));
+}
+
+/// The second click of a double click that rescaled the window is held back
+/// wherever it lands, so it leaves no box: the digits typed next ran as
+/// hotkeys.
+#[tokio::test]
+async fn a_click_held_back_leaves_the_box_open() {
+    let (mut app, [first, _]) = on_two_numbers();
+    click_box(&mut app, first);
+    press_held_back().await;
+    click(&mut app, None);
+    type_in(&mut app, "125");
+    assert_eq!(typed(&app), Some(Some("125")));
+    // The next click is one of its own.
+    click(&mut app, None);
+    assert_eq!(
+        (shown(&app, TWO[0]).as_str(), typed(&app)),
+        ("125 Hz", None)
+    );
 }
 
 /// The one click that drops the number, as Escape does.
@@ -417,6 +444,7 @@ async fn the_drawn_box_opens_on_the_first_click() {
             is_capturing: false,
             hex_input: "",
             number_box: None,
+            held_slider: None,
             toggle_cursor: None,
             conflict_text: None,
             match_spans: None,
@@ -458,7 +486,7 @@ async fn the_drawn_box_opens_on_the_first_click() {
                 said if is_focused
                     && said
                         .iter()
-                        .all(|m| matches!(m, SettingsMessage::EditSetFraction(_))) => {}
+                        .all(|m| matches!(m, SettingsMessage::SliderDrag(_))) => {}
                 other => panic!("at {x}, focused {is_focused}: {other:?}"),
             }
         }

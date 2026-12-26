@@ -487,6 +487,7 @@ impl SettingsPage {
         let conflict_text_owned = self.conflict_label.as_ref().map(|(s, _)| s.clone());
         let hex_input_owned = self.hex_input.clone();
         let number_box = self.open_number_box();
+        let held_slider = self.held_slider();
         let toggle_cursor = self.toggle_cursor;
 
         let sections = compute_section_index(entries);
@@ -535,6 +536,7 @@ impl SettingsPage {
                                 ""
                             },
                             number_box: number_box.filter(|_| is_editing),
+                            held_slider: held_slider.filter(|_| is_editing),
                             toggle_cursor,
                             conflict_text,
                             match_spans: match_spans.as_deref(),

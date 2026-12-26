@@ -2331,7 +2331,10 @@ impl Nokkvi {
 
     /// Wrap a base view with global overlays (modals, toasts, dialogs)
     fn wrap_with_global_overlays<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
-        let mut stack = Stack::new().push(base);
+        // Over all of the page and under the modals, holding nothing back most
+        // of the time. Always there, for the modals' sake (see below).
+        let shield = widgets::press_shield::PressShield::new(self.settings_page.presses_held_until);
+        let mut stack = Stack::new().push(base).push(shield.boxed());
 
         // Modals bottom-up, so the top of `ActiveModal::STACK` draws last, on
         // top: what the user sees on top is what Escape and the keys reach

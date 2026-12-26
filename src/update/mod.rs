@@ -201,6 +201,7 @@ impl Nokkvi {
         if let Some(number) = self.settle_number_box() {
             task = Task::batch([task, number]);
         }
+        self.settle_held_slider();
         if self.card_takes_more_room() {
             // The first count after the message is the one that sees the
             // lists get shorter.

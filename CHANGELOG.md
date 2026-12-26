@@ -110,6 +110,7 @@ All notable changes to this project will be documented in this file.
 - Shuffle, Repeat and the ⋮ on the Now Playing card now say what they are when pointed at, like the player bar's buttons.
 - Harbour's header counts the rows you see instead of the songs and albums behind them.
 - Typing a number at a row in Settings no longer opens other views, where pressing Enter could replace your queue.
+- Dragging the Interface Scale slider no longer runs off to 50% or 200%; the window takes the size you stop at when you let go.
 
 ### Removed
 

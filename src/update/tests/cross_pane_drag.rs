@@ -40,8 +40,8 @@
 use crate::{
     test_helpers::{
         albums_indexed, artists_indexed, expand_albums_with, expand_artists_with,
-        expand_genres_with, genres_indexed, make_album, make_queue_song, make_song, seed_albums,
-        seed_artists, seed_genres, test_app,
+        expand_genres_with, genres_indexed, make_album, make_queue_song, make_song,
+        press_held_back, seed_albums, seed_artists, seed_genres, test_app,
     },
     views,
     widgets::{HoveredSlot, SlotListPageMessage},
@@ -525,6 +525,32 @@ fn press_resolves_from_browser_hovered_item_index() {
         "press origin must be recorded so the threshold check in \
          handle_cross_pane_drag_moved can activate the drag"
     );
+}
+
+/// The window held the press back (the second click of a double click that
+/// rescaled it), so no widget had it, and the root hears it all the same: no
+/// row is picked up and the Now Playing card is not held.
+#[tokio::test]
+async fn a_press_held_back_picks_up_no_row() {
+    use crate::app_message::CrossPaneDragMessage;
+
+    let mut app = test_app();
+    app.library
+        .songs
+        .set_from_vec(vec![make_song("s0", "Song 0", "ar")]);
+    open_browsing_panel(&mut app, views::BrowsingView::Songs);
+    app.songs_page.common.slot_list.hovered_slot = Some(songs_hover(&app, 0, 0));
+    app.card_hold.over = true;
+
+    press_held_back().await;
+    let _ = app.handle_cross_pane_drag_message(CrossPaneDragMessage::Pressed);
+    assert!(app.cross_pane_drag.press_origin.is_none());
+    assert!(!app.card_hold.pressed);
+
+    // The next press is one of its own.
+    let _ = app.handle_cross_pane_drag_message(CrossPaneDragMessage::Pressed);
+    assert!(app.cross_pane_drag.press_origin.is_some());
+    assert!(app.card_hold.pressed);
 }
 
 #[test]

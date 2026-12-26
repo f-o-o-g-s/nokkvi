@@ -187,7 +187,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             label: "Font & Icons",
             icon: FONT,
         },
-        macro_rows.take("general.ui_scale"),
+        macro_rows.take("general.ui_scale").with_apply_on_release(),
         SettingItem::text(
             SettingMeta::new("font_family", "Font Family", "Font & Icons")
                 .with_subtitle("Enter to browse installed fonts"),

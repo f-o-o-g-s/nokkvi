@@ -98,7 +98,8 @@ impl SettingsPage {
 
     /// Whether `msg` takes the keyboard off an unsaved number or steps on from
     /// it, so that the number is saved first. Escape and the Esc pill drop it,
-    /// Delete gives the default instead, and Enter saves it by itself.
+    /// Delete gives the default instead, a press on the row's slider the
+    /// slider's value, and Enter saves it by itself.
     pub(crate) fn saves_number_first(&self, msg: &SettingsMessage) -> bool {
         self.number_box_unsaved()
             && match msg {
@@ -110,7 +111,6 @@ impl SettingsPage {
                 | SettingsMessage::EditLeft
                 | SettingsMessage::EditRight
                 | SettingsMessage::EditSetValue(..)
-                | SettingsMessage::EditSetFraction(_)
                 | SettingsMessage::ToggleSetToggle(..)
                 | SettingsMessage::SearchChanged(_)
                 | SettingsMessage::ToggleSearch
@@ -125,6 +125,7 @@ impl SettingsPage {
                 | SettingsMessage::Escape
                 | SettingsMessage::Leave
                 | SettingsMessage::ResetToDefault
+                | SettingsMessage::SliderDrag(_)
                 | SettingsMessage::HexInputChanged(_)
                 | SettingsMessage::HexInputSubmit
                 | SettingsMessage::HotkeyCaptured(..)

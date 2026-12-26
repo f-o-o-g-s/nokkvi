@@ -47,6 +47,7 @@ pub(crate) mod player_bar;
 pub(crate) mod player_modes_menu;
 pub(crate) mod pointer_gate;
 pub(crate) mod press_first;
+pub(crate) mod press_shield;
 pub(crate) mod rating_stars;
 pub(crate) mod scaled;
 pub(crate) mod scroll_indicator;

@@ -3,17 +3,11 @@
 //! [`progress_bar.rs`](super::progress_bar) so the seek bar and the settings
 //! sliders read as the same widget family.
 //!
-//! Interaction (only active when `enabled`):
-//! - Click on track → emits the fraction under the cursor.
-//! - Click + drag → emits a fresh fraction on every cursor move.
-//! - Pointer release ends the drag.
-//!
-//! The widget emits a fraction in `[0.0, 1.0]`; the settings update handler
-//! maps it to the centered item's value via [`SettingValue::set_fraction`].
+//! Interaction (only active when `enabled`): the slider says what the pointer
+//! does ([`SliderDrag`]), every move of a drag included, and the settings page
+//! decides what comes of it (`SettingsPage::drag_slider`).
 //! Clicks outside the visible bounds are *not* captured, so the surrounding
 //! row-button still receives them and can focus the row.
-//!
-//! [`SettingValue::set_fraction`]: nokkvi_data::types::setting_value::SettingValue::set_fraction
 
 use iced::{
     Color, Event, Length, Point, Rectangle, Size, Theme,
@@ -23,7 +17,7 @@ use iced::{
         renderer,
         widget::{self, Widget},
     },
-    mouse, touch,
+    mouse, touch, window,
 };
 
 use crate::widgets::slider_drag::{self, Axis, SliderDragState};
@@ -39,29 +33,44 @@ pub(crate) struct State {
     drag: SliderDragState,
 }
 
-/// Draggable settings slider. Emits a fraction in `[0.0, 1.0]`.
+/// What the pointer does on the slider. A fraction is the one under it, in
+/// `[0.0, 1.0]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SliderDrag {
+    /// The button went down on the slider.
+    Pressed(f32),
+    /// The pointer moved with the button down, wherever it is by now.
+    Moved(f32),
+    /// The button came up, wherever the pointer is by now.
+    Released,
+    /// The drag ended with no release to come.
+    Lost,
+}
+
+/// Draggable settings slider. Says what the pointer does as a [`SliderDrag`].
 pub(crate) struct SettingsSlider<'a, Message> {
     fraction: f32,
-    on_change: Box<dyn Fn(f32) -> Message + 'a>,
+    on_drag: Box<dyn Fn(SliderDrag) -> Message + 'a>,
     width: Length,
     height: f32,
     enabled: bool,
+    held: bool,
     opacity: f32,
 }
 
 impl<'a, Message> SettingsSlider<'a, Message> {
-    /// Build a slider showing `fraction` (clamped to `[0.0, 1.0]`). `on_change`
-    /// receives a fresh fraction on click + every drag tick.
-    pub(crate) fn new<F>(fraction: f32, on_change: F) -> Self
+    /// Build a slider showing `fraction` (clamped to `[0.0, 1.0]`).
+    pub(crate) fn new<F>(fraction: f32, on_drag: F) -> Self
     where
-        F: 'a + Fn(f32) -> Message,
+        F: 'a + Fn(SliderDrag) -> Message,
     {
         Self {
             fraction: fraction.clamp(0.0, 1.0),
-            on_change: Box::new(on_change),
+            on_drag: Box::new(on_drag),
             width: Length::Fill,
             height: 22.0,
             enabled: true,
+            held: false,
             opacity: 1.0,
         }
     }
@@ -80,6 +89,15 @@ impl<'a, Message> SettingsSlider<'a, Message> {
         self
     }
 
+    /// Whether the page counts this slider as held by the pointer. One that is
+    /// held and never had the press was built anew under it: iced tells the rows
+    /// apart by their place, and a row came or went above this one (an edit of
+    /// config.toml). The release would pass it by, so it says the drag is lost.
+    pub(crate) fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
     /// Multiply every drawn color's alpha by this value. Used by the settings
     /// detail pane to dim non-focused rows.
     pub(crate) fn opacity(mut self, opacity: f32) -> Self {
@@ -87,10 +105,11 @@ impl<'a, Message> SettingsSlider<'a, Message> {
         self
     }
 
-    /// Project a screen X to a fraction within the widget's drag track.
-    fn fraction_at(cursor_x: f32, bounds: Rectangle) -> f32 {
+    /// Project a screen X to a fraction within the widget's drag track. `None`
+    /// where a narrow window left the handle no room to travel: no spot there is
+    /// a value.
+    fn fraction_at(cursor_x: f32, bounds: Rectangle) -> Option<f32> {
         slider_drag::project_fraction(cursor_x, bounds, HANDLE_SIZE, Axis::Horizontal)
-            .unwrap_or(0.0)
     }
 }
 
@@ -131,19 +150,24 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for SettingsSlider<'
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        let state = tree.state.downcast_mut::<State>();
         if !self.enabled {
+            // The focus left the row mid-drag, and the drag with it.
+            state.drag = SliderDragState::default();
             return;
         }
-
-        let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
+        if self.held && !state.drag.is_dragging() {
+            shell.publish((self.on_drag)(SliderDrag::Lost));
+        }
 
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
-                if let Some(cursor_position) = cursor.position_over(bounds) {
-                    let frac = Self::fraction_at(cursor_position.x, bounds);
-                    shell.publish((self.on_change)(state.drag.press(frac)));
+                if let Some(cursor_position) = cursor.position_over(bounds)
+                    && let Some(frac) = Self::fraction_at(cursor_position.x, bounds)
+                {
+                    shell.publish((self.on_drag)(SliderDrag::Pressed(state.drag.press(frac))));
                     shell.capture_event();
                     shell.request_redraw();
                 }
@@ -153,24 +177,37 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for SettingsSlider<'
                 if state.drag.is_dragging() =>
             {
                 // Every move already published (0.0 threshold), so the
-                // trailing release never re-publishes. Unlike the volume/EQ
-                // sliders, settings captures + redraws on release.
+                // trailing release has no value left to say. Unlike the
+                // volume/EQ sliders, settings captures + redraws on release.
                 let _ = state.drag.release(0.0);
+                let lost = matches!(event, Event::Touch(touch::Event::FingerLost { .. }));
+                shell.publish((self.on_drag)(if lost {
+                    SliderDrag::Lost
+                } else {
+                    SliderDrag::Released
+                }));
                 shell.capture_event();
+                shell.request_redraw();
+            }
+            // Another window came up mid-drag: the release may never get here.
+            Event::Window(window::Event::Unfocused) if state.drag.is_dragging() => {
+                let _ = state.drag.release(0.0);
+                shell.publish((self.on_drag)(SliderDrag::Lost));
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. })
             | Event::Touch(touch::Event::FingerMoved { .. }) => {
-                // A drag goes on over what lies above the row: iced lifts the
-                // cursor off everything under a layer it is over, and the
-                // step button beside the track is in one.
+                // A drag goes on wherever the pointer is. iced takes the cursor
+                // from everything under a layer it is over (the step button
+                // beside the track is in one) and from a list it has left.
                 if state.drag.is_dragging()
-                    && let Some(Point { x, .. }) = cursor.land().position()
+                    && let Some(Point { x, .. }) = cursor.observe().position()
                 {
-                    let frac = Self::fraction_at(x, bounds);
                     // 0.0 threshold → publish every move (no throttle).
-                    if let Some(value) = state.drag.drag(frac, 0.0) {
-                        shell.publish((self.on_change)(value));
+                    if let Some(frac) = Self::fraction_at(x, bounds)
+                        && let Some(value) = state.drag.drag(frac, 0.0)
+                    {
+                        shell.publish((self.on_drag)(SliderDrag::Moved(value)));
                     }
                     shell.capture_event();
                     shell.request_redraw();

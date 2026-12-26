@@ -147,6 +147,7 @@ async fn every_drawn_chip_answers_the_first_click() {
                 is_capturing: false,
                 hex_input: "",
                 number_box: None,
+                held_slider: None,
                 toggle_cursor: None,
                 conflict_text: None,
                 match_spans: None,

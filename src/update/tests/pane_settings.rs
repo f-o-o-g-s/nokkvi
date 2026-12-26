@@ -169,7 +169,7 @@ fn strip_pane_settings(app: &crate::Nokkvi, is_radio: bool) -> Vec<PanelMenuEntr
 /// which locks the settings with `blocking_lock`: that panics inside a
 /// `#[tokio::test]` body, so these tests run outside the runtime and only
 /// enter it (the tasks the handlers spawn need its handle).
-fn app_with_backend() -> (crate::Nokkvi, tokio::runtime::Runtime, std::path::PathBuf) {
+pub(super) fn app_with_backend() -> (crate::Nokkvi, tokio::runtime::Runtime, std::path::PathBuf) {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
     // The start view was applied long before a menu could be clicked; a

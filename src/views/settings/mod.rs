@@ -18,9 +18,13 @@ use nokkvi_data::types::{
     theme_file::ThemeFile,
 };
 
-use crate::{visualizer_config::VisualizerConfig, widgets::SlotListView};
+use crate::{
+    visualizer_config::VisualizerConfig,
+    widgets::{SlotListView, settings_slider::SliderDrag},
+};
 
 mod entries;
+mod held_slider;
 pub(crate) mod items;
 mod items_general;
 mod items_hotkeys;
@@ -32,7 +36,7 @@ mod number_box;
 pub(crate) mod presets;
 pub(crate) mod rendering;
 #[cfg(test)]
-mod search_coverage_tests;
+pub(crate) mod search_coverage_tests;
 pub(crate) mod sentinel;
 mod sub_lists;
 #[cfg(test)]
@@ -40,6 +44,7 @@ pub(crate) mod test_support;
 mod view;
 mod words;
 
+pub(crate) use held_slider::HeldSlider;
 use items::{ActivateKind, SettingValue, SettingsEntry};
 pub(crate) use number_box::{NumberBox, NumberKey};
 // Only named by the theme-picker handler tests; the render path reads
@@ -484,10 +489,9 @@ pub enum SettingsMessage {
     /// A chip clicked, On / Off or an enum's option, on the focused row or
     /// another: focus the row and set its value to the chip's, in one click.
     EditSetValue(usize, String),
-    /// Drag the centered Float/Int value to a fraction in `[0.0, 1.0]`.
-    /// Emitted by the draggable settings slider; the handler quantizes to
-    /// the item's `step` and clamps to `[min, max]`.
-    EditSetFraction(f32),
+    /// What the pointer does on the focused number's slider
+    /// (`SettingsPage::drag_slider`).
+    SliderDrag(SliderDrag),
     /// A number's box clicked, on the focused row or another: focus the row and
     /// open its box, in one click.
     NumberBoxClicked(usize),
@@ -715,6 +719,11 @@ pub struct SettingsPage {
     /// The left button went down outside the open box, which closes when it
     /// comes up, unless the click was a step of its own row's arrows.
     pub(crate) number_box_leaving: bool,
+    /// The slider the pointer holds; read it through `held_slider`
+    held_slider: Option<HeldSlider>,
+    /// How long the window holds presses back since the slider applied a value
+    /// it had only shown: the second click of a double click
+    pub(crate) presses_held_until: Option<Instant>,
     /// Search/filter query for the main settings slot list
     pub(crate) search_query: String,
     /// Whether the search overlay is active (replaces breadcrumb with search input)
@@ -751,6 +760,8 @@ impl SettingsPage {
             number_box: None,
             number_box_pressed: false,
             number_box_leaving: false,
+            held_slider: None,
+            presses_held_until: None,
             search_query: String::new(),
             search_active: false,
             cached_system_fonts: None,
@@ -982,7 +993,7 @@ impl SettingsPage {
                 SettingsMessage::SlotListSetOffset(..)
                 | SettingsMessage::SlotListClickItem(_)
                 | SettingsMessage::EditSetValue(..)
-                | SettingsMessage::EditSetFraction(_)
+                | SettingsMessage::SliderDrag(SliderDrag::Pressed(_))
                 | SettingsMessage::NumberBoxClicked(_)
                 | SettingsMessage::NumberBoxKey(_)
                 | SettingsMessage::NumberBoxSave
@@ -997,8 +1008,12 @@ impl SettingsPage {
                 // Escape leaves Settings from here (its chain below), Shift+Tab
                 // steps the sidebar from either pane, and `/` only focuses the
                 // search box. The capture key and the pill returned above, and
-                // the sub-list search runs only with a picker open.
-                SettingsMessage::Escape
+                // the sub-list search runs only with a picker open. The rest of
+                // a drag whose row the keyboard left is over.
+                SettingsMessage::SliderDrag(
+                    SliderDrag::Moved(_) | SliderDrag::Released | SliderDrag::Lost,
+                )
+                | SettingsMessage::Escape
                 | SettingsMessage::SidebarUp
                 | SettingsMessage::SidebarDown
                 | SettingsMessage::ToggleSearch
@@ -1255,11 +1270,7 @@ impl SettingsPage {
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.parse_from_str(&val_str))
             }
-            SettingsMessage::EditSetFraction(fraction) => {
-                self.number_box_pressed = true;
-                self.auto_enter_edit_if_needed();
-                self.apply_edit(|v| v.set_fraction(fraction))
-            }
+            SettingsMessage::SliderDrag(drag) => self.drag_slider(drag),
             SettingsMessage::ToggleSetToggle(row, toggle_key) => {
                 self.focus_clicked_row(row);
                 if let Some(SettingsEntry::Item(item)) = self.cached_entries.get_mut(row)
@@ -1287,6 +1298,7 @@ impl SettingsPage {
                     self.conflict_label = None;
                     return SettingsAction::ResetHotkeyBinding(action);
                 }
+                self.drop_shown_value();
                 // An open number box stays open on the default, selected: the
                 // number typed next would run as hotkeys.
                 let keeps_editing = self.reselect_number_box();

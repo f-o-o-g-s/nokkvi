@@ -103,6 +103,11 @@ pub struct SettingItem {
     /// Structural activation intent (see `ActivateKind`). `None` for rows
     /// whose activation is fully determined by their value type.
     pub on_activate: Option<ActivateKind>,
+    /// True when the row's slider takes its value once the button is up and
+    /// only shows it until then: for a setting that moves or resizes the rows
+    /// themselves. Applied live it moved the slider from under the pointer,
+    /// and the next move read as another value.
+    pub applies_on_release: bool,
 }
 
 impl SettingItem {
@@ -119,6 +124,7 @@ impl SettingItem {
             is_theme_key: false,
             needs_enter_hint: false,
             on_activate: None,
+            applies_on_release: false,
         })
     }
 
@@ -312,6 +318,15 @@ impl SettingsEntry {
     pub fn with_activate(mut self, kind: ActivateKind) -> Self {
         if let SettingsEntry::Item(ref mut item) = self {
             item.on_activate = Some(kind);
+        }
+        self
+    }
+
+    /// Have the row's slider take its value on release (see
+    /// `SettingItem::applies_on_release`). No-op on headers.
+    pub fn with_apply_on_release(mut self) -> Self {
+        if let SettingsEntry::Item(ref mut item) = self {
+            item.applies_on_release = true;
         }
         self
     }
