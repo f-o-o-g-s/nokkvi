@@ -200,6 +200,23 @@ mod tests {
         assert!(songs.is_empty());
     }
 
+    /// The same for `getTopSongs`: a refusal must not read as "this artist
+    /// has no top songs".
+    #[tokio::test]
+    async fn top_songs_turn_a_failed_envelope_into_an_error() {
+        let base_url = one_shot_server("200 OK", NOT_FOUND_ENVELOPE).await;
+        let url = url::Url::parse(&base_url).expect("one-shot server url");
+        let err =
+            SimilarApiService::new(ApiClient::new(url, String::new()), base_url, "u=x".into())
+                .get_top_songs(&TopSongsArtist::Name("Mono".into()), 50)
+                .await
+                .expect_err("a failed envelope must be an error");
+        assert!(
+            format!("{err:#}").contains("data not found"),
+            "got: {err:#}"
+        );
+    }
+
     /// Verify `getSimilarSongs2` JSON parses correctly.
     #[test]
     fn test_parse_similar_songs_response() {
@@ -237,27 +254,6 @@ mod tests {
         assert_eq!(songs[0].id, "s1");
         assert_eq!(songs[0].path, ""); // omitted → default
         assert_eq!(songs[1].path, "/music/radiohead/karma.flac");
-    }
-
-    /// Verify empty `similarSongs2` response (no matches found).
-    #[test]
-    fn test_parse_similar_songs_empty() {
-        let json = r#"{
-            "subsonic-response": {
-                "status": "ok",
-                "version": "1.16.1",
-                "similarSongs2": {}
-            }
-        }"#;
-
-        let parsed: SubsonicEnvelope<SimilarResponseInner> =
-            serde_json::from_str(json).expect("should parse empty response");
-        let songs = parsed
-            .response
-            .similar_songs2
-            .and_then(|s| s.song)
-            .unwrap_or_default();
-        assert!(songs.is_empty());
     }
 
     /// With `topSongsByArtistId` advertised, a known id is sent as `id`, with

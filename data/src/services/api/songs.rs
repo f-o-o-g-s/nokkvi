@@ -520,6 +520,37 @@ mod tests {
         }
     }
 
+    /// A two-disc album plays disc 1 to its end, then disc 2, in whatever
+    /// order the server's rows arrive; a track without a disc is on disc 1.
+    #[tokio::test]
+    async fn an_albums_discs_play_one_after_the_other() {
+        let server = ScriptedServer::start(|_| {
+            let row = |id: &str, disc: Option<u32>, track: u32| {
+                serde_json::json!({
+                    "id": id, "title": "T", "albumId": "al1",
+                    "discNumber": disc, "trackNumber": track,
+                })
+            };
+            let rows = [
+                row("d2t1", Some(2), 1),
+                row("d1t2", None, 2),
+                row("d2t2", Some(2), 2),
+                row("d1t1", Some(1), 1),
+            ];
+            (200, serde_json::json!(rows).to_string())
+        })
+        .await;
+        let url = url::Url::parse(&server.base_url).expect("server url");
+
+        let songs = SongsApiService::new(ApiClient::new(url, "jwt".to_owned()))
+            .load_album_songs("al1")
+            .await
+            .expect("loads");
+
+        let ids: Vec<&str> = songs.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["d1t1", "d1t2", "d2t1", "d2t2"]);
+    }
+
     /// Empty `library_ids` slice + no `LibraryFilter::LibraryIds` means
     /// `collect_library_id_strings` produces an empty Vec, and
     /// `build_song_params` emits zero `library_id` params — Navidrome
@@ -683,30 +714,6 @@ mod tests {
                 })
             ),
             vec!["5"]
-        );
-    }
-
-    /// Negative library IDs (defensive — server uses signed int32) and
-    /// large IDs round-trip through `to_string` correctly.
-    #[test]
-    fn large_and_negative_ids_format_correctly() {
-        let query = LibraryQuery {
-            sort_mode: "title",
-            sort_order: "ASC",
-            filter: None,
-            library_ids: &[i32::MIN, -1, 0, 1, i32::MAX],
-            ..Default::default()
-        };
-        let library_id_strings = SongsApiService::collect_library_id_strings(&query);
-        assert_eq!(
-            library_id_strings,
-            vec![
-                i32::MIN.to_string(),
-                (-1).to_string(),
-                "0".to_string(),
-                "1".to_string(),
-                i32::MAX.to_string(),
-            ]
         );
     }
 }

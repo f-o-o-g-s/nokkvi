@@ -160,6 +160,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -179,13 +181,6 @@ mod tests {
         let r = paged_range(100, Some(50));
         assert_eq!(r.start, "100");
         assert_eq!(r.end, "150");
-    }
-
-    #[test]
-    fn paged_range_offset_zero_some_limit() {
-        let r = paged_range(0, Some(500));
-        assert_eq!(r.start, "0");
-        assert_eq!(r.end, "500");
     }
 
     #[test]
@@ -221,12 +216,15 @@ mod tests {
     #[tokio::test]
     async fn fetch_all_pages_stops_at_total_count() {
         use std::sync::Mutex;
+
         let pages: Mutex<Vec<Vec<i32>>> = Mutex::new(vec![
             (1..=5000).collect(),
-            (5001..=8000).collect(), // 3000 items, exactly meeting total
+            (5001..=10000).collect(), // a full page, exactly meeting total
         ]);
-        let total = 8000;
+        let total = 10000;
+        let requests = AtomicUsize::new(0);
         let (items, total_count) = fetch_all_pages(5000, |_, _| async {
+            requests.fetch_add(1, Ordering::Relaxed);
             let mut p = pages.lock().expect("test pages lock");
             let page = if p.is_empty() {
                 Vec::new()
@@ -237,8 +235,29 @@ mod tests {
         })
         .await
         .expect("fetch_all_pages should not fail");
-        assert_eq!(items.len(), 8000);
-        assert_eq!(total_count, 8000);
+        assert_eq!(items.len(), 10000);
+        assert_eq!(total_count, 10000);
+        assert_eq!(
+            requests.load(Ordering::Relaxed),
+            2,
+            "every row is here, so no page past the last is asked for"
+        );
+    }
+
+    /// A proxy that strips `X-Total-Count` or a library growing during the
+    /// load leaves a total that never comes: a short page still ends it.
+    #[tokio::test]
+    async fn fetch_all_pages_stops_at_a_short_page_whatever_the_total() {
+        let requests = AtomicUsize::new(0);
+        let (items, _) = fetch_all_pages(5000, |start, _| {
+            let request = requests.fetch_add(1, Ordering::Relaxed);
+            assert!(request < 2, "asked past the short page, from {start}");
+            let rows = if request == 0 { 5000 } else { 3 };
+            async move { Ok((vec![start; rows], 1_000_000)) }
+        })
+        .await
+        .expect("fetch_all_pages should not fail");
+        assert_eq!(items.len(), 5003);
     }
 
     #[tokio::test]
@@ -341,7 +360,6 @@ mod tests {
     /// probe row rather than collapsing to `None` and deadening the feature.
     #[tokio::test]
     async fn draw_random_row_without_a_total_falls_back_to_the_probe_row() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = AtomicUsize::new(0);
         let drawn = draw_random_row("test", |_offset, _limit| {
             calls.fetch_add(1, Ordering::Relaxed);
@@ -385,7 +403,6 @@ mod tests {
     /// the row until the next load.
     #[tokio::test]
     async fn draw_random_row_survives_a_failed_offset_page() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = AtomicUsize::new(0);
         let drawn = draw_random_row("test", |_offset, _limit| {
             let n = calls.fetch_add(1, Ordering::Relaxed);

@@ -54,15 +54,19 @@ where
 mod tests {
     use super::*;
 
+    /// A body longer than the limit whose byte at the limit is inside a
+    /// character: cutting by bytes panics there.
+    fn body_split_inside_a_character() -> String {
+        let body = format!("{}🎶 and more", "a".repeat(PARSE_PREVIEW_LIMIT - 1));
+        assert!(!body.is_char_boundary(PARSE_PREVIEW_LIMIT));
+        body
+    }
+
     #[test]
     fn preview_handles_multibyte_utf8_at_boundary() {
-        // 200 'a's followed by a 4-byte emoji. Byte-slicing at 200 would
-        // crash; chars().take(N) cannot.
-        let body = format!("{}{}", "a".repeat(200), "🎶");
-        // Should not panic.
-        let p = preview(&body);
-        assert!(!p.is_empty());
-        assert!(p.starts_with("aaa"));
+        let p = preview(&body_split_inside_a_character());
+        assert_eq!(p.chars().count(), PARSE_PREVIEW_LIMIT);
+        assert!(p.ends_with("a🎶"), "the last character is whole: {p}");
     }
 
     #[test]
@@ -88,10 +92,9 @@ mod tests {
 
     #[test]
     fn parse_json_with_preview_does_not_panic_on_multibyte_body() {
-        // 199 'a's + 4-byte emoji so the boundary lands inside the emoji
-        // for a hypothetical byte-slice of length 200. Helper must not panic.
-        let body = format!("{}{}", "a".repeat(199), "🎶");
-        let _ = parse_json_with_preview::<serde_json::Value>(&body, "demo");
+        let body = body_split_inside_a_character();
+        let err = parse_json_with_preview::<serde_json::Value>(&body, "demo").unwrap_err();
+        assert!(format!("{err}").ends_with("a🎶"), "got: {err}");
     }
 
     #[test]

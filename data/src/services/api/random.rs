@@ -153,7 +153,48 @@ impl RandomApiService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::api::subsonic::SubsonicEnvelope;
+    use crate::services::api::{
+        subsonic::SubsonicEnvelope,
+        test_server::{ScriptedServer, subsonic_failed, subsonic_ok},
+    };
+
+    fn api_at(server: &ScriptedServer) -> RandomApiService {
+        let url = url::Url::parse(&server.base_url).expect("server url");
+        RandomApiService::new(
+            ApiClient::new(url, String::new()),
+            server.base_url.clone(),
+            "u=x".into(),
+        )
+    }
+
+    /// A `status:"failed"` envelope inside HTTP 200, Navidrome's shape for
+    /// every Subsonic error, must surface as an error. It also lacks
+    /// `randomSongs`, so skipping the status check would report a server
+    /// failure as an empty library.
+    #[tokio::test]
+    async fn failed_envelope_is_an_error_not_an_empty_draw() {
+        let server =
+            ScriptedServer::start(|_| (200, subsonic_failed(70, "Library 3 not accessible"))).await;
+        let err = api_at(&server)
+            .get_random_songs(100, None, &[3])
+            .await
+            .expect_err("a failed envelope must not read as an empty draw");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("get random songs"), "missing label in: {msg}");
+        assert!(msg.contains("not accessible"), "missing reason in: {msg}");
+    }
+
+    /// A draw past the server's cap asks for the cap, one under it as is.
+    #[tokio::test]
+    async fn a_draw_past_the_servers_cap_asks_for_the_cap() {
+        let server = ScriptedServer::start(|_| (200, subsonic_ok(r#""randomSongs":{}"#))).await;
+        let api = api_at(&server);
+        for size in [10_000, 100] {
+            api.get_random_songs(size, None, &[]).await.expect("drawn");
+        }
+        let sizes: Vec<_> = server.requests().iter().map(|r| r.form("size")).collect();
+        assert_eq!(sizes, [Some("500".to_owned()), Some("100".to_owned())]);
+    }
 
     /// The canonical body parses, including the `albumId` every artwork warm
     /// keys on and the `displayAlbumArtist` alias the crossfade policy needs.
@@ -207,30 +248,6 @@ mod tests {
         );
     }
 
-    /// A `status:"failed"` envelope inside HTTP 200 — Navidrome's shape for EVERY
-    /// Subsonic error — must surface as an error. It also lacks `randomSongs`, so
-    /// skipping the status check would report a server failure as an empty
-    /// library.
-    #[test]
-    fn failed_envelope_is_an_error_not_an_empty_draw() {
-        let body = r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Library 3 not found or not accessible"}}}"#;
-        let err = subsonic::check_subsonic_response_status(
-            reqwest::StatusCode::OK,
-            body,
-            "get random songs",
-        )
-        .expect_err("a failed envelope must not be treated as success");
-        let msg = format!("{err}");
-        assert!(msg.contains("get random songs"), "missing label in: {msg}");
-        assert!(msg.contains("not accessible"), "missing reason in: {msg}");
-
-        // …and the body really does parse to an absent draw, which is what makes
-        // the check load-bearing rather than belt-and-braces.
-        let envelope: SubsonicEnvelope<RandomSongsResponseInner> =
-            serde_json::from_str(body).expect("failed envelope still parses");
-        assert!(envelope.response.random_songs.is_none());
-    }
-
     /// Wire shape: `size` always, `genre` only when non-empty, one repeated
     /// `musicFolderId` per active library.
     #[test]
@@ -250,13 +267,5 @@ mod tests {
                 ("musicFolderId", "4"),
             ]
         );
-    }
-
-    /// The clamp is silent-truncation protection: a draw larger than the server
-    /// cap must be reduced client-side so the row subtitle cannot over-promise.
-    #[test]
-    fn draw_size_clamps_to_the_server_cap() {
-        assert_eq!(MAX_RANDOM_SONGS.min(MAX_RANDOM_SONGS + 1), MAX_RANDOM_SONGS);
-        assert_eq!(100_usize.min(MAX_RANDOM_SONGS), 100);
     }
 }

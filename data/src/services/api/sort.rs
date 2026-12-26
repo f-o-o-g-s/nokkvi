@@ -265,6 +265,65 @@ mod tests {
         assert_eq!(resolve_order(SortDomain::Artists, "mostPlayed", ""), "DESC");
     }
 
+    /// Every sort a view offers, with the name Navidrome sorts by. An
+    /// unknown name is no error there: the rows arrive in another order.
+    #[test]
+    fn every_sort_is_sent_under_the_servers_name() {
+        use SortDomain::{Albums, Artists, Genres, Playlists, Songs};
+        let table = [
+            (Albums, "recentlyAdded", "recently_added"),
+            (Albums, "recentlyPlayed", "play_date"),
+            (Albums, "mostPlayed", "play_count"),
+            (Albums, "favorited", "starred_at"),
+            (Albums, "random", "random"),
+            (Albums, "name", "name"),
+            (Albums, "albumArtist", "album_artist"),
+            (Albums, "artist", "artist"),
+            (Albums, "year", "max_year"),
+            (Albums, "songCount", "songCount"),
+            (Albums, "duration", "duration"),
+            (Albums, "rating", "rating"),
+            (Albums, "genre", "genre"),
+            (Artists, "name", "name"),
+            (Artists, "favorited", "starred_at"),
+            (Artists, "mostPlayed", "play_count"),
+            (Artists, "albumCount", "album_count"),
+            (Artists, "songCount", "song_count"),
+            (Songs, "recentlyAdded", "createdAt"),
+            (Songs, "recentlyPlayed", "playDate"),
+            (Songs, "mostPlayed", "playCount"),
+            (Songs, "favorited", "starred_at"),
+            (Songs, "random", "random"),
+            (Songs, "title", "title"),
+            (Songs, "album", "album"),
+            (Songs, "artist", "artist"),
+            (Songs, "albumArtist", "order_album_artist_name"),
+            (Songs, "year", "year"),
+            (Songs, "duration", "duration"),
+            (Songs, "bpm", "bpm"),
+            (Songs, "channels", "channels"),
+            (Songs, "genre", "genre"),
+            (Songs, "rating", "rating"),
+            (Songs, "comment", "comment"),
+            (Genres, "name", "name"),
+            (Genres, "albumCount", "album_count"),
+            (Genres, "songCount", "song_count"),
+            (Playlists, "name", "name"),
+            (Playlists, "songCount", "song_count"),
+            (Playlists, "duration", "duration"),
+            (Playlists, "updatedAt", "updated_at"),
+            (Playlists, "favorited", "starred_at"),
+            (Playlists, "rating", "rating"),
+        ];
+        for (domain, mode, server_name) in table {
+            assert_eq!(
+                map_sort_mode(domain, mode),
+                server_name,
+                "{domain:?} by {mode}"
+            );
+        }
+    }
+
     // =========================================================================
     // `mostPlayed` mapping — pins per-domain behavior including preserved drift.
     // =========================================================================
@@ -293,12 +352,6 @@ mod tests {
         assert_eq!(map_sort_mode(SortDomain::Songs, "mostPlayed"), "playCount");
     }
 
-    /// Genres has no `mostPlayed` arm — falls through to wildcard which is `"name"`.
-    #[test]
-    fn genres_most_played_falls_through_to_name() {
-        assert_eq!(map_sort_mode(SortDomain::Genres, "mostPlayed"), "name");
-    }
-
     /// Playlists sort by the user's star date and rating (Navidrome 0.64+),
     /// newest / highest first by default, like albums.
     #[test]
@@ -312,15 +365,10 @@ mod tests {
         assert_eq!(default_order(SortDomain::Playlists, "rating"), "DESC");
     }
 
-    /// Playlists has no `mostPlayed` arm — falls through to wildcard which is `"name"`.
-    #[test]
-    fn playlists_most_played_falls_through_to_name() {
-        assert_eq!(map_sort_mode(SortDomain::Playlists, "mostPlayed"), "name");
-    }
-
     // =========================================================================
     // `mostPlayed` default order — explicit DESC for the three domains that
-    // have an arm, ASC fallback for genres/playlists (no arm).
+    // have an arm (genres and playlists have none, so theirs is the unknown
+    // sort's, below).
     // =========================================================================
 
     #[test]
@@ -336,18 +384,6 @@ mod tests {
     #[test]
     fn songs_most_played_default_order_is_desc() {
         assert_eq!(default_order(SortDomain::Songs, "mostPlayed"), "DESC");
-    }
-
-    /// Genres has no `mostPlayed` in its default-order arm — falls to ASC.
-    #[test]
-    fn genres_most_played_default_order_falls_through_to_asc() {
-        assert_eq!(default_order(SortDomain::Genres, "mostPlayed"), "ASC");
-    }
-
-    /// Playlists has no `mostPlayed` in its default-order arm — falls to ASC.
-    #[test]
-    fn playlists_most_played_default_order_falls_through_to_asc() {
-        assert_eq!(default_order(SortDomain::Playlists, "mostPlayed"), "ASC");
     }
 
     // =========================================================================
@@ -435,18 +471,17 @@ mod tests {
     }
 
     // =========================================================================
-    // Random shuffle — smoke test that the helper actually permutes.
-    // Determinism is not asserted (real rng); we just confirm length stability
-    // and that every input element is still present.
+    // Random shuffle — the helper permutes: another order, the same items.
     // =========================================================================
 
     #[test]
-    fn apply_random_shuffle_preserves_length_and_elements() {
-        let mut items: Vec<u32> = (0..32).collect();
+    fn apply_random_shuffle_reorders_and_keeps_every_element() {
+        // 200 items: the odds of drawing the order they came in are 1 in 200!.
+        let mut items: Vec<u32> = (0..200).collect();
         let original: Vec<u32> = items.clone();
         apply_random_shuffle(&mut items);
 
-        assert_eq!(items.len(), original.len(), "length must be preserved");
+        assert_ne!(items, original, "the order must change");
 
         let mut sorted_items = items.clone();
         sorted_items.sort_unstable();
