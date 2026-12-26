@@ -440,3 +440,165 @@ fn a_switch_keeps_the_session_it_leaves() {
     let kept = saved_session(&storage, &here).expect("the database reads");
     assert!(kept.is_some(), "tester's session is gone");
 }
+
+/// What a sign-in or a resume asks the server, in order, and how it ends:
+/// a server of the test's own, a database that holds `saved` for "ann".
+mod signing_in {
+    use nokkvi_data::{
+        accounts::{activate_session, saved_session},
+        services::{
+            api::test_server::{ScriptedServer, subsonic_failed, subsonic_ok},
+            state_storage::StateStorage,
+        },
+    };
+
+    use super::owner;
+    use crate::{
+        app_message::{LoginFailure, Message},
+        state::StoredSession,
+        test_session::Session,
+        views::LoginMessage,
+    };
+
+    /// How the server takes the session a launch resumes.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Takes {
+        Both,
+        /// The JWT died with a password change.
+        NoToken,
+        /// The `/rest` credential did.
+        NoCredential,
+    }
+
+    async fn server_that(takes: Takes) -> ScriptedServer {
+        ScriptedServer::start(move |request| match request.path.as_str() {
+            "/auth/login" => (
+                200,
+                r#"{"id":"u1","token":"new-jwt","subsonicSalt":"salt","subsonicToken":"tok"}"#
+                    .to_owned(),
+            ),
+            path if path.starts_with("/api/") && takes == Takes::NoToken => (401, "{}".to_owned()),
+            "/rest/ping" if takes == Takes::NoCredential => {
+                (200, subsonic_failed(40, "Wrong username or password"))
+            }
+            path if path.starts_with("/rest/") => (200, subsonic_ok("")),
+            _ => (200, "{}".to_owned()),
+        })
+        .await
+    }
+
+    /// The requests of the steps a session is checked with, in order.
+    fn steps(server: &ScriptedServer) -> Vec<String> {
+        let requests = server.requests().into_iter().map(|request| request.path);
+        requests
+            .filter(|path| {
+                [
+                    "/auth/login",
+                    "/api/keepalive/keepalive",
+                    "/rest/ping",
+                    "/rest/getPlayQueueByIndex",
+                ]
+                .contains(&path.as_str())
+            })
+            .collect()
+    }
+
+    /// Resume ann's saved session: the server, how it ended, and whether the
+    /// session is still saved.
+    fn resumed(takes: Takes) -> (Vec<String>, usize, Result<(), LoginFailure>, bool) {
+        let mut session = Session::start();
+        let server = session.ask(async |_| server_that(takes).await);
+        let storage: StateStorage = session.shell.storage().session_view();
+        let ann = owner(&server.base_url, "ann");
+        let credential = "u=ann&t=x&s=y";
+        activate_session(&storage, &ann, "old-jwt", credential).expect("saved");
+        session.app.cached_storage = Some(storage.session_view());
+        session.app.stored_session = Some(StoredSession {
+            server_url: server.base_url.clone(),
+            username: "ann".into(),
+            jwt_token: "old-jwt".into(),
+            subsonic_credential: credential.into(),
+        });
+
+        let ended = ended(session.send(Message::ResumeSession));
+
+        let kept = saved_session(&storage, &ann)
+            .expect("the database reads")
+            .is_some();
+        let rest = server.requests().into_iter();
+        let rest = rest.filter(|request| request.path.starts_with("/rest/"));
+        (steps(&server), rest.count(), ended, kept)
+    }
+
+    fn ended(sent: Vec<Message>) -> Result<(), LoginFailure> {
+        let result = sent.into_iter().find_map(|message| match message {
+            Message::LoginResult(result) => Some(result.map(|_| ())),
+            _ => None,
+        });
+        result.expect("the login ends")
+    }
+
+    /// A good session is checked by its token first and by its credential
+    /// second, both before anything else asks the server.
+    #[test]
+    fn a_resume_checks_the_token_and_then_the_credential() {
+        let (steps, _, ended, kept) = resumed(Takes::Both);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(steps[..2], ["/api/keepalive/keepalive", "/rest/ping"]);
+        assert!(kept);
+    }
+
+    /// After a password change every `/rest` request is a failed sign-in and
+    /// a few of them lock the account out (#14). The dead token shows it
+    /// first, at no cost: not one `/rest` request goes out.
+    #[test]
+    fn a_resume_with_a_dead_token_sends_no_failed_sign_in() {
+        let (steps, rest, ended, kept) = resumed(Takes::NoToken);
+        assert!(
+            matches!(ended, Err(LoginFailure::SessionEnded)),
+            "{ended:?}"
+        );
+        assert_eq!(steps, ["/api/keepalive/keepalive"]);
+        assert_eq!(rest, 0, "a failed sign-in each");
+        assert!(!kept, "the dead session is not tried again");
+    }
+
+    /// A dead credential costs one failed sign-in, not a home screen of them.
+    #[test]
+    fn a_resume_with_a_dead_credential_stops_at_the_first_no() {
+        let (_, rest, ended, kept) = resumed(Takes::NoCredential);
+        assert!(
+            matches!(ended, Err(LoginFailure::SessionEnded)),
+            "{ended:?}"
+        );
+        assert_eq!(rest, 1);
+        assert!(!kept);
+    }
+
+    /// A password sign-in: the password once, the credential it got checked,
+    /// and the session saved for the next launch.
+    #[test]
+    fn a_password_sign_in_is_checked_and_saved() {
+        let mut session = Session::start();
+        let server = session.ask(async |_| server_that(Takes::Both).await);
+        let storage = session.shell.storage().session_view();
+        session.app.cached_storage = Some(storage.session_view());
+        let form = &mut session.app.login_page;
+        form.server_url.clone_from(&server.base_url);
+        form.username = "ann".into();
+        form.password = "secret".into();
+
+        let ended = ended(session.send(Message::Login(LoginMessage::LoginPressed)));
+
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(steps(&server)[..2], ["/auth/login", "/rest/ping"]);
+        let asked = server.requests();
+        assert_eq!(asked[0].json()["username"], "ann");
+        assert_eq!(asked[0].json()["password"], "secret");
+        let saved = saved_session(&storage, &owner(&server.base_url, "ann"))
+            .expect("the database reads")
+            .expect("saved for the next launch");
+        assert_eq!(saved.jwt_token, "new-jwt");
+        assert_eq!(saved.subsonic_credential, "u=ann&s=salt&t=tok");
+    }
+}
