@@ -1,0 +1,49 @@
+name: Test order
+
+# Every test once a week in a random order. The daily order is always the same,
+# which hides a test that leaves something behind for the ones after it, or
+# only passes because of the one before it. A red run here is a fault in a
+# test, seldom one in the app, so it is a run of its own and no check on a
+# push or a pull request.
+on:
+  schedule:
+    - cron: '41 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The seed of the run to repeat (empty for a new order)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # As in ci.yml.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  shuffle:
+    name: Random order
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libfontconfig1-dev pkg-config libasound2-dev cmake libclang-dev
+
+      # Shuffling is an unstable option of the test runner.
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The run's own number is the seed, so "Re-run jobs" repeats the order.
+      # The same order on a PC: this command with that seed.
+      - name: Test in a random order
+        env:
+          SEED: ${{ inputs.seed || github.run_id }}
+        run: |
+          echo "Shuffle seed: $SEED" | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo +nightly test --workspace --no-fail-fast -- -Z unstable-options --shuffle-seed "$SEED"
