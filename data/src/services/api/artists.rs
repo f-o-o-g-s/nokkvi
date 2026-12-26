@@ -344,4 +344,28 @@ mod tests {
         );
         assert_eq!(params, base_only);
     }
+
+    /// What was typed in the Artists search box reaches the server.
+    #[tokio::test]
+    async fn a_search_of_the_artists_sends_the_text() {
+        use crate::services::api::test_server::ScriptedServer;
+
+        let server = ScriptedServer::start(|_| (200, "[]".to_owned())).await;
+        let url = url::Url::parse(&server.base_url).expect("url");
+        let api = ArtistsApiService::new(ApiClient::new(url, String::new()));
+        let query = LibraryQuery {
+            sort_mode: "name",
+            sort_order: "ASC",
+            search_query: Some("sigur"),
+            ..Default::default()
+        };
+        api.load_artists(&query, true, Some(0), Some(50))
+            .await
+            .expect("answered");
+
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].is("GET", "/api/artist"));
+        assert_eq!(requests[0].param("name").as_deref(), Some("sigur"));
+    }
 }

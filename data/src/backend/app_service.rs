@@ -4931,4 +4931,32 @@ mod tests {
         );
         assert_eq!(answer.status(), 307, "a failed send, which is retried");
     }
+
+    /// Every group of a whole-library search asks for, or keeps, what was
+    /// typed: the server is asked for artists, albums and songs, and the
+    /// genres and playlists are picked out here.
+    #[tokio::test]
+    async fn a_library_search_looks_for_what_was_typed_in_every_group() {
+        use crate::services::api::test_server::ScriptedServer;
+
+        let server = ScriptedServer::start(|_| (200, "[]".to_owned())).await;
+        let (app, db_path) = test_app().await;
+        resume_as(&app, &server.base_url, "alice").await;
+        let _ = app.search_library(" sigur ", 5, &[]).await;
+
+        for (path, field) in [
+            ("/api/artist", "name"),
+            ("/api/album", "name"),
+            ("/api/song", "title"),
+        ] {
+            let requests = server.requests();
+            let request = requests
+                .iter()
+                .find(|request| request.path == path)
+                .unwrap_or_else(|| panic!("no request to {path}: {requests:?}"));
+            assert_eq!(request.param(field).as_deref(), Some("sigur"), "{path}");
+        }
+        drop(app);
+        let _ = std::fs::remove_file(db_path);
+    }
 }
