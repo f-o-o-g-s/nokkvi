@@ -10,9 +10,7 @@
 //! crossfade triggers gate on the renderer's `crossfade_blocked(current,
 //! incoming)` with the same format pair (the load-bearing dual-trigger
 //! agreement), and duplicating that decision from `Song` metadata could
-//! disagree with the real decoded formats. `CrossfadePolicyCfg::format_blocked`
-//! exists for callers that have *already* run that gate and want the unified
-//! decision vocabulary; the prep path always passes `false`.
+//! disagree with the real decoded formats.
 
 use tracing::debug;
 
@@ -29,10 +27,6 @@ pub enum CrossfadeDecision {
     /// Hard-join: at least one of the two tracks is shorter than the user's
     /// minimum-track-length floor, so the pair plays gapless.
     GaplessTooShort,
-    /// Hard-cut: the caller reports the format pair cannot blend (bit-perfect
-    /// Strict, or a Relaxed cross-format change). Never produced on the
-    /// prep path — see the module note.
-    HardCutFormatBlocked,
 }
 
 impl CrossfadeDecision {
@@ -53,11 +47,6 @@ pub struct CrossfadePolicyCfg {
     /// hard-join while shuffle, compilations, disc boundaries, and
     /// album-to-album changes still crossfade.
     pub album_continuity: bool,
-    /// Caller-supplied per-transition input: `true` only when the caller has
-    /// already established the format pair cannot blend. The gapless-prep
-    /// path passes `false` — format gating stays owned by the dual
-    /// `crossfade_blocked` sites downstream.
-    pub format_blocked: bool,
 }
 
 /// Decide how the transition `current → next` should play, from track
@@ -85,9 +74,6 @@ fn decide(
     reason: TransitionReason,
     cfg: &CrossfadePolicyCfg,
 ) -> CrossfadeDecision {
-    if cfg.format_blocked {
-        return CrossfadeDecision::HardCutFormatBlocked;
-    }
     // Too-short floor first: the physically harder gate, and it names the
     // real reason in the fall-back log even when the album gate would also
     // suppress. `Song.duration` is server metadata (seconds); the renderer's
@@ -202,7 +188,6 @@ mod tests {
         CrossfadePolicyCfg {
             min_track_secs,
             album_continuity,
-            format_blocked: false,
         }
     }
 
@@ -368,23 +353,6 @@ mod tests {
         );
     }
 
-    /// A caller that already ran the format gate gets the hard-cut verdict,
-    /// and it outranks every other input.
-    #[test]
-    fn format_blocked_outranks_everything() {
-        let current = album_song("a", Some("alb1"), Some(1), Some(2), 8);
-        let next = album_song("b", Some("alb1"), Some(1), Some(3), 8);
-        let cfg = CrossfadePolicyCfg {
-            min_track_secs: 10,
-            album_continuity: true,
-            format_blocked: true,
-        };
-        assert_eq!(
-            crossfade_decision(&current, &next, TransitionReason::Next, &cfg),
-            CrossfadeDecision::HardCutFormatBlocked,
-        );
-    }
-
     /// M8 bar-snap: no BPM tag (or a real-world `Some(0)` tag, which would
     /// divide by zero) means no snap — the caller keeps the plain duration.
     #[test]
@@ -445,6 +413,5 @@ mod tests {
         assert!(!CrossfadeDecision::Crossfade.suppresses_crossfade());
         assert!(CrossfadeDecision::GaplessAlbumContinuation.suppresses_crossfade());
         assert!(CrossfadeDecision::GaplessTooShort.suppresses_crossfade());
-        assert!(CrossfadeDecision::HardCutFormatBlocked.suppresses_crossfade());
     }
 }

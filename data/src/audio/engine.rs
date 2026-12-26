@@ -4653,15 +4653,14 @@ impl CustomAudioEngine {
 
     /// The controller-facing policy inputs for
     /// [`crate::audio::crossfade_policy::crossfade_decision`], read at
-    /// gapless-prep time. `format_blocked` is always `false` here — format
-    /// gating stays owned by the dual `crossfade_blocked` sites (renderer
+    /// gapless-prep time. Format gating is not part of them: it stays owned
+    /// by the dual `crossfade_blocked` sites (renderer
     /// `arm_crossfade` + engine `try_start_crossfade_transition`), which see
     /// the real decoded formats.
     pub fn crossfade_policy_cfg(&self) -> crate::audio::crossfade_policy::CrossfadePolicyCfg {
         crate::audio::crossfade_policy::CrossfadePolicyCfg {
             min_track_secs: self.crossfade.min_track_secs,
             album_continuity: self.crossfade.album_continuity,
-            format_blocked: false,
         }
     }
 
