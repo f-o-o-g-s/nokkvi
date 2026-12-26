@@ -150,6 +150,7 @@ fn escape(app: &mut Nokkvi) {
         iced::keyboard::Modifiers::empty(),
         iced::event::Status::Ignored,
         false,
+        None,
     ));
 }
 
@@ -278,6 +279,7 @@ fn list_keys_stay_with_a_modal_above_the_picker() {
         iced::keyboard::Modifiers::empty(),
         iced::event::Status::Ignored,
         false,
+        None,
     ));
 
     assert_eq!(picker_offset(&app), before, "the picker under EQ stays put");
@@ -397,6 +399,7 @@ fn press(app: &mut Nokkvi, ch: &str, modifiers: iced::keyboard::Modifiers) {
         modifiers,
         iced::event::Status::Ignored,
         false,
+        None,
     ));
 }
 

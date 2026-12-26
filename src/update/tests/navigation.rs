@@ -53,6 +53,7 @@ mod nav_tab_order {
             Modifiers::default(),
             iced::event::Status::Ignored,
             false,
+            None,
         ));
     }
 
@@ -2186,6 +2187,7 @@ fn press_arrow(app: &mut crate::Nokkvi, right: bool, shift: bool) {
         modifiers,
         iced::event::Status::Ignored,
         false,
+        None,
     ));
 }
 

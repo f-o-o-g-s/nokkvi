@@ -188,12 +188,61 @@ impl Nokkvi {
         Task::none()
     }
 
+    /// Close a number box the keyboard has left: for a menu, the tab highlight,
+    /// Theater Mode or another view, whose keys would run while the box still
+    /// looks open. Runs after every message, since each of those comes by many
+    /// routes. A dialog over the page keeps the box as it is for the way back.
+    pub(crate) fn settle_number_box(&mut self) -> Option<Task<Message>> {
+        let keys_elsewhere = self.current_view != crate::View::Settings
+            || self.open_menu.is_some()
+            || self.nav_focus.is_some()
+            || self.theater.active;
+        (keys_elsewhere && self.settings_page.open_number_box().is_some())
+            .then(|| self.leave_number_box())
+    }
+
+    /// Save what is typed in an open number box and close it, as a text field
+    /// would lose the keyboard.
+    fn leave_number_box(&mut self) -> Task<Message> {
+        if self.settings_page.open_number_box().is_none() {
+            return Task::none();
+        }
+        let saved = self.handle_settings(crate::views::SettingsMessage::NumberBoxSave);
+        self.settings_page.close_number_box();
+        saved
+    }
+
+    /// [`Self::leave_number_box`] for a click that gave `focused` the keyboard.
+    /// A saved Interface Scale can lay the page out another way, and the field
+    /// built anew there would come up without the keyboard: what was typed next
+    /// ran as hotkeys.
+    pub(crate) fn leave_number_box_for(
+        &mut self,
+        focused: Option<iced::widget::Id>,
+    ) -> Task<Message> {
+        let unsaved = self.settings_page.number_box_unsaved();
+        let saved = self.leave_number_box();
+        match focused.filter(|_| unsaved) {
+            // Beside the save's tasks, not after them: the resize starts a timer
+            // and artwork loads, and letters typed meanwhile ran as hotkeys.
+            Some(field) => Task::batch([crate::widgets::focus_text_input_id(field), saved]),
+            None => saved,
+        }
+    }
+
     /// Central dispatcher for every Settings-view message: routes nav /
     /// search / activation to the page state, and every `SettingsAction`
     /// write to its typed handler (general dispatch chain, WriteConfig,
     /// hotkeys, presets, logout).
     pub(crate) fn handle_settings(&mut self, msg: crate::views::SettingsMessage) -> Task<Message> {
         use crate::views::SettingsMessage;
+
+        // A click elsewhere, a step or another row: the number typed so far is
+        // saved before the message has its turn, as a field left would be.
+        if self.settings_page.saves_number_first(&msg) {
+            let saved = self.handle_settings(SettingsMessage::NumberBoxSave);
+            return Task::batch([saved, self.handle_settings(msg)]);
+        }
 
         // Mini-index pill click: precision-jump the detail pane to the
         // clicked section's header. Intercepted before the nav/dispatch
@@ -273,8 +322,24 @@ impl Nokkvi {
             self.settings_page.refresh_entries(&data);
             self.settings_page.config_dirty = false;
         }
+        let had_box = self.settings_page.open_number_box().is_some();
+        // Enter on a typed Interface Scale lays the rows out anew, and the one
+        // being typed on could end up below the window.
+        let scale_before =
+            (had_box && matches!(msg, SettingsMessage::EditActivate)).then(|| self.ui_scale());
         let action = self.settings_page.update(msg, &data);
+        // A box opened with Enter from the search field takes the keyboard
+        // from it, or the digits go on into the search.
+        let box_takes_keys = !had_box && self.settings_page.open_number_box().is_some();
+        if box_takes_keys {
+            // The click that opens it ends these too, one message later.
+            self.nav_focus = None;
+            self.open_menu = None;
+        }
         let task = match action {
+            crate::views::SettingsAction::None if box_takes_keys => {
+                super::components::unfocus_all()
+            }
             crate::views::SettingsAction::None => Task::none(),
             crate::views::SettingsAction::ExitSettings => self.handle_close_settings(),
             crate::views::SettingsAction::FocusHexInput => {
@@ -482,7 +547,9 @@ impl Nokkvi {
         // sub-list paths skip this — only the right pane needs auto-scroll
         // (an open picker would otherwise re-scroll the dimmed background pane
         // on every cursor move).
-        if is_detail_nav
+        let rescaled =
+            scale_before.is_some_and(|before| (before - self.ui_scale()).abs() > f32::EPSILON);
+        if (is_detail_nav || rescaled)
             && self.settings_page.sub_list.is_none()
             && self.settings_page.font_sub_list.is_none()
             && self.settings_page.theme_sub_list.is_none()

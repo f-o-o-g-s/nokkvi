@@ -245,7 +245,14 @@ fn key_event(
     modifiers: iced::keyboard::Modifiers,
     repeat: bool,
 ) -> Message {
-    Message::RawKeyEvent(key, None, modifiers, iced::event::Status::Ignored, repeat)
+    Message::RawKeyEvent(
+        key,
+        None,
+        modifiers,
+        iced::event::Status::Ignored,
+        repeat,
+        None,
+    )
 }
 
 fn char_key(c: &str) -> iced::keyboard::Key {

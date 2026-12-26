@@ -2442,6 +2442,11 @@ pub enum Message {
     /// `search_input_focused` is set from this
     /// (`Nokkvi::settle_search_focus`).
     SearchFocusSettled(Option<iced::widget::Id>),
+    /// A click outside the open number box in Settings is over, and what it hit
+    /// has had its message: the box saves and closes
+    /// (`Nokkvi::leave_number_box_for`). Carries the widget that holds the
+    /// keyboard since.
+    NumberBoxLeft(Option<iced::widget::Id>),
     /// The pointer moved while a widget held the moves (a slider or a seek
     /// handle dragging), which the cursor stream skips for the cross-pane
     /// drag: the player bar lifted over a cover notes where the pointer
@@ -2515,13 +2520,16 @@ pub enum Message {
     ///
     /// The `Option<u32>` is the Linux input-event code of a key iced has no
     /// name for (`hotkeys::unnamed_key_code`), so it can still be bound. The
-    /// trailing `bool` is winit's key-repeat flag (a held key).
+    /// `bool` is winit's key-repeat flag (a held key). The trailing `char` is
+    /// what the press types (`hotkeys::typed_char`), for a box that takes text:
+    /// the key itself is read without NumLock and Shift.
     RawKeyEvent(
         iced::keyboard::Key,
         Option<u32>,
         iced::keyboard::Modifiers,
         iced::event::Status,
         bool,
+        Option<char>,
     ),
     /// Tracks global keyboard modifiers (shift/ctrl/alt/logo) for mouse interaction (e.g. shift+click)
     ModifiersChanged(iced::keyboard::Modifiers),

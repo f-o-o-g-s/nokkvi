@@ -810,6 +810,7 @@ impl Nokkvi {
                 physical_key,
                 modifiers,
                 repeat,
+                text,
                 ..
             }) => {
                 let key = hotkeys::layout_independent_key(
@@ -817,8 +818,9 @@ impl Nokkvi {
                     &physical_key,
                 );
                 let unnamed = hotkeys::unnamed_key_code(&key, &physical_key);
+                let typed = hotkeys::typed_char(text.as_deref());
                 Some(Message::RawKeyEvent(
-                    key, unnamed, modifiers, status, repeat,
+                    key, unnamed, modifiers, status, repeat, typed,
                 ))
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {

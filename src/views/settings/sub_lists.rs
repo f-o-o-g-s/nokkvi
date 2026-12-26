@@ -385,6 +385,9 @@ impl SettingsPage {
             | SettingsMessage::SidebarSetOffset(_, _)
             | SettingsMessage::SidebarClickItem(_)
             | SettingsMessage::JumpToSection(_)
+            | SettingsMessage::NumberBoxClicked(_)
+            | SettingsMessage::NumberBoxKey(_)
+            | SettingsMessage::NumberBoxSave
             // Handled in `SettingsPage::update` before any sub-list sees it.
             | SettingsMessage::Leave => SettingsAction::None,
         }
@@ -453,6 +456,9 @@ impl SettingsPage {
             | SettingsMessage::SidebarSetOffset(_, _)
             | SettingsMessage::SidebarClickItem(_)
             | SettingsMessage::JumpToSection(_)
+            | SettingsMessage::NumberBoxClicked(_)
+            | SettingsMessage::NumberBoxKey(_)
+            | SettingsMessage::NumberBoxSave
             // Handled in `SettingsPage::update` before any sub-list sees it.
             | SettingsMessage::Leave => SettingsAction::None,
         }
@@ -526,6 +532,9 @@ impl SettingsPage {
             | SettingsMessage::SidebarSetOffset(_, _)
             | SettingsMessage::SidebarClickItem(_)
             | SettingsMessage::JumpToSection(_)
+            | SettingsMessage::NumberBoxClicked(_)
+            | SettingsMessage::NumberBoxKey(_)
+            | SettingsMessage::NumberBoxSave
             // Handled in `SettingsPage::update` before any sub-list sees it.
             | SettingsMessage::Leave => SettingsAction::None,
         }

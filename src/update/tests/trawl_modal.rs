@@ -51,6 +51,7 @@ fn send_raw_key(
         modifiers,
         iced::event::Status::Ignored,
         false,
+        None,
     ))
 }
 
@@ -733,6 +734,7 @@ fn send_raw_key_captured(
         modifiers,
         iced::event::Status::Captured,
         false,
+        None,
     ))
 }
 
@@ -1721,6 +1723,7 @@ fn escape_that_closed_a_filters_menu_leaves_trawl_open() {
             Modifiers::default(),
             iced::event::Status::Captured,
             false,
+            None,
         ));
         app.trawl.modal.is_some()
     };

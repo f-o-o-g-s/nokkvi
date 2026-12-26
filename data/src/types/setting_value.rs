@@ -15,6 +15,21 @@ fn decimal_places(step: f64) -> usize {
         .map_or(0, |dot| s[dot + 1..].trim_end_matches('0').len().max(1))
 }
 
+/// The decimals a float row shows. The step sets them, in percent points on a
+/// percent row: 5% steps read "40%", half-point steps "1.5%" (a bare `{:.0}`
+/// drew 0.5% as "0%"). Rounded first, so an f32 step widened to f64
+/// (0.05 → 0.0500000007) stays whole.
+fn shown_decimals(step: f64, unit: &str) -> usize {
+    if unit == "%" {
+        decimal_places((step * 100.0 * 1e6).round() / 1e6)
+    } else {
+        decimal_places(step)
+    }
+}
+
+/// The most characters a number box takes: more than any row's range needs.
+const TYPED_NUMBER_MAX: usize = 8;
+
 /// A typed setting value with metadata for rendering and editing.
 #[derive(Debug, Clone)]
 pub enum SettingValue {
@@ -61,27 +76,8 @@ impl SettingValue {
             SettingValue::Float {
                 val, unit, step, ..
             } => {
-                if *unit == "%" {
-                    // The step in percent points sets the decimals: 5% steps
-                    // read "40%", half-point steps "1.5%" (a bare `{:.0}`
-                    // drew 0.5% as "0%"). Rounded first, so an f32 step
-                    // widened to f64 (0.05 → 0.0500000007) stays whole.
-                    let points = (step * 100.0 * 1e6).round() / 1e6;
-                    format!(
-                        "{:.prec$}{}",
-                        val * 100.0,
-                        unit,
-                        prec = decimal_places(points)
-                    )
-                } else {
-                    let precision = decimal_places(*step);
-                    format!(
-                        "{:.prec$}{}",
-                        val,
-                        if unit.is_empty() { "" } else { unit },
-                        prec = precision
-                    )
-                }
+                let shown = if *unit == "%" { val * 100.0 } else { *val };
+                format!("{shown:.prec$}{unit}", prec = shown_decimals(*step, unit))
             }
             SettingValue::Int { val, unit, .. } => {
                 format!("{}{}", val, if unit.is_empty() { "" } else { unit })
@@ -258,6 +254,70 @@ impl SettingValue {
         }
     }
 
+    /// `typed` with `c` at its end, as a number box takes it: digits, one
+    /// decimal point (a comma is one too) on a row that shows decimals, and a
+    /// minus in front where the range goes below zero. `None` for a character
+    /// that is no part of this row's number.
+    pub fn typed_with(&self, typed: &str, c: char) -> Option<String> {
+        let (below_zero, decimals) = match self {
+            SettingValue::Float {
+                min, step, unit, ..
+            } => (*min < 0.0, shown_decimals(*step, unit) > 0),
+            SettingValue::Int { min, .. } => (*min < 0, false),
+            _ => return None,
+        };
+        let c = if c == ',' { '.' } else { c };
+        let fits = match c {
+            '0'..='9' => true,
+            '.' => decimals && !typed.contains('.'),
+            '-' => below_zero && typed.is_empty(),
+            _ => false,
+        };
+        (fits && typed.len() < TYPED_NUMBER_MAX).then(|| format!("{typed}{c}"))
+    }
+
+    /// The value `typed` stands for on this row, in the unit the row shows
+    /// (125 on a percent row is 1.25): held to `[min, max]` and to the decimals
+    /// shown, never to the step, which only the arrows and the slider take.
+    /// `None` when it is no number (nothing typed, a lone minus).
+    pub fn from_typed(&self, typed: &str) -> Option<SettingValue> {
+        let number: f64 = typed.parse().ok().filter(|n: &f64| n.is_finite())?;
+        match self {
+            SettingValue::Float {
+                min,
+                max,
+                step,
+                unit,
+                ..
+            } => {
+                let ten = 10_f64.powi(shown_decimals(*step, unit) as i32);
+                let shown = (number * ten).round() / ten;
+                let val = if *unit == "%" { shown / 100.0 } else { shown };
+                Some(SettingValue::Float {
+                    val: val.clamp(*min, *max),
+                    min: *min,
+                    max: *max,
+                    step: *step,
+                    unit,
+                })
+            }
+            SettingValue::Int {
+                min,
+                max,
+                step,
+                unit,
+                ..
+            } => Some(SettingValue::Int {
+                val: (number.round() as i64).clamp(*min, *max),
+                min: *min,
+                max: *max,
+                step: *step,
+                unit,
+            }),
+            _ => None,
+        }
+    }
+
     /// Map a fraction in [0.0, 1.0] to a `Float`/`Int` value within `[min, max]`,
     /// snapped to `step`. Used by the draggable settings slider.
     pub fn set_fraction(&self, fraction: f32) -> Option<SettingValue> {
@@ -331,5 +391,64 @@ mod tests {
         assert_eq!(percent(0.02, 0.005), "2.0%");
         // An f32 step widened to f64 (Interface Scale's) stays whole.
         assert_eq!(percent(1.0, f64::from(0.05_f32)), "100%");
+    }
+
+    fn float(val: f64, min: f64, max: f64, step: f64, unit: &'static str) -> SettingValue {
+        SettingValue::Float {
+            val,
+            min,
+            max,
+            step,
+            unit,
+        }
+    }
+
+    fn int(val: i64, min: i64, max: i64, step: i64) -> SettingValue {
+        SettingValue::Int {
+            val,
+            min,
+            max,
+            step,
+            unit: "",
+        }
+    }
+
+    /// What `row` makes of the keys of `text`, one after the other.
+    fn type_in(row: &SettingValue, text: &str) -> String {
+        text.chars().fold(String::new(), |typed, c| {
+            row.typed_with(&typed, c).unwrap_or(typed)
+        })
+    }
+
+    #[test]
+    fn a_number_box_takes_what_its_row_can_hold() {
+        let scale = float(1.0, 0.5, 2.0, f64::from(0.05_f32), "%");
+        assert_eq!(type_in(&scale, "1a2.5-%"), "125", "whole percent only");
+        let gain = float(0.0, -15.0, 15.0, 0.1, "");
+        assert_eq!(type_in(&gain, "-3,2.5"), "-3.25", "one point, one minus");
+        assert_eq!(type_in(&int(5, 0, 10, 1), "-1.5"), "15");
+        assert_eq!(type_in(&int(5, 0, 10, 1), "1234567890"), "12345678");
+        assert_eq!(SettingValue::Bool(true).typed_with("", '1'), None);
+    }
+
+    #[test]
+    fn a_typed_number_is_held_to_the_range_and_the_decimals_not_the_step() {
+        let shown = |row: &SettingValue, typed: &str| row.from_typed(typed).map(|v| v.display());
+        let scale = float(1.0, 0.5, 2.0, f64::from(0.05_f32), "%");
+        assert_eq!(shown(&scale, "125").as_deref(), Some("125%"));
+        assert_eq!(shown(&scale, "127").as_deref(), Some("127%"));
+        assert_eq!(shown(&scale, "999").as_deref(), Some("200%"));
+        assert_eq!(shown(&scale, "1").as_deref(), Some("50%"));
+        let gain = float(0.0, -15.0, 15.0, 0.1, "");
+        assert_eq!(shown(&gain, "-3.25").as_deref(), Some("-3.3"));
+        assert_eq!(shown(&gain, ".5").as_deref(), Some("0.5"));
+        assert_eq!(
+            shown(&int(1000, 20, 5000, 50), "333").as_deref(),
+            Some("333")
+        );
+        assert_eq!(shown(&int(1000, 20, 5000, 50), "7").as_deref(), Some("20"));
+        for nothing in ["", "-", "."] {
+            assert_eq!(shown(&gain, nothing), None, "{nothing:?}");
+        }
     }
 }

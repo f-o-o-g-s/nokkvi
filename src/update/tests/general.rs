@@ -163,7 +163,7 @@ fn send_raw_key(
     status: iced::event::Status,
 ) -> iced::Task<crate::Message> {
     app.update(crate::Message::RawKeyEvent(
-        key, None, modifiers, status, false,
+        key, None, modifiers, status, false, None,
     ))
 }
 

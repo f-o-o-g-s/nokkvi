@@ -194,6 +194,7 @@ async fn a_slider_dragged_onto_the_step_button_goes_to_its_end() {
         is_editing: false,
         is_capturing: false,
         hex_input: "",
+        number_box: None,
         toggle_cursor: None,
         conflict_text: None,
         match_spans: None,

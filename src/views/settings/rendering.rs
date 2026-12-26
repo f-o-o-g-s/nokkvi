@@ -7,11 +7,11 @@
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Widget as _,
     font::{Font, Weight},
-    widget::{Row, Space, button, column, container, row, svg, text, text::Wrapping},
+    widget::{Row, Space, button, column, container, mouse_area, row, svg, text, text::Wrapping},
 };
 
 use super::{
-    SettingsMessage, ThemeRow,
+    NumberBox, SettingsMessage, ThemeRow,
     items::{SettingItem, SettingValue},
 };
 use crate::{
@@ -147,7 +147,6 @@ fn render_badge<'a>(
     font_size: f32,
     is_center: bool,
     opacity: f32,
-    fixed_width: Option<f32>,
 ) -> Element<'a, SettingsMessage> {
     let eff_opacity = if is_center { 1.0 } else { opacity };
     let text_color = scale_alpha_local(theme::fg0(), eff_opacity);
@@ -155,7 +154,7 @@ fn render_badge<'a>(
     let badge_border = scale_alpha_local(theme::border(), eff_opacity);
     let badge_size = font_size * 0.95;
 
-    let mut chip = container(
+    container(
         slot_list::slot_list_text(display_text, badge_size, text_color)
             .font(theme::weighted_ui_font(Weight::Medium)),
     )
@@ -168,13 +167,75 @@ fn render_badge<'a>(
             radius: theme::ui_radius_sm(),
         },
         ..Default::default()
+    })
+    .boxed()
+}
+
+/// A number's value in the box it can be typed into, one click away on every
+/// row. Open, it is framed in the accent and shows the value selected, or what
+/// was typed over it with a caret at its end.
+fn render_number_box<'a>(
+    value: &SettingValue,
+    open: Option<&NumberBox>,
+    ctx: &SlotRenderContext<'_>,
+    font_size: f32,
+) -> Element<'a, SettingsMessage> {
+    let badge_size = font_size * 0.95;
+    let typed = open.and_then(|number_box| number_box.typed.clone());
+    let selected = open.is_some() && typed.is_none();
+    let label = container(
+        slot_list::slot_list_text(
+            typed.clone().unwrap_or_else(|| value.display()),
+            badge_size,
+            if selected {
+                theme::on_accent_fill()
+            } else {
+                theme::fg0()
+            },
+        )
+        .font(theme::weighted_ui_font(Weight::Medium)),
+    )
+    .style(move |_theme| container::Style {
+        background: selected.then(|| theme::accent_fill().into()),
+        ..Default::default()
     });
-
-    if let Some(width) = fixed_width {
-        chip = chip.width(Length::Fixed(width)).align_x(Alignment::Center);
-    }
-
-    chip.boxed()
+    // The caret's room is there on both sides at all times, so opening the box
+    // moves no digit.
+    let caret = |shown: bool| {
+        container(Space::new())
+            .width(Length::Fixed(1.0))
+            .height(Length::Fixed(badge_size * 1.2))
+            .style(move |_: &iced::Theme| container::Style {
+                background: shown.then(|| theme::accent_bright().into()),
+                ..Default::default()
+            })
+    };
+    let border = if open.is_some() {
+        theme::accent_bright()
+    } else {
+        theme::border()
+    };
+    let chip = container(
+        row![caret(false), label, caret(typed.is_some())]
+            .spacing(1)
+            .align_y(Alignment::Center),
+    )
+    .padding(Padding::new(4.0).left(6.0).right(6.0))
+    .width(Length::Fixed(NUMERIC_BADGE_WIDTH))
+    .align_x(Alignment::Center)
+    .style(move |_theme| container::Style {
+        background: Some(theme::bg0().into()),
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: theme::ui_radius_sm(),
+        },
+        ..Default::default()
+    });
+    mouse_area(chip)
+        .on_press(SettingsMessage::NumberBoxClicked(ctx.item_index))
+        .interaction(iced::mouse::Interaction::Text)
+        .boxed()
 }
 
 /// Render an inline hex color editor (text input + preview swatch).
@@ -317,6 +378,7 @@ fn render_value_display<'a>(
     ctx: &SlotRenderContext<'_>,
     is_editing: bool,
     hex_input: &str,
+    number_box: Option<&NumberBox>,
 ) -> Element<'a, SettingsMessage> {
     let is_center = ctx.is_center;
     let opacity = ctx.opacity;
@@ -357,15 +419,14 @@ fn render_value_display<'a>(
         }
 
         _ => {
-            // Float, Int, Text — badge with bg0_hard background.
+            // Float, Int, Text: badge with bg0_hard background.
             // Numeric rows pin the badge to a fixed width so 7 / 0.77 / 22050 Hz
             // line up across rows; Text rows keep shrink-to-content.
-            let fixed = if value.is_incrementable() {
-                Some(NUMERIC_BADGE_WIDTH)
+            if value.is_incrementable() {
+                render_number_box(value, number_box, ctx, font_size)
             } else {
-                None
-            };
-            render_badge(value.display(), font_size, is_center, opacity, fixed)
+                render_badge(value.display(), font_size, is_center, opacity)
+            }
         }
     };
 
@@ -1287,6 +1348,8 @@ pub(crate) struct DetailRowState<'s> {
     pub(crate) is_capturing: bool,
     /// The hex input buffer while editing, else empty.
     pub(crate) hex_input: &'s str,
+    /// The row's number box while it is open.
+    pub(crate) number_box: Option<&'s NumberBox>,
     pub(crate) toggle_cursor: Option<usize>,
     pub(crate) conflict_text: Option<&'s str>,
     /// Search-match ranges to highlight in the label.
@@ -1306,6 +1369,7 @@ pub(crate) fn render_detail_row<'a>(
         is_editing,
         is_capturing,
         hex_input,
+        number_box,
         toggle_cursor,
         conflict_text,
         match_spans,
@@ -1384,8 +1448,15 @@ pub(crate) fn render_detail_row<'a>(
         .align_y(Alignment::Center);
 
     let show_hint = item_needs_enter_hint(item) && is_focused && !is_editing && !is_capturing;
-    let value_widget =
-        render_value_display(&item.value, value_size, &style, &ctx, is_editing, hex_input);
+    let value_widget = render_value_display(
+        &item.value,
+        value_size,
+        &style,
+        &ctx,
+        is_editing,
+        hex_input,
+        number_box,
+    );
     let value_block: Element<'a, SettingsMessage> = if show_hint {
         row![
             value_widget,
@@ -1467,8 +1538,10 @@ pub(crate) fn render_detail_row<'a>(
 
     let stacked = column![body, sep].width(Length::Fill);
 
+    // A click on a number's row only focuses it, however often: Enter's turn at
+    // the box is for the keyboard, and the box takes clicks of its own.
     button(stacked)
-        .on_press(if is_focused {
+        .on_press(if is_focused && !item.value.is_incrementable() {
             SettingsMessage::EditActivate
         } else {
             SettingsMessage::SlotListClickItem(item_index)

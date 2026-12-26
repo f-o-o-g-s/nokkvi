@@ -993,6 +993,7 @@ mod r1 {
                 Modifiers::default(),
                 iced::event::Status::Ignored,
                 repeat,
+                None,
             )
         };
         let _ = app.update(raw(false));
@@ -1010,6 +1011,7 @@ mod r1 {
             Modifiers::CTRL,
             iced::event::Status::Ignored,
             true,
+            None,
         ));
         assert!(app.ui_scale() > scale, "a repeated zoom key is delivered");
         assert!(app.theater.active);

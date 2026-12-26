@@ -28,6 +28,7 @@ mod items_interface;
 mod items_playback;
 mod items_theme;
 mod items_visualizer;
+mod number_box;
 pub(crate) mod presets;
 pub(crate) mod rendering;
 #[cfg(test)]
@@ -40,6 +41,7 @@ mod view;
 mod words;
 
 use items::{ActivateKind, SettingValue, SettingsEntry};
+pub(crate) use number_box::{NumberBox, NumberKey};
 // Only named by the theme-picker handler tests; the render path reads
 // `ThemeRow::preview` fields without naming the type.
 #[cfg(test)]
@@ -485,6 +487,14 @@ pub enum SettingsMessage {
     /// Emitted by the draggable settings slider; the handler quantizes to
     /// the item's `step` and clamps to `[min, max]`.
     EditSetFraction(f32),
+    /// A number's box clicked, on the focused row or another: focus the row and
+    /// open its box, in one click.
+    NumberBoxClicked(usize),
+    /// A key typed into the open number box
+    NumberBoxKey(NumberKey),
+    /// Save the number typed so far (sent ahead of a message that leaves it,
+    /// `SettingsPage::saves_number_first`)
+    NumberBoxSave,
     /// Toggle a single badge in a ToggleSet (key = the setting_key of the toggled badge)
     ToggleSetToggle(String),
     /// Move sidebar focus to the next category (Shift+Tab default)
@@ -695,6 +705,14 @@ pub struct SettingsPage {
     pub(crate) conflict_label: Option<(String, Instant)>,
     /// Hex input buffer for inline color editing in the main slot list
     pub(crate) hex_input: String,
+    /// The box a number is typed into; read it through `open_number_box`
+    pub(crate) number_box: Option<NumberBox>,
+    /// The press now on its way to the root was on a number's box or on the
+    /// slider beside it ([`Self::note_press`]).
+    number_box_pressed: bool,
+    /// The left button went down outside the open box, which closes when it
+    /// comes up, unless the click was a step of its own row's arrows.
+    pub(crate) number_box_leaving: bool,
     /// Search/filter query for the main settings slot list
     pub(crate) search_query: String,
     /// Whether the search overlay is active (replaces breadcrumb with search input)
@@ -728,6 +746,9 @@ impl SettingsPage {
             capturing_hotkey: None,
             conflict_label: None,
             hex_input: String::new(),
+            number_box: None,
+            number_box_pressed: false,
+            number_box_leaving: false,
             search_query: String::new(),
             search_active: false,
             cached_system_fonts: None,
@@ -742,6 +763,11 @@ impl SettingsPage {
     /// sidebar, so the moving highlight shows which pane the arrows steer.
     pub(crate) fn focused_detail_row(&self) -> Option<usize> {
         (self.focus == SettingsFocus::Detail).then_some(self.slot_list.viewport_offset)
+    }
+
+    /// Whether a picker or the gradient editor is open in place of the rows.
+    fn sub_list_open(&self) -> bool {
+        self.sub_list.is_some() || self.font_sub_list.is_some() || self.theme_sub_list.is_some()
     }
 
     /// Restore parent slot list position after exiting a sub-list.
@@ -955,6 +981,9 @@ impl SettingsPage {
                 | SettingsMessage::SlotListClickItem(_)
                 | SettingsMessage::EditSetValue(_)
                 | SettingsMessage::EditSetFraction(_)
+                | SettingsMessage::NumberBoxClicked(_)
+                | SettingsMessage::NumberBoxKey(_)
+                | SettingsMessage::NumberBoxSave
                 | SettingsMessage::ToggleSetToggle(_)
                 | SettingsMessage::HexInputChanged(_)
                 | SettingsMessage::HexInputSubmit
@@ -1025,13 +1054,43 @@ impl SettingsPage {
                 self.toggle_cursor = None;
                 self.slot_list.set_offset(offset, total);
                 self.snap_to_non_header(true);
+                // A number's row only takes the focus: its box, its arrows and
+                // its slider have clicks of their own.
+                if let Some(index) = self.slot_list.get_effective_center_index(total)
+                    && let Some(SettingsEntry::Item(item)) = self.cached_entries.get(index)
+                    && item.value.is_incrementable()
+                {
+                    self.start_editing(index);
+                    return SettingsAction::None;
+                }
                 // Activate the newly focused item (click = focus + activate, like Enter)
                 self.update(SettingsMessage::EditActivate, data)
             }
+            SettingsMessage::NumberBoxClicked(offset) => {
+                self.number_box_pressed = true;
+                if self.editing_index != Some(offset) || self.open_number_box().is_none() {
+                    self.toggle_cursor = None;
+                    self.slot_list.set_offset(offset, total);
+                    self.enter_number_box();
+                }
+                SettingsAction::None
+            }
+            SettingsMessage::NumberBoxKey(key) => {
+                self.type_in_number_box(key);
+                SettingsAction::None
+            }
+            SettingsMessage::NumberBoxSave => self.save_number_box(),
             SettingsMessage::EditActivate => {
-                // Toggle edit mode off if already editing
+                // Toggle edit mode off if already editing. A number's row that
+                // the arrows or a click began to edit opens its box first, and
+                // the box stays open while Enter has something to save.
                 if self.editing_index.is_some() {
-                    self.editing_index = None;
+                    if self.number_box_unsaved() {
+                        return self.save_number_box();
+                    }
+                    if self.open_number_box().is_some() || !self.enter_number_box() {
+                        self.editing_index = None;
+                    }
                     return SettingsAction::None;
                 }
 
@@ -1113,8 +1172,8 @@ impl SettingsPage {
                                         }
                                         SettingValue::HexColor(hex) => {
                                             // Enter hex input mode for single color editing
-                                            self.editing_index = Some(center_idx);
                                             self.hex_input = hex.clone();
+                                            self.start_editing(center_idx);
                                             return SettingsAction::FocusHexInput;
                                         }
                                         SettingValue::Hotkey(_) => {
@@ -1126,9 +1185,10 @@ impl SettingsPage {
                                                 self.conflict_label = None;
                                             }
                                         }
-                                        v if v.is_editable() => {
-                                            self.editing_index = Some(center_idx);
+                                        v if v.is_incrementable() => {
+                                            self.enter_number_box();
                                         }
+                                        v if v.is_editable() => self.start_editing(center_idx),
                                         // Structural activation intent (font
                                         // picker / text dialog / playlist
                                         // picker). Set by the builder via
@@ -1175,6 +1235,7 @@ impl SettingsPage {
                 if self.center_item_is_toggle_set() {
                     return self.toggle_set_cursor_move(true);
                 }
+                self.number_box_leaving = false;
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.increment())
             }
@@ -1183,6 +1244,7 @@ impl SettingsPage {
                 if self.center_item_is_toggle_set() {
                     return self.toggle_set_cursor_move(false);
                 }
+                self.number_box_leaving = false;
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.decrement())
             }
@@ -1191,6 +1253,7 @@ impl SettingsPage {
                 self.apply_edit(|v| v.parse_from_str(&val_str))
             }
             SettingsMessage::EditSetFraction(fraction) => {
+                self.number_box_pressed = true;
                 self.auto_enter_edit_if_needed();
                 self.apply_edit(|v| v.set_fraction(fraction))
             }
@@ -1222,6 +1285,9 @@ impl SettingsPage {
                     self.conflict_label = None;
                     return SettingsAction::ResetHotkeyBinding(action);
                 }
+                // An open number box stays open on the default, selected: the
+                // number typed next would run as hotkeys.
+                let keeps_editing = self.reselect_number_box();
                 // Regular items: reset currently editing value to its default
                 if let Some(edit_idx) = self.editing_index {
                     if let Some(SettingsEntry::Item(item)) = self.cached_entries.get(edit_idx) {
@@ -1236,12 +1302,16 @@ impl SettingsPage {
                             {
                                 item_mut.value = default_value.clone();
                             }
-                            self.editing_index = None;
+                            if !keeps_editing {
+                                self.editing_index = None;
+                            }
                             return route_write(key, is_theme, default_value, None);
                         }
                     }
                     // Exit edit mode even if no reset happened
-                    self.editing_index = None;
+                    if !keeps_editing {
+                        self.editing_index = None;
+                    }
                 }
                 SettingsAction::None
             }
@@ -1500,7 +1570,7 @@ impl SettingsPage {
             && let Some(SettingsEntry::Item(item)) = self.cached_entries.get(center_idx)
             && item.value.is_editable()
         {
-            self.editing_index = Some(center_idx);
+            self.start_editing(center_idx);
         }
     }
 

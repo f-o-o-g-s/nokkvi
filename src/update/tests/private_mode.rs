@@ -367,6 +367,7 @@ fn a_held_hotkey_flips_it_once() {
             iced::keyboard::Modifiers::CTRL,
             iced::event::Status::Ignored,
             repeat,
+            None,
         )
     };
     let _ = app.update(raw(false));

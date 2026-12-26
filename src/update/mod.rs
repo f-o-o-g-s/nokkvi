@@ -197,6 +197,10 @@ impl Nokkvi {
         // covers every writer. It reads no rows, so the pointer-motion
         // messages stay O(1) in the queue length.
         self.settle_open_menu();
+        // Ahead of the counts: a number saved here can be the Interface Scale.
+        if let Some(number) = self.settle_number_box() {
+            task = Task::batch([task, number]);
+        }
         if self.card_takes_more_room() {
             // The first count after the message is the one that sees the
             // lists get shorter.
@@ -640,6 +644,7 @@ impl Nokkvi {
                 self.settle_search_focus(focused.as_ref());
                 Task::none()
             }
+            Message::NumberBoxLeft(focused) => self.leave_number_box_for(focused),
             Message::CursorMovedCaptured(position) => {
                 self.lifted_bar_pointer_captured(position);
                 Task::none()
@@ -786,9 +791,14 @@ impl Nokkvi {
             // -----------------------------------------------------------------
             // Raw Keyboard Events → HotkeyConfig dispatch (see hotkeys/mod.rs)
             // -----------------------------------------------------------------
-            Message::RawKeyEvent(key, unnamed, modifiers, status, repeat) => {
+            Message::RawKeyEvent(key, unnamed, modifiers, status, repeat, typed) => {
                 if self.take_tab_drag_escape(&key) {
                     return Task::none();
+                }
+                // An open number box in Settings types its keys, as a text
+                // field would.
+                if let Some(task) = self.number_box_key(&key, typed, modifiers, status, repeat) {
+                    return task;
                 }
                 // A remote's press that releases late (a slow frame on a TV box)
                 // reaches the repeat delay, and a repeat would act on what the

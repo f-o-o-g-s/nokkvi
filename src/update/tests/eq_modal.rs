@@ -423,6 +423,7 @@ fn escape_still_closes_the_modal_while_a_field_is_edited() {
         iced::keyboard::Modifiers::empty(),
         iced::event::Status::Captured,
         false,
+        None,
     ));
     assert!(!app.eq_modal.open);
     assert_eq!(app.eq_modal.edit, None, "the typed value is committed");
@@ -439,6 +440,7 @@ fn a_hotkey_typed_into_a_field_does_not_fire() {
         iced::keyboard::Modifiers::empty(),
         iced::event::Status::Captured,
         false,
+        None,
     ));
     assert!(!app.modes.random);
     assert!(app.eq_modal.open);
@@ -994,6 +996,7 @@ mod autoeq {
             Modifiers::empty(),
             status,
             false,
+            None,
         ));
     }
 

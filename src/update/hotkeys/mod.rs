@@ -1049,6 +1049,48 @@ impl Nokkvi {
         }
     }
 
+    /// What the open number box in Settings does with a key press, `None` for one
+    /// that isn't its own: the arrows, Escape, Tab, Delete and every chord keep
+    /// their meaning, and a dialog or a text field has the keys to itself. The box
+    /// is closed wherever else they go (`settle_number_box`). Read by the character the press types, since the key
+    /// alone calls the keypad's 1 End and `%` a 5. A character that is no part of
+    /// a number does nothing: its hotkey would act on a view out of sight.
+    pub(super) fn number_box_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        typed: Option<char>,
+        modifiers: iced::keyboard::Modifiers,
+        status: iced::event::Status,
+        repeat: bool,
+    ) -> Option<Task<Message>> {
+        use iced::keyboard::{Key, key::Named};
+
+        use crate::views::{SettingsMessage, settings::NumberKey};
+
+        if self.settings_page.open_number_box().is_none()
+            || status == iced::event::Status::Captured
+            || self.top_modal().is_some()
+        {
+            return None;
+        }
+        let chord = modifiers.control() || modifiers.alt() || modifiers.logo();
+        let message = match key {
+            // A held Enter would save, then close the box, then open it again.
+            Key::Named(Named::Enter) if repeat => return Some(Task::none()),
+            Key::Named(Named::Enter) => SettingsMessage::EditActivate,
+            _ if chord => return None,
+            Key::Named(Named::Backspace) if !modifiers.shift() => {
+                SettingsMessage::NumberBoxKey(NumberKey::Backspace)
+            }
+            _ => match typed {
+                Some(c) => SettingsMessage::NumberBoxKey(NumberKey::Char(c)),
+                None if matches!(key, Key::Character(_)) => return Some(Task::none()),
+                None => return None,
+            },
+        };
+        Some(self.handle_settings(message))
+    }
+
     /// The action a key press fires: its binding, then the tab order while
     /// Number Keys Follow Tab Order is on.
     fn resolve_hotkey(

@@ -428,6 +428,7 @@ fn escape_closes_the_switcher() {
         iced::keyboard::Modifiers::empty(),
         iced::event::Status::Ignored,
         false,
+        None,
     ));
 
     assert!(app.accounts.picker.is_none());

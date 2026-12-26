@@ -81,6 +81,14 @@ pub(crate) fn layout_independent_key(key: Key, physical: &Physical) -> Key {
     key
 }
 
+/// The one character a press types, from its event's `text`: `None` for a key
+/// that types none (an arrow, Enter, a dead key) or several.
+pub(crate) fn typed_char(text: Option<&str>) -> Option<char> {
+    let mut chars = text?.chars();
+    let only = chars.next().filter(|c| !c.is_control())?;
+    chars.next().is_none().then_some(only)
+}
+
 /// Which family of keys a physical code belongs to, and the character it
 /// carries on US QWERTY.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

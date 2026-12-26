@@ -52,6 +52,7 @@ fn press(app: &mut crate::Nokkvi, key: Key, unnamed: Option<u32>) {
         Modifiers::default(),
         Status::Ignored,
         false,
+        None,
     ));
 }
 
@@ -169,6 +170,7 @@ fn a_repeat_never_lands_in_a_hotkey_capture() {
         Modifiers::default(),
         Status::Ignored,
         true,
+        None,
     ));
     assert_eq!(
         app.settings_page.capturing_hotkey,
@@ -340,6 +342,7 @@ mod nav_focus {
                     iced::keyboard::Modifiers::default(),
                     iced::event::Status::Ignored,
                     repeat,
+                    None,
                 ));
             }
             assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Artists)));
@@ -677,6 +680,7 @@ mod remote_back {
             Modifiers::default(),
             status,
             false,
+            None,
         ));
     }
 
@@ -766,6 +770,7 @@ mod remote_back {
                 Modifiers::default(),
                 Status::Ignored,
                 true,
+                None,
             ));
             assert_eq!(app.nav_focus, None);
         });

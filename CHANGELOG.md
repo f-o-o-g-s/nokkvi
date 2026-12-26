@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 - The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style, or Bar to go back.
 - With the card as your player, Theater Mode shows it too, larger on a big screen; Up and Down set the volume there.
+- A number in Settings can be typed: click it, or press Enter on its row, type the value and press Enter.
 
 ### Changed
 
@@ -104,6 +105,7 @@ All notable changes to this project will be documented in this file.
 - Resetting Opacity Gradient in Settings now turns it off, the way nokkvi ships it; it turned it on.
 - Shuffle, Repeat and the ⋮ on the Now Playing card now say what they are when pointed at, like the player bar's buttons.
 - Harbour's header counts the rows you see instead of the songs and albums behind them.
+- Typing a number at a row in Settings no longer opens other views, where pressing Enter could replace your queue.
 
 ### Removed
 
