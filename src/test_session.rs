@@ -13,8 +13,11 @@
 //! let mut app = home_app();
 //! app.current_view = View::Albums;
 //! let sent = ready(app.update(Message::Hotkey(HotkeyMessage::RefreshView)));
-//! assert!(matches!(sent[..], [Message::LoadAlbums]), "{sent:?}");
+//! assert_eq!(loaded(&sent), [View::Albums], "{sent:?}");
 //! ```
+//!
+//! ([`loaded`] names the lists that load; for any other message,
+//! `matches!(sent[..], [Message::...])`.)
 //!
 //! **The handler asks the backend for something**: [`Session`], the real
 //! `AppService` signed in to a server on this machine that writes every
@@ -77,7 +80,7 @@ use nokkvi_data::{
 };
 
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::Message,
     test_helpers::{home_app, test_db_path},
 };
@@ -130,6 +133,21 @@ impl Wake for Woken {
     fn wake(self: Arc<Self>) {
         self.0.store(true, Ordering::Relaxed);
     }
+}
+
+/// The views whose lists `sent` loads, in order.
+pub(crate) fn loaded(sent: &[Message]) -> Vec<View> {
+    let views = sent.iter().filter_map(|message| match message {
+        Message::LoadAlbums => Some(View::Albums),
+        Message::LoadArtists => Some(View::Artists),
+        Message::LoadSongs => Some(View::Songs),
+        Message::LoadGenres => Some(View::Genres),
+        Message::LoadPlaylists => Some(View::Playlists),
+        Message::LoadRadioStations => Some(View::Radios),
+        Message::LoadQueue => Some(View::Queue),
+        _ => None,
+    });
+    views.collect()
 }
 
 /// `message` without the session stamp a `shell_task` result carries.
@@ -365,10 +383,7 @@ mod tests {
     use nokkvi_data::types::library_lists::LibraryList;
 
     use super::*;
-    use crate::{
-        View,
-        app_message::{HotkeyMessage, PlaybackMessage},
-    };
+    use crate::app_message::{HotkeyMessage, PlaybackMessage};
 
     /// Two pieces of work ahead of a message: the batch stops at them, and
     /// the message comes at a later look.

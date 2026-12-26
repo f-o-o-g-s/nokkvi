@@ -521,3 +521,34 @@ fn a_rows_display_artist_never_names_the_deezer_ask() {
     );
     assert!(app.artist_recs.is_pending(ARTIST_ID), "asked by id");
 }
+
+/// The modal closes, and the artist opens: Enter is a way there, not a way
+/// out. An artist with no albums of their own opens as their songs.
+#[test]
+fn enter_on_a_library_artist_goes_to_them() {
+    use nokkvi_data::types::filter::LibraryFilter;
+
+    use crate::{app_message::NavigationMessage, state::PendingExpand, test_session::ready};
+    for album_artist in [true, false] {
+        let mut app = app_with_queue();
+        app.artist_recs
+            .settle_with(ARTIST_ID, vec![found("Travis Scott", album_artist)]);
+        open_from_row(&mut app);
+        let enter = Message::SimilarArtistsModal(SimilarArtistsModalMessage::ActivateCenter);
+        let sent = ready(app.update(enter));
+        let there = match &sent[..] {
+            [
+                Message::Navigation(NavigationMessage::Expand(PendingExpand::Artist {
+                    artist_id,
+                    ..
+                })),
+            ] => album_artist && artist_id == "lib-Travis Scott",
+            [Message::Navigation(NavigationMessage::NavigateAndFilter { filter, .. })] => {
+                !album_artist
+                    && matches!(filter, LibraryFilter::ArtistId { id, .. } if id == "lib-Travis Scott")
+            }
+            _ => false,
+        };
+        assert!(there, "album artist {album_artist}: {sent:?}");
+    }
+}

@@ -3132,3 +3132,169 @@ async fn no_view_switch_leaves_a_search_field_with_the_keyboard() {
         }
     }
 }
+
+// ============================================================================
+// What a view asks for: its list
+// ============================================================================
+
+mod asks_for_its_list {
+    use nokkvi_data::types::filter::LibraryFilter;
+
+    use crate::{
+        View,
+        app_message::{Message, NavigationMessage},
+        test_helpers::home_app,
+        test_session::{loaded, ready},
+        views::{AlbumsMessage, ArtistsMessage, GenresMessage, PlaylistsMessage, SongsMessage},
+        widgets::{SlotListPageMessage, view_header::SortMode},
+    };
+
+    const LIBRARY: [View; 5] = [
+        View::Albums,
+        View::Artists,
+        View::Songs,
+        View::Genres,
+        View::Playlists,
+    ];
+
+    fn to_list(view: View, message: SlotListPageMessage) -> Message {
+        match view {
+            View::Albums => Message::Albums(AlbumsMessage::SlotList(message)),
+            View::Artists => Message::Artists(ArtistsMessage::SlotList(message)),
+            View::Songs => Message::Songs(SongsMessage::SlotList(message)),
+            View::Genres => Message::Genres(GenresMessage::SlotList(message)),
+            View::Playlists => Message::Playlists(PlaylistsMessage::SlotList(message)),
+            _ => unreachable!("{view:?} is no library view"),
+        }
+    }
+
+    /// The label or the search field changes at once; the rows only with a
+    /// new load.
+    #[test]
+    fn a_new_sort_a_search_and_refresh_load_the_list_again() {
+        for view in LIBRARY {
+            let mut app = home_app();
+            app.current_view = view;
+            for change in [
+                SlotListPageMessage::SortModeSelected(SortMode::MostPlayed),
+                SlotListPageMessage::ToggleSortOrder,
+                SlotListPageMessage::SearchQueryChanged("word".to_owned()),
+                SlotListPageMessage::RefreshViewData,
+            ] {
+                let sent = ready(app.update(to_list(view, change.clone())));
+                assert_eq!(loaded(&sent), [view], "{change:?}: {sent:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_opened_for_the_first_time_loads() {
+        for view in LIBRARY.into_iter().chain([View::Radios]) {
+            let mut app = home_app();
+            app.current_view = View::Queue;
+            let open = Message::Navigation(NavigationMessage::SwitchView(view));
+            let sent = ready(app.update(open));
+            assert_eq!(loaded(&sent), [view], "{sent:?}");
+        }
+    }
+
+    /// An artist's name, an album's song count: the list behind the link is
+    /// asked for with the filter, in the main view and in the side panel.
+    #[test]
+    fn a_link_filters_the_list_it_opens() {
+        let filter = LibraryFilter::ArtistId {
+            id: "ar1".to_owned(),
+            name: "Artist".to_owned(),
+        };
+        for for_browsing_pane in [false, true] {
+            for view in [View::Songs, View::Albums, View::Artists, View::Genres] {
+                let case = format!("{view:?}, in the panel {for_browsing_pane}");
+                let mut app = home_app();
+                app.current_view = View::Queue;
+                if for_browsing_pane {
+                    app.browsing_panel = Some(crate::views::BrowsingPanel::new());
+                }
+                let link = NavigationMessage::NavigateAndFilter {
+                    view,
+                    filter: filter.clone(),
+                    for_browsing_pane,
+                };
+                let sent = ready(app.update(Message::Navigation(link)));
+                let page = app.view_page(view).expect("a page").common();
+                assert!(
+                    matches!(&page.active_filter,
+                        Some(LibraryFilter::ArtistId { id, .. }) if id == "ar1"),
+                    "{case}: {:?}",
+                    page.active_filter
+                );
+                assert_eq!(page.search_query, "Artist", "{case}");
+                assert!(loaded(&sent).contains(&view), "{case}: {sent:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn see_all_searches_the_view_it_opens() {
+        for view in LIBRARY {
+            let mut app = home_app();
+            let sent = ready(app.handle_navigate_with_search(view, "word".to_owned()));
+            let page = app.view_page(view).expect("a page").common();
+            assert_eq!(page.search_query, "word", "{view:?}");
+            assert!(loaded(&sent).contains(&view), "{view:?}: {sent:?}");
+        }
+    }
+}
+
+#[test]
+fn slash_in_settings_opens_the_settings_search() {
+    use crate::app_message::{HotkeyMessage, Message};
+    let mut app = home_app();
+    app.current_view = View::Settings;
+    let slash = Message::Hotkey(HotkeyMessage::FocusSearch);
+    let sent = crate::test_session::ready(app.update(slash));
+    assert!(
+        matches!(
+            sent[..],
+            [Message::Settings(
+                crate::views::SettingsMessage::ToggleSearch
+            )]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_slow_jump_names_what_it_looks_for() {
+    use crate::state::PendingExpand;
+    let for_browsing_pane = false;
+    for (target, name) in [
+        (
+            PendingExpand::Album {
+                album_id: "a1".to_owned(),
+                for_browsing_pane,
+            },
+            "album",
+        ),
+        (
+            PendingExpand::Artist {
+                artist_id: "ar1".to_owned(),
+                for_browsing_pane,
+            },
+            "artist",
+        ),
+        (
+            PendingExpand::Genre {
+                genre_name: "Rock".to_owned(),
+                for_browsing_pane,
+            },
+            "genre",
+        ),
+    ] {
+        let mut app = home_app();
+        app.pending_expand.target = Some(target.clone());
+        let _ = app.handle_pending_expand_timeout(target);
+        let toasts = &app.toast.toasts;
+        assert_eq!(toasts.len(), 1, "{name}");
+        assert!(toasts[0].message.contains(name), "{name}: {toasts:?}");
+    }
+}

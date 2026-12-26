@@ -1732,3 +1732,18 @@ fn escape_that_closed_a_filters_menu_leaves_trawl_open() {
     assert!(escape(), "the menu took this one");
     assert!(!escape(), "the next closes Trawl");
 }
+
+#[test]
+fn a_played_mix_opens_the_queue() {
+    use crate::app_message::{Message, NavigationMessage};
+    let mut app = test_app();
+    let played = Message::TrawlModal(TrawlModalMessage::PlayMixPlayed);
+    let sent = crate::test_session::ready(app.update(played));
+    assert!(
+        matches!(
+            sent[..],
+            [Message::Navigation(NavigationMessage::QueueAfterPlay)]
+        ),
+        "{sent:?}"
+    );
+}

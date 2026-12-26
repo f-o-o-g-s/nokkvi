@@ -1451,3 +1451,69 @@ fn no_player_row_override_shows_no_row() {
         ["general.stream_format", "general.stream_max_bitrate"]
     );
 }
+
+/// Which artists the server lists changes with it.
+#[test]
+fn show_album_artists_only_loads_the_artists_again() {
+    use crate::test_session::{loaded, ready};
+    let mut app = test_app();
+    let sent = ready(app.dispatch_settings_side_effect(SettingsSideEffect::LoadArtists));
+    assert_eq!(loaded(&sent), [crate::View::Artists], "{sent:?}");
+}
+
+/// Neighbouring switches get different values here: a line that reads its
+/// neighbour's goes unseen while they all agree.
+#[test]
+fn each_views_overlay_switch_loads_its_own_value() {
+    use crate::theme::{
+        albums_artwork_overlay, artists_artwork_overlay, playlists_artwork_overlay,
+        songs_artwork_overlay,
+    };
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let shipped = nokkvi_data::services::settings_tables::shipped_live_settings;
+    let mut app = test_app();
+    for on in [true, false] {
+        for only in 0..4 {
+            let of = |view| if view == only { on } else { !on };
+            let _ = app.handle_player_settings_loaded(LivePlayerSettings {
+                albums_artwork_overlay: of(0),
+                artists_artwork_overlay: of(1),
+                songs_artwork_overlay: of(2),
+                playlists_artwork_overlay: of(3),
+                ..shipped()
+            });
+            let shown = [
+                albums_artwork_overlay(),
+                artists_artwork_overlay(),
+                songs_artwork_overlay(),
+                playlists_artwork_overlay(),
+            ];
+            assert_eq!(shown, [of(0), of(1), of(2), of(3)]);
+        }
+    }
+    let _ = app.handle_player_settings_loaded(shipped());
+}
+
+/// Both ways to change it write the file, or the next start is in the other
+/// mode. The file is the one every test of this process shares, so the theme
+/// lock is held over it too.
+#[test]
+fn light_mode_is_written_from_the_menu_and_from_settings() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let was = crate::theme::is_light_mode();
+    let written = |on: bool| {
+        let path = nokkvi_data::utils::paths::get_config_path().expect("a path");
+        let file = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(file.contains(&format!("light_mode = {on}")), "{on}: {file}");
+    };
+    let mut app = test_app();
+    for on in [!was, was] {
+        let _ = app.handle_toggle_light_mode();
+        assert_eq!(crate::theme::is_light_mode(), on);
+        written(on);
+    }
+    for on in [!was, was] {
+        let _ = app.dispatch_settings_side_effect(SettingsSideEffect::SetLightModeAtomic(on));
+        written(on);
+    }
+}

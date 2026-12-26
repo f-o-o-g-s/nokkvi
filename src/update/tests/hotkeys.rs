@@ -251,3 +251,26 @@ fn song_rating_zero_clears_rating_everywhere() {
     assert_eq!(app.library.queue_songs[0].rating, None);
     assert_eq!(app.playlists_page.expansion.children[0].rating, None);
 }
+
+/// `refresh_view_*` read each view's reload message; this presses the key.
+#[test]
+fn the_refresh_key_loads_the_view_on_screen_again() {
+    use crate::{
+        View,
+        app_message::{HotkeyMessage, Message},
+        test_session::{loaded, ready},
+    };
+    for view in [
+        View::Albums,
+        View::Artists,
+        View::Songs,
+        View::Genres,
+        View::Playlists,
+        View::Radios,
+    ] {
+        let mut app = home_app();
+        app.current_view = view;
+        let sent = ready(app.update(Message::Hotkey(HotkeyMessage::RefreshView)));
+        assert_eq!(loaded(&sent), [view], "{sent:?}");
+    }
+}
