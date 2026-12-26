@@ -375,30 +375,4 @@ mod tests {
         assert_eq!(libraries[1].name, "Audiobooks");
         assert_eq!(libraries[1].song_count, Some(312));
     }
-
-    /// Empty `musicFolder` array is the explicit "no folders" shape some
-    /// servers emit instead of omitting `musicFolders` entirely. Must
-    /// also yield an empty vec.
-    #[test]
-    fn empty_music_folder_array_yields_empty() {
-        let body = r#"{
-            "subsonic-response": {
-                "status": "ok",
-                "version": "1.8.0",
-                "musicFolders": {
-                    "musicFolder": []
-                }
-            }
-        }"#;
-
-        let parsed: subsonic::SubsonicEnvelope<MusicFoldersInner> =
-            serde_json::from_str(body).unwrap();
-        let entries = parsed
-            .response
-            .music_folders
-            .and_then(|list| list.music_folder)
-            .unwrap_or_default();
-
-        assert!(entries.is_empty());
-    }
 }

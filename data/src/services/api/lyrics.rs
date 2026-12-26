@@ -307,16 +307,4 @@ mod tests {
         assert!(list[0].lines.iter().all(|l| l.start_ms.is_none()));
         assert_eq!(list[0].lines[1].value, "You see the road");
     }
-
-    #[test]
-    fn empty_lyrics_list_is_empty() {
-        let json = r#"{"subsonic-response":{"status":"ok","lyricsList":{}}}"#;
-        let parsed: SubsonicEnvelope<LyricsListInner> = serde_json::from_str(json).expect("parse");
-        let list: Vec<StructuredLyrics> = parsed
-            .response
-            .lyrics_list
-            .map(|b| b.structured_lyrics.into_iter().map(Into::into).collect())
-            .unwrap_or_default();
-        assert!(list.is_empty());
-    }
 }

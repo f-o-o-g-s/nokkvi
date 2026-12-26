@@ -587,11 +587,6 @@ impl ApiClient {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_persisted_exp(&self, exp: Option<i64>) {
-        *self.persisted_exp.lock() = exp;
-    }
-
-    #[cfg(test)]
     pub(crate) fn persisted_exp_snapshot(&self) -> Option<i64> {
         *self.persisted_exp.lock()
     }
@@ -935,16 +930,6 @@ mod tests {
 
         assert_eq!(counter.load(Ordering::SeqCst), 1);
         assert_eq!(client.persisted_exp_snapshot(), Some(now + 48 * 3600));
-    }
-
-    #[test]
-    fn set_persisted_exp_helper_round_trips() {
-        // Sanity check on the test helper itself.
-        let client = make_client(&jwt_with_exp(unix_now() + 60));
-        client.set_persisted_exp(Some(12345));
-        assert_eq!(client.persisted_exp_snapshot(), Some(12345));
-        client.set_persisted_exp(None);
-        assert_eq!(client.persisted_exp_snapshot(), None);
     }
 
     #[test]
