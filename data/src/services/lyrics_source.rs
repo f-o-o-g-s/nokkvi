@@ -683,7 +683,9 @@ mod tests {
         // Two songs whose readable stems collapse identically must not share a
         // cache filename (which silently overwrote the first file's lyrics).
         let a = sanitize_filename("AC/DC-T.N.T.-High Voltage");
-        let b = sanitize_filename("AC DC-T N T-High Voltage");
+        let b = sanitize_filename("AC DC-T N T -High Voltage");
+        let stem = |name: &str| name.rsplit_once('_').map(|(stem, _hash)| stem.to_owned());
+        assert_eq!(stem(&a), stem(&b), "precondition: they read the same");
         assert_ne!(a, b);
         // Deterministic: the same key always maps to the same file.
         assert_eq!(a, sanitize_filename("AC/DC-T.N.T.-High Voltage"));
@@ -1263,12 +1265,8 @@ mod tests {
 
     #[tokio::test]
     async fn cache_roundtrips_through_index() {
-        // A cached LRCLIB result must be re-indexable by the song's tags.
-        let tmp = tempfile::tempdir().expect("tempdir");
-        // Point the cache writer at a temp store via a direct write mirroring
-        // cache_to_store's header synthesis, then build_index over it.
-        let cache_dir = tmp.path().join(".cache");
-        std::fs::create_dir_all(&cache_dir).expect("mkdir");
+        // A cached LRCLIB result must be re-indexable by the song's tags. The
+        // store is the test process's own; no other test writes there.
         let song = Song {
             id: "s1".into(),
             title: "Myth".into(),
@@ -1277,28 +1275,10 @@ mod tests {
             duration: 275,
             ..Default::default()
         };
-        let raw = "[00:45.47]Drifting in and out";
-        let mut content = String::new();
-        content.push_str(&format!(
-            "[ar:{}]\n[ti:{}]\n[al:{}]\n",
-            song.artist, song.title, song.album
-        ));
-        content.push_str(&format!(
-            "[length:{:02}:{:02}]\n",
-            song.duration / 60,
-            song.duration % 60
-        ));
-        content.push_str(raw);
-        std::fs::write(
-            cache_dir.join(format!(
-                "{}.lrc",
-                sanitize_filename("Beach House-Myth-Bloom")
-            )),
-            content,
-        )
-        .expect("write");
+        cache_to_store("[00:45.47]Drifting in and out", &song).await;
 
-        let index = crate::types::lyrics::build_index(tmp.path().to_path_buf()).await;
+        let store = crate::utils::paths::get_lyrics_dir().expect("lyrics dir");
+        let index = crate::types::lyrics::build_index(store).await;
         assert!(
             index
                 .find_cached(&song.artist, &song.title, Some(&song.album), None)

@@ -405,6 +405,9 @@ mod tests {
             recs.is_empty(),
             "legacy from a different server isn't merged"
         );
+        let (recs, migrated) = store.load_migrating("OTHER");
+        assert_eq!(migrated, 1, "it waited for its own server");
+        assert_eq!(recs[0].station_id, "s1");
     }
 
     #[test]

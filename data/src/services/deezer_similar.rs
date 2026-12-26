@@ -187,7 +187,7 @@ fn from_related(rows: Vec<ArtistWire>, seed_name: &str) -> Vec<ArtistRec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::api::subsonic::tests::one_shot_server;
+    use crate::services::api::{subsonic::tests::one_shot_server, test_server::ScriptedServer};
 
     /// Deezer's related artists for Radiohead (id 399), recorded 2026-10-19
     /// with `limit=6`.
@@ -224,11 +224,16 @@ mod tests {
     /// most fans wins over the one with ten.
     #[tokio::test]
     async fn the_search_picks_the_exact_name_with_the_most_fans() {
-        let base = one_shot_server("200 OK", SEARCH).await;
-        let id = search_artist_from(&base, "nirvana")
-            .await
-            .expect("a recorded answer parses");
-        assert_eq!(id, Some(415));
+        // As recorded, and turned round so the one with ten comes first.
+        let mut turned: serde_json::Value = serde_json::from_str(SEARCH).expect("json");
+        turned["data"].as_array_mut().expect("rows").reverse();
+        for answer in [SEARCH.to_owned(), turned.to_string()] {
+            let server = ScriptedServer::start(move |_| (200, answer.clone())).await;
+            let id = search_artist_from(&server.base_url, "nirvana")
+                .await
+                .expect("a recorded answer parses");
+            assert_eq!(id, Some(415));
+        }
     }
 
     /// A name Deezer has no exact artist for gets no list, rather than the
@@ -261,7 +266,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_or_unreadable_answer_is_an_error() {
-        let base = one_shot_server("503 Service Unavailable", "").await;
+        // A body that would read as "no related artists" on its own.
+        let base = one_shot_server("503 Service Unavailable", r#"{"data":[]}"#).await;
         assert!(related_artists_from(&base, 399, "Radiohead").await.is_err());
         let base = one_shot_server("200 OK", "<html>not json</html>").await;
         assert!(search_artist_from(&base, "Radiohead").await.is_err());
