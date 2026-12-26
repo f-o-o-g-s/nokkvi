@@ -863,6 +863,9 @@ mod tests {
         WrongStart,
         /// A 206 for only the first 1000 bytes of the range asked.
         Capped,
+        /// The first answer says it is the whole range and stops after 1000
+        /// bytes; every later one is whole.
+        CutOnce,
     }
 
     /// A server answering Range requests for `body` per `reply`. Returns the
@@ -882,7 +885,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                count.fetch_add(1, Ordering::SeqCst);
+                let nth = count.fetch_add(1, Ordering::SeqCst);
                 let body = body.clone();
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
@@ -902,7 +905,12 @@ mod tests {
                         .unwrap_or((0, body.len() - 1));
                     let end = end.min(body.len() - 1);
                     let (status, range, payload) = match reply {
-                        ChunkReply::WellBehaved => (
+                        ChunkReply::CutOnce if nth == 0 => (
+                            "206 Partial Content",
+                            Some((start, end)),
+                            &body[start..start + 1_000],
+                        ),
+                        ChunkReply::WellBehaved | ChunkReply::CutOnce => (
                             "206 Partial Content",
                             Some((start, end)),
                             &body[start..=end],
@@ -1002,6 +1010,21 @@ mod tests {
         let mut reader = RangeHttpReader::new(url, body.len() as u64);
 
         assert!(read_all(&mut reader).is_err());
+    }
+
+    /// A piece that came short is asked for again: passed over, the song has
+    /// a hole there or ends early.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_piece_that_came_short_is_asked_for_again() {
+        let body = body_of(CHUNK_SIZE as usize + 1_000);
+        let (url, served) = spawn_chunk_server(ChunkReply::CutOnce, body.clone()).await;
+        let mut reader = RangeHttpReader::new(url, body.len() as u64);
+
+        assert_eq!(read_all(&mut reader).expect("read it all"), body);
+        assert!(
+            served.load(Ordering::SeqCst) >= 3,
+            "two pieces, one of them twice"
+        );
     }
 
     /// The read-ahead task takes chunks by the same rule: only the range it
