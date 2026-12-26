@@ -95,32 +95,20 @@ mod tests {
 
     #[test]
     fn no_query_string_unchanged() {
-        let url = "http://nav.example.com/rest/stream";
-        let redacted = redact_subsonic_url(url);
-        assert_eq!(redacted, url);
-        assert!(matches!(redacted, Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn non_url_input_unchanged() {
-        let input = "not a url at all";
-        let redacted = redact_subsonic_url(input);
-        assert_eq!(redacted, input);
-        assert!(matches!(redacted, Cow::Borrowed(_)));
+        for text in ["http://nav.example.com/rest/stream", "not a url at all", ""] {
+            let redacted = redact_subsonic_url(text);
+            assert_eq!(redacted, text);
+            assert!(matches!(redacted, Cow::Borrowed(_)));
+        }
     }
 
     #[test]
     fn only_salt_and_token_strips_question_mark() {
-        let url = "http://nav.example.com/rest/stream?t=deadbeef&s=cafe";
-        let redacted = redact_subsonic_url(url);
-        assert_eq!(redacted, "http://nav.example.com/rest/stream");
-    }
-
-    #[test]
-    fn only_salt_strips_question_mark() {
-        let url = "http://nav.example.com/rest/stream?s=cafe";
-        let redacted = redact_subsonic_url(url);
-        assert_eq!(redacted, "http://nav.example.com/rest/stream");
+        for query in ["t=deadbeef&s=cafe", "s=cafe"] {
+            let url = format!("http://nav.example.com/rest/stream?{query}");
+            let redacted = redact_subsonic_url(&url);
+            assert_eq!(redacted, "http://nav.example.com/rest/stream");
+        }
     }
 
     #[test]
@@ -141,13 +129,6 @@ mod tests {
         let url = "http://srv/rest/stream?id=al-1&u=alice&f=json";
         let redacted = redact_subsonic_url(url);
         assert_eq!(redacted, url);
-        assert!(matches!(redacted, Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn empty_string_unchanged() {
-        let redacted = redact_subsonic_url("");
-        assert_eq!(redacted, "");
         assert!(matches!(redacted, Cow::Borrowed(_)));
     }
 

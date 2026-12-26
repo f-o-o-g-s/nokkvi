@@ -298,38 +298,6 @@ mod tests {
         assert_eq!(ShownRows::at_positions(&items, None).len(), 3);
     }
 
-    #[test]
-    fn test_filter_items_empty_query() {
-        let items = vec![TestItem::new("Item 1", "Description 1")];
-        let result = filter_items(&items, "");
-        assert_eq!(result.len(), 1);
-        assert!(matches!(result, Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn test_filter_items_case_insensitive() {
-        let items = vec![TestItem::new("Beatles", "Rock band")];
-        let result = filter_items(&items, "BEATLES");
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn test_filter_items_substring_match() {
-        let items = vec![
-            TestItem::new("The Beatles", "Rock"),
-            TestItem::new("The Rolling Stones", "Rock"),
-        ];
-        let result = filter_items(&items, "beatles");
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn test_filter_items_multiple_fields() {
-        let items = vec![TestItem::new("Album 1", "Beatles")];
-        let result = filter_items(&items, "beatles");
-        assert_eq!(result.len(), 1);
-    }
-
     /// A search finds a part of any field, whatever its case; an empty one
     /// hands the whole list back uncopied.
     #[test]

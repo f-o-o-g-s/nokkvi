@@ -302,11 +302,13 @@ mod tests {
     #[test]
     fn toggle_same_rating_decrements() {
         assert_eq!(compute_rating_toggle(3, 3), 2);
+        assert_eq!(compute_rating_toggle(5, 5), 4);
     }
 
     #[test]
     fn toggle_different_rating_sets_clicked() {
         assert_eq!(compute_rating_toggle(3, 5), 5);
+        assert_eq!(compute_rating_toggle(0, 4), 4, "an unrated song");
     }
 
     #[test]
@@ -318,16 +320,6 @@ mod tests {
     fn toggle_zero_same_stays_zero() {
         // saturating_sub(1) on 0 should stay at 0
         assert_eq!(compute_rating_toggle(0, 0), 0);
-    }
-
-    #[test]
-    fn toggle_zero_to_nonzero() {
-        assert_eq!(compute_rating_toggle(0, 4), 4);
-    }
-
-    #[test]
-    fn toggle_five_same_goes_to_four() {
-        assert_eq!(compute_rating_toggle(5, 5), 4);
     }
 
     // =========================================================================
@@ -375,12 +367,8 @@ mod tests {
     // =========================================================================
 
     #[test]
-    fn release_date_full_iso() {
+    fn release_date_reads_as_month_day_year() {
         assert_eq!(format_release_date("1973-03-24"), "Mar 24, 1973");
-    }
-
-    #[test]
-    fn release_date_another_date() {
         assert_eq!(format_release_date("2023-11-05"), "Nov 5, 2023");
     }
 

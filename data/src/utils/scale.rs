@@ -27,18 +27,6 @@ pub fn calculate_font_size(base_size: f32, row_height: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_font_size_at_reference_height() {
-        let size = calculate_font_size(16.0, 60.0);
-        assert_eq!(size, 16.0);
-    }
-
-    #[test]
-    fn test_font_size_clamped_at_max() {
-        let size = calculate_font_size(30.0, 60.0);
-        assert_eq!(size, 24.0); // Capped at max
-    }
-
     /// iced lays text out in logical pixels, so the 8..24 clamp bounds the
     /// size every caller draws at, whatever the display's scale factor.
     #[test]

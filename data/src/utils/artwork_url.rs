@@ -280,27 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn test_adds_al_prefix() {
-        let url = build_cover_art_url("123", "http://srv", "u=x", Some(80));
-        assert!(url.contains("id=al-123"));
-    }
-
-    #[test]
-    fn test_preserves_existing_prefix() {
-        let url = build_cover_art_url("ar-456", "http://srv", "u=x", Some(80));
-        assert!(url.contains("id=ar-456"));
-    }
-
-    #[test]
-    fn test_original_size() {
-        let url = build_cover_art_url("123", "http://srv", "u=x", None);
-        assert!(
-            !url.contains("size="),
-            "Original size should omit the size parameter"
-        );
-    }
-
-    #[test]
     fn test_empty_credential_returns_empty() {
         assert_eq!(build_cover_art_url("123", "http://srv", "", None), "");
     }
@@ -359,21 +338,6 @@ mod tests {
         assert!(
             !radio.contains("id=al-ra-"),
             "ra- must not be al-prefixed: {radio}"
-        );
-    }
-
-    #[test]
-    fn timestamp_cache_buster_included() {
-        let url = build_cover_art_url_with_timestamp(
-            "al-123",
-            "http://srv",
-            "u=x",
-            Some(80),
-            Some("2026-01-01"),
-        );
-        assert!(
-            url.contains("_u=2026-01-01"),
-            "timestamp cache buster must be in URL"
         );
     }
 
