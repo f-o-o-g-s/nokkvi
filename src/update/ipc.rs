@@ -10,7 +10,7 @@
 //! would either need heavy parameterization or would force `nokkvi-ipc` to
 //! depend on iced — breaking the [`nokkvi_ipc`] structural invariant.
 //!
-//! The wire-protocol envelope types (`IpcRequest` / `IpcResponse` / `IpcEvent`)
+//! The wire-protocol envelope types (`IpcRequest` / `IpcResponse`)
 //! that *are* the cross-crate contract live in `nokkvi-ipc::protocol` where
 //! they belong. The dispatch macro is an internal convenience and can move
 //! later if the shape evolves (e.g. once `nokkvi-ipc` learns about a

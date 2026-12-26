@@ -18,9 +18,6 @@
 //!
 //! // Response — error
 //! {"request_id": 42, "error": {"code": "unknown_command", "message": "..."}}
-//!
-//! // Event (server → client, unsolicited; no request_id, no protocol_version)
-//! {"event": "property-change", "name": "playback-status", "data": "Paused"}
 //! ```
 //!
 //! # Forward-compatibility invariants (locked from Phase 0)
@@ -69,17 +66,6 @@ pub struct IpcResponse {
 pub struct IpcError {
     pub code: String,
     pub message: String,
-}
-
-/// Server → client unsolicited event. No `request_id` because events are
-/// broadcast, not correlated to a request (§14B invariant: events live on
-/// their own envelope shape).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IpcEvent {
-    pub event: String,
-    pub name: String,
-    #[serde(default)]
-    pub data: serde_json::Value,
 }
 
 impl IpcRequest {
@@ -195,24 +181,6 @@ mod tests {
         let wire = r#"{"protocol_version": 1, "request_id": 1, "command": "ping"}"#;
         let req: IpcRequest = serde_json::from_str(wire).expect("defaulted args parse");
         assert_eq!(req.args, serde_json::Value::Null);
-    }
-
-    #[test]
-    fn event_roundtrips_without_request_id() {
-        let ev = IpcEvent {
-            event: "property-change".into(),
-            name: "playback-status".into(),
-            data: json!("Paused"),
-        };
-        let wire = serde_json::to_string(&ev).expect("serialize event");
-        assert!(
-            !wire.contains("request_id"),
-            "events must not carry request_id: {wire}"
-        );
-        let back: IpcEvent = serde_json::from_str(&wire).expect("deserialize event");
-        assert_eq!(back.event, "property-change");
-        assert_eq!(back.name, "playback-status");
-        assert_eq!(back.data, json!("Paused"));
     }
 
     #[test]

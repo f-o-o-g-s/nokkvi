@@ -64,5 +64,5 @@ pub mod protocol;
 pub mod server;
 pub mod socket_path;
 
-pub use protocol::{IpcError, IpcEvent, IpcRequest, IpcResponse, PROTOCOL_VERSION};
+pub use protocol::{IpcError, IpcRequest, IpcResponse, PROTOCOL_VERSION};
 pub use socket_path::{find_live_socket, socket_dir, socket_path};
