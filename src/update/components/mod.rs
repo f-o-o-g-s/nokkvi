@@ -2261,12 +2261,27 @@ pub(crate) fn opener_command() -> &'static str {
     }
 }
 
-/// Spawn the desktop opener (`open` on macOS, `xdg-open` elsewhere) for
-/// `target` (a URL or local path).
-pub(crate) fn spawn_desktop_open(target: &str) -> std::io::Result<()> {
+/// The command that opens `target` (a URL or local path) on the desktop, or
+/// `None` in a test build: a handler test that activates a link or opens a
+/// folder must not start a browser or a file manager on the desktop running
+/// `cargo test`.
+fn desktop_opener(target: &str) -> Option<std::process::Command> {
+    if cfg!(test) {
+        return None;
+    }
     let mut command = std::process::Command::new(opener_command());
     command.arg(target);
-    spawn_reaped(command).map(|_| ())
+    Some(command)
+}
+
+/// Spawn the desktop opener (`open` on macOS, `xdg-open` elsewhere) for
+/// `target` (a URL or local path). A test build opens nothing
+/// ([`desktop_opener`]).
+pub(crate) fn spawn_desktop_open(target: &str) -> std::io::Result<()> {
+    match desktop_opener(target) {
+        Some(command) => spawn_reaped(command).map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 /// Start `command`, wait for it on a thread of its own, and return its
@@ -2293,21 +2308,22 @@ fn spawn_reaped(mut command: std::process::Command) -> std::io::Result<u32> {
 /// Hand `url` to the desktop's opener (`open` on macOS, `xdg-open` elsewhere).
 /// A failure is logged, not toasted: the link was the user's own click, and
 /// the log names the URL.
-///
-/// A test build opens nothing: a handler test that activates a link must not
-/// start a browser on the desktop running `cargo test`.
 pub(crate) fn open_external_url(url: &str) {
-    #[cfg(not(test))]
     if let Err(e) = spawn_desktop_open(url) {
         tracing::warn!("Failed to open URL '{url}': {e}");
     }
-    #[cfg(test)]
-    tracing::debug!("Test build: not opening '{url}'");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::opener_command;
+    use super::{desktop_opener, opener_command};
+
+    #[test]
+    fn a_test_build_opens_nothing_on_the_desktop() {
+        for target in ["https://example.com", "/tmp"] {
+            assert!(desktop_opener(target).is_none(), "{target}");
+        }
+    }
 
     /// An opener exits as soon as it has handed its target over. Nobody
     /// waited for it, so each link or folder opened left a defunct process

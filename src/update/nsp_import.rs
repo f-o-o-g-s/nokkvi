@@ -54,14 +54,12 @@ pub enum NspPickResult {
 /// guard BEFORE the read, silent cancel with one tracing breadcrumb for
 /// portal-less setups.
 pub(crate) async fn pick_nsp_file() -> NspPickResult {
-    let Some(handle) = rfd::AsyncFileDialog::new()
+    let dialog = rfd::AsyncFileDialog::new()
         .set_title("Choose a smart-playlist (.nsp) file")
         // Both cases: rfd's xdg-portal backend forwards these as literal,
         // case-sensitive globs.
-        .add_filter("Smart playlists", &["nsp", "NSP"])
-        .pick_file()
-        .await
-    else {
+        .add_filter("Smart playlists", &["nsp", "NSP"]);
+    let Some(handle) = crate::services::file_dialog::pick_file(dialog).await else {
         tracing::info!(
             "nsp picker returned no file: user cancelled, or (if no dialog ever appeared) a \
              FileChooser portal implementation such as xdg-desktop-portal-gtk may be missing"

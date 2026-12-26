@@ -11,4 +11,10 @@ disallowed-methods = [
     { path = "reqwest::blocking::Client::builder", reason = "Use utils::http::blocking_client_builder() instead" },
     { path = "reqwest::blocking::ClientBuilder::new", reason = "Use utils::http::blocking_client_builder() instead" },
     { path = "reqwest::blocking::get", reason = "Use utils::http::blocking_client_builder() instead" },
+    # A test build opens no dialog (src/services/file_dialog.rs).
+    { path = "rfd::AsyncFileDialog::pick_file", reason = "Use services::file_dialog::pick_file instead" },
+    { path = "rfd::AsyncFileDialog::pick_files", reason = "Add it to services::file_dialog instead" },
+    { path = "rfd::AsyncFileDialog::pick_folder", reason = "Add it to services::file_dialog instead" },
+    { path = "rfd::AsyncFileDialog::pick_folders", reason = "Add it to services::file_dialog instead" },
+    { path = "rfd::AsyncFileDialog::save_file", reason = "Use services::file_dialog::save_file instead" },
 ]

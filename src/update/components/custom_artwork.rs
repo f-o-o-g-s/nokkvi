@@ -59,12 +59,10 @@ fn oversize_message(filename: &str, len: u64) -> String {
 /// "picker already open" guard is kept — a second request simply resolves
 /// after the first, and each completion carries its own target entity.
 pub(crate) async fn pick_image_file() -> PickOutcome {
-    let Some(handle) = rfd::AsyncFileDialog::new()
+    let dialog = rfd::AsyncFileDialog::new()
         .set_title("Choose artwork image")
-        .add_filter("Images", &IMAGE_EXTENSIONS)
-        .pick_file()
-        .await
-    else {
+        .add_filter("Images", &IMAGE_EXTENSIONS);
+    let Some(handle) = crate::services::file_dialog::pick_file(dialog).await else {
         // rfd resolves `None` for a portal FAILURE as well as a user cancel,
         // and it reports the difference only through the `log` crate (which
         // nokkvi does not route). Keep the silent no-op UX — cancel is the

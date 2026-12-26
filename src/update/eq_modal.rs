@@ -886,15 +886,13 @@ pub(crate) fn profile_from_text(
 /// Import…: the native (xdg-portal) picker, then the size guard, the read and
 /// the parse, all off the UI thread. `None` when the dialog was dismissed.
 async fn pick_eq_profile() -> Option<Result<(String, Vec<EqBand>), String>> {
-    let Some(handle) = rfd::AsyncFileDialog::new()
+    let dialog = rfd::AsyncFileDialog::new()
         .set_title("Import equalizer profile")
         // Both cases: rfd's xdg-portal backend forwards these as literal,
         // case-sensitive globs.
         .add_filter("Equalizer profiles", &["txt", "TXT"])
-        .add_filter("All files", &["*"])
-        .pick_file()
-        .await
-    else {
+        .add_filter("All files", &["*"]);
+    let Some(handle) = crate::services::file_dialog::pick_file(dialog).await else {
         info!(
             "EQ profile picker returned no file: user cancelled, or (if no dialog ever \
              appeared) a FileChooser portal implementation may be missing"
@@ -925,13 +923,11 @@ async fn read_profile(path: &Path) -> Result<String, String> {
 /// Export…: the native save dialog, then the write, off the UI thread.
 /// `None` when the dialog was dismissed.
 async fn export_eq_profile(text: String, count: usize) -> Option<Result<(String, usize), String>> {
-    let Some(handle) = rfd::AsyncFileDialog::new()
+    let dialog = rfd::AsyncFileDialog::new()
         .set_title("Export equalizer profile")
         .set_file_name("nokkvi-eq.txt")
-        .add_filter("Equalizer profiles", &["txt", "TXT"])
-        .save_file()
-        .await
-    else {
+        .add_filter("Equalizer profiles", &["txt", "TXT"]);
+    let Some(handle) = crate::services::file_dialog::save_file(dialog).await else {
         info!("EQ profile save dialog returned no file: user cancelled, or no portal");
         return None;
     };
