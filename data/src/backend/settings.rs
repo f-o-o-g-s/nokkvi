@@ -374,3 +374,70 @@ impl SettingsService {
         sm.get_hotkey_config_owned()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each view's sort is saved as its own, whichever was saved before it.
+    #[tokio::test]
+    async fn every_views_sort_is_saved_as_its_own() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage =
+            crate::services::state_storage::StateStorage::new(dir.path().join("settings.redb"))
+                .expect("redb open");
+        let service = SettingsService::new(storage).expect("settings");
+        service
+            .settings_manager()
+            .lock()
+            .await
+            .write_toml_to(dir.path().join("config.toml"));
+
+        service
+            .set_albums_prefs(SortMode::AlbumArtist, true)
+            .await
+            .expect("saved");
+        service
+            .set_artists_prefs(SortMode::SongCount, false)
+            .await
+            .expect("saved");
+        service
+            .set_songs_prefs(SortMode::Bpm, true)
+            .await
+            .expect("saved");
+        service
+            .set_genres_prefs(SortMode::AlbumCount, false)
+            .await
+            .expect("saved");
+        service
+            .set_playlists_prefs(SortMode::Duration, true)
+            .await
+            .expect("saved");
+        service
+            .set_queue_prefs(QueueSortMode::Rating, false)
+            .await
+            .expect("saved");
+
+        let saved = service.get_view_preferences().await;
+        let views = [
+            &saved.albums,
+            &saved.artists,
+            &saved.songs,
+            &saved.genres,
+            &saved.playlists,
+        ]
+        .map(|view| (view.sort_mode, view.sort_ascending));
+        assert_eq!(
+            views,
+            [
+                (SortMode::AlbumArtist, true),
+                (SortMode::SongCount, false),
+                (SortMode::Bpm, true),
+                (SortMode::AlbumCount, false),
+                (SortMode::Duration, true),
+            ]
+        );
+        assert_eq!(saved.queue.sort_mode, QueueSortMode::Rating);
+        assert!(!saved.queue.sort_ascending);
+    }
+}

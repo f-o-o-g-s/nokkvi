@@ -3176,3 +3176,60 @@ mod asked_of_the_player {
         }
     }
 }
+
+/// The Repeat button's three states, as the backend answers each press:
+/// off, this song, the whole queue.
+#[test]
+fn repeat_one_and_repeat_queue_show_as_themselves() {
+    use crate::{Message, app_message::PlaybackMessage};
+
+    let mut app = test_app();
+    for (song, queue) in [(true, false), (false, true), (false, false)] {
+        let _ = app.update(Message::Playback(PlaybackMessage::RepeatToggled(
+            song, queue,
+        )));
+        assert_eq!((app.modes.repeat, app.modes.repeat_queue), (song, queue));
+    }
+}
+
+/// At launch each view takes the sort saved for it, not a neighbour's.
+#[test]
+fn every_view_takes_its_own_saved_sort_at_launch() {
+    use nokkvi_data::types::{
+        queue::{QueueSortPreferences, SortPreferences},
+        queue_sort_mode::QueueSortMode,
+        sort_mode::SortMode,
+    };
+
+    let mut app = test_app();
+    let saved = nokkvi_data::types::view_preferences::AllViewPreferences {
+        albums: SortPreferences::new(SortMode::AlbumArtist, true),
+        artists: SortPreferences::new(SortMode::SongCount, false),
+        songs: SortPreferences::new(SortMode::Bpm, true),
+        genres: SortPreferences::new(SortMode::AlbumCount, false),
+        playlists: SortPreferences::new(SortMode::Duration, true),
+        queue: QueueSortPreferences::new(QueueSortMode::Rating, false),
+    };
+    let _ = app.handle_view_preferences_loaded(saved);
+
+    let shown = [
+        &app.albums_page.common,
+        &app.artists_page.common,
+        &app.songs_page.common,
+        &app.genres_page.common,
+        &app.playlists_page.common,
+    ]
+    .map(|page| (page.current_sort_mode, page.sort_ascending));
+    assert_eq!(
+        shown,
+        [
+            (SortMode::AlbumArtist, true),
+            (SortMode::SongCount, false),
+            (SortMode::Bpm, true),
+            (SortMode::AlbumCount, false),
+            (SortMode::Duration, true),
+        ]
+    );
+    assert_eq!(app.queue_page.queue_sort_mode, QueueSortMode::Rating);
+    assert!(!app.queue_page.common.sort_ascending);
+}
