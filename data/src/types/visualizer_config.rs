@@ -1364,6 +1364,42 @@ mod tests {
         }
     }
 
+    /// The numbers `lines.wgsl` and `scope.wgsl` branch on, for the Waveform
+    /// and Scope visualizers.
+    #[test]
+    fn lines_and_scope_modes_emit_the_numbers_their_shaders_read() {
+        for (gradient_mode, want) in [
+            (LinesGradientMode::Breathing, 0),
+            (LinesGradientMode::Static, 1),
+            (LinesGradientMode::Position, 2),
+            (LinesGradientMode::Height, 3),
+            (LinesGradientMode::Gradient, 4),
+        ] {
+            let lines = LinesConfig {
+                gradient_mode,
+                ..Default::default()
+            };
+            let scope = ScopeConfig {
+                gradient_mode,
+                ..Default::default()
+            };
+            assert_eq!(lines.get_gradient_mode_value(), want, "{gradient_mode:?}");
+            assert_eq!(scope.get_gradient_mode_value(), want, "{gradient_mode:?}");
+        }
+        for (style, want) in [(LinesStyle::Smooth, 0), (LinesStyle::Angular, 1)] {
+            let lines = LinesConfig {
+                style,
+                ..Default::default()
+            };
+            let scope = ScopeConfig {
+                style,
+                ..Default::default()
+            };
+            assert_eq!(lines.get_style_value(), want, "{style:?}");
+            assert_eq!(scope.get_style_value(), want, "{style:?}");
+        }
+    }
+
     /// Round-trip every `BarsConfig` enum variant through TOML to verify the
     /// per-variant `#[serde(rename = ...)]` wire format is preserved
     /// end-to-end and matches the literal strings stored in `config.toml`.
@@ -1851,10 +1887,10 @@ placement = "nowhere"
         assert_eq!(v, v.clone(), "validated config must be PartialEq-reflexive");
     }
 
-    /// M3-S3: a non-default `VisualizerConfig` round-trips through TOML with
-    /// byte identity on re-serialization (the `[visualizer]` wire contract).
+    /// Changed visualizer settings come back from `[visualizer]` as they were
+    /// saved, and saving them again writes the same text.
     #[test]
-    fn visualizer_toml_section_roundtrips_byte_identity() {
+    fn changed_visualizer_settings_survive_a_save_and_a_load() {
         let mut cfg = VisualizerConfig::default();
         cfg.noise_reduction = 0.42;
         cfg.waves = true;
@@ -1866,6 +1902,7 @@ placement = "nowhere"
 
         let first = toml::to_string(&cfg).expect("serialize VisualizerConfig");
         let parsed: VisualizerConfig = toml::from_str(&first).expect("parse VisualizerConfig");
+        assert_eq!(parsed, cfg);
         let second = toml::to_string(&parsed).expect("re-serialize VisualizerConfig");
         assert_eq!(first, second, "TOML round-trip must be byte-identical");
     }

@@ -128,6 +128,52 @@ mod tests {
         assert!(parsed.artists_ascending);
     }
 
+    /// Each view reads back its own sort and direction, not a neighbour's.
+    #[test]
+    fn every_view_keeps_its_own_sort() {
+        use crate::types::queue::QueueSortPreferences;
+
+        let sorts = [
+            (SortMode::AlbumArtist, true),
+            (SortMode::SongCount, false),
+            (SortMode::Bpm, true),
+            (SortMode::AlbumCount, false),
+            (SortMode::Duration, true),
+        ];
+        for flipped in [false, true] {
+            let [albums, artists, songs, genres, playlists] =
+                sorts.map(|(mode, ascending)| SortPreferences::new(mode, ascending != flipped));
+            let saved = AllViewPreferences {
+                albums,
+                artists,
+                songs,
+                genres,
+                playlists,
+                queue: QueueSortPreferences::new(QueueSortMode::Rating, flipped),
+            };
+
+            let text = toml::to_string(&TomlViewPreferences::from_all_view_prefs(&saved))
+                .expect("serialize");
+            let read = toml::from_str::<TomlViewPreferences>(&text)
+                .expect("deserialize")
+                .to_all_view_prefs();
+
+            let modes = |all: &AllViewPreferences| {
+                [
+                    &all.albums,
+                    &all.artists,
+                    &all.songs,
+                    &all.genres,
+                    &all.playlists,
+                ]
+                .map(|view| (view.sort_mode, view.sort_ascending))
+            };
+            assert_eq!(modes(&read), modes(&saved));
+            assert_eq!(read.queue.sort_mode, QueueSortMode::Rating);
+            assert_eq!(read.queue.sort_ascending, flipped);
+        }
+    }
+
     #[test]
     fn minimal_toml_uses_defaults() {
         let minimal = r#"

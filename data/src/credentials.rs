@@ -72,12 +72,15 @@ pub fn open_session_storage() -> Result<crate::services::state_storage::StateSto
 /// Load server_url and username from config.toml.
 /// Returns None if config doesn't exist or can't be parsed.
 pub fn load_credentials() -> Option<(String, String)> {
-    let config_path = get_config_path().ok()?;
+    load_credentials_at(&get_config_path().ok()?)
+}
+
+fn load_credentials_at(config_path: &std::path::Path) -> Option<(String, String)> {
     if !config_path.exists() {
         return None;
     }
 
-    let content = std::fs::read_to_string(&config_path).ok()?;
+    let content = std::fs::read_to_string(config_path).ok()?;
     let config: Config = toml::from_str(&content).ok()?;
 
     if config.server_url.is_empty() || config.username.is_empty() {
@@ -332,16 +335,48 @@ mod tests {
         assert!(debug.contains("alice"));
     }
 
+    /// A logout leaves empty tokens behind: no session, like a database that
+    /// never held one.
     #[test]
-    fn load_session_returns_none_when_empty() {
+    fn a_database_without_both_tokens_holds_no_session() {
         let temp = tempfile::TempDir::new().unwrap();
-        let db_path = temp.path().join("session.redb");
+        let storage = StateStorage::new(temp.path().join("session.redb")).unwrap();
+        assert!(load_session_from(&storage).is_none(), "never logged in");
 
-        let storage = crate::services::state_storage::StateStorage::new(db_path).unwrap();
+        for (jwt, credential) in [("", ""), ("a.b.c", ""), ("", "u=alice&s=1&t=2")] {
+            storage.save(JWT_TOKEN_KEY, &jwt).unwrap();
+            storage.save(SUBSONIC_CREDENTIAL_KEY, &credential).unwrap();
+            assert!(
+                load_session_from(&storage).is_none(),
+                "{jwt:?} {credential:?}"
+            );
+        }
+    }
 
-        // No session saved yet
-        let jwt: Option<String> = storage.load(JWT_TOKEN_KEY).unwrap();
-        assert!(jwt.is_none());
+    /// The two keys as a user's config.toml spells them, among everything
+    /// else the file holds. The login screen shows them, and a session is
+    /// resumed for them.
+    #[test]
+    fn the_saved_server_and_username_are_read_at_launch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = temp.path().join("config.toml");
+        assert_eq!(load_credentials_at(&config), None, "no file yet");
+
+        std::fs::write(
+            &config,
+            "# mine\ntheme = \"svalbard\"\nserver_url = \"https://music.example.com\"\n\
+             username = \"alice\"\n\n[settings]\nstart_view = \"Queue\"\n",
+        )
+        .unwrap();
+        let saved = ("https://music.example.com".into(), "alice".into());
+        assert_eq!(load_credentials_at(&config), Some(saved));
+
+        save_credentials_at(&config, "https://other.example.com", "bob").unwrap();
+        let saved = ("https://other.example.com".into(), "bob".into());
+        assert_eq!(load_credentials_at(&config), Some(saved));
+
+        std::fs::write(&config, "server_url = \"\"\nusername = \"alice\"\n").unwrap();
+        assert_eq!(load_credentials_at(&config), None, "no server to log in to");
     }
 
     /// Pins the HIGH-RISK suppress contract on the credentials save path:

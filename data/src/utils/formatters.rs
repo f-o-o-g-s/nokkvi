@@ -288,6 +288,17 @@ mod tests {
         );
     }
 
+    /// A song's length, as every row and the player show it.
+    #[test]
+    fn a_song_length_keeps_both_digits_of_its_seconds() {
+        for format in [format_time, format_duration] {
+            assert_eq!(format(0), "0:00");
+            assert_eq!(format(185), "3:05");
+            assert_eq!(format(599), "9:59");
+            assert_eq!(format(3_600), "60:00", "minutes run on past the hour");
+        }
+    }
+
     #[test]
     fn toggle_same_rating_decrements() {
         assert_eq!(compute_rating_toggle(3, 3), 2);
