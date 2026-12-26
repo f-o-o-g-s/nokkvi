@@ -8,6 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # No debug info in the test build: a quarter less to compile. A test that
+  # fails still names its file and line; only a backtrace loses them.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   check:
