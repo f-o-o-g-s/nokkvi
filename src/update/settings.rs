@@ -8,8 +8,13 @@
 //! - System actions: artwork rebuild, logout
 
 use iced::Task;
-use nokkvi_data::types::{library_lists::LibraryList, player_settings::PlayerStyle};
+use nokkvi_data::types::{
+    library_lists::LibraryList,
+    player_settings::PlayerStyle,
+    toast::{Toast, ToastLevel},
+};
 
+use super::dynamic_accent::COVER_NOTE_DURATION;
 use crate::{Nokkvi, app_message::Message, views::settings::SettingsFocus};
 
 impl Nokkvi {
@@ -375,16 +380,7 @@ impl Nokkvi {
                 Task::done(Message::Playback(crate::app_message::PlaybackMessage::Tick))
             }
             crate::views::SettingsAction::ApplyPreset { stem, display_name } => {
-                if let Err(e) = crate::views::settings::presets::apply_theme(&stem) {
-                    tracing::warn!(" [SETTINGS] Failed to apply theme '{display_name}': {e}");
-                    self.toast_warn(format!("Failed to apply theme '{display_name}': {e}"));
-                } else {
-                    tracing::info!(" [SETTINGS] Applied theme: {display_name}");
-                    // Reload theme immediately (watcher suppresses internal writes)
-                    crate::theme::reload_theme();
-                    self.settings_page.config_dirty = true;
-                    self.toast_success(format!("Applied theme: {display_name}"));
-                }
+                self.apply_theme_preset(&stem, &display_name);
                 Task::done(Message::Playback(crate::app_message::PlaybackMessage::Tick))
             }
             crate::views::SettingsAction::WriteFontFamily(family) => {
@@ -557,6 +553,34 @@ impl Nokkvi {
             Task::batch([task, Self::detail_pane_scroll_task()])
         } else {
             task
+        }
+    }
+
+    /// Wear the theme picked in Browse Themes. A pick leaves the album art
+    /// switches alone (someone who likes the cover's colors picks themes too),
+    /// so its toast says what they still color, with nothing playing too: the
+    /// theme's own accent is on screen only until the next song.
+    pub(super) fn apply_theme_preset(&mut self, stem: &str, display_name: &str) {
+        if let Err(e) = crate::views::settings::presets::apply_theme(stem) {
+            tracing::warn!(" [SETTINGS] Failed to apply theme '{display_name}': {e}");
+            self.toast_warn(format!("Failed to apply theme '{display_name}': {e}"));
+            return;
+        }
+        tracing::info!(" [SETTINGS] Applied theme: {display_name}");
+        // Reload theme immediately (watcher suppresses internal writes)
+        crate::theme::reload_theme();
+        // This toast says it all: no notice for an edit it came on top of.
+        self.dynamic_accent.theme_edit = None;
+        self.settings_page.config_dirty = true;
+        match self.cover_follow().note() {
+            Some(note) => self.toast.push(
+                Toast::new(
+                    format!("Applied theme: {display_name}. {note}."),
+                    ToastLevel::Success,
+                )
+                .lasting(COVER_NOTE_DURATION),
+            ),
+            None => self.toast_success(format!("Applied theme: {display_name}")),
         }
     }
 

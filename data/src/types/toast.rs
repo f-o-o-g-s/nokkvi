@@ -55,6 +55,12 @@ impl Toast {
         t
     }
 
+    /// Builder: stay up for `duration`, for a message longer than a glance.
+    pub fn lasting(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
     /// Builder: set right-aligned text rendering.
     pub fn right_aligned(mut self) -> Self {
         self.right_aligned = true;

@@ -39,6 +39,37 @@ impl CoverFollow {
     pub(crate) fn any(self) -> bool {
         self.accent || self.visualizer
     }
+
+    /// Which of a theme's colors the album art stands in for, for whoever
+    /// picks a theme; `None` with both switches off.
+    pub(crate) fn note(self) -> Option<&'static str> {
+        match (self.accent, self.visualizer) {
+            (true, true) => Some("While music plays, album art colors the accent and visualizer"),
+            (true, false) => Some("While music plays, album art colors the accent"),
+            (false, true) => Some("While music plays, album art colors the visualizer"),
+            (false, false) => None,
+        }
+    }
+
+    /// Why a color changed in the theme file does not show, naming the switch
+    /// to turn off. `self` is [`ThemeBefore::hidden_changes`].
+    pub(crate) fn hidden_edit_notice(self) -> Option<&'static str> {
+        match (self.accent, self.visualizer) {
+            (true, true) => Some(
+                "Accent and Visualizer From Album Art are hiding some of this theme's colors. \
+                 To see them, turn them off in Settings → Theme.",
+            ),
+            (true, false) => Some(
+                "Accent From Album Art is hiding some of this theme's colors. To see them, turn \
+                 it off in Settings → Theme.",
+            ),
+            (false, true) => Some(
+                "Visualizer From Album Art is hiding some of this theme's colors. To see them, \
+                 turn it off in Settings → Theme.",
+            ),
+            (false, false) => None,
+        }
+    }
 }
 
 /// The theme file's visualizer colors for both modes: the one copy every
@@ -121,6 +152,57 @@ impl ActiveTheme {
             follow,
         }
     }
+
+    /// What the cover hides of the change from `before`'s theme file to this
+    /// one's, in the mode on screen: the colors [`dynamic_accent::apply`]
+    /// replaces (stars and hearts are the theme's `star` and `danger`), and the
+    /// visualizer's gradients. Every other color shows as it is in the file.
+    fn hidden_since(&self, before: &Self) -> CoverFollow {
+        if self.cover.is_none() {
+            return CoverFollow::default();
+        }
+        let light = is_light_mode();
+        let accents = |theme: &Self| {
+            let palette = if light {
+                &theme.base.light
+            } else {
+                &theme.base.dark
+            };
+            [
+                palette.accent,
+                palette.accent_bright,
+                palette.accent_border_light,
+                palette.star_bright,
+                palette.danger_bright,
+            ]
+        };
+        let gradients = |theme: &Self| {
+            let colors = if light {
+                &theme.base_visualizer.light
+            } else {
+                &theme.base_visualizer.dark
+            };
+            (
+                colors.bar_gradient_colors.clone(),
+                colors.peak_gradient_colors.clone(),
+            )
+        };
+        CoverFollow {
+            accent: self.follow.accent && accents(self) != accents(before),
+            visualizer: self.follow.visualizer && gradients(self) != gradients(before),
+        }
+    }
+}
+
+/// The theme a [`reload_theme`] replaced.
+#[derive(Debug, Clone)]
+pub struct ThemeBefore(Arc<ActiveTheme>);
+
+impl ThemeBefore {
+    /// Which of the colors changed since then the cover hides now.
+    pub(crate) fn hidden_changes(&self) -> CoverFollow {
+        DUAL_THEME.load().hidden_since(&self.0)
+    }
 }
 
 /// Global resolved dual theme — parsed `iced::Color` values for rendering.
@@ -174,13 +256,14 @@ pub(crate) fn bump_theme_generation() {
 
 /// Reload theme from theme file (hot-reload support).
 /// Call this when the theme file or `theme` key in config.toml changes.
-/// Active cover colors are refitted to the new palette.
-pub(crate) fn reload_theme() {
+/// Active cover colors are refitted to the new palette. Returns the theme it
+/// replaced.
+pub(crate) fn reload_theme() -> ThemeBefore {
     let new_file = load_active_theme_file();
     let new_resolved = ResolvedDualTheme::from_theme_file(&new_file);
     let new_visualizer = DualVisualizer::of(&new_file);
 
-    DUAL_THEME.rcu(|active| {
+    let before = DUAL_THEME.rcu(|active| {
         Arc::new(ActiveTheme::compose(
             new_resolved.clone(),
             new_visualizer.clone(),
@@ -191,6 +274,7 @@ pub(crate) fn reload_theme() {
     THEME_GENERATION.fetch_add(1, Ordering::Relaxed);
 
     debug!(" Theme hot-reloaded from theme file");
+    ThemeBefore(before)
 }
 
 /// Wear the shipped theme `stem`, for a test that holds [`THEME_MODE_LOCK`]

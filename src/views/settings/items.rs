@@ -518,6 +518,44 @@ mod tests {
         }
     }
 
+    /// Browse Themes says which of a theme's colors the album art stands in
+    /// for, as long as a switch is on: a pick changes neither switch.
+    #[test]
+    fn browse_themes_says_what_the_album_art_colors() {
+        let note = |accent, visualizer| {
+            build_theme_items(
+                &nokkvi_data::types::theme_file::ThemeFile::default(),
+                nokkvi_data::types::player_settings::RoundedMode::Off,
+                false,
+                accent,
+                visualizer,
+                false,
+            )
+            .into_iter()
+            .find_map(|entry| match entry {
+                SettingsEntry::Item(item) if item.key == "__theme_picker" => {
+                    item.subtitle.map(|text| text.to_string())
+                }
+                _ => None,
+            })
+            .expect("the Browse Themes row")
+        };
+        assert_eq!(note(false, false), "Preview and pick a theme");
+        assert_eq!(
+            note(true, true),
+            "Preview and pick a theme · While music plays, album art colors the accent and \
+             visualizer"
+        );
+        assert_eq!(
+            note(true, false),
+            "Preview and pick a theme · While music plays, album art colors the accent"
+        );
+        assert_eq!(
+            note(false, true),
+            "Preview and pick a theme · While music plays, album art colors the visualizer"
+        );
+    }
+
     #[test]
     fn theme_items_structure() {
         let theme = nokkvi_data::types::theme_file::ThemeFile::default();

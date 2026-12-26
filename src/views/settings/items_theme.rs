@@ -9,6 +9,7 @@
 use nokkvi_data::types::{player_settings::RoundedMode, theme_file::ThemeFile};
 
 use super::items::{ActivateKind, SettingItem, SettingMeta, SettingsEntry};
+use crate::theme::CoverFollow;
 
 /// Build settings entries for the Theme tab: the dark/light mode switch, the
 /// chrome-shape + slot-fade display knobs, and the theme-picker opener. Per-color
@@ -92,10 +93,20 @@ pub(crate) fn build_theme_items(
         label: "Select Theme",
         icon: PR,
     });
+    // It also says what the album art stands in for: a picked theme's accent
+    // would otherwise look wrong once a song plays.
+    let follow = CoverFollow {
+        accent: dynamic_accent,
+        visualizer: dynamic_visualizer,
+    };
+    let subtitle = match follow.note() {
+        Some(note) => format!("Preview and pick a theme · {note}"),
+        None => "Preview and pick a theme".to_string(),
+    };
     e.push(
         SettingItem::text(
             SettingMeta::new("__theme_picker", "Browse Themes…", "Select Theme")
-                .with_subtitle("Preview and pick a theme"),
+                .with_subtitle(subtitle),
             &theme.name,
             &theme.name,
         )

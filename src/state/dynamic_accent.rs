@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use iced::advanced::image::Id;
 use lru::LruCache;
 
-use crate::theme::{CoverFollow, CoverPalette};
+use crate::theme::{CoverFollow, CoverPalette, ThemeBefore};
 
 /// Palettes remembered per album / station, so a replay recolors without a
 /// decode.
@@ -18,6 +18,11 @@ const SEED_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(256).expect("capacit
 /// stopped transport between two tracks. A track change then recolors once
 /// rather than twice.
 pub(crate) const ACCENT_HOLD_TICKS: u8 = 15;
+
+/// Ticks without a reload after which an edit to the theme file is over. One
+/// save can be several reloads: an editor that empties the file before it
+/// writes has nokkvi read the default theme in between.
+pub(crate) const THEME_EDIT_SETTLE_TICKS: u8 = 5;
 
 /// State of the colors that follow the playing cover — the accent and/or the
 /// visualizer (see `update/dynamic_accent.rs`).
@@ -44,6 +49,20 @@ pub struct DynamicAccentState {
     /// Extracted palettes by item, each with the handle it was read from. A
     /// `None` palette is a cover without a usable color.
     pub seeds: LruCache<String, (Id, Option<CoverPalette>)>,
+    /// An edit to the theme file, until it settles
+    /// (`Nokkvi::theme_file_edited`).
+    pub theme_edit: Option<ThemeEdit>,
+    /// Whether this run has said that the cover hides such an edit.
+    pub hidden_edit_told: bool,
+}
+
+/// A theme file being edited by hand.
+#[derive(Debug)]
+pub struct ThemeEdit {
+    /// The theme before the edit's first reload.
+    pub before: ThemeBefore,
+    /// Ticks since its last one.
+    pub quiet_ticks: u8,
 }
 
 impl Default for DynamicAccentState {
@@ -57,6 +76,8 @@ impl Default for DynamicAccentState {
             waiting: None,
             idle_ticks: 0,
             seeds: LruCache::new(SEED_CACHE_CAPACITY),
+            theme_edit: None,
+            hidden_edit_told: false,
         }
     }
 }

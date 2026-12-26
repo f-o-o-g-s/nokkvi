@@ -934,7 +934,7 @@ mod tests {
 
     /// The settings a new install starts with that are not what leaving the
     /// key out means: the look it opens on.
-    const NEW_INSTALL_KEYS: [&str; 28] = [
+    const NEW_INSTALL_KEYS: [&str; 30] = [
         "pane_layout",
         "player_bar_card",
         "player_bar_card_surface",
@@ -942,6 +942,8 @@ mod tests {
         "rounded_mode",
         "nav_view_button",
         "nav_display_mode",
+        "dynamic_accent",
+        "dynamic_visualizer",
         "queue_layout",
         "library_lists",
         "list_row_height",

@@ -45,6 +45,9 @@ All notable changes to this project will be documented in this file.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
 - New installs start with every view as a list, the Now Playing card, the Gallery layout and 3D visualizer bars without bloom; your setup stays.
+- New installs take the accent and visualizer colors from the album art; Settings → Theme has a switch for each. Your setup stays.
+- Picking a theme now says when the album art colors the accent or the visualizer in its place, and so does Browse Themes.
+- Editing a theme file while the album art hides the colors you changed now shows a message naming the switch to turn off.
 - In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
 - The Player Bar section is now Player, its Player Bar Style is Player Style, and the style called Standard is Bar.
 - The Player section lists only the settings your player uses, so the bar's mode buttons are not there while the player is the card.

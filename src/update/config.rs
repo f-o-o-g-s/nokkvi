@@ -64,7 +64,8 @@ impl Nokkvi {
     /// rebuild settings entries if visible, and push a Tick to repaint.
     pub(super) fn handle_theme_config_reloaded(&mut self) -> Task<Message> {
         // Reload theme colors from config.toml
-        crate::theme::reload_theme();
+        let before = crate::theme::reload_theme();
+        self.theme_file_edited(before);
         // Also apply light_mode from config — this is for script-driven
         // demos (visualizer_showcase.py --both-modes), not user-facing config.
         // The in-app toggle + redb is the intended user mechanism.

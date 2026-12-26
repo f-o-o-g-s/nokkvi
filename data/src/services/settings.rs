@@ -2232,8 +2232,8 @@ mod sentinel_roundtrip_tests {
             track_info_display: TrackInfoDisplay::TopBar, // default Player Bar Above
             slot_row_height: SlotRowHeight::Spacious, // default Default
             opacity_gradient: false,               // default true
-            dynamic_accent: true,                  // default false
-            dynamic_visualizer: true,              // default false
+            dynamic_accent: false,                 // default true
+            dynamic_visualizer: false,             // default true
             slot_text_links: true,                 // default false
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
             queue_layout: crate::types::player_settings::QueueLayout::Albums, // default Slots

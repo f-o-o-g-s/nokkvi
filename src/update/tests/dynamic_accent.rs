@@ -12,7 +12,7 @@ use super::sse_slot_guard;
 use crate::{
     Nokkvi,
     app_message::{ArtworkMessage, Message, PlaybackMessage},
-    state::ACCENT_HOLD_TICKS,
+    state::{ACCENT_HOLD_TICKS, THEME_EDIT_SETTLE_TICKS},
     test_helpers::*,
     theme::{self, AccentSeed, CoverPalette, THEME_MODE_LOCK},
 };
@@ -50,11 +50,12 @@ fn extracted(
     }));
 }
 
-/// A playing app with the setting on: songs s1 / s2 queued, s1 current, and
-/// s1's album mini cached.
+/// A playing app with the accent setting alone on: songs s1 / s2 queued, s1
+/// current, and s1's album mini cached.
 fn accent_app() -> (Nokkvi, iced::advanced::image::Id) {
     let mut app = test_app();
     app.settings.dynamic_accent = true;
+    app.settings.dynamic_visualizer = false;
     app.playback.playing = true;
     app.library.queue_songs = vec![
         make_queue_song("s1", "T", "A", "Al"),
@@ -406,6 +407,138 @@ fn a_settings_flip_survives_an_evicted_cache_entry() {
         theme::cover_milkdrop().is_some(),
         "and now the visualizer too"
     );
+
+    theme::set_dynamic_accent(None);
+}
+
+fn toasts(app: &Nokkvi) -> Vec<String> {
+    app.toast.toasts.iter().map(|t| t.message.clone()).collect()
+}
+
+fn reloaded(app: &mut Nokkvi) {
+    let _ = app.update(Message::ThemeConfigReloaded);
+}
+
+fn settled(app: &mut Nokkvi) {
+    for _ in 0..THEME_EDIT_SETTLE_TICKS {
+        tick(app);
+    }
+}
+
+/// Picking a theme changes neither switch, so its toast says which colors the
+/// album art still stands in for: with nothing playing too, when the theme's
+/// own accent is on screen until the first song.
+#[test]
+fn picking_a_theme_says_what_the_album_art_still_colors() {
+    let _guard = THEME_MODE_LOCK.lock();
+    for (accent, visualizer, says) in [
+        (false, false, "Applied theme: Svalbard"),
+        (
+            true,
+            true,
+            "Applied theme: Svalbard. While music plays, album art colors the accent and \
+             visualizer.",
+        ),
+        (
+            true,
+            false,
+            "Applied theme: Svalbard. While music plays, album art colors the accent.",
+        ),
+        (
+            false,
+            true,
+            "Applied theme: Svalbard. While music plays, album art colors the visualizer.",
+        ),
+    ] {
+        let mut app = test_app();
+        app.settings.dynamic_accent = accent;
+        app.settings.dynamic_visualizer = visualizer;
+        app.apply_theme_preset("svalbard", "Svalbard");
+        assert_eq!(toasts(&app), [says]);
+        assert_eq!(app.settings.dynamic_accent, accent);
+        assert_eq!(app.settings.dynamic_visualizer, visualizer);
+    }
+}
+
+/// A theme file edited by hand reloads without a word. Where the cover hides
+/// what changed, the edit seems to do nothing, so nokkvi says so, once a run:
+/// a tool that rewrites the theme all day is not a nag.
+#[test]
+fn an_edit_the_cover_hides_is_said_once() {
+    let _guard = THEME_MODE_LOCK.lock();
+    let mut app = test_app();
+    // The reload reads the default theme (Svalbard) in a test, so coming from
+    // another one is an edit of every color.
+    let edit = |app: &mut Nokkvi, cover: bool| {
+        theme::wear_builtin_theme("dracula");
+        if cover {
+            theme::set_dynamic_accent(Some(seed()));
+        }
+        reloaded(app);
+        settled(app);
+    };
+    edit(&mut app, false);
+    assert!(toasts(&app).is_empty(), "the edit is on screen");
+    edit(&mut app, true);
+    let said = [
+        "Accent From Album Art is hiding some of this theme's colors. To see them, turn it off \
+         in Settings → Theme.",
+    ];
+    assert_eq!(toasts(&app), said);
+    edit(&mut app, true);
+    assert_eq!(toasts(&app), said, "once a run");
+
+    theme::set_dynamic_accent(None);
+}
+
+/// Both switches by name, so the wrong one is not turned off.
+#[test]
+fn a_hidden_edit_names_every_switch_that_hides_it() {
+    let _guard = THEME_MODE_LOCK.lock();
+    for (accent, visualizer, says) in [
+        (
+            true,
+            true,
+            "Accent and Visualizer From Album Art are hiding some of this theme's colors. To see \
+             them, turn them off in Settings → Theme.",
+        ),
+        (
+            false,
+            true,
+            "Visualizer From Album Art is hiding some of this theme's colors. To see them, turn \
+             it off in Settings → Theme.",
+        ),
+    ] {
+        let mut app = test_app();
+        theme::wear_builtin_theme("dracula");
+        theme::set_cover_colors(
+            Some(CoverPalette::single(seed())),
+            theme::CoverFollow { accent, visualizer },
+        );
+        reloaded(&mut app);
+        settled(&mut app);
+        assert_eq!(toasts(&app), [says]);
+    }
+    theme::set_dynamic_accent(None);
+}
+
+/// An edit is judged by what it leaves, not by the moment an editor has
+/// emptied the file it is about to write: nokkvi reads the default theme then.
+/// The one notice is kept for an edit that needs it.
+#[test]
+fn an_edit_is_judged_once_it_settles() {
+    let _guard = THEME_MODE_LOCK.lock();
+    let mut app = test_app();
+    // The file holds Svalbard before and after, another palette in between.
+    theme::reload_theme();
+    theme::set_dynamic_accent(Some(seed()));
+    reloaded(&mut app);
+    theme::wear_builtin_theme("dracula");
+    theme::set_dynamic_accent(Some(seed()));
+    reloaded(&mut app);
+    settled(&mut app);
+    assert!(toasts(&app).is_empty(), "nothing the cover hides changed");
+    assert!(!app.dynamic_accent.hidden_edit_told);
 
     theme::set_dynamic_accent(None);
 }

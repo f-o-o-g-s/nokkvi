@@ -8,15 +8,22 @@
 //! artwork, has its palette read off-thread once, and hands it to the theme,
 //! which fits it to the active palette (`theme::set_cover_colors`).
 
+use std::time::Duration;
+
 use iced::{Task, advanced::image::Id, widget::image::Handle};
+use nokkvi_data::types::toast::{Toast, ToastLevel};
 
 use crate::{
     Nokkvi,
     app_message::{ArtworkMessage, Message},
-    state::ACCENT_HOLD_TICKS,
-    theme::{self, CoverFollow, CoverPalette},
+    state::{ACCENT_HOLD_TICKS, THEME_EDIT_SETTLE_TICKS, ThemeEdit},
+    theme::{self, CoverFollow, CoverPalette, ThemeBefore},
     update::components::cover_job::{CoverJob, cover_job},
 };
+
+/// How long a toast about the colors the cover hides stays up: two sentences,
+/// one naming where to turn it off.
+pub(super) const COVER_NOTE_DURATION: Duration = Duration::from_secs(7);
 
 /// What one tick decided, worked out while the artwork caches are borrowed.
 enum Step {
@@ -40,6 +47,7 @@ impl Nokkvi {
     /// held for [`ACCENT_HOLD_TICKS`] first, since a skip can pass through a
     /// stopped state between two tracks.
     pub(crate) fn dynamic_accent_tick(&mut self) -> Task<Message> {
+        self.theme_edit_tick();
         let follow = self.cover_follow();
         if !follow.any() {
             self.dynamic_accent_release();
@@ -184,8 +192,42 @@ impl Nokkvi {
         Task::none()
     }
 
+    /// The theme file changed under nokkvi (`before` is the theme it had). An
+    /// edit the cover hides seems to do nothing, so the first one of a run
+    /// says why, once the file has settled ([`Self::theme_edit_tick`]); a tool
+    /// that rewrites the theme all day stays quiet.
+    pub(super) fn theme_file_edited(&mut self, before: ThemeBefore) {
+        let state = &mut self.dynamic_accent;
+        if state.hidden_edit_told {
+            return;
+        }
+        let before = state.theme_edit.take().map_or(before, |edit| edit.before);
+        state.theme_edit = Some(ThemeEdit {
+            before,
+            quiet_ticks: 0,
+        });
+    }
+
+    fn theme_edit_tick(&mut self) {
+        let state = &mut self.dynamic_accent;
+        let Some(edit) = &mut state.theme_edit else {
+            return;
+        };
+        edit.quiet_ticks += 1;
+        if edit.quiet_ticks < THEME_EDIT_SETTLE_TICKS {
+            return;
+        }
+        let hidden = edit.before.hidden_changes();
+        state.theme_edit = None;
+        if let Some(notice) = hidden.hidden_edit_notice() {
+            state.hidden_edit_told = true;
+            self.toast
+                .push(Toast::new(notice, ToastLevel::Info).lasting(COVER_NOTE_DURATION));
+        }
+    }
+
     /// What the cover recolors, from the two settings.
-    fn cover_follow(&self) -> CoverFollow {
+    pub(super) fn cover_follow(&self) -> CoverFollow {
         CoverFollow {
             accent: self.settings.dynamic_accent,
             visualizer: self.settings.dynamic_visualizer,
