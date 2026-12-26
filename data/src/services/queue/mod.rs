@@ -1443,12 +1443,20 @@ pub(crate) mod tests {
         let (mut qm, _tmp) = make_test_manager(songs, Some(1));
         assert_eq!(qm.next_in_play_order().map(|s| s.id), Some("c".into()));
 
-        let _effect = qm.toggle_shuffle();
-        let order = qm.queue.order.to_vec();
-        let current_order = qm.queue.current_order.expect("playhead");
-        let expected = order
-            .get(current_order + 1)
-            .map(|&row| qm.queue.rows[row].song_id.clone());
+        // Shuffled until the next song is not the next row: a shuffle can put
+        // that one there too, and would not tell the two orders apart.
+        let expected = loop {
+            let _effect = qm.toggle_shuffle();
+            let order = qm.queue.order.to_vec();
+            let current_order = qm.queue.current_order.expect("playhead");
+            let next = order
+                .get(current_order + 1)
+                .map(|&row| qm.queue.rows[row].song_id.clone());
+            if next.as_deref() != Some("c") {
+                break next;
+            }
+            let _effect = qm.toggle_shuffle();
+        };
         let queued_before = qm.queue.queued;
         assert_eq!(qm.next_in_play_order().map(|s| s.id), expected);
         assert_eq!(qm.queue.queued, queued_before, "a read, not a peek");
