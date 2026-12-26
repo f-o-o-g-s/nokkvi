@@ -175,3 +175,41 @@ fn notify_love_changed_is_safe_noop_without_connection() {
     assert!(app.notification_connection.is_none());
     app.notify_love_changed("Song", "Artist", false);
 }
+
+/// The tests above have no notification service to send to. With one: nothing
+/// while the settings are off, as shipped, and the change itself while on.
+#[test]
+fn a_rating_and_a_love_are_told_only_while_their_settings_are_on() {
+    use crate::services::notifications::{NotificationCommand, NotificationConnection};
+    for on in [false, true] {
+        let mut app = test_app();
+        let (connection, mut told) = NotificationConnection::for_test();
+        app.notification_connection = Some(connection);
+        app.settings.rating_change_notification_enabled = on;
+        app.settings.love_change_notification_enabled = on;
+
+        app.notify_rating_changed("Song", "Artist", 4);
+        let rating = told.try_recv().ok();
+        app.notify_love_changed("Song", "Artist", true);
+        let love = told.try_recv().ok();
+
+        if on {
+            assert!(
+                matches!(
+                    rating,
+                    Some(NotificationCommand::ShowRatingChanged { rating: 4, .. })
+                ),
+                "{rating:?}"
+            );
+            assert!(
+                matches!(
+                    love,
+                    Some(NotificationCommand::ShowLoveChanged { loved: true, .. })
+                ),
+                "{love:?}"
+            );
+        } else {
+            assert!(rating.is_none() && love.is_none(), "{rating:?} {love:?}");
+        }
+    }
+}

@@ -994,3 +994,49 @@ fn a_song_the_engine_is_not_on_yet_is_not_heard() {
     let _ = app.handle_scrobble_now_playing(rearmed, "song_1".to_string());
     assert_eq!(app.scrobble.now_playing_song.as_deref(), Some("song_1"));
 }
+
+/// `submission=true` is what makes the server count a play; `false` only says
+/// what plays now. The lists' play count follows the server's answer.
+#[test]
+fn a_finished_play_is_counted_by_the_server_and_in_the_lists() {
+    use crate::app_message::{HotkeyMessage, Message, ScrobbleMessage};
+    let mut session = crate::test_session::Session::start();
+    session.queue(1, 0);
+    session.app.settings.scrobbling_enabled = true;
+    let play = session.app.scrobble.play.current();
+
+    let answers = session.follow(Message::Scrobble(ScrobbleMessage::Submit {
+        song_id: "s0".to_owned(),
+        play,
+    }));
+
+    let sent = session.asked("scrobble");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].param("id").as_deref(), Some("s0"));
+    assert_eq!(sent[0].param("submission").as_deref(), Some("true"));
+    let counted = |m: &Message| matches!(m, Message::Hotkey(HotkeyMessage::SongPlayCountIncremented(id)) if id == "s0");
+    assert!(answers.iter().any(counted), "{answers:?}");
+}
+
+/// The song before is judged by its own length: measured against the six
+/// minutes that follow it, a 30-second song never counts.
+#[test]
+fn a_short_song_heard_to_its_end_is_submitted_when_a_long_one_follows() {
+    use crate::app_message::{Message, ScrobbleMessage};
+    let mut app = home_app();
+    app.settings.scrobbling_enabled = true;
+    app.settings.scrobble_threshold = 0.9;
+    app.scrobble.tracked_song_id = Some("short".to_owned());
+    app.scrobble.current_song_duration = 30;
+    app.scrobble.listening_time = 27.0;
+    app.playback.duration = 30;
+
+    let long = threshold_crossing_update("long", 0, 360);
+    let sent = crate::test_session::ready(app.handle_playback_state_updated(long));
+
+    let submitted = |m: &Message| {
+        matches!(m, Message::Scrobble(ScrobbleMessage::Submit { song_id, .. })
+            if song_id == "short")
+    };
+    assert!(sent.iter().any(submitted), "{sent:?}");
+}

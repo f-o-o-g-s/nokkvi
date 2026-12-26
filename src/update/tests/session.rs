@@ -387,3 +387,17 @@ fn a_new_session_or_a_logout_retires_the_open_event_stream() {
 
     navidrome_sse::clear();
 }
+
+/// `reset_session_state_clears_artwork_cache` seeds the large cover's flag
+/// alone, so the covers themselves could stay for the next account.
+#[test]
+fn a_logout_drops_the_covers() {
+    let _guard = sse_slot_guard();
+    let mut app = test_app();
+    let cover = || iced::widget::image::Handle::from_bytes(vec![0u8]);
+    app.artwork.album_art.put("a0".to_owned(), cover());
+    app.artwork.large_artwork.put("a0".to_owned(), cover());
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
+    assert!(app.artwork.album_art.is_empty());
+    assert!(app.artwork.large_artwork.is_empty());
+}

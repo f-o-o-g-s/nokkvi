@@ -416,3 +416,27 @@ async fn the_next_session_waits_for_the_teardown_of_the_one_before() {
     assert!(app.accounts.teardown_finished().now_or_never().is_some());
     let _ = std::fs::remove_file(db_path);
 }
+
+/// The tokens of the account left behind are parked, not cleared: a switch
+/// back asks for no password.
+#[test]
+fn a_switch_keeps_the_session_it_leaves() {
+    use nokkvi_data::accounts::{activate_session, saved_session};
+    let _guard = sse_slot_guard();
+    let mut session = crate::test_session::Session::start();
+    let here = owner(&session.server.base_url, "tester");
+    let there = owner("http://127.0.0.1:9", "other");
+    let storage = session.shell.storage().session_view();
+    activate_session(&storage, &here, "not-a-jwt", "u=tester&t=x&s=y").expect("saved");
+    session.send(Message::Accounts(AccountsMessage::Loaded(vec![
+        account(&here.server_url, "tester", SavedSessionState::Unknown),
+        account(&there.server_url, "other", SavedSessionState::None),
+    ])));
+    session.app.accounts.active = Some(here.clone());
+
+    session.send(Message::Accounts(AccountsMessage::Switch(there)));
+
+    assert_eq!(session.app.screen, Screen::Login, "precondition: it left");
+    let kept = saved_session(&storage, &here).expect("the database reads");
+    assert!(kept.is_some(), "tester's session is gone");
+}

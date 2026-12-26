@@ -436,3 +436,25 @@ async fn open_change_with_empty_libraries_still_opens_overlay() {
     drop(shell);
     let _ = std::fs::remove_file(&db_path);
 }
+
+/// Every list belongs to the libraries that were ticked: the one on screen
+/// loads again at once, and the others are emptied to load at the next visit
+/// (`toggle_invalidates_paged_buffer_generation` leaves out Playlists).
+#[test]
+fn a_ticked_library_loads_the_list_on_screen_and_empties_playlists() {
+    use crate::app_message::Message;
+    let mut session = crate::test_session::Session::start();
+    session.app.current_view = crate::View::Songs;
+    seed_songs(&mut session.app, vec![make_song("s0", "Song", "Artist")]);
+    let playlists = vec![make_playlist("p1", "Workout")];
+    session.app.library.playlists.set_from_vec(playlists);
+
+    session.send(Message::Library(LibraryMessage::Toggle(1)));
+
+    let requests = session.server.requests();
+    assert!(
+        requests.iter().any(|r| r.path == "/api/song"),
+        "{requests:?}"
+    );
+    assert!(session.app.library.playlists.is_empty());
+}

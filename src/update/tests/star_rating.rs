@@ -634,3 +634,49 @@ fn a_star_leaves_the_lists_without_the_song_alone() {
     let song = &app.albums_page.expansion.children[0];
     assert!(song.is_starred && song.rating == Some(4));
 }
+
+/// The row flips at once; the server must be told the same, or the next
+/// reload turns it back.
+#[test]
+fn a_click_on_a_queue_rows_heart_and_stars_reaches_the_server() {
+    use crate::{app_message::Message, views::QueueMessage};
+    let mut session = crate::test_session::Session::start();
+    session.queue(3, 0);
+    let mut rows = Vec::clone(&session.app.library.queue_songs);
+    rows[0].starred = true;
+    session.app.library.queue_songs = rows.into();
+
+    session.send(Message::Queue(QueueMessage::ClickToggleStar(1)));
+    session.send(Message::Queue(QueueMessage::ClickToggleStar(0)));
+    session.send(Message::Queue(QueueMessage::ClickSetRating(2, 4)));
+
+    let ids = |call: &str| -> Vec<_> {
+        let requests = session.asked(call);
+        requests.iter().filter_map(|r| r.param("id")).collect()
+    };
+    assert_eq!(ids("star"), ["s1"], "a song without a heart gets one");
+    assert_eq!(ids("unstar"), ["s0"], "a loved one loses it");
+    assert_eq!(ids("setRating"), ["s2"]);
+    let stars = session.asked("setRating")[0].param("rating");
+    assert_eq!(stars.as_deref(), Some("4"));
+}
+
+#[test]
+fn a_click_on_the_heart_of_an_open_albums_song_reaches_the_server() {
+    use crate::{app_message::Message, views::AlbumsMessage};
+    for (loved, call) in [(false, "star"), (true, "unstar")] {
+        let mut session = crate::test_session::Session::start();
+        seed_albums(&mut session.app, vec![make_album("a0", "Album", "Artist")]);
+        let mut song = make_song("s7", "Song", "Artist");
+        song.is_starred = loved;
+        let open = &mut session.app.albums_page.expansion;
+        open.expanded_id = Some("a0".to_owned());
+        open.children = vec![song].into();
+
+        session.send(Message::Albums(AlbumsMessage::ClickToggleStar(1)));
+
+        let asked = session.asked(call);
+        assert_eq!(asked.len(), 1, "{call}");
+        assert_eq!(asked[0].param("id").as_deref(), Some("s7"), "{call}");
+    }
+}

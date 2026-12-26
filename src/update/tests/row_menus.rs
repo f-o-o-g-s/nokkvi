@@ -719,3 +719,55 @@ fn a_list_s_menu_shows_and_hides_what_a_row_holds() {
     let (_, action) = ArtistsPage::new().update(message, artists.len(), &artists);
     assert!(matches!(action, ArtistsAction::ExpandArtist(id) if id == "ar1"));
 }
+
+// What the root does with an entry (`Nokkvi::handle_row_action`): the tests
+// above stop at the action a view asks for.
+
+fn a_song(id: &str) -> nokkvi_data::types::batch::BatchPayload {
+    use nokkvi_data::types::batch::{BatchItem, BatchPayload};
+    let song = serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "artist": "A", "album": "B", "albumId": "a", "duration": 1,
+    }))
+    .expect("a song");
+    BatchPayload::new().with_item(BatchItem::Song(Box::new(song)))
+}
+
+#[test]
+fn add_to_playlist_asks_for_the_playlists_and_opens_the_dialog() {
+    let mut session = crate::test_session::Session::start();
+    let add = RowAction::AddToPlaylist(a_song("s1"));
+    let answers = session.run(|app| app.handle_row_action(add));
+    let requests = session.server.requests();
+    assert!(
+        requests.iter().any(|r| r.path == "/api/playlist"),
+        "{requests:?}"
+    );
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    session.send(answers[0].clone());
+    assert!(session.app.text_input_dialog.visible, "{answers:?}");
+}
+
+#[test]
+fn get_info_on_a_queue_song_asks_for_that_song() {
+    use crate::views::row_menu::InfoTarget;
+    let mut session = crate::test_session::Session::start();
+    let info = RowAction::ShowInfo(InfoTarget::Song("s1".to_owned()));
+    session.run(|app| app.handle_row_action(info));
+    let requests = session.server.requests();
+    let song = |r: &&nokkvi_data::services::api::test_server::Recorded| r.path == "/api/song";
+    let asked = requests.iter().find(song).expect("a request for a song");
+    assert_eq!(asked.param("id").as_deref(), Some("s1"));
+}
+
+/// Without a music folder it says what is missing and opens nothing.
+#[test]
+fn show_in_file_manager_on_a_song_answers() {
+    use crate::views::row_menu::FolderTarget;
+    let mut app = crate::test_helpers::home_app();
+    app.settings.local_music_path.clear();
+    let show = RowAction::ShowInFolder(FolderTarget::Path("a/b.flac".to_owned()));
+    let _ = app.handle_row_action(show);
+    let toasts = &app.toast.toasts;
+    assert_eq!(toasts.len(), 1);
+    assert!(toasts[0].message.contains("Local Music Path"), "{toasts:?}");
+}
