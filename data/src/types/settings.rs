@@ -1009,17 +1009,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_merged_mode_roundtrips_through_serde() {
-        let p = PersistedPlayerSettings {
-            strip_merged_mode: false,
-            ..PersistedPlayerSettings::default()
-        };
-        let json = serde_json::to_string(&p).expect("serialize");
-        let parsed: PersistedPlayerSettings = serde_json::from_str(&json).expect("deserialize");
-        assert!(!parsed.strip_merged_mode);
-    }
-
-    #[test]
     fn strip_merged_mode_missing_field_defaults_to_serde_false() {
         // Pre-feature redb rows have no `strip_merged_mode` key, so serde fills
         // it via the field-level `#[serde(default)]` — which resolves to

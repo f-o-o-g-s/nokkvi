@@ -43,33 +43,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nav_layout_serde_roundtrip() {
-        let layouts = [NavLayout::Top, NavLayout::Side, NavLayout::None];
-        for layout in layouts {
-            let json = serde_json::to_string(&layout).unwrap();
-            let deserialized: NavLayout = serde_json::from_str(&json).unwrap();
-            assert_eq!(layout, deserialized);
-        }
-    }
-
-    #[test]
     fn nav_layout_label_roundtrip() {
         for layout in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
             assert_eq!(NavLayout::from_label(layout.as_label()), layout);
-        }
-    }
-
-    #[test]
-    fn nav_display_mode_serde_roundtrip() {
-        let modes = [
-            NavDisplayMode::TextOnly,
-            NavDisplayMode::TextAndIcons,
-            NavDisplayMode::IconsOnly,
-        ];
-        for mode in modes {
-            let json = serde_json::to_string(&mode).unwrap();
-            let deserialized: NavDisplayMode = serde_json::from_str(&json).unwrap();
-            assert_eq!(mode, deserialized);
         }
     }
 

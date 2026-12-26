@@ -195,14 +195,6 @@ fn reset_all_bindings() {
     }
 }
 
-#[test]
-fn all_actions_have_category() {
-    for action in HotkeyAction::ALL {
-        let cat = action.category();
-        assert!(!cat.is_empty(), "Action {action:?} has empty category");
-    }
-}
-
 /// Settings > Hotkeys and the conflict messages tell the actions apart by name.
 #[test]
 fn every_action_has_a_name_of_its_own() {

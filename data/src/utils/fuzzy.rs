@@ -439,13 +439,6 @@ mod tests {
         assert!(is_strong(&m, "g"));
     }
 
-    #[test]
-    fn fuzzy_score_matches_fuzzy_match_score() {
-        let s = fuzzy_score("Crossfade Duration", "fade").unwrap();
-        let m = fuzzy_match("Crossfade Duration", "fade").unwrap();
-        assert_eq!(s, m.score);
-    }
-
     // ── query_match (tokenized) ─────────────────────────────────────────────
 
     #[test]

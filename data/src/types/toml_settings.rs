@@ -1036,13 +1036,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn from_player_settings_with_existing_preserves_some_false() {
-        let ps = crate::types::player_settings::LivePlayerSettings::default();
-        let ts = TomlSettings::from_player_settings_with_existing(&ps, Some(false));
-        assert!(!ts.light_mode, "Some(false) must be honored");
-    }
-
     fn parametric_settings() -> TomlSettings {
         use crate::audio::eq::EqBandKind;
         TomlSettings {

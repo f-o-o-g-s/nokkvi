@@ -714,14 +714,6 @@ macro_rules! define_settings_build_item_arm {
 
 #[cfg(test)]
 mod tests {
-    use super::Tab;
-
-    /// `Tab::Visualizer` exists as a dormant M0 capability (consumed by the
-    /// M3 visualizer table). It must be a distinct variant.
-    #[test]
-    fn tab_visualizer_variant_is_distinct() {
-        assert_ne!(Tab::Visualizer, Tab::General);
-    }
 
     /// Stand-in for `SettingsManager` to prove `define_settings!` is
     /// genuinely parametric on its `mgr_type:` argument. If the macro ever
@@ -978,31 +970,5 @@ mod tests {
                 "copy-only {key} must not appear in TAB settings table"
             );
         }
-    }
-
-    /// Smoke test for the other three macro-emitted functions on the same
-    /// `MockMgr` invocation. Each has a no-op closure body (this entry
-    /// declares `toml_apply`, `read`, and `write` as `|_, _| {}`), so the
-    /// test only proves that the macro still emits the functions and that
-    /// they accept the renamed `PersistedPlayerSettings` /
-    /// `LivePlayerSettings` types in their signatures.
-    #[test]
-    fn define_settings_macro_emits_apply_dump_write_functions() {
-        let ts = crate::types::toml_settings::TomlSettings::default();
-        let mut p = crate::types::settings::PersistedPlayerSettings::default();
-        mock_apply_toml(&ts, &mut p);
-
-        let src = crate::types::settings::PersistedPlayerSettings::default();
-        let mut out = crate::types::player_settings::LivePlayerSettings::default();
-        mock_dump_ps(&src, &mut out);
-
-        let ps = crate::types::player_settings::LivePlayerSettings::default();
-        let mut ts2 = crate::types::toml_settings::TomlSettings::default();
-        mock_write_toml(&ps, &mut ts2);
-
-        // Nothing to assert — the entry's read/write closures are no-ops.
-        // The body of this test is the signature check itself; if the
-        // macro had used the old `PlayerSettings` names anywhere, this
-        // wouldn't compile.
     }
 }

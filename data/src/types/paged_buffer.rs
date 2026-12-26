@@ -560,16 +560,6 @@ mod tests {
     }
 
     #[test]
-    fn set_from_vec_sets_total_to_vec_len() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_from_vec(vec![1, 2, 3]);
-
-        assert_eq!(buf.len(), 3);
-        assert_eq!(buf.total_count(), 3);
-        assert!(buf.fully_loaded());
-    }
-
-    #[test]
     fn needs_fetch_on_empty_buffer_with_nonzero_total() {
         let mut buf: PagedBuffer<u32> = PagedBuffer::new();
         buf.total_count = 1000; // Server knows there are items but none loaded

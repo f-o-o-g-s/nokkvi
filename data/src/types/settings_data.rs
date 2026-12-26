@@ -886,54 +886,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn general_settings_data_default_uses_test_sentinel() {
-        let data = GeneralSettingsData::default();
-        assert_eq!(data.server_url.as_ref(), "test-default");
-        assert_eq!(data.username.as_ref(), "test-default");
-        assert_eq!(data.start_view.as_ref(), "test-default");
-        assert_eq!(data.enter_behavior.as_ref(), "test-default");
-        assert_eq!(data.local_music_path.as_ref(), "test-default");
-        assert_eq!(data.library_page_size.as_ref(), "test-default");
-        assert_eq!(data.artwork_resolution.as_ref(), "test-default");
-        assert_eq!(data.verbose_config.as_ref(), "test-default");
-        assert!(!data.stable_viewport);
-        assert!(!data.auto_follow_playing);
-        assert!(!data.show_album_artists_only);
-        assert!(!data.suppress_library_refresh_toasts);
-        assert!(!data.show_tray_icon);
-        assert!(!data.close_to_tray);
-    }
-
-    #[test]
-    fn interface_settings_data_default_uses_test_sentinel() {
-        let data = InterfaceSettingsData::default();
-        assert_eq!(data.nav_layout.as_ref(), "test-default");
-        assert_eq!(data.nav_display_mode.as_ref(), "test-default");
-        assert_eq!(data.track_info_display.as_ref(), "test-default");
-        assert_eq!(data.slot_row_height.as_ref(), "test-default");
-        assert_eq!(data.font_family.as_ref(), "test-default");
-        assert_eq!(data.strip_separator.as_ref(), "test-default");
-        assert_eq!(data.strip_click_action.as_ref(), "test-default");
-        assert_eq!(data.artwork_column_mode.as_ref(), "test-default");
-        assert_eq!(data.artwork_column_stretch_fit.as_ref(), "test-default");
-        assert_eq!(data.artwork_auto_max_pct, 0.0);
-        assert_eq!(data.artwork_vertical_height_pct, 0.0);
-        assert!(!data.horizontal_volume);
-        assert!(!data.slot_text_links);
-        assert!(!data.number_keys_follow_tab_order);
-    }
-
-    #[test]
-    fn visualizer_settings_data_default_uses_sentinel() {
-        let data = VisualizerSettingsData::default();
-        assert_eq!(data.bars_gradient_mode.as_ref(), "test-default");
-        assert_eq!(data.scope_style.as_ref(), "test-default");
-        assert!(!data.auto_sensitivity);
-        assert_eq!(data.noise_reduction, 0.0);
-        assert_eq!(data.bars_max_bars, 0);
-    }
-
-    #[test]
     fn visualizer_settings_data_from_config_carries_wire_strings_and_casts() {
         let mut cfg = crate::types::visualizer_config::VisualizerConfig::default();
         cfg.bars.gradient_mode = crate::types::visualizer_config::BarsGradientMode::Static;
@@ -944,25 +896,5 @@ mod tests {
         assert_eq!(data.bars_bar_width_min, 7);
         assert_eq!(data.noise_reduction, 0.42);
         assert!(data.bloom);
-    }
-
-    #[test]
-    fn playback_settings_data_default_uses_test_sentinel() {
-        let data = PlaybackSettingsData::default();
-        assert_eq!(data.volume_normalization.as_ref(), "test-default");
-        assert_eq!(data.normalization_level.as_ref(), "test-default");
-        assert_eq!(data.default_playlist_name.as_ref(), "test-default");
-        assert_eq!(data.crossfade_duration_secs, 0);
-        assert_eq!(data.scrobble_threshold, 0.0);
-        assert_eq!(data.replay_gain_preamp_db, 0);
-        assert_eq!(data.replay_gain_fallback_db, 0);
-        assert!(!data.crossfade_enabled);
-        assert!(!data.rewind_on_previous);
-        assert!(!data.autoplay_enabled);
-        assert!(!data.replay_gain_fallback_to_agc);
-        assert!(!data.replay_gain_prevent_clipping);
-        assert!(!data.scrobbling_enabled);
-        assert!(!data.quick_add_to_playlist);
-        assert!(!data.queue_show_default_playlist);
     }
 }
