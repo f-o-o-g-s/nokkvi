@@ -10,9 +10,9 @@
 
 A native Rust/Iced client for [Navidrome](https://www.navidrome.org/) music server. Named after Old Norse *nökkvi*, a small, humble boat.
 
-<img src="assets/nokkvi_demo.webp?v=7" width="100%" alt="Nokkvi demo: the queue with the Now Playing card over the cover, Albums, Harbour, a pane layout with lyrics, light and dark themes, MilkDrop and Theater Mode" />
+<img src="assets/nokkvi_demo.webp?v=8" width="100%" alt="Nokkvi demo: Harbour, Albums, then the Queue through a few songs. The playing row, the player card, the seek bar and the visualizer change color with every album cover, in dark and light mode and in Theater Mode" />
 
-*The queue and its Now Playing card, Albums, Harbour, a pane layout with lyrics, a few theme swaps, then MilkDrop and Theater Mode.*
+*The colors come from whatever album is playing. The Harbour home screen, Albums, the Queue through a few songs, light mode, then the MilkDrop visualizer and Theater Mode.*
 
 > **⚠️ AI-Generated Project**
 >
@@ -36,20 +36,20 @@ Full guides, config reference, keyboard shortcuts, theming, and visualizer detai
 - Scriptable from the shell: `nokkvi <verb>` controls the running player (playback, volume, ratings, queue).
 - **23 built-in themes** (default **Svalbard**), custom `.toml` themes that hot-reload, and accent and visualizer colors taken from the playing album cover, with a switch for each.
 - **Editable layout**: split the window into panes and pin any view, the lyrics, the cover, or the visualizer to them; saved layouts can switch with the window's size.
-- Built for tiling WMs: **One Strip** puts the tabs and the list's toolbar on one line, plus a width-adaptive player bar and a **slot-paginated list** that fits a whole number of rows to the window.
+- Built for tiling WMs: **One Strip** puts the tabs and the list's toolbar on one line, plus a player that adapts to the window's size, and lists that scroll freely or, as **slots**, always fit a whole number of rows to the window.
 - Plus the essentials: browse albums (with notes from the server), artists (discographies grouped by release type), songs, genres, playlists, and radio; a **Harbour** home screen; Instant Mix from the right-click menus or Harbour; Autoplay, which tops up a low queue with similar songs; persistent queue with drag-and-drop; saved accounts to switch between; star ratings; lyrics synced by line or by word; similar songs, plus similar artists from ListenBrainz and Deezer; five seek bar styles (one draws the waveform); server queue sync; scrobbling, with a Private Mode that pauses it; song change notifications; MPRIS; an optional Discord status; an optional tray icon; an Interface Scale that zooms the whole window; a Now Playing card with rating stars that can float the controls over the cover; and full keyboard control, plus media keys and TV remotes.
 
-<img src="assets/nokkvi_clip_one_strip.webp?v=1" width="100%" alt="One Strip: the window narrows, the tabs turn to icons, the toolbar folds into a menu, then the window widens again" />
+<img src="assets/nokkvi_clip_sizes.webp?v=1" width="100%" alt="The nokkvi window shrinks from wide to half to narrow, then turns small and then low and wide, and the list, the toolbar and the player card rearrange to fit each time" />
 
-*One Strip: the tabs and the toolbar share a line. Make the window narrower and the tabs turn to icons, then the buttons fold into the ⋮ menu.*
+*Made for tiling: the same window at five sizes. Make it narrow and the big cover steps aside, then the buttons fold into the ⋮ menu. Make it low and the player card gets shorter.*
 
-<img src="assets/nokkvi_clip_card.webp?v=1" width="100%" alt="The Now Playing card rises over the album cover, a star rating is set, and its surface changes from Tinted to Frosted to Theme" />
+<img src="assets/nokkvi_clip_card.webp?v=2" width="100%" alt="The Now Playing card under the album list turns from green to orange to violet as the songs change, and a song gets four stars" />
 
-*The Now Playing card over the cover: rate the song from its stars, and pick its surface (Tinted, Frosted, Theme) from its right-click menu.*
+*The Now Playing card: the song, its stars, the seek bar and the player's buttons in one place. The colors come from the album cover, so they change with the music.*
 
-<img src="assets/nokkvi_clip_layout.webp?v=1" width="100%" alt="A pane layout with the queue, the cover and the lyrics switches to a narrow saved layout as the window narrows, and back" />
+<img src="assets/nokkvi_clip_layout.webp?v=2" width="100%" alt="A pane layout with the queue, the cover over the player, and the lyrics. The layout editor opens and switches to a layout with a big cover and back, then the window narrows and a saved narrow layout takes over" />
 
-*A pane layout with the queue, the cover and the lyrics. Saved layouts can follow the window's size: make it narrow and a layout saved for narrow windows takes over.*
+*Split the window into panes, here the queue, the cover over the player, and the lyrics. Save your layouts and switch between them in the layout editor (Ctrl+L). They can follow the window's size too: make it narrow and the one saved for narrow windows takes over.*
 
 ### Non-Goals
 
