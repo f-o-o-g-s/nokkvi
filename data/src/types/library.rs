@@ -12,22 +12,11 @@
 //! used as the `library_id` filter param on Native API browse requests.
 //!
 //! Persistence: only `active_library_ids: HashSet<i32>` is persisted to
-//! redb. `Library` derives `bincode_next::Encode + Decode` so a future
-//! commit can persist the full list without revisiting this file. Default
-//! serde behavior accepts unknown fields — Navidrome may extend the
-//! `getMusicFolders` shape with `path` / `lastScanAt` / `totalSize` and
+//! redb, never the list itself. Default serde behavior accepts unknown
+//! fields — Navidrome may extend the `getMusicFolders` shape with `path` / `lastScanAt` / `totalSize` and
 //! callers must not start failing to deserialize when that happens.
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Deserialize,
-    bincode_next::Encode,
-    bincode_next::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Deserialize)]
 pub struct Library {
     pub id: i32,
     pub name: String,
@@ -42,24 +31,6 @@ pub struct Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `Library` round-trips through bincode. Locks in the persistence
-    /// shape so a future commit can persist `Vec<Library>` without
-    /// silently changing the wire format and tripping a downgrade.
-    #[test]
-    fn library_bincode_round_trip() {
-        let lib = Library {
-            id: 42,
-            name: "Music".to_string(),
-            song_count: Some(13_627),
-        };
-        let bytes =
-            bincode_next::encode_to_vec(&lib, bincode_next::config::standard()).expect("encode");
-        let (decoded, _): (Library, usize) =
-            bincode_next::decode_from_slice(&bytes, bincode_next::config::standard())
-                .expect("decode");
-        assert_eq!(decoded, lib);
-    }
 
     /// Subsonic shape — `id` + `name` only, no `totalSongs`. `song_count`
     /// must default to `None` (the `#[serde(default)]` contract).
