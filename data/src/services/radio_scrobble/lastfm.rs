@@ -55,6 +55,8 @@ pub struct LastfmClient {
     api_key: String,
     api_secret: String,
     session_key: Option<String>,
+    /// [`API_ROOT`]; a test points it at a server of its own.
+    api_root: std::borrow::Cow<'static, str>,
 }
 
 /// A linked Last.fm session (returned by `auth.getSession`).
@@ -78,6 +80,7 @@ impl LastfmClient {
             api_key: api_key.into(),
             api_secret: api_secret.into(),
             session_key: None,
+            api_root: API_ROOT.into(),
         }
     }
 
@@ -199,7 +202,7 @@ impl LastfmClient {
         &self,
         params: Vec<(&'static str, String)>,
     ) -> Result<T> {
-        let url = format!("{API_ROOT}?{}", encode_form(&self.finalize(params)));
+        let url = format!("{}?{}", self.api_root, encode_form(&self.finalize(params)));
         let resp = self
             .http
             .get(&url)
@@ -215,7 +218,7 @@ impl LastfmClient {
     async fn post(&self, params: Vec<(&'static str, String)>) -> Result<serde_json::Value> {
         let resp = self
             .http
-            .post(API_ROOT)
+            .post(self.api_root.as_ref())
             .header(
                 reqwest::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",
@@ -336,6 +339,7 @@ fn api_sig(params: &[(&'static str, String)], secret: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::api::test_server::ScriptedServer;
 
     #[test]
     fn md5_hex_matches_known_vector() {
@@ -383,6 +387,81 @@ mod tests {
             c.authorize_url("TOK"),
             "https://www.last.fm/api/auth/?api_key=APIKEY&token=TOK"
         );
+    }
+
+    fn track() -> ScrobbleTrack {
+        ScrobbleTrack {
+            artist: "Beach House".into(),
+            title: "Myth & More".into(),
+            album: Some("Bloom".into()),
+            station_name: None,
+        }
+    }
+
+    /// A linked client whose requests go to `server`.
+    fn client_at(server: &ScriptedServer) -> LastfmClient {
+        let mut client =
+            LastfmClient::new(Arc::new(crate::utils::http::test_client()), "KEY", "SECRET")
+                .with_session_key("SESSION");
+        client.api_root = server.base_url.clone().into();
+        client
+    }
+
+    /// The whole scrobble as Last.fm gets it, signed the way it checks: the
+    /// md5 of every `keyvalue` in key order, then the secret, written out
+    /// here so a wrong signature can't agree with itself.
+    #[tokio::test]
+    async fn a_scrobble_is_sent_signed_with_its_track_and_time() {
+        let server = ScriptedServer::start(|_| {
+            let body = r#"{"scrobbles":{"@attr":{"accepted":1,"ignored":0}}}"#;
+            (200, body.to_owned())
+        })
+        .await;
+        client_at(&server)
+            .scrobble(&track(), 1_700_000_000)
+            .await
+            .expect("accepted");
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "POST");
+        let mut fields: Vec<(String, String)> =
+            url::form_urlencoded::parse(sent[0].body.as_bytes())
+                .into_owned()
+                .collect();
+        fields.sort();
+        let signature = md5_hex(
+            "albumBloomapi_keyKEYartistBeach Housemethodtrack.scrobble\
+             skSESSIONtimestamp1700000000trackMyth & MoreSECRET",
+        );
+        let want = [
+            ("album", "Bloom"),
+            ("api_key", "KEY"),
+            ("api_sig", signature.as_str()),
+            ("artist", "Beach House"),
+            ("format", "json"),
+            ("method", "track.scrobble"),
+            ("sk", "SESSION"),
+            ("timestamp", "1700000000"),
+            ("track", "Myth & More"),
+        ];
+        assert_eq!(fields, want.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    }
+
+    /// Last.fm answers a scrobble it throws away with HTTP 200 and a count of
+    /// none accepted: a failure with its reason, never "sent".
+    #[tokio::test]
+    async fn an_ignored_scrobble_is_an_error() {
+        let server = ScriptedServer::start(|_| {
+            let body = r##"{"scrobbles":{"@attr":{"accepted":0,"ignored":1},"scrobble":{"ignoredMessage":{"code":"1","#text":"Artist was ignored"}}}}"##;
+            (200, body.to_owned())
+        })
+        .await;
+        let err = client_at(&server)
+            .scrobble(&track(), 1_700_000_000)
+            .await
+            .expect_err("nothing was accepted");
+        assert!(format!("{err:#}").contains("Artist was ignored"), "{err:#}");
     }
 
     #[test]
