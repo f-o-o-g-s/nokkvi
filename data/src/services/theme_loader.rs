@@ -462,44 +462,8 @@ mod tests {
         );
     }
 
-    /// Override themes dir for test isolation.
-    fn seed_to_temp() -> (TempDir, Vec<ThemeInfo>) {
-        let tmp = TempDir::new().unwrap();
-        let dir = tmp.path();
-
-        // Write built-in themes to temp dir
-        for builtin in BUILTIN_THEMES {
-            let path = dir.join(format!("{}.toml", builtin.stem));
-            fs::write(&path, builtin.content).unwrap();
-        }
-
-        // Discover from temp dir
-        let mut themes = Vec::new();
-        let registry = builtin_registry();
-        for entry in fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
-            let content = fs::read_to_string(&path).unwrap();
-            let tf = ThemeFile::load(&content).unwrap();
-            themes.push(ThemeInfo {
-                is_builtin: registry.contains_key(stem.as_str()),
-                stem,
-                display_name: tf.name,
-                path,
-            });
-        }
-        themes.sort_by(|a, b| {
-            a.display_name
-                .to_lowercase()
-                .cmp(&b.display_name.to_lowercase())
-        });
-
-        (tmp, themes)
-    }
+    /// Held by the tests that use the themes folder (the test process's own).
+    static THEMES_FOLDER: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     #[test]
     fn test_all_builtin_themes_parse() {
@@ -528,17 +492,75 @@ mod tests {
         }
     }
 
+    /// A launch puts every shipped theme in the folder, each under its own
+    /// name, and the picker finds them all there with the user's own.
     #[test]
     fn test_seed_and_discover() {
-        let (_tmp, themes) = seed_to_temp();
-        assert_eq!(themes.len(), 23);
-        assert!(themes.iter().all(|t| t.is_builtin));
+        let _folder = THEMES_FOLDER.lock();
+        seed_builtin_themes().expect("seed");
+        let themes = discover_theme_files().expect("discover");
+        assert_eq!(themes.iter().filter(|(t, _)| t.is_builtin).count(), 23);
 
-        // Check the new default and a legacy builtin
-        let svalbard = themes.iter().find(|t| t.stem == "svalbard").unwrap();
-        assert_eq!(svalbard.display_name, "Svalbard");
-        let everforest = themes.iter().find(|t| t.stem == "everforest").unwrap();
-        assert_eq!(everforest.display_name, "Everforest");
+        for builtin in BUILTIN_THEMES {
+            let shipped = load_builtin_theme(builtin.stem).expect("parses");
+            let (info, file) = themes
+                .iter()
+                .find(|(info, _)| info.stem == builtin.stem)
+                .unwrap_or_else(|| panic!("{} is not in the picker", builtin.stem));
+            assert_eq!(info.display_name, shipped.name);
+            assert_eq!(file.dark.background.hard, shipped.dark.background.hard);
+            assert_eq!(load_theme(builtin.stem).name, shipped.name);
+        }
+    }
+
+    /// The next launch leaves a shipped theme the user edited as it is.
+    #[test]
+    fn seeding_keeps_an_edited_theme() {
+        let _folder = THEMES_FOLDER.lock();
+        seed_builtin_themes().expect("seed");
+        let path = get_themes_dir().expect("themes dir").join("nord.toml");
+        let shipped = fs::read_to_string(&path).expect("read");
+        let edited = format!("# my nord\n{shipped}");
+        fs::write(&path, &edited).expect("edit");
+
+        seed_builtin_themes().expect("seed again");
+        let after = fs::read_to_string(&path);
+        fs::write(&path, &shipped).expect("put it back");
+        assert_eq!(after.expect("read"), edited);
+    }
+
+    /// What `theme = "<name>"` in config.toml names, and the file it is in.
+    /// A renamed one is gone for whoever uses it: they get the fallback.
+    #[test]
+    fn the_shipped_themes_names_are_pinned() {
+        assert_eq!(
+            builtin_theme_stems(),
+            [
+                "svalbard",
+                "everforest",
+                "adwaita",
+                "bio_luminal_swamplab",
+                "catppuccin_frappe",
+                "catppuccin_macchiato",
+                "catppuccin",
+                "cryo",
+                "dracula",
+                "ember",
+                "enthroned",
+                "firmium",
+                "ferra",
+                "gruvbox",
+                "iced",
+                "kanagawa",
+                "moonfly",
+                "nightfly",
+                "nord",
+                "oxocarbon",
+                "solarized",
+                "tokyo_night_storm",
+                "tokyo_night",
+            ]
+        );
     }
 
     #[test]
@@ -606,15 +628,29 @@ mod tests {
         );
     }
 
+    /// A theme file with a mistake in it (a hand edit) or none at all loads
+    /// as Everforest, name included, and the picker leaves it out.
     #[test]
     fn test_corrupted_theme_fallback() {
-        // Simulate a corrupted theme file (e.g. users editing manually and saving a syntax error)
-        let garbage = "name = \"MyTheme\"\n[dark\nbackground = { hard = \"#fff\" }";
-        let result = ThemeFile::load(garbage);
-        assert!(result.is_err(), "Corrupted theme TOML should return Err()");
-        // Verify that the fallback mechanism would trigger Everforest (which it does in load_theme)
-        let default_theme = ThemeFile::default();
-        assert_eq!(default_theme.name, "Everforest");
+        let _folder = THEMES_FOLDER.lock();
+        let path = get_themes_dir().expect("themes dir").join("mine.toml");
+        fs::write(
+            &path,
+            "name = \"MyTheme\"\n[dark\nbackground = { hard = \"#fff\" }",
+        )
+        .expect("write");
+        let (broken, listed) = (load_theme("mine"), discover_theme_files());
+        fs::remove_file(&path).expect("clean up");
+
+        assert_eq!(broken.name, "Everforest");
+        assert!(!broken.dark.background.hard.is_empty());
+        assert!(
+            listed
+                .expect("discover")
+                .iter()
+                .all(|(t, _)| t.stem != "mine")
+        );
+        assert_eq!(load_theme("no_such_theme").name, "Everforest");
     }
 
     /// A read error (here: a stray non-UTF-8 byte) must not be treated as an
