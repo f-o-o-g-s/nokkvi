@@ -1126,6 +1126,16 @@ fn a_bars_card_on_a_cover_has_the_player_style_in_its_menu() {
     app.screen = crate::Screen::Home;
     app.current_view = View::Albums;
     app.sync_main_view();
+    // In step with its store, as a login leaves it: the layout below is saved
+    // on a task, and a settings row's reload from before that save is told by
+    // the text it replaced.
+    let stored = {
+        let shell = app.app_service.as_ref().expect("a backend");
+        let manager = shell.settings().settings_manager();
+        let manager = manager.blocking_lock();
+        manager.get_player_settings()
+    };
+    let _ = app.handle_player_settings_loaded(stored);
     let _ = app.handle_window_resized(1600.0, 900.0);
     let set = |app: &mut Nokkvi, setting, value| {
         let _ = app.update(Message::Layout(LayoutMessage::SetPaneSetting(
