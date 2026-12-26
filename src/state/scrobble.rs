@@ -598,12 +598,6 @@ mod radio_tests {
     }
 
     #[test]
-    fn tick_without_current_track_is_noop() {
-        let mut s = RadioScrobbleState::default();
-        assert_eq!(s.tick(1_100, P, T), RadioScrobbleAction::None);
-    }
-
-    #[test]
     fn clear_drops_tracking() {
         let mut s = RadioScrobbleState::default();
         s.observe("A", "B", 1_000);

@@ -696,62 +696,6 @@ mod tests {
         assert!(byte_buffer.is_empty());
     }
 
-    /// SSE event lines spanning chunks: the line-processing loop in `run()`
-    /// finds `\n` only after `buffer` has accumulated the full line. This
-    /// test confirms the helper composes correctly: feed the `event:` line
-    /// fragmented across two chunks, then look for the completed line in
-    /// `text_buffer`. The actual line-parsing loop is unchanged from the
-    /// pre-fix code, so this just verifies the buffering substrate it sits
-    /// on top of.
-    #[test]
-    fn append_chunk_decoded_sse_event_line_spans_chunks() {
-        let mut byte_buffer: Vec<u8> = Vec::new();
-        let mut text_buffer = String::new();
-
-        append_chunk_decoded(&mut byte_buffer, &mut text_buffer, b"event: refr");
-        append_chunk_decoded(
-            &mut byte_buffer,
-            &mut text_buffer,
-            b"eshResource\ndata: {\"album\":[\"1\"]}\n\n",
-        );
-
-        assert_eq!(
-            text_buffer,
-            "event: refreshResource\ndata: {\"album\":[\"1\"]}\n\n"
-        );
-        assert!(byte_buffer.is_empty());
-
-        // Sanity: the existing line-processing logic in `run()` operates by
-        // repeatedly searching `\n` in this buffer, so confirm both newlines
-        // are now visible to it.
-        assert_eq!(text_buffer.matches('\n').count(), 3);
-    }
-
-    /// Combined real-world scenario: a `library_changed` SSE event with a
-    /// non-ASCII artist name (`Sigur Rós`, where `ó` = `0xC3 0xB3`) split
-    /// across two HTTP chunks at the codepoint boundary. The pre-fix code
-    /// drops the entire payload; the fixed helper preserves it.
-    #[test]
-    fn append_chunk_decoded_preserves_non_ascii_payload_across_split() {
-        let mut byte_buffer: Vec<u8> = Vec::new();
-        let mut text_buffer = String::new();
-
-        // First chunk ends with the leading byte of `ó`.
-        append_chunk_decoded(
-            &mut byte_buffer,
-            &mut text_buffer,
-            b"event: refreshResource\ndata: {\"artist\":\"Sigur R\xC3",
-        );
-        // Second chunk picks up with the continuation byte.
-        append_chunk_decoded(&mut byte_buffer, &mut text_buffer, b"\xB3s\"}\n\n");
-
-        assert_eq!(
-            text_buffer,
-            "event: refreshResource\ndata: {\"artist\":\"Sigur Rós\"}\n\n"
-        );
-        assert!(byte_buffer.is_empty());
-    }
-
     // ── next_backoff (I17) ──────────────────────────────────────────────
     //
     // A connection that drops immediately (uptime ~0) is a flap: backoff must

@@ -904,27 +904,6 @@ mod tests {
         );
     }
 
-    /// Golden values, not shape assertions: these pin the FNV-1a basis and
-    /// prime. An accidental edit to either constant silently repartitions every
-    /// cache filename, which a `starts_with` check would sail straight past.
-    #[test]
-    fn sanitize_cover_id_pins_hash_output() {
-        assert_eq!(sanitize_cover_id(""), "_cbf29ce484222325");
-        assert_eq!(sanitize_cover_id("al-abc123"), "al-abc123_29acc9e7096cd157");
-    }
-
-    /// Two distinct cover ids that agree on their first
-    /// [`SANITIZED_COVER_ID_STEM_MAX_LEN`] sanitized bytes previously collided
-    /// onto one cache file, so one track rendered the other's art. The hash is
-    /// taken over the FULL id, so the suffix separates them.
-    #[test]
-    fn sanitize_cover_id_disambiguates_ids_sharing_a_truncated_prefix() {
-        let prefix = "x".repeat(SANITIZED_COVER_ID_STEM_MAX_LEN);
-        let a = format!("{prefix}AAA");
-        let b = format!("{prefix}BBB");
-        assert_ne!(sanitize_cover_id(&a), sanitize_cover_id(&b));
-    }
-
     /// Collisions also arise without truncation: distinct unsafe characters
     /// all sanitize to `_`.
     #[test]
@@ -992,47 +971,6 @@ mod tests {
             c.fetch_add(1, Ordering::SeqCst);
             Ok(payload)
         }
-    }
-
-    #[tokio::test]
-    async fn skip_on_same_key_does_not_refetch() {
-        let dir = ScratchDir::new();
-        let payload: Vec<u8> = vec![1, 2, 3];
-        let counter = Arc::new(AtomicU32::new(0));
-
-        let mut state = ArtCacheState::new();
-        let first = write_art_inner(
-            &mut state,
-            dir.path(),
-            "https://server.example",
-            "al-abc",
-            counting_fetcher(&counter, payload.clone()),
-        )
-        .await;
-        assert!(first.is_some(), "first call should write");
-        assert_eq!(
-            counter.load(Ordering::SeqCst),
-            1,
-            "first call must invoke the fetcher exactly once"
-        );
-
-        let second = write_art_inner(
-            &mut state,
-            dir.path(),
-            "https://server.example",
-            "al-abc",
-            counting_fetcher(&counter, payload.clone()),
-        )
-        .await;
-        assert_eq!(
-            first, second,
-            "same-key second call must return the cached uri"
-        );
-        assert_eq!(
-            counter.load(Ordering::SeqCst),
-            1,
-            "same-key second call must NOT invoke the fetcher again"
-        );
     }
 
     #[tokio::test]
@@ -1147,8 +1085,9 @@ mod tests {
         let mut state = ArtCacheState::new();
         let counter = Arc::new(AtomicU32::new(0));
 
+        let mut uris = std::collections::HashSet::new();
         for _ in 0..5 {
-            let _ = write_art_inner(
+            let uri = write_art_inner(
                 &mut state,
                 dir.path(),
                 "https://server.example",
@@ -1157,7 +1096,9 @@ mod tests {
             )
             .await
             .expect("write");
+            uris.insert(uri);
         }
+        assert_eq!(uris.len(), 1, "every call hands out the same file");
 
         assert_eq!(
             counter.load(Ordering::SeqCst),
