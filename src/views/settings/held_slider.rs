@@ -133,6 +133,15 @@ impl SettingsPage {
         SettingsAction::None
     }
 
+    /// Count a double click's time from now, when it began with the message just
+    /// handled (`before`: when it ended ahead of that message). Saving the value
+    /// can take longer than the whole of it, and the second click comes after.
+    pub(crate) fn count_hold_from_now(&mut self, before: Option<Instant>) {
+        if self.presses_held_until != before {
+            self.presses_held_until = Some(Instant::now() + DOUBLE_CLICK);
+        }
+    }
+
     /// The value was asked for by name (a reset, a zoom key), and it can be the
     /// one in force already: the one the slider only shows is over either way.
     pub(crate) fn drop_shown_value(&mut self) {

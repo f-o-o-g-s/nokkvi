@@ -355,6 +355,7 @@ impl Nokkvi {
         let scale_before = ((had_box && matches!(msg, SettingsMessage::EditActivate))
             || matches!(msg, SettingsMessage::SliderDrag(SliderDrag::Released)))
         .then(|| self.ui_scale());
+        let held_until = self.settings_page.presses_held_until;
         let action = self.settings_page.update(msg, &data);
         // A box opened with Enter from the search field takes the keyboard
         // from it, or the digits go on into the search.
@@ -561,6 +562,7 @@ impl Nokkvi {
         };
 
         self.refresh_settings_entries_if_dirty();
+        self.settings_page.count_hold_from_now(held_until);
 
         // Detail-pane nav (Tab / Backspace / click / scrollbar seek): chain
         // a scroll task so the focused row stays in view. The sidebar and

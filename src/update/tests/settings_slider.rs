@@ -767,13 +767,17 @@ fn left_button(ui: &mut Ui, down: bool, at: iced::Point) -> Vec<String> {
 }
 
 /// The Interface Scale found by search at `factor`, in a window 1588 px wide
-/// and `height` px high on the screen.
+/// and `height` px high on the screen. In the look nokkvi starts with, whatever
+/// an earlier test of this process left: the tests count on which row is where.
 fn scale_in_a_window(
     mut app: crate::Nokkvi,
     renderer: iced::Renderer,
     height: f32,
     factor: f32,
 ) -> Ui {
+    crate::theme::apply_settings_look(&nokkvi_data::services::settings::startup_live_settings(
+        None,
+    ));
     let _ = app.zoom_to(factor);
     (app.window.width, app.window.height) = (1588.0 / factor, height / factor);
     open_on(&mut app, SettingsTab::Interface, SCALE);
@@ -995,6 +999,7 @@ fn a_second_press_that_comes_with_the_release_changes_nothing() {
     }
     for message in said {
         let _ = ui.app.update(message);
+        a_double_clicks_time_lasts(&mut ui.app.settings_page);
     }
     assert_eq!(scale_in_force(&ui.app), (120, 120));
 
@@ -1009,6 +1014,44 @@ fn a_second_press_that_comes_with_the_release_changes_nothing() {
 
     let _ = ui.app.zoom_to(1.0);
     drop(ui);
+    let _ = std::fs::remove_file(path);
+}
+
+/// The value is saved to disk before the next press has its turn. A save that
+/// takes longer than a double click's time used all of it up, and the second
+/// click set another value.
+#[test]
+fn a_slow_save_leaves_the_double_click_its_time() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let (mut app, runtime, path) = super::pane_settings::app_with_backend();
+    let _entered = runtime.enter();
+    app.current_view = crate::View::Settings;
+    let data = app.build_settings_view_data();
+    app.settings_page.active_category = SettingsTab::Interface;
+    app.settings_page.refresh_entries(&data);
+    focus_first_matching(&mut app.settings_page, |item| item.key == SCALE);
+    let _ = app.handle_settings(pressed(0.5));
+    assert!(app.settings_page.held_slider().is_some());
+
+    let shell = app.app_service.as_ref().expect("a backend");
+    let manager = shell.settings().settings_manager();
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let slow_disk = std::thread::spawn(move || {
+        let _saving = manager.blocking_lock();
+        locked.send(()).expect("the test waits for it");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    });
+    is_locked.recv().expect("the save has to wait");
+    let _ = app.handle_settings(RELEASED);
+    let applied = scale_in_force(&app);
+    let _ = app.handle_settings(pressed(0.9));
+    assert!(app.settings_page.held_slider().is_none());
+    let _ = app.handle_settings(RELEASED);
+    assert_eq!(scale_in_force(&app), applied);
+    assert_ne!(applied, (100, 100), "the first click set a value");
+
+    slow_disk.join().expect("the save went through");
+    let _ = app.zoom_to(1.0);
     let _ = std::fs::remove_file(path);
 }
 
