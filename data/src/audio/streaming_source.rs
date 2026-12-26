@@ -13,7 +13,10 @@ use std::{
     time::Duration,
 };
 
-use ringbuf::{HeapCons, traits::Consumer};
+use ringbuf::{
+    HeapCons,
+    traits::{Consumer, Observer},
+};
 use rodio::Source;
 use tokio::sync::Notify;
 
@@ -306,6 +309,25 @@ pub struct StreamingSource {
     /// Real samples read from the ring since the stream was built (never
     /// reset, unlike `samples_consumed`): the index a [`GainSwitch`] names.
     ring_read: u64,
+    /// The channel the next output sample is for.
+    channel: u16,
+    /// What the frame `channel` is in carries, settled at its first channel.
+    frame: Frame,
+}
+
+/// What one output frame carries. All its channels carry the same: a ring that
+/// is filled, or a pause that begins or ends, between a frame's channels waits
+/// for the next frame. Taken up mid-frame it left every later sample one
+/// channel off, so left and right had changed places until the next stream (a
+/// seek fills a fresh stream the device already pulls from).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// The ring's next frame.
+    Sound,
+    /// Silence: the ring holds no frame.
+    Starved,
+    /// Silence, with the ring and the position left alone.
+    Paused,
 }
 
 /// Stride (in samples) between consecutive `consumed_notify` fires.
@@ -450,6 +472,8 @@ impl StreamingSource {
             smoothed_norm_gain: 1.0,
             gain_switches: None,
             ring_read: 0,
+            channel: 0,
+            frame: Frame::Starved,
         };
 
         (source, handle)
@@ -487,6 +511,26 @@ impl StreamingSource {
         self.ring_read += 1;
     }
 
+    /// What the sample about to be put out belongs to ([`Frame`]).
+    #[inline]
+    fn next_in_frame(&mut self) -> Frame {
+        let channels = self.channels.get();
+        if self.channel == 0 {
+            self.frame = if self.handle.paused.load(Ordering::Acquire) {
+                Frame::Paused
+            } else if self.consumer.occupied_len() >= usize::from(channels) {
+                Frame::Sound
+            } else {
+                Frame::Starved
+            };
+        }
+        self.channel += 1;
+        if self.channel == channels {
+            self.channel = 0;
+        }
+        self.frame
+    }
+
     /// Flush any remaining visualizer samples.
     fn flush_viz(&mut self) {
         if !self.viz_enabled.load(Ordering::Relaxed)
@@ -516,16 +560,17 @@ impl Iterator for StreamingSource {
             return None;
         }
 
-        // When paused, emit silence without consuming from ring buffer
-        // and without counting samples (position freezes).
-        if self.handle.paused.load(Ordering::Acquire) {
-            return Some(0.0);
-        }
-
-        // Pull one sample from the ring buffer.
-        // If empty, emit silence but do NOT count it — prevents position drift
-        // during transient underruns (especially radio streams at 1.0× rate).
-        let raw = self.consumer.try_pop();
+        let raw = match self.next_in_frame() {
+            // When paused, emit silence without consuming from ring buffer
+            // and without counting samples (position freezes).
+            Frame::Paused => return Some(0.0),
+            // Pull one sample from the ring buffer.
+            Frame::Sound => self.consumer.try_pop(),
+            // Emit silence but do NOT count it — prevents position drift
+            // during transient underruns (especially radio streams at 1.0×
+            // rate).
+            Frame::Starved => None,
+        };
         let mut sample = raw.unwrap_or(0.0);
         if raw.is_some() {
             self.advance_gain_switches();

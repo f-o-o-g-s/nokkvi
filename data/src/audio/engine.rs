@@ -957,9 +957,13 @@ impl GaplessSlot {
 /// bytes/frame stereo) the 65_536 ceiling holds a full ~100ms up to ~82k stereo
 /// and ~85ms/iteration at 96k stereo; a lower ceiling would shrink hi-res reads
 /// further, forcing the decode loop to run more iterations to keep pace.
+///
+/// Always a whole number of frames, which the clamp's bounds are not at every
+/// channel count.
 fn decode_buffer_size(format: &AudioFormat) -> usize {
     if format.is_valid() {
-        format.bytes_for_duration(100).clamp(4096, 65_536)
+        let bytes = format.bytes_for_duration(100).clamp(4096, 65_536);
+        bytes - bytes % format.bytes_per_frame()
     } else {
         8192
     }
@@ -1965,7 +1969,7 @@ async fn inject_transition_gap(gap: TransitionGap<'_>) {
     );
     // Chunked writes with the decode loop's own write-retry shape: wait on
     // consumed_notify (bounded) when the ring is full, abort if superseded.
-    const GAP_CHUNK: usize = 4_096;
+    const GAP_CHUNK: usize = 3_360; // whole frames at 1 to 8 channels
     let zeros = [0.0f32; GAP_CHUNK];
     let mut remaining = total;
     while remaining > 0 {
@@ -6670,6 +6674,25 @@ mod tests {
         assert_eq!(buf(48_000), 38_400);
         // 0.1s * 96000 * 8 = 76_800 → clamped to the 65_536 ceiling
         assert_eq!(buf(96_000), 65_536);
+    }
+
+    /// The 65_536 ceiling is no whole number of 5.1 frames.
+    #[test]
+    fn a_decoded_chunk_is_whole_frames_at_any_channel_count() {
+        use crate::audio::format::SampleFormat;
+
+        for channels in 1..=8 {
+            for rate in [8_000, 22_050, 44_100, 48_000, 96_000, 192_000] {
+                let format = AudioFormat::new(SampleFormat::F32, rate, channels);
+                let bytes = decode_buffer_size(&format);
+                assert!(bytes > 0);
+                assert_eq!(
+                    bytes % format.bytes_per_frame(),
+                    0,
+                    "{channels} channels at {rate} Hz: {bytes} bytes"
+                );
+            }
+        }
     }
 
     /// Counterpart guard: while the renderer's fade is STILL ACTIVE, an

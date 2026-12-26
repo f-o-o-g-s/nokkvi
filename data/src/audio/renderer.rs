@@ -976,7 +976,8 @@ impl AudioRenderer {
             self.switch_primary_gain_to(staged.as_ref());
             self.current_replay_gain = staged;
             self.position_offset = 0;
-            if let Some(ref stream) = self.primary_stream {
+            if let Some(ref mut stream) = self.primary_stream {
+                stream.drop_cut_frame();
                 stream.reset_position();
             }
             return Ok(());
@@ -1065,7 +1066,7 @@ impl AudioRenderer {
     /// tail has played (see [`ActiveStream::reset_position_at_join`]).
     pub fn reset_position_at_join(&mut self) {
         self.position_offset = 0;
-        if let Some(ref stream) = self.primary_stream {
+        if let Some(ref mut stream) = self.primary_stream {
             stream.reset_position_at_join();
         }
     }
@@ -4510,6 +4511,44 @@ mod tests {
             !r.gapless_swap_allowed(None),
             "an untagged track falling back to AGC needs a stream of its own"
         );
+    }
+
+    /// A track can end inside a frame: the last part of a chained Ogg is mono
+    /// and the stream stereo. The stream's next track starts a frame of its
+    /// own. Put together with that part, all of it played with left and right
+    /// swapped.
+    #[tokio::test]
+    async fn a_track_that_ends_mid_frame_leaves_the_next_ones_channels() {
+        use crate::audio::format::SampleFormat;
+
+        type Join = fn(&mut AudioRenderer);
+        let joins: [(&str, Join); 2] = [
+            ("inline swap", AudioRenderer::reset_position_at_join),
+            ("reused stream", |r| {
+                let format = r.format.clone();
+                r.init(&format, false, Some(&format)).expect("a reuse");
+            }),
+        ];
+        for (case, join) in joins {
+            let mut r = AudioRenderer::new();
+            r.format = AudioFormat::new(SampleFormat::F32, 48_000, 2);
+            r.gapless_enabled = true;
+            let (mut src, _handle) = r.force_primary_stream_for_test(0);
+            r.write_samples(&[0.0; 8_192]); // the onset ramp settles on these
+            r.write_samples(&[0.1, 0.2, 0.1]);
+            join(&mut r);
+            r.write_samples(&[0.1, 0.2, 0.1, 0.2]);
+
+            let out: Vec<f32> = src.by_ref().take(8_200).collect();
+            let heard: Vec<f32> = out.into_iter().filter(|s| *s > 0.0).collect();
+            assert_eq!(heard.len(), 6, "{case}: {heard:?}");
+            for frame in heard.as_chunks::<2>().0 {
+                assert!(
+                    (frame[1] - 2.0 * frame[0]).abs() < 1e-3,
+                    "{case}: {heard:?}"
+                );
+            }
+        }
     }
 
     /// The inline swap's adoption switches the live stream's gain to the

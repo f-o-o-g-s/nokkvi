@@ -112,6 +112,7 @@ All notable changes to this project will be documented in this file.
 - Typing a number at a row in Settings no longer opens other views, where pressing Enter could replace your queue.
 - Dragging the Interface Scale slider no longer runs off to 50% or 200%; the window takes the size you stop at when you let go.
 - The seek bar no longer jumps back to the old time for a moment when you let go, even at the song's end.
+- Left and right no longer trade places now and then after a seek, a pause or a start.
 
 ### Removed
 

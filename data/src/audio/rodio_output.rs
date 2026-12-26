@@ -45,13 +45,13 @@ pub struct ActiveStream {
     /// construction, so the honest badge can stamp the promoted stream's own
     /// fact instead of the live setting, which may have flipped since.
     pub bit_perfect: bool,
-    /// Normalization bookkeeping on the writer side (boxed: it rides inside
-    /// the renderer's `CrossfadeState::Active` too).
-    gain: Box<WriterGain>,
+    /// Bookkeeping on the writer side (boxed: it rides inside the renderer's
+    /// `CrossfadeState::Active` too).
+    writer: Box<WriterState>,
 }
 
-/// A stream's normalization state on the writer side.
-struct WriterGain {
+/// A stream's state on the writer side: its normalization and a cut frame.
+struct WriterState {
     /// The normalization the stream was built with. Its chain (AGC or not)
     /// is fixed for the stream's life; a static gain can still change at a
     /// gapless join ([`ActiveStream::schedule_norm_gain`]).
@@ -64,6 +64,9 @@ struct WriterGain {
     write_gain: f32,
     /// Producer end of the source's gain-switch queue.
     switches: ringbuf::HeapProd<GainSwitch>,
+    /// The start of a frame whose other channels the next write brings
+    /// ([`ActiveStream::write_samples`]). Empty between whole frames.
+    cut_frame: Vec<f32>,
 }
 
 impl ActiveStream {
@@ -86,22 +89,56 @@ impl ActiveStream {
             sample_rate,
             channels,
             bit_perfect,
-            gain: Box::new(WriterGain {
+            writer: Box::new(WriterState {
                 norm,
                 written: 0,
                 write_gain: norm.stream_gain().unwrap_or(1.0),
                 switches: gain_switches,
+                cut_frame: Vec::new(),
             }),
         }
     }
 
     /// Write decoded f32 samples to the stream.
-    /// Returns the number of samples actually written (may be less if the ring buffer is full).
+    /// Returns the number of samples actually taken (may be less if the ring buffer is full).
+    ///
+    /// The ring only ever gets whole frames, so nothing that empties or cuts
+    /// it leaves a channel behind to shift every sample after it. A part of a
+    /// frame at the end of `samples` is taken and held (`cut_frame`) until the
+    /// next write brings the rest: a stream that changes its channel count
+    /// while it plays (chained Ogg) hands such parts over.
     pub fn write_samples(&mut self, samples: &[f32]) -> usize {
-        use ringbuf::traits::Producer;
-        let written = self.producer.push_slice(samples);
-        self.gain.written += written as u64;
-        written
+        use ringbuf::traits::{Observer, Producer};
+
+        let channels = usize::from(self.channels).max(1);
+        let mut rest = samples;
+        if !self.writer.cut_frame.is_empty() {
+            let (head, tail) =
+                rest.split_at(rest.len().min(channels - self.writer.cut_frame.len()));
+            if self.writer.cut_frame.len() + head.len() == channels
+                && self.producer.vacant_len() < channels
+            {
+                return 0;
+            }
+            self.writer.cut_frame.extend_from_slice(head);
+            if self.writer.cut_frame.len() < channels {
+                return samples.len();
+            }
+            self.writer.written += self.producer.push_slice(&self.writer.cut_frame) as u64;
+            self.writer.cut_frame.clear();
+            rest = tail;
+        }
+        let whole = rest.len() - rest.len() % channels;
+        let room = self.producer.vacant_len();
+        let written = self
+            .producer
+            .push_slice(&rest[..whole.min(room - room % channels)]);
+        self.writer.written += written as u64;
+        if written < whole {
+            return samples.len() - rest.len() + written;
+        }
+        self.writer.cut_frame.extend_from_slice(&rest[whole..]);
+        samples.len()
     }
 
     /// Play every sample written from now on at normalization `gain`: queue
@@ -112,7 +149,7 @@ impl ActiveStream {
     /// should be asked.
     pub(crate) fn schedule_norm_gain(&mut self, gain: f32) {
         use ringbuf::traits::Producer;
-        let writer = &mut *self.gain;
+        let writer = &mut *self.writer;
         if gain.to_bits() == writer.write_gain.to_bits() {
             return;
         }
@@ -137,13 +174,13 @@ impl ActiveStream {
     /// gain switch alone ([`NormalizationConfig::can_follow`] from the
     /// normalization it was built with).
     pub(crate) fn can_follow(&self, next: NormalizationConfig) -> bool {
-        self.gain.norm.can_follow(next)
+        self.writer.norm.can_follow(next)
     }
 
     /// Normalization gain applied to the samples being written now.
     #[cfg(test)]
     pub(crate) fn write_gain(&self) -> f32 {
-        self.gain.write_gain
+        self.writer.write_gain
     }
 
     /// Check how many samples can be written without blocking.
@@ -178,10 +215,18 @@ impl ActiveStream {
     /// Reset the position for the track whose first sample is the next one
     /// written (a gapless join): everything still in the ring is the
     /// outgoing's tail, so the position starts once that has played.
-    pub fn reset_position_at_join(&self) {
+    pub fn reset_position_at_join(&mut self) {
         use ringbuf::traits::Observer;
+        self.drop_cut_frame();
         self.handle
             .reset_position_at_join(self.producer.occupied_len() as u64);
+    }
+
+    /// Let go of a part of a frame the last track ended on: the next sample
+    /// written is another track's first, and completing the old frame with it
+    /// would move all of that track one channel over.
+    pub fn drop_cut_frame(&mut self) {
+        self.writer.cut_frame.clear();
     }
 
     /// Stop and remove this stream from the mixer.
@@ -400,20 +445,22 @@ mod tests {
     }
 
     fn stream(output: &RodioOutput, norm: NormalizationConfig) -> ActiveStream {
-        output.create_stream(
-            48_000,
-            2,
-            norm,
-            Arc::new(Notify::new()),
-            StreamSettings {
-                initial_volume: 1.0,
-                initial_fade: 1.0,
-                eq_state: None,
-                feeds_visualizer: false,
-                smooth_starts: false, // no onset ramp: the first sample is already at full level
-                bit_perfect: false,
-            },
-        )
+        stream_at(output, 48_000, norm)
+    }
+
+    fn stream_at(output: &RodioOutput, rate: u32, norm: NormalizationConfig) -> ActiveStream {
+        output.create_stream(rate, 2, norm, Arc::new(Notify::new()), settings())
+    }
+
+    fn settings() -> StreamSettings {
+        StreamSettings {
+            initial_volume: 1.0,
+            initial_fade: 1.0,
+            eq_state: None,
+            feeds_visualizer: false,
+            smooth_starts: false, // no onset ramp: the first sample is already at full level
+            bit_perfect: false,
+        }
     }
 
     /// Pull `n` samples of output, starting from the stream's first sample.
@@ -478,5 +525,199 @@ mod tests {
             out[3_999]
         );
         assert!((active.write_gain() - 0.25).abs() < f32::EPSILON);
+    }
+
+    /// Stereo frames with a right channel twice as loud as the left.
+    fn stereo_frames(frames: usize) -> Vec<f32> {
+        [0.1, 0.2].repeat(frames)
+    }
+
+    /// Pull `n` more samples of output onto `out`.
+    fn pull(mixed: &mut MixerSource, n: usize, out: &mut Vec<f32>) {
+        out.extend((0..n).map(|_| mixed.next().unwrap_or(0.0)));
+    }
+
+    /// Every output frame carries [`stereo_frames`] the right way round or
+    /// silence, whatever level a resampled edge has. Returns how many frames
+    /// carry sound.
+    fn frames_in_place(out: &[f32], case: &str) -> usize {
+        let mut heard = 0;
+        for (at, frame) in out.as_chunks::<2>().0.iter().enumerate() {
+            let [left, right] = *frame;
+            assert!(
+                (right - 2.0 * left).abs() < 1e-3,
+                "{case}: frame {at} is {frame:?}, the right is not twice the left"
+            );
+            heard += usize::from(right > 0.0);
+        }
+        heard
+    }
+
+    /// A seek opens an empty stream the device already pulls from, so the
+    /// first sound can come between a frame's two channels. Played from there
+    /// on, left and right had changed places until the next stream.
+    #[test]
+    fn sound_that_comes_mid_frame_keeps_its_channels() {
+        for silent in 0..4 {
+            let case = format!("first sound after {silent} samples");
+            let (output, mut mixed) = output();
+            let mut active = stream(&output, NormalizationConfig::Off);
+            let mut out = Vec::new();
+            pull(&mut mixed, silent, &mut out);
+            active.write_samples(&stereo_frames(500));
+            pull(&mut mixed, 1_010, &mut out);
+            assert_eq!(frames_in_place(&out, &case), 500, "{case}: nothing is lost");
+        }
+    }
+
+    /// A ring that runs dry, and is filled again between two channels.
+    #[test]
+    fn a_refilled_stream_keeps_its_channels() {
+        for silent in 0..4 {
+            let case = format!("refilled after {silent} silent samples");
+            let (output, mut mixed) = output();
+            let mut active = stream(&output, NormalizationConfig::Off);
+            let mut out = Vec::new();
+            active.write_samples(&stereo_frames(50));
+            pull(&mut mixed, 100 + silent, &mut out);
+            active.write_samples(&stereo_frames(50));
+            pull(&mut mixed, 110, &mut out);
+            assert_eq!(
+                frames_in_place(&out, &case),
+                100,
+                "{case}: nothing is lost or repeated"
+            );
+        }
+    }
+
+    /// Pause and Play each land anywhere in a frame.
+    #[test]
+    fn a_pause_mid_frame_keeps_the_channels() {
+        for before in [100, 101] {
+            for paused in [100, 101] {
+                let case = format!("paused after {before} samples for {paused}");
+                let (output, mut mixed) = output();
+                let mut active = stream(&output, NormalizationConfig::Off);
+                let mut out = Vec::new();
+                active.write_samples(&stereo_frames(500));
+                pull(&mut mixed, before, &mut out);
+                active.pause();
+                pull(&mut mixed, paused, &mut out);
+                active.resume();
+                pull(&mut mixed, 1_000, &mut out);
+                assert_eq!(
+                    frames_in_place(&out, &case),
+                    500,
+                    "{case}: nothing is lost or repeated"
+                );
+            }
+        }
+    }
+
+    /// The ring only ever holds whole frames, so a write cut short (a full
+    /// ring) and then given up by a seek leaves no channel behind.
+    #[test]
+    fn a_full_stream_takes_whole_frames() {
+        let (output, _mixed) = output();
+        let mut active = output.create_stream(
+            48_000,
+            6,
+            NormalizationConfig::Off,
+            Arc::new(Notify::new()),
+            settings(),
+        );
+        let written = active.write_samples(&vec![0.1; RING_BUFFER_CAPACITY + 6]);
+        assert_eq!(written % 6, 0);
+        assert_eq!(written, RING_BUFFER_CAPACITY - RING_BUFFER_CAPACITY % 6);
+        assert_eq!(active.write_samples(&[0.1; 6]), 0, "no room for a frame");
+    }
+
+    /// Writes that end inside a frame, of any length, lose nothing and move no
+    /// channel.
+    #[test]
+    fn a_frame_cut_between_writes_stays_whole() {
+        for cut in [1, 3, 5, 7, 101] {
+            let case = format!("written {cut} samples at a time");
+            let (output, mut mixed) = output();
+            let mut active = stream(&output, NormalizationConfig::Off);
+            for part in stereo_frames(500).chunks(cut) {
+                assert_eq!(active.write_samples(part), part.len(), "{case}");
+            }
+            let mut out = Vec::new();
+            pull(&mut mixed, 1_100, &mut out);
+            assert_eq!(frames_in_place(&out, &case), 500, "{case}");
+        }
+    }
+
+    /// The other half of a cut frame waits for room like any write: refused
+    /// whole, so the caller offers it again.
+    #[test]
+    fn a_cut_frame_waits_for_room() {
+        let (output, mut mixed) = output();
+        let mut active = stream(&output, NormalizationConfig::Off);
+        assert_eq!(active.write_samples(&[0.1]), 1);
+        assert_eq!(active.write_samples(&[0.2]), 1);
+        let rest = vec![0.0; RING_BUFFER_CAPACITY - 2];
+        assert_eq!(active.write_samples(&rest), rest.len());
+        assert_eq!(active.write_samples(&[0.1]), 1, "held, not in the ring");
+        assert_eq!(active.write_samples(&[0.2, 0.1, 0.2]), 0, "no room");
+        let mut out = Vec::new();
+        pull(&mut mixed, 100, &mut out);
+        assert_eq!(active.write_samples(&[0.2, 0.1, 0.2]), 3);
+        assert_eq!(frames_in_place(&out, "before"), 1);
+    }
+
+    /// The device pulls on its own thread and runs the ring dry before every
+    /// write, at a rate that is played as it is and at one that is resampled.
+    #[test]
+    fn a_stream_filled_while_the_device_pulls_keeps_its_channels() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const WRITES: usize = 40;
+        const FRAMES: usize = 200;
+        const PULLED_BETWEEN: usize = 2 * FRAMES; // frames, more than a write gives
+
+        for rate in [48_000, 44_100] {
+            let (output, mut mixed) = output();
+            let mut active = stream_at(&output, rate, NormalizationConfig::Off);
+            let pulled = Arc::new(AtomicUsize::new(0));
+            let done = Arc::new(AtomicBool::new(false));
+            // However long the writer is held up, the device goes on pulling
+            // and keeps the frames with sound in them.
+            let device = std::thread::spawn({
+                let (pulled, done) = (pulled.clone(), done.clone());
+                move || {
+                    let mut heard = Vec::new();
+                    let mut frame = Vec::with_capacity(2);
+                    while !done.load(Ordering::Acquire) {
+                        frame.clear();
+                        pull(&mut mixed, 2, &mut frame);
+                        if frame != [0.0, 0.0] {
+                            heard.extend_from_slice(&frame);
+                        }
+                        pulled.fetch_add(1, Ordering::Release);
+                    }
+                    heard
+                }
+            });
+            let run_dry = || {
+                let target = pulled.load(Ordering::Acquire) + PULLED_BETWEEN;
+                while pulled.load(Ordering::Acquire) < target {
+                    std::thread::yield_now();
+                }
+            };
+            for _ in 0..WRITES {
+                run_dry();
+                active.write_samples(&stereo_frames(FRAMES));
+            }
+            run_dry();
+            done.store(true, Ordering::Release);
+            let out = device.join().expect("the device thread ends");
+            let heard = frames_in_place(&out, &format!("{rate} Hz"));
+            assert!(
+                heard >= WRITES * FRAMES,
+                "{rate} Hz: {heard} frames heard, sound was lost"
+            );
+        }
     }
 }
