@@ -1038,11 +1038,13 @@ impl Default for VisualizerConfig {
 impl VisualizerConfig {
     /// What a new install starts with, and what Reset to Default gives: a few
     /// wide bars with a 3D edge, drifting colors and thick falling peaks, which
-    /// read as bars on a cover and still fit the card.
+    /// read as bars on a cover and still fit the card, without bloom or Peak
+    /// Flash. Bloom's strength stays, so its switch alone turns it on.
     /// [`Self::default`] is what a key missing from `[visualizer]` means, and
     /// that never changes (`an_absent_key_never_changes_its_meaning`).
     pub fn shipped() -> Self {
         Self {
+            bloom: false,
             bars: BarsConfig {
                 max_bars: 24,
                 bar_width_min: 6.0,
@@ -1053,6 +1055,7 @@ impl VisualizerConfig {
                 peak_hold_time: 1000,
                 peak_height_ratio: 40,
                 peak_gradient_mode: BarsPeakGradientMode::Height,
+                flash_intensity: 0.0,
                 ..BarsConfig::default()
             },
             ..Self::default()
@@ -1176,8 +1179,10 @@ mod tests {
     /// Those settings alone differ for a new install, and a load leaves them
     /// as they are.
     #[test]
-    fn a_new_install_differs_from_an_empty_section_only_in_its_bars() {
+    fn a_new_install_differs_from_an_empty_section_only_in_its_look() {
         let mut expected = VisualizerConfig::default();
+        expected.bloom = false;
+        expected.bars.flash_intensity = 0.0;
         expected.bars.max_bars = 24;
         expected.bars.bar_width_min = 6.0;
         expected.bars.bar_spacing = 5.0;
@@ -1191,6 +1196,8 @@ mod tests {
         let mut loaded = VisualizerConfig::shipped();
         loaded.validate();
         assert_eq!(loaded, expected);
+        // Bloom Glow is off by its switch alone, so turning it on shows.
+        assert!(loaded.bloom_intensity > 0.0);
     }
 
     /// The names config.toml holds for the card's settings, and what an older
