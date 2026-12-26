@@ -245,12 +245,12 @@ impl Nokkvi {
             RadiosAction::EditRadioStation(station) => {
                 self.text_input_dialog.open_two_fields(
                     "Edit Radio Station",
-                    station.name,
+                    station.name.clone(),
                     "Station Name...",
-                    station.stream_url,
+                    station.stream_url.clone(),
                     "Stream URL...",
                     crate::widgets::text_input_dialog::TextInputDialogAction::EditRadioStation(
-                        station.id,
+                        station,
                     ),
                 );
                 return Task::none();

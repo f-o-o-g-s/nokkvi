@@ -1,11 +1,15 @@
-//! The name dialog's Submit (`handle_text_input_submit`): what an Enter on an
-//! empty field leaves behind, for every action the dialog can carry.
+//! The name dialog (`handle_text_input_dialog`): what an Enter on an empty
+//! field leaves behind, for every action it can carry, and what it holds on to.
 
-use nokkvi_data::{credentials::SessionOwner, types::toast::ToastLevel};
+use nokkvi_data::{
+    credentials::SessionOwner,
+    types::{radio_station::RadioStation, toast::ToastLevel},
+};
 
 use crate::{
     Message, Nokkvi,
     test_helpers::test_app,
+    views::RadiosMessage,
     widgets::text_input_dialog::{
         PlaylistOption, TextInputDialogAction as A, TextInputDialogMessage as D,
     },
@@ -43,6 +47,16 @@ fn needs_a_name(action: &A) -> bool {
     }
 }
 
+fn station() -> RadioStation {
+    RadioStation {
+        id: "r1".to_string(),
+        name: "Station".to_string(),
+        stream_url: "http://station.invalid/stream".to_string(),
+        home_page_url: Some("https://station.invalid".to_string()),
+        cover_art: Some("ra-r1_1".to_string()),
+    }
+}
+
 /// One of each action the dialog can carry.
 fn every_action() -> Vec<A> {
     let id = || "id1".to_string();
@@ -69,7 +83,7 @@ fn every_action() -> Vec<A> {
         A::SaveLayout,
         A::CreateRadioStation,
         A::DeleteRadioStation(id(), "Station".to_string()),
-        A::EditRadioStation(id()),
+        A::EditRadioStation(station()),
         A::WriteListenBrainzToken,
         A::WriteLastfmCredentials,
         A::CompleteLastfmAuth("token".to_string()),
@@ -176,4 +190,24 @@ fn an_empty_enter_does_not_turn_an_add_into_an_overwrite() {
         app.text_input_dialog.action
     );
     assert_eq!(app.text_input_dialog.submit_label(), "Add");
+}
+
+/// Edit Station shows the name and the stream, and holds on to the home page:
+/// the server empties one a save leaves out.
+#[test]
+fn edit_station_keeps_the_whole_station() {
+    let mut app = test_app();
+    let _ = app.update(Message::Radios(RadiosMessage::EditStationDialog(station())));
+
+    let dialog = &app.text_input_dialog;
+    assert_eq!(dialog.value, "Station");
+    assert_eq!(
+        dialog.secondary_value.as_deref(),
+        Some("http://station.invalid/stream")
+    );
+    assert!(
+        matches!(&dialog.action, Some(A::EditRadioStation(held)) if *held == station()),
+        "{:?}",
+        dialog.action
+    );
 }

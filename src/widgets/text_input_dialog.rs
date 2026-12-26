@@ -12,7 +12,10 @@ use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{button, checkbox, column, combo_box, container, row, text, text_input},
 };
-use nokkvi_data::utils::{dedupe::without_present, noun::Noun};
+use nokkvi_data::{
+    types::radio_station::RadioStation,
+    utils::{dedupe::without_present, noun::Noun},
+};
 
 use crate::{theme, widgets::text_field::text_field};
 
@@ -53,8 +56,9 @@ pub enum TextInputDialogAction {
     CreateRadioStation,
     /// Delete an internet radio station (holds station id, station name)
     DeleteRadioStation(String, String),
-    /// Edit an internet radio station (holds station id)
-    EditRadioStation(String),
+    /// Edit an internet radio station (holds the whole station: the
+    /// dialog shows its name and stream, and a save sends its home page back)
+    EditRadioStation(RadioStation),
     /// Save (or clear, with an empty value) the ListenBrainz scrobble token to
     /// redb, then validate it.
     WriteListenBrainzToken,

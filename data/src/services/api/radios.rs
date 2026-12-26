@@ -152,16 +152,16 @@ impl RadiosApiService {
             .await
     }
 
-    /// Update an internet radio station
-    pub async fn update_radio_station(
-        &self,
-        id: &str,
-        name: &str,
-        stream_url: &str,
-        homepage_url: Option<&str>,
-    ) -> Result<()> {
-        let mut params = vec![("id", id), ("name", name), ("streamUrl", stream_url)];
-        if let Some(url) = homepage_url {
+    /// Save `station`'s name, stream and home page under its id. Navidrome
+    /// writes all three on every update and empties one left out, so this
+    /// takes the whole station.
+    pub async fn update_radio_station(&self, station: &RadioStation) -> Result<()> {
+        let mut params = vec![
+            ("id", station.id.as_str()),
+            ("name", &station.name),
+            ("streamUrl", &station.stream_url),
+        ];
+        if let Some(url) = &station.home_page_url {
             params.push(("homepageUrl", url));
         }
 
@@ -220,5 +220,44 @@ mod tests {
             .await
             .expect("an ok envelope with no stations is not an error");
         assert!(stations.is_empty());
+    }
+
+    /// Navidrome's `UpdateInternetRadio` writes the home page on every update,
+    /// an empty one when the request has none, so an edit of the name sends
+    /// the station's own back.
+    #[tokio::test]
+    async fn a_station_update_carries_its_home_page() {
+        use crate::services::api::test_server::{ScriptedServer, subsonic_ok};
+
+        for home_page_url in [Some("https://station.invalid".to_string()), None] {
+            let server = ScriptedServer::start(|_| (200, subsonic_ok(""))).await;
+            let url = url::Url::parse(&server.base_url).expect("server url");
+            RadiosApiService::new(
+                ApiClient::new(url, String::new()),
+                server.base_url.clone(),
+                "u=x".into(),
+            )
+            .update_radio_station(&RadioStation {
+                id: "r1".into(),
+                name: "New name".into(),
+                stream_url: "http://station.invalid/stream".into(),
+                home_page_url: home_page_url.clone(),
+                cover_art: None,
+            })
+            .await
+            .expect("an ok envelope");
+
+            let requests = server.requests();
+            assert_eq!(requests.len(), 1);
+            let sent = &requests[0];
+            assert!(sent.is("POST", "/rest/updateInternetRadioStation"));
+            assert_eq!(sent.form("id").as_deref(), Some("r1"));
+            assert_eq!(sent.form("name").as_deref(), Some("New name"));
+            assert_eq!(
+                sent.form("streamUrl").as_deref(),
+                Some("http://station.invalid/stream")
+            );
+            assert_eq!(sent.form("homepageUrl"), home_page_url);
+        }
     }
 }

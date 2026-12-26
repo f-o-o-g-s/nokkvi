@@ -1,6 +1,7 @@
 //! Text input dialog handler — playlist operations and general setting edits.
 
 use iced::Task;
+use nokkvi_data::types::radio_station::RadioStation;
 
 use crate::{
     Nokkvi,
@@ -430,7 +431,7 @@ impl Nokkvi {
                     "delete radio station",
                 )
             }
-            Some(TextInputDialogAction::EditRadioStation(station_id)) => {
+            Some(TextInputDialogAction::EditRadioStation(station)) => {
                 let name = self.text_input_dialog.value.trim().to_string();
                 let stream_url = self
                     .text_input_dialog
@@ -442,18 +443,19 @@ impl Nokkvi {
 
                 if name.is_empty() || stream_url.is_empty() {
                     self.text_input_dialog.action =
-                        Some(TextInputDialogAction::EditRadioStation(station_id));
+                        Some(TextInputDialogAction::EditRadioStation(station));
                     self.toast_warn("Name and Stream URL are required");
                     return Task::none();
                 }
 
                 self.text_input_dialog.close();
+                let station = RadioStation {
+                    name,
+                    stream_url,
+                    ..station
+                };
                 self.radio_mutation_task(
-                    move |service| async move {
-                        service
-                            .update_radio_station(&station_id, &name, &stream_url, None)
-                            .await
-                    },
+                    move |service| async move { service.update_radio_station(&station).await },
                     "Radio station updated",
                     "update radio station",
                 )
