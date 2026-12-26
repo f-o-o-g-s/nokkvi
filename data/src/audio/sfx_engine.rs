@@ -13,7 +13,7 @@ use std::{
     cell::Cell,
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
@@ -171,7 +171,7 @@ impl SfxEngine {
                 None
             }
         };
-        let load = |sfx: SfxType| Arc::new(Self::load_sfx(sfx_dir.as_deref(), sfx));
+        let load = |sfx: SfxType| Self::load_sfx(sfx_dir.as_deref(), sfx);
 
         tracing::info!("🔊 SfxEngine: Loaded 6 sound effects (rodio mode)");
 
@@ -239,7 +239,7 @@ impl SfxEngine {
 
     /// Load one sound: the user's override in `sfx_dir` when it decodes,
     /// otherwise the built-in synthesized sound.
-    fn load_sfx(sfx_dir: Option<&Path>, sfx: SfxType) -> Vec<f32> {
+    fn load_sfx(sfx_dir: Option<&Path>, sfx: SfxType) -> Arc<Vec<f32>> {
         let filename = sfx.override_filename();
         if let Some(user_path) = sfx_dir.map(|dir| dir.join(filename))
             && user_path.exists()
@@ -247,7 +247,7 @@ impl SfxEngine {
             match Self::load_wav(&user_path) {
                 Ok((samples, _)) => {
                     tracing::info!("🔊 SfxEngine: Using {filename} from the sfx dir");
-                    return samples;
+                    return Arc::new(samples);
                 }
                 Err(e) => tracing::warn!(
                     "🔊 SfxEngine: Failed to load {filename} from the sfx dir, \
@@ -255,7 +255,23 @@ impl SfxEngine {
                 ),
             }
         }
-        sfx_synth::render(sfx)
+        Self::built_in(sfx)
+    }
+
+    /// The built-in sound, synthesized when first asked for and shared from
+    /// then on. The app asks once; the tests build an engine with every app
+    /// they make, and rendering the six took each of them 40 ms unoptimized.
+    fn built_in(sfx: SfxType) -> Arc<Vec<f32>> {
+        static RENDERED: [OnceLock<Arc<Vec<f32>>>; 6] = [const { OnceLock::new() }; 6];
+        let slot = match sfx {
+            SfxType::Tab => 0,
+            SfxType::Enter => 1,
+            SfxType::Backspace => 2,
+            SfxType::ViewSelect => 3,
+            SfxType::ExpandCollapse => 4,
+            SfxType::Escape => 5,
+        };
+        Arc::clone(RENDERED[slot].get_or_init(|| Arc::new(sfx_synth::render(sfx))))
     }
 
     /// Load a WAV file from disk as mono f32 samples at 48kHz
@@ -696,19 +712,32 @@ mod tests {
         assert!(worst < 1e-4, "decoded WAV is off by {worst}");
     }
 
+    /// Every app a test makes has an engine: rendering its sounds each time
+    /// was most of what the UI tests took.
+    #[test]
+    fn the_built_in_sounds_are_rendered_once() {
+        for sfx in ALL {
+            let (first, again) = (
+                SfxEngine::load_sfx(None, sfx),
+                SfxEngine::load_sfx(None, sfx),
+            );
+            assert!(Arc::ptr_eq(&first, &again), "{sfx:?} was rendered again");
+        }
+    }
+
     #[test]
     fn a_missing_or_broken_override_falls_back_to_the_built_in_sound() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::write(dir.path().join("escape.wav"), b"not a wav").unwrap();
         for sfx in ALL {
             assert_eq!(
-                SfxEngine::load_sfx(Some(dir.path()), sfx),
+                *SfxEngine::load_sfx(Some(dir.path()), sfx),
                 sfx_synth::render(sfx),
                 "{sfx:?}"
             );
         }
         assert_eq!(
-            SfxEngine::load_sfx(None, SfxType::Tab),
+            *SfxEngine::load_sfx(None, SfxType::Tab),
             sfx_synth::render(SfxType::Tab)
         );
     }
