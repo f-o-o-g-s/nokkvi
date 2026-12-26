@@ -258,19 +258,6 @@ define_labeled_enum! {
     }
 }
 
-impl CrossfadeCurve {
-    /// Cycle to the next curve: EqualPower → ConstantGain → Linear →
-    /// EqualPower. Mirrors [`BitPerfectMode::next`]'s shape (the settings row
-    /// cycles via option badges; this exists for a future cycle hotkey).
-    pub fn next(self) -> Self {
-        match self {
-            Self::EqualPower => Self::ConstantGain,
-            Self::ConstantGain => Self::Linear,
-            Self::Linear => Self::EqualPower,
-        }
-    }
-}
-
 define_labeled_enum! {
     /// "Fade on Skip" mode (M7; clicks joined in M10) — what a manual skip
     /// (Next/Previous, or clicking a track to start it) does to the sound
@@ -825,16 +812,6 @@ mod tests {
         assert!(VolumeNormalizationMode::ReplayGainAlbum.is_replay_gain());
         assert!(VolumeNormalizationMode::ReplayGainAlbum.prefers_album());
         assert!(!VolumeNormalizationMode::ReplayGainTrack.prefers_album());
-    }
-
-    #[test]
-    fn crossfade_curve_cycles_equal_power_constant_gain_linear() {
-        assert_eq!(
-            CrossfadeCurve::EqualPower.next(),
-            CrossfadeCurve::ConstantGain
-        );
-        assert_eq!(CrossfadeCurve::ConstantGain.next(), CrossfadeCurve::Linear);
-        assert_eq!(CrossfadeCurve::Linear.next(), CrossfadeCurve::EqualPower);
     }
 
     #[test]
