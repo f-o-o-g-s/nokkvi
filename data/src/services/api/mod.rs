@@ -26,8 +26,8 @@ pub mod sort;
 pub mod star;
 pub mod subsonic;
 pub mod tags;
-#[cfg(test)]
-pub(crate) mod test_server;
+#[cfg(any(test, feature = "hermetic-test-dirs"))]
+pub mod test_server;
 pub mod transcodings;
 
 /// Most requests one level of a load sends to the server at once: an

@@ -1,5 +1,8 @@
 //! A scripted local HTTP server for tests that make several requests in a
-//! row (the one-request helper is `subsonic::tests::one_shot_server`).
+//! row (the one-request helper is `subsonic::tests::one_shot_server`). The
+//! UI crate's tests start one too (`crate::test_session` there), so it is
+//! compiled for them as well: the `hermetic-test-dirs` feature, never on in a
+//! release build.
 //!
 //! Every request is recorded and answered by the test's handler, one
 //! connection per request (`Connection: close`).
@@ -20,7 +23,7 @@ use tokio::{
 
 /// One request the server saw.
 #[derive(Debug, Clone)]
-pub(crate) struct Recorded {
+pub struct Recorded {
     pub method: String,
     /// The path without the query string.
     pub path: String,
@@ -66,7 +69,7 @@ impl Recorded {
 
 type Handler = dyn Fn(&Recorded) -> (u16, String) + Send + Sync;
 
-pub(crate) struct ScriptedServer {
+pub struct ScriptedServer {
     pub base_url: String,
     requests: Arc<Mutex<Vec<Recorded>>>,
     /// Most requests read and not yet answered at one time
@@ -84,7 +87,7 @@ impl Drop for ScriptedServer {
 impl ScriptedServer {
     /// Start a server on an ephemeral local port that answers each request
     /// with `handler`'s `(status, JSON body)`.
-    pub(crate) async fn start(
+    pub async fn start(
         handler: impl Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
         Self::start_with_headers(Vec::new(), handler).await
@@ -92,7 +95,7 @@ impl ScriptedServer {
 
     /// [`Self::start`], adding `headers` to every response (Navidrome's
     /// `X-ND-Authorization` refreshed token, say).
-    pub(crate) async fn start_with_headers(
+    pub async fn start_with_headers(
         headers: Vec<(String, String)>,
         handler: impl Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
@@ -120,8 +123,7 @@ impl ScriptedServer {
                     reason(status),
                     body.len()
                 );
-                let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.shutdown().await;
+                answer(&mut socket, &response).await;
             }
         });
         Self {
@@ -137,7 +139,7 @@ impl ScriptedServer {
     /// [`Self::max_in_flight`] says how many did at most. Requests are
     /// recorded in the order they arrive. Real sockets and a real sleep: its
     /// test runs on the real clock.
-    pub(crate) async fn start_concurrent(
+    pub async fn start_concurrent(
         delay_for: impl Fn(&Recorded) -> Duration + Send + Sync + 'static,
         handler: impl Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
@@ -172,8 +174,7 @@ impl ScriptedServer {
                         reason(status),
                         body.len()
                     );
-                    let _ = socket.write_all(response.as_bytes()).await;
-                    let _ = socket.shutdown().await;
+                    answer(&mut socket, &response).await;
                 });
             }
         });
@@ -186,13 +187,21 @@ impl ScriptedServer {
     }
 
     /// Every request so far, oldest first.
-    pub(crate) fn requests(&self) -> Vec<Recorded> {
+    pub fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().clone()
     }
 
     /// Most requests the server held at once.
-    pub(crate) fn max_in_flight(&self) -> usize {
+    pub fn max_in_flight(&self) -> usize {
         self.max_in_flight.load(Ordering::SeqCst)
+    }
+}
+
+/// Send `response` and close. A client that hung up first is no failure: a
+/// test often drops what it asked for.
+async fn answer(socket: &mut tokio::net::TcpStream, response: &str) {
+    if socket.write_all(response.as_bytes()).await.is_err() || socket.shutdown().await.is_err() {
+        tracing::debug!("The client hung up before its answer was out");
     }
 }
 
@@ -264,7 +273,7 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// An ok Subsonic envelope around `inner` (a JSON object's fields, or empty).
-pub(crate) fn subsonic_ok(inner: &str) -> String {
+pub fn subsonic_ok(inner: &str) -> String {
     let sep = if inner.is_empty() { "" } else { "," };
     format!(
         r#"{{"subsonic-response":{{"status":"ok","version":"1.16.1","type":"navidrome","openSubsonic":true{sep}{inner}}}}}"#
@@ -272,14 +281,14 @@ pub(crate) fn subsonic_ok(inner: &str) -> String {
 }
 
 /// A failed Subsonic envelope with `code`.
-pub(crate) fn subsonic_failed(code: i64, message: &str) -> String {
+pub fn subsonic_failed(code: i64, message: &str) -> String {
     format!(
         r#"{{"subsonic-response":{{"status":"failed","version":"1.16.1","error":{{"code":{code},"message":"{message}"}}}}}}"#
     )
 }
 
 /// The `getOpenSubsonicExtensions` answer advertising `names`.
-pub(crate) fn extensions(names: &[&str]) -> String {
+pub fn extensions(names: &[&str]) -> String {
     let list: Vec<String> = names
         .iter()
         .map(|name| format!(r#"{{"name":"{name}","versions":[1]}}"#))
@@ -290,7 +299,7 @@ pub(crate) fn extensions(names: &[&str]) -> String {
 /// A server that answers every request with a 307 to `target` (another
 /// server's base URL with `localhost` for its host, so the hop changes host),
 /// and the server it points at. The second records whatever reaches it.
-pub(crate) async fn redirect_to_another_host() -> (ScriptedServer, ScriptedServer) {
+pub async fn redirect_to_another_host() -> (ScriptedServer, ScriptedServer) {
     let elsewhere = ScriptedServer::start(|_| (200, "{}".to_owned())).await;
     let port = url::Url::parse(&elsewhere.base_url)
         .ok()

@@ -544,6 +544,18 @@ impl Default for Nokkvi {
                 None
             }
         };
+        Self::launched(config, storage)
+    }
+}
+
+impl Nokkvi {
+    /// The app as a launch builds it, from config.toml's server and user and
+    /// the opened app.redb. Apart from [`Self::default`] so a test can launch
+    /// from a database of its own.
+    fn launched(
+        config: Option<(String, String)>,
+        storage: Option<nokkvi_data::services::state_storage::StateStorage>,
+    ) -> Self {
         let startup = storage
             .as_ref()
             .map(|storage| nokkvi_data::accounts::startup(storage, config.as_ref()))

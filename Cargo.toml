@@ -183,6 +183,10 @@ nokkvi-data = { path = "data", features = ["hermetic-test-dirs"] }
 # Test builds only: `cargo build --release` never enables it. The extra feature
 # means test builds compile tokio and its dependents apart from `cargo build`.
 tokio = { version = "1.53.3", features = ["test-util"] }
+# Opens the `Task` a handler returns, so a test can read the messages it sends
+# on (`src/test_session.rs`); `iced` keeps that function to itself. No new
+# crate: `iced` is built on it. Keep the rev equal to `iced`'s above.
+iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71" }
 
 # wgpu-core 30.0.1 with one fix, from the project's fork of gfx-rs/wgpu (branch
 # nokkvi-v30-configure: the `wgpu-core-v30.0.1` tag plus two commits). Reconfiguring the window's

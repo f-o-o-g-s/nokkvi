@@ -5624,8 +5624,9 @@ impl CustomAudioEngine {
 
     /// Test-only: force the transport flags to "audibly playing" so
     /// navigator-level tests can drive the skip-fade eligibility path
-    /// without a real audio device.
-    #[cfg(test)]
+    /// without a real audio device. The UI crate's tests use it too, to stop
+    /// or pause an engine that plays.
+    #[cfg(any(test, feature = "hermetic-test-dirs"))]
     pub fn force_playing_for_test(&mut self) {
         self.playing = true;
         self.paused = false;
