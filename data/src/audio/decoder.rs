@@ -521,9 +521,9 @@ impl std::io::Read for AsyncNetworkBuffer {
                         // The wait elapsed without data — return TimedOut so the decode loop can
                         // check its generation counter and exit cleanly on shutdown.
                         //
-                        // IMPORTANT: Do NOT use Interrupted here. std::io::Read::read_exact()
-                        // silently retries on Interrupted, which traps IcyStreamReader's
-                        // metadata reads (read_exact calls) in an infinite loop.
+                        // IMPORTANT: Do NOT use Interrupted here. std's read_exact() and
+                        // read_to_end() silently retry on Interrupted, which traps
+                        // IcyStreamReader's metadata reads in an infinite loop.
                         Err(_timeout) => {
                             return Err(std::io::Error::new(
                                 std::io::ErrorKind::TimedOut,
@@ -568,27 +568,52 @@ struct IcyStreamReader<R: std::io::Read> {
     inner: R,
     metaint: usize,
     bytes_until_meta: usize,
+    /// The metadata block being read, its length byte first; empty between
+    /// blocks. A read that times out inside a block leaves what arrived here,
+    /// and the next one goes on from it.
+    block: Vec<u8>,
     callback: Box<dyn Fn(String) + Send + Sync>,
+}
+
+impl<R: std::io::Read> IcyStreamReader<R> {
+    /// The current block's whole length: its length byte, then 16 bytes for
+    /// each it counts.
+    fn block_len(&self) -> usize {
+        1 + self
+            .block
+            .first()
+            .map_or(0, |count| usize::from(*count) * 16)
+    }
+
+    /// Read the rest of the current block into `block`.
+    fn fill_block(&mut self) -> std::io::Result<()> {
+        use std::io::Read;
+
+        while self.block.len() < self.block_len() {
+            let missing = self.block_len() - self.block.len();
+            // `read_to_end` keeps what it read before an error, which
+            // `read_exact` leaves in a buffer the caller drops.
+            let read = (&mut self.inner)
+                .take(missing as u64)
+                .read_to_end(&mut self.block)?;
+            if read == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<R: std::io::Read> std::io::Read for IcyStreamReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.bytes_until_meta == 0 {
-            // Time to read metadata
-            let mut len_byte = [0u8; 1];
-            self.inner.read_exact(&mut len_byte)?;
-            let meta_len = len_byte[0] as usize * 16;
-
-            if meta_len > 0 {
-                let mut meta_buf = vec![0u8; meta_len];
-                self.inner.read_exact(&mut meta_buf)?;
-
-                let meta_str = String::from_utf8_lossy(&meta_buf);
-                let trim = meta_str.trim_end_matches('\0');
-                if !trim.is_empty() {
-                    (self.callback)(trim.to_string());
-                }
+            self.fill_block()?;
+            let title = String::from_utf8_lossy(&self.block[1..]);
+            let title = title.trim_end_matches('\0');
+            if !title.is_empty() {
+                (self.callback)(title.to_string());
             }
+            self.block.clear();
             self.bytes_until_meta = self.metaint;
         }
 
@@ -1945,6 +1970,7 @@ impl AudioDecoder {
                 inner: buffered_response,
                 metaint: interval_usize,
                 bytes_until_meta: interval_usize,
+                block: Vec::new(),
                 callback: Box::new(move |title| {
                     trace!(" [DECODER] ICY Callback fired! Result: {:?}", title);
                     if let Ok(mut guard) = atomic_meta.try_write() {
@@ -2309,8 +2335,8 @@ impl AudioDecoder {
                     }
 
                     // The source ran dry mid-packet: a truncated file, or a radio
-                    // socket that closed (IcyStreamReader's `read_exact` surfaces
-                    // that as UnexpectedEof too). The source has nothing more to
+                    // socket that closed (IcyStreamReader's metadata read
+                    // surfaces that as UnexpectedEof too). The source has nothing more to
                     // give, so retrying only delays the radio reconnect that EOF
                     // triggers. RangeHttpReader reports network failures as
                     // `ErrorKind::Other`, which the retry path below handles.
@@ -3484,6 +3510,180 @@ pub(crate) mod tests {
              timeout leaked into the decode path"
         );
         assert!(!decoder.is_eof(), "a stall is not the end of the stream");
+    }
+
+    /// Hands out its parts one read at a time; `None` is a read whose wait for
+    /// the network ran out ([`READ_RECV_TIMEOUT`]).
+    struct Parts(std::collections::VecDeque<Option<Vec<u8>>>);
+
+    impl std::io::Read for Parts {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(None) => Err(std::io::ErrorKind::TimedOut.into()),
+                Some(Some(mut part)) => {
+                    let n = part.len().min(buf.len());
+                    buf[..n].copy_from_slice(&part[..n]);
+                    if n < part.len() {
+                        self.0.push_front(Some(part.split_off(n)));
+                    }
+                    Ok(n)
+                }
+            }
+        }
+    }
+
+    /// Eight bytes of sound, a block with a title, eight more, an empty
+    /// block, and five more, where the stream ends.
+    fn titled_station() -> Vec<u8> {
+        [
+            &[1; 8][..],
+            b"\x01StreamTitle='A'\0",
+            &[2; 8],
+            &[0],
+            &[3; 5],
+        ]
+        .concat()
+    }
+
+    /// The sound and the titles an [`IcyStreamReader`] makes of `parts`, asked
+    /// again after every timeout, and the error that ended it, if one did.
+    fn heard(parts: Vec<Option<Vec<u8>>>) -> (Vec<u8>, Vec<String>, Option<std::io::ErrorKind>) {
+        use std::io::Read;
+
+        let titles = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let seen = titles.clone();
+        let mut reader = IcyStreamReader {
+            inner: Parts(parts.into()),
+            metaint: 8,
+            bytes_until_meta: 8,
+            block: Vec::new(),
+            callback: Box::new(move |title| seen.lock().push(title)),
+        };
+        let mut sound = Vec::new();
+        let mut buf = [0u8; 64];
+        let ended = loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break None,
+                Ok(n) => sound.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => break Some(e.kind()),
+            }
+        };
+        let titles = titles.lock().clone();
+        (sound, titles, ended)
+    }
+
+    #[test]
+    fn a_station_title_is_taken_out_of_the_sound() {
+        let (sound, titles, ended) = heard(vec![Some(titled_station())]);
+        assert_eq!(sound, [&[1u8; 8][..], &[2; 8], &[3; 5]].concat());
+        assert_eq!(titles, ["StreamTitle='A'"]);
+        assert_eq!(ended, None);
+    }
+
+    /// The network can pause anywhere, inside a title too. The bytes that had
+    /// arrived stay read: dropped, the next letter was taken for a length, the
+    /// title and the sound after it were lost, and no block was found again.
+    #[test]
+    fn a_stall_inside_a_station_title_loses_neither_title_nor_sound() {
+        let bytes = titled_station();
+        let whole = heard(vec![Some(bytes.clone())]);
+        for at in 0..=bytes.len() {
+            let (before, after) = bytes.split_at(at);
+            let parts = vec![Some(before.to_vec()), None, Some(after.to_vec())];
+            // An empty part would read as the end of the stream.
+            let parts = parts
+                .into_iter()
+                .filter(|part| part.as_ref().is_none_or(|bytes| !bytes.is_empty()))
+                .collect();
+            assert_eq!(heard(parts), whole, "a stall {at} bytes in");
+        }
+        let stalling = bytes.iter().flat_map(|b| [Some(vec![*b]), None]).collect();
+        assert_eq!(heard(stalling), whole, "a stall after every byte");
+    }
+
+    /// A station that hangs up inside a title has ended, as one that hangs up
+    /// inside its sound: the reconnect starts from the error.
+    #[test]
+    fn a_station_that_hangs_up_inside_a_title_ends() {
+        let mut bytes = titled_station();
+        bytes.truncate(14);
+        let (sound, titles, ended) = heard(vec![Some(bytes)]);
+        assert_eq!(sound, [1u8; 8]);
+        assert!(titles.is_empty());
+        assert_eq!(ended, Some(std::io::ErrorKind::UnexpectedEof));
+    }
+
+    /// A station with one title in its sound, which sends half of the title,
+    /// waits `pause`, and goes on. Returns the stream URL.
+    async fn spawn_titled_station(pause: std::time::Duration) -> String {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        const AUDIO: &[u8] = include_bytes!("../../testdata/xing_crc_protected.mp3");
+        let metaint = AUDIO.len() / 2;
+        let (first, rest) = AUDIO.split_at(metaint);
+        let mut title = b"\x02StreamTitle='Artist - Song';".to_vec();
+        title.resize(33, 0);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: titled\r\n\
+                     icy-metaint: {metaint}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(headers.as_bytes()).await;
+                let _ = socket.write_all(first).await;
+                let _ = socket.write_all(&title[..12]).await;
+                let _ = socket.flush().await;
+                tokio::time::sleep(pause).await;
+                let _ = socket.write_all(&title[12..]).await;
+                let _ = socket.write_all(rest).await;
+            }
+        });
+        format!("http://{addr}/stream.mp3")
+    }
+
+    /// What a station with a title decodes to, start to hang-up, and the
+    /// title that arrived.
+    async fn play_titled_station(pause: std::time::Duration) -> (usize, Option<String>) {
+        let url = spawn_titled_station(pause).await;
+        let mut decoder = AudioDecoder::default();
+        decoder.init(&url).await.expect("the station opens");
+        let started = std::time::Instant::now();
+        let mut decoded = 0;
+        while !decoder.is_eof() && started.elapsed() < std::time::Duration::from_secs(10) {
+            decoded += tokio::task::block_in_place(|| decoder.read_buffer(4 * 1024 * 1024))
+                .data()
+                .len();
+        }
+        let title = decoder.live_icy_metadata.read().unwrap().clone();
+        (decoded, title)
+    }
+
+    /// End to end, with a pause longer than a read waits: the title arrives
+    /// and the sound goes on. The MP3 reader drops the frame it was in, as at
+    /// a stall anywhere else.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_plays_on_after_a_stall_inside_its_title() {
+        const FRAME_BYTES: usize = 1152 * 2 * size_of::<f32>();
+
+        let (whole, title) = play_titled_station(std::time::Duration::ZERO).await;
+        assert_eq!(title.as_deref(), Some("StreamTitle='Artist - Song';"));
+
+        let (stalled, title) = play_titled_station(READ_RECV_TIMEOUT * 5 / 4).await;
+        assert_eq!(title.as_deref(), Some("StreamTitle='Artist - Song';"));
+        assert!(
+            whole.abs_diff(stalled) <= FRAME_BYTES,
+            "{stalled} bytes of sound, {whole} without the stall"
+        );
     }
 
     /// The radio reconnect (`radio_reconnect_loop` in engine.rs) re-inits the
