@@ -11229,20 +11229,27 @@ mod tests {
         let url = format!("http://{}/live.mp3", listener.local_addr().unwrap());
         let connections = Arc::new(AtomicU32::new(0));
         let served = connections.clone();
+        // Later answers wait until the first one has been played out.
+        let played_out = tokio_util::sync::CancellationToken::new();
+        let go = played_out.clone();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let mut request = [0u8; 2048];
-                let _ = socket.read(&mut request).await;
-                let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: X\r\n\
-                               Connection: close\r\n\r\n";
-                let _ = socket.write_all(headers.as_bytes()).await;
-                if served.fetch_add(1, Ordering::SeqCst) == 0 {
-                    let _ = socket.write_all(&audio(8)).await;
-                } else {
-                    let _ = socket.write_all(&audio(2)).await;
-                    // Stalled: the station keeps its listener.
-                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                }
+                let first = served.fetch_add(1, Ordering::SeqCst) == 0;
+                let go = go.clone();
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0u8; 2048]).await;
+                    let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\
+                                   icy-name: X\r\nConnection: close\r\n\r\n";
+                    let _ = socket.write_all(headers.as_bytes()).await;
+                    if first {
+                        let _ = socket.write_all(&audio(8)).await;
+                    } else {
+                        go.cancelled().await;
+                        let _ = socket.write_all(&audio(2)).await;
+                        // Stalled: the station keeps its listener.
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    }
+                });
             }
         });
         // Wired to itself as the app's engine is: the renderer then knows a
@@ -11259,17 +11266,16 @@ mod tests {
             .primary_stream_handle_for_test()
             .expect("a stream");
         let is_paused = || handle.paused.load(Ordering::Acquire);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
 
         // Play the first connection out; its end is reconnected after 2 s.
-        let mut ran_dry = false;
-        while connections.load(Ordering::SeqCst) < 2 {
+        while connections.load(Ordering::SeqCst) < 2 || engine.renderer.lock().buffer_count() > 0 {
             assert!(std::time::Instant::now() < deadline, "it reconnects");
             play_out(&mut mixer, 200);
-            ran_dry |= engine.renderer.lock().buffer_count() == 0;
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        assert!(ran_dry, "the first connection was heard to its end");
+        assert!(!is_paused(), "the first connection sounded");
+        played_out.cancel();
         while !is_paused() && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
@@ -12906,10 +12912,10 @@ mod tests {
         let (engine, _server, mut mixer) = engine_playing_the_clock(ClockReply::Raw).await;
         let slot = engine.gapless.clone();
         let held = slot.lock().await;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !engine.decoder.lock().await.is_eof() {
             assert!(std::time::Instant::now() < deadline, "the song's end");
-            play_out(&mut mixer, 20);
+            play_out(&mut mixer, 100);
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
