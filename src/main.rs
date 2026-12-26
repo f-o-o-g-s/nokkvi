@@ -39,6 +39,8 @@ mod services;
 mod state;
 #[cfg(test)]
 mod test_helpers;
+#[cfg(test)]
+mod test_session;
 mod theme;
 mod theme_config;
 mod toolbar_view;
