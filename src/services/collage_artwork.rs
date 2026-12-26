@@ -292,13 +292,11 @@ mod tests {
     #[test]
     fn resolve_quad_handles_returns_all_cached_tiles_in_order() {
         let art = art_map(&["a1", "a2", "a3"]);
-        let ids = ["a1".to_string(), "a2".to_string()];
-        let tiles = resolve_quad_handles(&ids, &art).expect("2 cached ids resolve");
-        assert_eq!(tiles.len(), 2);
-
-        let ids3 = ["a1".to_string(), "a2".to_string(), "a3".to_string()];
-        let tiles3 = resolve_quad_handles(&ids3, &art).expect("3 cached ids resolve");
-        assert_eq!(tiles3.len(), 3);
+        for ids in [&["a2", "a1"][..], &["a3", "a1", "a2"]] {
+            let tiles = resolve_quad_handles(ids, &art).expect("cached ids resolve");
+            let expected: Vec<_> = ids.iter().map(|id| &art[*id]).collect();
+            assert_eq!(tiles, expected, "{ids:?}");
+        }
     }
 
     /// More than 4 ids: only the first QUAD_TILE_COUNT are used, so a missing

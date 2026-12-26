@@ -464,6 +464,25 @@ mod tests {
     // format_relative_time — sanity checks on graceful fallback
     // =========================================================================
 
+    /// Each unit counts itself: three hours back is not 200 hours.
+    #[test]
+    fn relative_time_names_the_largest_whole_unit() {
+        use chrono::TimeDelta;
+
+        for (ago, says) in [
+            (TimeDelta::seconds(20), "just now"),
+            (TimeDelta::seconds(90), "1 minute ago"),
+            (TimeDelta::seconds(5 * 60 + 20), "5 minutes ago"),
+            (TimeDelta::minutes(75), "1 hour ago"),
+            (TimeDelta::minutes(3 * 60 + 20), "3 hours ago"),
+            (TimeDelta::hours(30), "1 day ago"),
+            (TimeDelta::hours(5 * 24 + 6), "5 days ago"),
+        ] {
+            let then = (chrono::Utc::now() - ago).to_rfc3339();
+            assert_eq!(format_relative_time(&then), says);
+        }
+    }
+
     #[test]
     fn relative_time_invalid_returns_raw() {
         assert_eq!(format_relative_time("not a date"), "not a date");

@@ -292,6 +292,71 @@ mod tests {
     //  ConfigKey routing
     // ══════════════════════════════════════════════════════════════════
 
+    /// A theme's colours go into the active theme's file and a setting into
+    /// config.toml, each leaving the other file as it was. A colour written
+    /// to config.toml is lost at the next theme load and leaves a junk key.
+    #[test]
+    fn a_colour_goes_to_the_theme_file_and_a_setting_to_config_toml() {
+        use nokkvi_data::{
+            services::theme_loader::{seed_builtin_themes, write_theme_name_to_config},
+            utils::paths::{get_config_path, get_themes_dir},
+        };
+
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        seed_builtin_themes().unwrap();
+        let config = get_config_path().unwrap();
+        let config_before = std::fs::read_to_string(&config).ok();
+        let theme = get_themes_dir().unwrap().join("config-writer-test.toml");
+        std::fs::copy(theme.with_file_name("everforest.toml"), &theme).unwrap();
+        write_theme_name_to_config("config-writer-test").unwrap();
+        let both = || [&config, &theme].map(|file| std::fs::read_to_string(file).unwrap());
+
+        let [config_was, _] = both();
+        ConfigKey::theme_scalar("dark.background.hard".into())
+            .write(&SettingValue::HexColor("#010203".into()), None)
+            .unwrap();
+        ConfigKey::theme_array("dark.visualizer.bar_gradient_colors".into())
+            .write_color(1, "#040506")
+            .unwrap();
+        let [config_is, theme_was] = both();
+        assert_eq!(config_is, config_was, "a colour leaves config.toml alone");
+        let saved: DocumentMut = theme_was.parse().unwrap();
+        assert_eq!(
+            saved["dark"]["background"]["hard"].as_str(),
+            Some("#010203")
+        );
+        assert_eq!(
+            saved["dark"]["visualizer"]["bar_gradient_colors"][1].as_str(),
+            Some("#040506")
+        );
+
+        ConfigKey::app_scalar("visualizer.bars.max_bars".into())
+            .write(
+                &SettingValue::Int {
+                    val: 77,
+                    min: 1,
+                    max: 512,
+                    step: 1,
+                    unit: "",
+                },
+                None,
+            )
+            .unwrap();
+        let [config_is, theme_is] = both();
+        assert_eq!(theme_is, theme_was, "a setting leaves the theme alone");
+        let saved: DocumentMut = config_is.parse().unwrap();
+        assert_eq!(
+            saved["visualizer"]["bars"]["max_bars"].as_integer(),
+            Some(77)
+        );
+
+        match config_before {
+            Some(text) => std::fs::write(&config, text).unwrap(),
+            None => std::fs::remove_file(&config).unwrap(),
+        }
+        std::fs::remove_file(&theme).unwrap();
+    }
+
     /// Caller discipline guard — every config-write must funnel through the
     /// typed `ConfigKey` API (`ConfigKey::app_scalar(...).write(...)`,
     /// `ConfigKey::theme_scalar(...).write(...)`, or
