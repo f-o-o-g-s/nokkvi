@@ -2785,6 +2785,10 @@ mod tests {
         tasks: Arc<TaskManager>,
         /// The lap signals the controller sends the UI's scrobbler.
         laps: UnboundedReceiver<String>,
+        /// The "reload the queue view" signals.
+        queue_changes: UnboundedReceiver<()>,
+        /// Where the settings are saved.
+        settings_storage: crate::services::state_storage::StateStorage,
     }
 
     async fn click_fixture() -> Result<ClickFixture> {
@@ -2794,11 +2798,6 @@ mod tests {
     /// `with_session: false` leaves the gateway logged out: no server URL,
     /// no credential.
     async fn controller_fixture(with_session: bool) -> Result<ClickFixture> {
-        let temp = tempfile::tempdir()?;
-        let storage_q =
-            crate::services::state_storage::StateStorage::new(temp.path().join("queue.redb"))?;
-        let storage_s =
-            crate::services::state_storage::StateStorage::new(temp.path().join("settings.redb"))?;
         let auth = crate::backend::auth::AuthGateway::new()?;
         if with_session {
             auth.resume_session(
@@ -2809,14 +2808,24 @@ mod tests {
             )
             .await?;
         }
-        let queue = QueueService::new(
-            auth,
-            storage_q,
-            crate::types::stream_quality::StreamQuality::default(),
-        )?;
-        let settings = SettingsService::new(storage_s)?;
+        controller_for(auth, crate::types::stream_quality::StreamQuality::default()).await
+    }
+
+    /// A controller over tempfile-backed storage, streaming as `auth` at
+    /// `quality`.
+    async fn controller_for(
+        auth: crate::backend::auth::AuthGateway,
+        quality: crate::types::stream_quality::StreamQuality,
+    ) -> Result<ClickFixture> {
+        let temp = tempfile::tempdir()?;
+        let storage_q =
+            crate::services::state_storage::StateStorage::new(temp.path().join("queue.redb"))?;
+        let settings_storage =
+            crate::services::state_storage::StateStorage::new(temp.path().join("settings.redb"))?;
+        let queue = QueueService::new(auth, storage_q, quality)?;
+        let settings = SettingsService::new(settings_storage.clone())?;
         let tm = Arc::new(TaskManager::new());
-        let (playback, laps, _qc_rx) =
+        let (playback, laps, queue_changes) =
             PlaybackController::new(queue.clone(), settings, tm.clone()).await?;
         Ok(ClickFixture {
             _temp: temp,
@@ -2824,6 +2833,8 @@ mod tests {
             playback,
             tasks: tm,
             laps,
+            queue_changes,
+            settings_storage,
         })
     }
 
@@ -3283,51 +3294,134 @@ mod tests {
         Ok(())
     }
 
-    /// Regression test for the strong-Arc cycle introduced by `set_completion_callback`.
-    ///
-    /// Before the fix: `set_completion_callback` captured a strong
-    /// `Arc<Mutex<CustomAudioEngine>>` in the closure it stored on the engine.
-    /// That meant the engine's Arc refcount could never drop to zero — the
-    /// engine held a strong reference to itself via the callback.
-    ///
-    /// After the fix: the closure captures only a `Weak`. Once the last external
-    /// `Arc` is dropped, the strong count reaches zero and the engine can be freed.
-    ///
-    /// Requires `#[tokio::test]` because `CustomAudioEngine::new()` grabs
-    /// `tokio::runtime::Handle::current()` inside `AudioRenderer::new()`.
+    /// A controller that is dropped (a logout) frees its engine. The
+    /// completion callback is stored on the engine it advances, so holding
+    /// the engine strongly there kept the engine, its render thread and its
+    /// sound alive for the rest of the run.
     #[tokio::test]
-    async fn completion_callback_does_not_create_strong_arc_cycle() {
-        let engine_arc: Arc<Mutex<CustomAudioEngine>> =
-            Arc::new(Mutex::new(CustomAudioEngine::new()));
+    async fn a_dropped_controller_frees_its_engine() -> Result<()> {
+        let fx = click_fixture().await?;
+        let engine = Arc::downgrade(&fx.playback.audio_engine());
+        assert!(engine.upgrade().is_some());
 
-        // Downgrade — this is the fix pattern.  Keep a second Weak for the
-        // post-drop assertion; the first one moves into the closure below.
-        let engine_weak_for_cb = Arc::downgrade(&engine_arc);
-        let engine_weak_probe = Arc::downgrade(&engine_arc);
+        drop(fx);
 
-        // Simulate what the fixed set_completion_callback does: capture only Weak.
-        {
-            let mut engine = engine_arc.lock().await;
-            engine.set_completion_callback(move |_completion| {
-                // Upgrade inside the closure — this is the runtime path.
-                if let Some(_ea) = engine_weak_for_cb.upgrade() {
-                    // Would do engine work here in production.
-                }
-            });
+        assert!(engine.upgrade().is_none(), "something still holds it");
+        Ok(())
+    }
+
+    // ── Settings load: every other playback setting ─────────────────────────
+
+    /// The lines on which two settings differ.
+    fn differing(a: &LivePlayerSettings, b: &LivePlayerSettings) -> Vec<(String, String)> {
+        let lines = |s: &LivePlayerSettings| {
+            format!("{s:#?}")
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        lines(a)
+            .into_iter()
+            .zip(lines(b))
+            .filter(|(a, b)| a != b)
+            .collect()
+    }
+
+    /// Every playback setting a load carries reaches the engine: a setting
+    /// whose push is lost does nothing at all, and the window still shows it
+    /// on. Loaded twice, the second time with every switch the other way
+    /// round and every number another one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_settings_load_puts_every_playback_setting_in_force() -> Result<()> {
+        use crate::types::player_settings::{
+            BitPerfectMode, CrossfadeCurve, FadeOnSkip, NormalizationLevel, VolumeNormalizationMode,
+        };
+        let fx = settled_fixture().await?;
+        let first = LivePlayerSettings {
+            crossfade_enabled: true,
+            crossfade_duration_secs: 7,
+            crossfade_curve: CrossfadeCurve::Linear,
+            crossfade_min_track_secs: 25,
+            crossfade_album_gapless: false,
+            crossfade_offset_secs: 2,
+            crossfade_bar_snap: false,
+            bit_perfect: BitPerfectMode::Relaxed,
+            smooth_track_starts: true,
+            fade_on_pause: false,
+            fade_pause_ms: 140,
+            fade_on_stop: true,
+            fade_stop_ms: 330,
+            fade_radio_transitions: false,
+            fade_on_skip: FadeOnSkip::Crossfade,
+            fade_skip_secs: 3,
+            skip_silence: true,
+            volume_normalization: VolumeNormalizationMode::ReplayGainAlbum,
+            normalization_level: NormalizationLevel::Loud,
+            replay_gain_preamp_db: 3.0,
+            replay_gain_fallback_db: -5.0,
+            replay_gain_fallback_to_agc: true,
+            replay_gain_prevent_clipping: false,
+            ..shipped_settings()
+        };
+        let second = LivePlayerSettings {
+            crossfade_enabled: false,
+            crossfade_duration_secs: 4,
+            crossfade_curve: CrossfadeCurve::ConstantGain,
+            crossfade_min_track_secs: 40,
+            crossfade_album_gapless: true,
+            crossfade_offset_secs: -1,
+            crossfade_bar_snap: true,
+            bit_perfect: BitPerfectMode::Strict,
+            smooth_track_starts: false,
+            fade_on_pause: true,
+            fade_pause_ms: 260,
+            fade_on_stop: false,
+            fade_stop_ms: 90,
+            fade_radio_transitions: true,
+            fade_on_skip: FadeOnSkip::BoundaryFade,
+            fade_skip_secs: 2,
+            skip_silence: false,
+            volume_normalization: VolumeNormalizationMode::Agc,
+            normalization_level: NormalizationLevel::Quiet,
+            replay_gain_preamp_db: -2.0,
+            replay_gain_fallback_db: 6.0,
+            replay_gain_fallback_to_agc: false,
+            replay_gain_prevent_clipping: true,
+            ..shipped_settings()
+        };
+
+        for (settings, visualizer) in [(first, true), (second, false)] {
+            let eq = crate::audio::EqState::default();
+            fx.playback
+                .apply_player_settings(&settings, visualizer, eq.clone())
+                .await;
+
+            let engine = fx.playback.audio_engine();
+            let engine = engine.lock().await;
+            let held = engine.settings_in_force_for_test(&shipped_settings());
+            assert_eq!(differing(&held, &settings), []);
+            let (held_eq, fed) = engine.eq_and_visualizer_for_test();
+            assert_eq!(fed, visualizer);
+            // The window's own equalizer: switching it there is heard here.
+            eq.set_enabled(true);
+            assert!(held_eq.is_enabled(), "the engine holds another equalizer");
         }
+        Ok(())
+    }
 
-        // `engine_arc` is the sole strong holder. Dropping it must reduce the
-        // strong count to zero; if the callback still held a strong clone the
-        // count would remain at 1 (inside the `Arc<dyn Fn>` on the engine).
-        drop(engine_arc);
+    /// The volume control sets the engine's volume and is remembered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_volume_reaches_the_engine_and_is_saved() -> Result<()> {
+        let fx = click_fixture().await?;
 
-        // After dropping the only external Arc the Weak must be dangling — i.e.
-        // strong count is 0, so upgrade() returns None.
-        assert!(
-            engine_weak_probe.upgrade().is_none(),
-            "engine Arc strong count did not reach zero: completion_callback \
-             still holds a strong reference (cycle not broken)"
-        );
+        fx.playback.set_volume(0.25).await?;
+
+        assert_eq!(fx.playback.audio_engine().lock().await.volume(), 0.25);
+        let next_launch = SettingsService::new(fx.settings_storage.clone())?;
+        let manager = next_launch.settings_manager();
+        let saved = manager.lock().await.get_player_settings().volume;
+        assert_eq!(f64::from(saved), 0.25);
+        Ok(())
     }
 
     // ── Settings load: the Streaming Quality push ───────────────────────────
@@ -3549,11 +3643,6 @@ mod tests {
         server: &ClockServer,
         quality: StreamQuality,
     ) -> Result<(ClickFixture, rodio::mixer::MixerSource)> {
-        let temp = tempfile::tempdir()?;
-        let storage_q =
-            crate::services::state_storage::StateStorage::new(temp.path().join("queue.redb"))?;
-        let storage_s =
-            crate::services::state_storage::StateStorage::new(temp.path().join("settings.redb"))?;
         let auth = crate::backend::auth::AuthGateway::new()?;
         auth.resume_session(
             server.base.clone(),
@@ -3562,29 +3651,17 @@ mod tests {
             "u=alice&s=salt&t=token".to_string(),
         )
         .await?;
-        let queue = QueueService::new(auth, storage_q, quality)?;
-        let settings = SettingsService::new(storage_s)?;
-        let tm = Arc::new(TaskManager::new());
-        let (playback, laps, _qc_rx) =
-            PlaybackController::new(queue.clone(), settings, tm.clone()).await?;
-        let mixer = playback
+        let fx = controller_for(auth, quality).await?;
+        let mixer = fx
+            .playback
             .audio_engine()
             .lock()
             .await
             .install_detached_output_for_test();
-        playback
+        fx.playback
             .apply_server_extensions(&["formPost".to_owned(), "transcodeOffset".to_owned()])
             .await;
-        Ok((
-            ClickFixture {
-                _temp: temp,
-                queue,
-                playback,
-                tasks: tm,
-                laps,
-            },
-            mixer,
-        ))
+        Ok((fx, mixer))
     }
 
     const OPUS_128: StreamQuality = StreamQuality {
@@ -3808,6 +3885,254 @@ mod tests {
         drop(held);
         action.await??;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Ok(())
+    }
+
+    /// The Pause command pauses.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pause_pauses_the_playing_song() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+
+        fx.playback.pause().await?;
+
+        let (paused, playing) = {
+            let engine = fx.playback.audio_engine();
+            let engine = engine.lock().await;
+            (engine.immediate_paused(), engine.immediate_playing())
+        };
+        stop_engine(&fx).await;
+        assert!(paused && !playing);
+        Ok(())
+    }
+
+    /// Removing the playing row while paused loads the row that follows and
+    /// leaves it paused: nothing starts to sound.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_the_paused_song_starts_nothing() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        fx.playback.audio_engine().lock().await.pause();
+
+        fx.playback
+            .apply_removal_aftermath(RemovalAftermath::LoadNewCurrent {
+                new_song_id: "b".to_owned(),
+                new_index: 0,
+                resume: false,
+            })
+            .await?;
+
+        let on = engine_song(&fx).await;
+        stop_engine(&fx).await;
+        assert_eq!(on, (Some("b".to_owned()), false));
+        Ok(())
+    }
+
+    /// Previous after a click goes back to the song the click left, not to
+    /// the row above the clicked one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn previous_after_a_click_goes_back_to_the_song_it_left() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = ["a", "b", "c", "d"].map(flac_song).to_vec();
+        let (fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+
+        fx.playback.play_song_from_queue("d", 3).await?;
+        fx.playback.previous().await?;
+
+        let on = engine_song(&fx).await;
+        let current = queue_current(&fx).await;
+        stop_engine(&fx).await;
+        assert_eq!(on, (Some("a".to_owned()), true));
+        assert_eq!(current.as_deref(), Some("a"));
+        Ok(())
+    }
+
+    /// When a song ends by itself the queue view is told to reload: it is
+    /// how the window learns which row plays now.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_that_ends_reloads_the_queue_view() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        while fx.queue_changes.try_recv().is_ok() {}
+
+        end_track(&fx).await;
+        let told =
+            tokio::time::timeout(std::time::Duration::from_secs(5), fx.queue_changes.recv()).await;
+        let current = queue_current(&fx).await;
+        stop_engine(&fx).await;
+
+        assert_eq!(told, Ok(Some(())), "the view is told");
+        assert_eq!(current.as_deref(), Some("b"), "after the queue moved on");
+        Ok(())
+    }
+
+    /// A Streaming Quality change that lands while a song's end waits for
+    /// the engine is in force for the very next song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quality_change_at_a_songs_end_counts_for_the_next_song() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+
+        {
+            let engine = fx.playback.audio_engine();
+            let mut held = engine.lock().await;
+            held.end_track_for_test().await;
+            // The completion has read its session and waits for the lock.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            PlaybackController::push_stream_quality(&fx.queue, &mut held, OPUS_128).await;
+        }
+        let followed = wait_for_current(&fx, "b").await;
+        let source = fx.playback.audio_engine().lock().await.source().to_owned();
+        stop_engine(&fx).await;
+
+        assert!(followed);
+        assert!(
+            source.contains("id=b&format=opus&maxBitRate=128&"),
+            "{source}"
+        );
+        Ok(())
+    }
+
+    /// The next song is prepared with the settings that shape its join. Of
+    /// one album played through ("Keep Gapless Albums Seamless"): no blend and
+    /// no gap. Of another album: a blend snapped to the outgoing song's bars,
+    /// the user's gap, and its opening silence trimmed. Either way with its
+    /// own ReplayGain.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_next_song_is_prepared_the_way_the_settings_say() -> Result<()> {
+        use crate::audio::engine::PreparedTransitionDirectives;
+        let gain = crate::types::song::ReplayGain {
+            track_gain: Some(-7.5),
+            ..Default::default()
+        };
+        let settings = LivePlayerSettings {
+            crossfade_enabled: true,
+            crossfade_duration_secs: 5,
+            crossfade_min_track_secs: 0,
+            crossfade_album_gapless: true,
+            crossfade_offset_secs: 2,
+            crossfade_bar_snap: true,
+            skip_silence: true,
+            ..shipped_settings()
+        };
+        let on_album = |id: &str, album: &str, track: u32| {
+            let mut song = flac_song(id);
+            song.album_id = Some(album.to_owned());
+            song.track = Some(track);
+            song.bpm = Some(100);
+            song.replay_gain = Some(gain.clone());
+            song
+        };
+        let flows_on = PreparedTransitionDirectives {
+            suppress_crossfade: true,
+            duration_override_ms: None,
+            gap_offset_ms: 0,
+        };
+        // A bar at 100 BPM lasts 2.4 s, so 5 s snaps to two of them.
+        let blends = PreparedTransitionDirectives {
+            suppress_crossfade: false,
+            duration_override_ms: Some(4_800),
+            gap_offset_ms: 2_000,
+        };
+
+        for (next_album, expected) in [("x", flows_on), ("y", blends)] {
+            for skip_silence in [true, false] {
+                let server = spawn_clock_server(ClockReply::Raw).await;
+                let songs = vec![on_album("a", "x", 1), on_album("b", next_album, 2)];
+                let (fx, _mixer) =
+                    playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+                let settings = LivePlayerSettings {
+                    skip_silence,
+                    ..settings.clone()
+                };
+                load(&fx, &settings).await;
+
+                prepare_next(&fx).await;
+                let prepared = fx
+                    .playback
+                    .audio_engine()
+                    .lock()
+                    .await
+                    .prepared_transition_for_test()
+                    .await;
+                stop_engine(&fx).await;
+
+                assert_eq!(
+                    prepared,
+                    Some((expected, skip_silence, Some(gain.clone()))),
+                    "next from album {next_album}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the engine is free within 300 ms while the server holds back
+    /// its answer about song `id`: what the clock, the media keys and every
+    /// button wait for.
+    async fn engine_is_free_while_opening(
+        fx: &ClickFixture,
+        server: &ClockServer,
+        id: &str,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !server
+            .requests()
+            .iter()
+            .any(|r| r.param("id").as_deref() == Some(id))
+        {
+            assert!(std::time::Instant::now() < deadline, "{id} is asked for");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let engine = fx.playback.audio_engine();
+        tokio::time::timeout(std::time::Duration::from_millis(300), engine.lock())
+            .await
+            .is_ok()
+    }
+
+    /// The next song is prepared, and a skip under Fade on Skip builds its
+    /// song, with the engine free. Opened under its lock, a slow server froze
+    /// the window's clock, the media keys and the buttons until it answered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn opening_a_song_on_a_slow_server_leaves_the_engine_free() -> Result<()> {
+        for skip in [false, true] {
+            let server = spawn_clock_server(ClockReply::Raw).await;
+            let songs = vec![flac_song("a"), flac_song("b")];
+            let (fx, _mixer) =
+                playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+            load(
+                &fx,
+                &LivePlayerSettings {
+                    fade_on_skip: crate::types::player_settings::FadeOnSkip::Crossfade,
+                    crossfade_min_track_secs: 0,
+                    ..shipped_settings()
+                },
+            )
+            .await;
+            server.set_answer_delay(std::time::Duration::from_millis(1_500));
+
+            let playback = fx.playback.clone();
+            let opening = tokio::spawn(async move {
+                if skip {
+                    playback.next().await.map(|_| ())
+                } else {
+                    assert!(playback.prepare_next_for_gapless().await);
+                    Ok(())
+                }
+            });
+            let free = engine_is_free_while_opening(&fx, &server, "b").await;
+            opening.await??;
+            stop_engine(&fx).await;
+
+            assert!(free, "skip: {skip}");
+        }
         Ok(())
     }
 

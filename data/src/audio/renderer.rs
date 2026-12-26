@@ -2410,6 +2410,40 @@ impl AudioRenderer {
         self.skip_silence
     }
 
+    /// Test-only: write the settings this renderer holds over `settings`, for
+    /// [`CustomAudioEngine::settings_in_force_for_test`](super::engine::CustomAudioEngine::settings_in_force_for_test).
+    #[cfg(test)]
+    pub(crate) fn write_settings_for_test(
+        &self,
+        settings: &mut crate::types::player_settings::LivePlayerSettings,
+    ) {
+        settings.crossfade_curve = self.crossfade_curve;
+        settings.smooth_track_starts = self.smooth_track_starts;
+        settings.fade_on_pause = self.fade_on_pause;
+        settings.fade_pause_ms = u32::try_from(self.fade_pause_ms).expect("a slider's worth");
+        settings.bit_perfect = self.bit_perfect_mode;
+        settings.volume_normalization = self.volume_normalization_mode;
+        use crate::types::player_settings::NormalizationLevel as Level;
+        settings.normalization_level = [Level::Quiet, Level::Normal, Level::Loud]
+            .into_iter()
+            .find(|level| level.target_level() == self.normalization_target_level)
+            .expect("a level's target");
+        settings.replay_gain_preamp_db = self.replay_gain_preamp_db;
+        settings.replay_gain_fallback_db = self.replay_gain_fallback_db;
+        settings.replay_gain_fallback_to_agc = self.replay_gain_fallback_to_agc;
+        settings.replay_gain_prevent_clipping = self.replay_gain_prevent_clipping;
+    }
+
+    /// Test-only: the shared equalizer state new streams are built with, and
+    /// whether the visualizer is fed.
+    #[cfg(test)]
+    pub(crate) fn eq_and_visualizer_for_test(&self) -> (super::eq::EqState, bool) {
+        (
+            self.eq_state.clone(),
+            self.viz_enabled.load(Ordering::Acquire),
+        )
+    }
+
     /// Whether an M9 incoming-liveness handle is installed, for the engine's
     /// `start_crossfade_decode_loop` wiring test.
     #[cfg(test)]

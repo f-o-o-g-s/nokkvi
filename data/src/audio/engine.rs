@@ -755,7 +755,7 @@ impl FadeCoordinator {
 /// suppress-flag lifecycle: applied AFTER the store's internal
 /// reset (`discard_next_track`), cleared BY `reset_next_track`, re-derived on every
 /// prep.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PreparedTransitionDirectives {
     /// M4 crossfade-vs-gapless policy verdict: `true` keeps the gapless slot
     /// prepared but suppresses the crossfade arm/trigger (hard-join).
@@ -5670,6 +5670,61 @@ impl CustomAudioEngine {
         let keepalive = self.force_live_auto_crossfade_for_test();
         self.crossfade.skip_fade = true;
         keepalive
+    }
+
+    /// Test-only: `base` with every playback setting replaced by the one this
+    /// engine or its renderer holds, so a test can tell which of them a
+    /// settings load really delivered.
+    #[cfg(test)]
+    pub(crate) fn settings_in_force_for_test(
+        &self,
+        base: &crate::types::player_settings::LivePlayerSettings,
+    ) -> crate::types::player_settings::LivePlayerSettings {
+        let mut held = base.clone();
+        let secs = |ms: u64| u32::try_from(ms / 1000).expect("a slider's worth");
+        held.crossfade_enabled = self.crossfade.enabled;
+        held.crossfade_duration_secs = secs(self.crossfade.duration_ms);
+        held.crossfade_min_track_secs = self.crossfade.min_track_secs;
+        held.crossfade_album_gapless = self.crossfade.album_continuity;
+        held.crossfade_offset_secs = self.crossfade.offset_secs;
+        held.crossfade_bar_snap = self.crossfade.bar_snap;
+        held.skip_silence = self.crossfade.skip_silence;
+        held.fade_on_stop = self.fade.fade_on_stop;
+        held.fade_stop_ms = self.fade.fade_stop_ms;
+        held.fade_radio_transitions = self.fade.fade_radio_transitions;
+        held.fade_on_skip = self.fade.fade_on_skip;
+        held.fade_skip_secs = secs(u64::from(self.fade.fade_skip_ms));
+        self.renderer.lock().write_settings_for_test(&mut held);
+        held
+    }
+
+    /// Test-only: [`AudioRenderer::eq_and_visualizer_for_test`].
+    #[cfg(test)]
+    pub(crate) fn eq_and_visualizer_for_test(&self) -> (super::eq::EqState, bool) {
+        self.renderer.lock().eq_and_visualizer_for_test()
+    }
+
+    /// Test-only: how the prepared next track will be joined: its verdicts,
+    /// whether its opening silence is trimmed, and its ReplayGain.
+    #[cfg(test)]
+    pub(crate) async fn prepared_transition_for_test(
+        &self,
+    ) -> Option<(
+        PreparedTransitionDirectives,
+        bool,
+        Option<crate::types::song::ReplayGain>,
+    )> {
+        let slot = self.gapless.lock().await;
+        let decoder = slot.decoder.as_ref()?;
+        Some((
+            PreparedTransitionDirectives {
+                suppress_crossfade: self.crossfade.suppress_this_transition,
+                duration_override_ms: self.crossfade.duration_override_ms,
+                gap_offset_ms: self.channels.gap_offset_ms.load(Ordering::Acquire),
+            },
+            decoder.trims_leading_silence(),
+            slot.replay_gain.clone(),
+        ))
     }
 
     /// Test-only: shorten how long a seek's reopen waits for its answer.
