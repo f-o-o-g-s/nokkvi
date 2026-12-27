@@ -300,6 +300,13 @@ mod tests {
             assert!(fade.progress() >= last);
             last = fade.progress();
             assert_eq!(done, step == 10);
+            // Eased: it starts slower than a straight line and catches up.
+            let straight = step as f32 / 10.0;
+            match step {
+                1..=4 => assert!(last < straight - 0.02, "{step}: {last}"),
+                6..=9 => assert!(last > straight + 0.02, "{step}: {last}"),
+                _ => assert!((last - straight).abs() < 1e-6, "{step}: {last}"),
+            }
         }
         assert_eq!(fade.progress(), 1.0);
         assert!(fade.advance(), "stays finished");

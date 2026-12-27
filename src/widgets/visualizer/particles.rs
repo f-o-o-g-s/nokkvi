@@ -547,6 +547,19 @@ mod tests {
             fv > sv * 1.3,
             "higher particle_speed must move the field faster: fast={fv}, slow={sv}"
         );
+
+        // The drift alone, without any launch kick: at eight times the speed
+        // the flow pushes dust at rest eight times as hard.
+        let drift = |speed_mul: f32| {
+            let mut sys = ParticleSystem::new(256, RING, 2024);
+            for p in &mut sys.particles {
+                (p.vx, p.vy, p.life) = (0.0, 0.0, 10.0);
+            }
+            sys.update(RING, 0.5, 0.0, speed_mul, &[], 1.0);
+            mean_speed(&sys)
+        };
+        let ratio = drift(4.0) / drift(0.5);
+        assert!((ratio - 8.0).abs() < 0.01, "the drift scales by {ratio}");
     }
 
     #[test]

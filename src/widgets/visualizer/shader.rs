@@ -2803,8 +2803,9 @@ mod pixel_grid_tests {
     #[test]
     fn a_border_never_rounds_away() {
         let mut thin = bars(40, 12.0, 2.0, 1.0, 3.0);
-        snap_bars_to_grid(&mut thin, 1200.0, [0.5, 0.5]);
-        assert!((thin.border_width * 0.5 - 1.0).abs() < 1e-3);
+        // 0.4 of a pixel would round to none.
+        snap_bars_to_grid(&mut thin, 1200.0, [0.4, 0.4]);
+        assert!((thin.border_width * 0.4 - 1.0).abs() < 1e-3);
         let mut none = bars(40, 12.0, 2.0, 0.0, 3.0);
         snap_bars_to_grid(&mut none, 600.0, [1.6, 1.6]);
         assert_eq!(none.border_width, 0.0);

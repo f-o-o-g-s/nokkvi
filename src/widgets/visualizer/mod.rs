@@ -1120,6 +1120,38 @@ pub(crate) fn visualizer(
 }
 
 #[cfg(test)]
+mod bar_layout_tests {
+    use super::{calculate_bar_layout, calculate_dynamic_bar_width};
+
+    /// Bars get wider with the window, from the least width of Settings to its
+    /// most.
+    #[test]
+    fn bars_widen_with_the_window_between_their_two_limits() {
+        let widths = [300.0, 400.0, 1480.0, 2560.0, 4000.0]
+            .map(|window| calculate_dynamic_bar_width(window, 4.0, 20.0));
+        assert_eq!(widths, [4.0, 4.0, 12.0, 20.0, 20.0]);
+    }
+
+    /// As many bars as fit at the wanted width fill the canvas, with less than
+    /// a bar left over at the edges.
+    #[test]
+    fn as_many_bars_as_fit_fill_the_width() {
+        for (canvas, wanted) in [(600.0, 9.0), (1280.0, 12.0), (2560.0, 20.0)] {
+            let (spacing, border) = (2.0, 1.0);
+            let (count, width, edge) = calculate_bar_layout(canvas, wanted, spacing, border, 2048);
+            assert_eq!(width, wanted, "{canvas}: the width asked for");
+            let step = width + spacing + border;
+            let used = count as f32 * step - (spacing + border) + 2.0 * edge;
+            assert!((used - canvas).abs() < 0.01, "{canvas}: fills {used}");
+            assert!(2.0 * edge < 2.0 * spacing + step, "{canvas}: room for more");
+        }
+        let (count, width, _) = calculate_bar_layout(1280.0, 4.0, 2.0, 1.0, 64);
+        assert_eq!(count, 64, "Max Bars");
+        assert!(width > 4.0, "and they share the room");
+    }
+}
+
+#[cfg(test)]
 mod wgsl_helper_tests {
     //! Smoke tests pinning the WGSL-side helpers + constants extracted in Group N Lane 2
     //! (audit findings #1, #5, #6, #11, #12, #13). These prevent silent regression — a
@@ -1456,6 +1488,8 @@ mod wgsl_helper_tests {
 
 #[cfg(test)]
 mod wgsl_config_identity_tests {
+    use iced::wgpu::naga;
+
     /// Extract the `struct Config { … }` block from a WGSL source, strip
     /// line comments + whitespace, and return the remaining field lines
     /// joined by newlines.
@@ -1518,83 +1552,79 @@ mod wgsl_config_identity_tests {
         );
     }
 
-    /// Field names of the Rust `VisualizerConfig` (shader.rs), in declaration
-    /// order. Update this list AND shader.rs's const-asserts whenever a config
-    /// field changes.
-    const RUST_CONFIG_FIELDS: &[&str] = &[
-        "bar_count",
-        "mode",
-        "border_width",
-        "peak_enabled",
-        "peak_thickness",
-        "peak_alpha",
-        "line_thickness",
-        "bar_width",
-        "bar_spacing",
-        "edge_spacing",
-        "time",
-        "led_bars",
-        "led_segment_height",
-        "led_border_opacity",
-        "border_opacity",
-        "gradient_mode",
-        "peak_gradient_mode",
-        "peak_mode",
-        "peak_hold_time",
-        "peak_fade_time",
-        "flash_count",
-        "bar_depth_3d",
-        "gradient_orientation",
-        "average_energy",
-        "global_opacity",
-        "lines_outline_thickness",
-        "lines_outline_opacity",
-        "lines_animation_speed",
-        "lines_gradient_mode",
-        "lines_fill_opacity",
-        "lines_mirror",
-        "lines_glow_intensity",
-        "lines_style",
-        "bars_flash_intensity",
-        "scope_radius",
-        "scope_sensitivity",
-        "flash_data",
-    ];
-
-    /// Pull the field-name token from each line of an extracted Config block,
-    /// skipping the `struct Config {` opener + closing `}`.
-    fn wgsl_field_names(block: &str) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for line in block.lines() {
-            let line = line.trim();
-            if line == "struct Config {" || line == "}" || line.is_empty() {
-                continue;
-            }
-            let name = line.split(':').next().unwrap_or("").trim();
-            if name.is_empty() {
-                continue;
-            }
-            out.push(name.to_string());
-        }
-        out
-    }
-
+    /// Every field of the shaders' `Config` is read from the byte the Rust
+    /// `VisualizerConfig` (shader.rs) holds it at. A field added there goes
+    /// into this list too. The other shaders' blocks are held to bars.wgsl's by
+    /// `wgsl_config_blocks_declare_identical_fields`.
     #[test]
     fn wgsl_config_field_names_match_rust_struct() {
-        const BARS: &str = include_str!("shaders/bars.wgsl");
-        let bars_cfg = extract_config_block(BARS);
-        let wgsl_names = wgsl_field_names(&bars_cfg);
-        let rust_names: Vec<String> = RUST_CONFIG_FIELDS
+        macro_rules! offsets {
+            ($($field:ident),* $(,)?) => {
+                [$((
+                    stringify!($field),
+                    std::mem::offset_of!(super::shader::VisualizerConfig, $field),
+                )),*]
+            };
+        }
+        let rust = offsets![
+            bar_count,
+            mode,
+            border_width,
+            peak_enabled,
+            peak_thickness,
+            peak_alpha,
+            line_thickness,
+            bar_width,
+            bar_spacing,
+            edge_spacing,
+            time,
+            led_bars,
+            led_segment_height,
+            led_border_opacity,
+            border_opacity,
+            gradient_mode,
+            peak_gradient_mode,
+            peak_mode,
+            peak_hold_time,
+            peak_fade_time,
+            flash_count,
+            bar_depth_3d,
+            gradient_orientation,
+            average_energy,
+            global_opacity,
+            lines_outline_thickness,
+            lines_outline_opacity,
+            lines_animation_speed,
+            lines_gradient_mode,
+            lines_fill_opacity,
+            lines_mirror,
+            lines_glow_intensity,
+            lines_style,
+            bars_flash_intensity,
+            scope_radius,
+            scope_sensitivity,
+            flash_data,
+        ];
+        let module = naga::front::wgsl::parse_str(include_str!("shaders/bars.wgsl"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let config = module
+            .types
             .iter()
-            .map(|s| (*s).to_string())
+            .find_map(|(_, ty)| match &ty.inner {
+                naga::TypeInner::Struct { members, .. } if ty.name.as_deref() == Some("Config") => {
+                    Some(members)
+                }
+                _ => None,
+            })
+            .expect("bars.wgsl has a `struct Config`");
+        let shader: Vec<_> = config
+            .iter()
+            .map(|m| (m.name.as_deref().unwrap_or_default(), m.offset as usize))
             .collect();
         assert_eq!(
-            wgsl_names, rust_names,
-            "WGSL Config field list (bars.wgsl) drifted from Rust VisualizerConfig (shader.rs). \
-             The Rust struct is the byte-layout source of truth; the WGSL mirror must match its \
-             field order or the bytemuck::Pod GPU upload reinterprets memory (silent UB). \
-             lines.wgsl is checked against bars.wgsl by wgsl_config_blocks_declare_identical_fields, \
-             so this transitively covers it."
+            shader, rust,
+            "a field of bars.wgsl's Config is not at its byte in VisualizerConfig: the shader \
+             would read another setting's number"
         );
     }
 

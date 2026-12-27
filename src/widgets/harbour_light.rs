@@ -204,8 +204,8 @@ impl NightInk {
 }
 
 /// The GPU uniform. Mirrors `struct Scene` in `harbour_light.wgsl` field for
-/// field; `scene_uniform_matches_wgsl_layout` pins the size and the WGSL
-/// field names against this declaration.
+/// field; `scene_uniform_matches_wgsl_layout` pins the size and each WGSL
+/// field's name and byte against this declaration.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct SceneUniform {
@@ -511,7 +511,8 @@ mod tests {
     }
 
     /// `bytemuck::Pod` turns a Rust/WGSL drift into silent reinterpretation:
-    /// pin the WGSL struct's size (as naga lays it out) and its field order.
+    /// pin the WGSL struct's size and each field's byte, as naga lays them out,
+    /// to the Rust struct's own.
     #[test]
     fn scene_uniform_matches_wgsl_layout() {
         let module = naga::front::wgsl::parse_str(WGSL).unwrap_or_else(|e| panic!("{e}"));
@@ -532,31 +533,22 @@ mod tests {
         let naga::TypeInner::Struct { members, .. } = &ty.inner else {
             panic!("`Scene` is not a struct");
         };
-        let names: Vec<_> = members.iter().filter_map(|m| m.name.as_deref()).collect();
+        let shader: Vec<_> = members
+            .iter()
+            .map(|m| (m.name.as_deref().unwrap_or_default(), m.offset as usize))
+            .collect();
+        macro_rules! offsets {
+            ($($field:ident),* $(,)?) => {
+                [$((stringify!($field), std::mem::offset_of!(SceneUniform, $field))),*]
+            };
+        }
+        let rust = offsets![
+            frame, boat, moon, sky, music, spectrum, mode, shield, bg, text, highlight, warm, ramp,
+            front, back, stars, glows, bubbles, props,
+        ];
         assert_eq!(
-            names,
-            [
-                "frame",
-                "boat",
-                "moon",
-                "sky",
-                "music",
-                "spectrum",
-                "mode",
-                "shield",
-                "bg",
-                "text",
-                "highlight",
-                "warm",
-                "ramp",
-                "front",
-                "back",
-                "stars",
-                "glows",
-                "bubbles",
-                "props"
-            ],
-            "WGSL `Scene` fields drifted from `SceneUniform`"
+            shader, rust,
+            "a field of WGSL `Scene` is not at its byte in `SceneUniform`"
         );
     }
 

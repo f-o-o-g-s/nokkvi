@@ -2100,6 +2100,8 @@ mod tests {
         assert!(wave.iter().all(|v| v.is_finite()));
         // Starts at sample 0 (no trigger offset) and is not forced to close.
         assert!((wave[0] - mono[0]).abs() < 1e-6, "starts at sample 0");
+        // 512 samples on 128 points: every fourth, up to the end.
+        assert_eq!(wave[127], mono[508], "plots the whole chunk");
         // Edge cases stay safe.
         assert_eq!(raw_waveform(&[], 64), vec![0.0; 64]);
         assert!(raw_waveform(&samples, 0).is_empty());
