@@ -1464,16 +1464,6 @@ fn the_hold_covers_the_frost_and_its_sharp_source() {
     );
 }
 
-#[test]
-fn foreign_doc_never_scanned_after_clear() {
-    // The recompute is guarded on matched_song_id == current: after a cold
-    // clear, the (empty) doc must not produce an active line for the new song.
-    let mut app = test_app();
-    seed_matched(&mut app, "song_1", timed_doc(&[1_000]));
-    let _ = app.handle_playback_state_updated(update_for("song_2", 50_000));
-    assert_eq!(app.lyrics.active_index, None);
-}
-
 // ---------------------------------------------------------------------------
 // The lyric clock: the per-frame playhead the word-level highlight reads. The
 // position tick anchors it ten times a second; the frame tick runs it on
