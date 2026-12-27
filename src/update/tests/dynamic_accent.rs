@@ -1,10 +1,6 @@
 //! Dynamic accent: the tick's bookkeeping (what is extracted, shown, held and
 //! released). The fit itself is pinned in `theme::dynamic_accent`; the look
 //! is the owner's to judge in the running app.
-//!
-//! `theme::set_dynamic_accent` writes process-global theme state, so every
-//! test that lets a seed through takes `THEME_MODE_LOCK` and leaves the
-//! global clear.
 
 use iced::widget::image::Handle;
 

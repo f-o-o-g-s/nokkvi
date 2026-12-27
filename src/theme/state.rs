@@ -1,6 +1,6 @@
 //! Global theme state — the hot-reloadable ArcSwap palette, raw theme-file
-//! access, the generation counter, light-mode control, logo colors, and the
-//! crate-wide test locks for the global atomics.
+//! access, the generation counter, light-mode control and logo colors. A test
+//! build keeps the palette and the counter per thread (`per_thread!`).
 
 use std::sync::{
     Arc, LazyLock,
@@ -289,8 +289,8 @@ pub(crate) fn reload_theme() -> ThemeBefore {
     ThemeBefore(before)
 }
 
-/// Wear the shipped theme `stem`, for a test that holds [`THEME_MODE_LOCK`]
-/// and calls [`reload_theme`] when it is done.
+/// Wear the shipped theme `stem`, for a test that calls [`reload_theme`] when
+/// it is done.
 #[cfg(test)]
 pub(crate) fn wear_builtin_theme(stem: &str) {
     let file = nokkvi_data::services::theme_loader::load_builtin_theme(stem)

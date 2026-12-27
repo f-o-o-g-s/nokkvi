@@ -71,8 +71,7 @@ pub(crate) fn set_rounded_mode(mode: RoundedMode) {
 }
 
 /// Sets the rounded mode for one test and puts the old one back on drop, so
-/// a failing assert leaves it as it was. Hold `THEME_MODE_LOCK` for as long
-/// as this lives.
+/// a failing assert leaves it as it was.
 #[cfg(test)]
 pub(crate) struct RoundedModeGuard(RoundedMode);
 

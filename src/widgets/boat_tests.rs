@@ -10,11 +10,8 @@ use super::{
     *,
 };
 // --- handle caching --------------------------------------------------------
-/// Sequential guard for tests that poke `theme::set_light_mode` (a global
-/// atomic), so they don't interleave. Aliased to the crate-wide
-/// `theme::THEME_MODE_LOCK` so these boat handle-cache tests also serialize
-/// against the themed-SVG tests in `embedded_svg.rs` — both groups mutate the
-/// same global palette state.
+/// The theme's lock, which keeps no other test out: the light mode these tests
+/// flip is each test's own (`per_thread!`).
 use crate::theme::THEME_MODE_LOCK as THEME_MUTATION_LOCK;
 
 /// Stands in for a drawing made in the old theme's colors. The drawings read

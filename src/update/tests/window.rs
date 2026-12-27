@@ -23,10 +23,6 @@ use crate::test_helpers::*;
 fn resync_slot_counts_covers_radios_and_similar_pages() {
     use crate::app_view::LibraryPage;
 
-    // The resync and the check below both read the process-global layout
-    // (row height, nav layout, strip, artwork column), which the settings
-    // tests change while holding this lock; holding it too keeps both reads
-    // on one layout.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
 
     let mut app = test_app();
@@ -67,10 +63,7 @@ fn resync_slot_counts_uses_collapsed_header_under_active_autohide() {
         slot_list::{SlotListConfig, chrome_height_with_header},
     };
 
-    // Serialize against every other test that reads/writes the process-global
-    // UI_MODE atomics or asserts slot-count/chrome math — this test flips
-    // `set_autohide_toolbar`, so it must hold the same lock they do. Auto-hide
-    // acts on the Full toolbar only.
+    // Auto-hide acts on the Full toolbar only.
     let _guard = crate::test_helpers::FullToolbar::locked();
 
     let mut app = test_app();

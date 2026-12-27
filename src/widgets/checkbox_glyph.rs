@@ -251,8 +251,6 @@ mod tests {
 
     #[test]
     fn palette_checked_fills_accent_and_tints_its_ink() {
-        // Reads the live accent twice; hold the theme lock so a dynamic-accent
-        // test cannot swap it in between.
         let _guard = theme::THEME_MODE_LOCK.lock();
         let p = palette(true);
         assert_eq!(p.border_width, 0.0);

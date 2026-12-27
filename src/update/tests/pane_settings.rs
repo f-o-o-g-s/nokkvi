@@ -26,9 +26,8 @@ use crate::{
 // Scaffolding
 // ============================================================================
 
-/// The theme globals the pane menus read, set for the length of a test and
-/// put back after it. Holds `THEME_MODE_LOCK`: the whole test binary reads
-/// them.
+/// The theme flags the pane menus read, set for the length of a test and put
+/// back after it.
 struct ThemeGuard {
     _lock: crate::theme::ThemeModeGuard,
     cover_fit: CoverPaneFit,

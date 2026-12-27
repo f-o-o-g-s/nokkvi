@@ -586,8 +586,6 @@ mod tests {
             },
         };
 
-        // Serialize against theme-mutating tests so both chrome reads observe
-        // the same global nav/strip state (mirrors the player_bar tests).
         let _guard = THEME_MODE_LOCK.lock();
 
         let with_phantom_header = chrome_height_with_header(false) + EDIT_BAR_H + 1.0;

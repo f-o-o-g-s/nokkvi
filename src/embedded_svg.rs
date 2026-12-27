@@ -1157,9 +1157,7 @@ mod tests {
     /// Lucide bytes. Guards against a silent revert-to-Lucide or an inverted
     /// condition that fmt, clippy, and every other test would pass (the sibling
     /// `no_known_path_draws_the_fallback` only checks `!= FALLBACK`,
-    /// which a wholesale revert would survive). Holds `THEME_MODE_LOCK` (the
-    /// process-global theme-atomic serializer) and restores the icon set so no
-    /// sibling test observes a leaked value.
+    /// which a wholesale revert would survive). Puts the icon set back.
     #[test]
     fn get_svg_honors_active_icon_set() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -1195,9 +1193,7 @@ mod tests {
     /// paint-order (so the fill hides the compound-path seams). We assert the
     /// structure rather than color identity because under the default Svalbard
     /// theme `border_color` equals the master's outline `#111817` in both modes
-    /// — a color-equality check would pass on a dead recolor. Holds
-    /// `THEME_MODE_LOCK` so no concurrent test flips the mode between the `viz`
-    /// read and the boat build.
+    /// — a color-equality check would pass on a dead recolor.
     #[test]
     fn themed_boat_svg_recolors_and_scales_group_stroke() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -1379,8 +1375,7 @@ mod tests {
     /// The logo is mode-stable: the light/dark toggle must NOT change it (the
     /// fix for light mode inverting the body to dark ink). It still maps each
     /// role to the theme's dark-palette accessor at its path count, keeps the
-    /// fixed outline, and leaves no uppercase hex. Serialized via
-    /// `THEME_MODE_LOCK` (pokes the light-mode atomic).
+    /// fixed outline, and leaves no uppercase hex.
     #[test]
     fn themed_logo_svg_is_mode_stable_and_maps_roles() {
         use crate::theme;

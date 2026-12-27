@@ -13,9 +13,7 @@
 //!
 //! The `artwork_overlay_*` tests below cover the `handle_player_settings_loaded`
 //! path: when settings with `albums_artwork_overlay = false` (or any other
-//! per-view variant) arrive, the corresponding process-global theme atomic must
-//! be flipped. Each test saves the prior value and restores it on exit to avoid
-//! bleeding state into the shared `UI_MODE` statics for parallel tests.
+//! per-view variant) arrive, the corresponding theme flag must be flipped.
 
 use nokkvi_data::{
     services::settings_tables::SettingsSideEffect,
@@ -99,9 +97,7 @@ fn side_effect_set_light_mode_atomic_does_not_push_a_toast() {
     crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The legacy `general.light_mode` arm only flipped the theme atomic and
-    // wrote `config.toml`; it never surfaced a toast. The audit warns
-    // against asserting on the process-global theme atomic in tests, so we
-    // verify the silent contract: no toast surfaces on a side-effect run.
+    // wrote `config.toml`; it never surfaced a toast.
     let mut app = test_app();
     let prior_state = crate::theme::is_light_mode();
 
@@ -915,8 +911,6 @@ fn toggle_crossfade_refreshes_cached_playback_entry_when_settings_visible() {
 
 #[test]
 fn hot_reload_visualizer_via_unified_path() {
-    // The load handler mirrors every theme atomic: serialize with the other
-    // theme-mutating tests (THEME_MODE_LOCK).
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The unified hot-reload chain is SettingsConfigReloaded ->
     // reload_from_toml (re-reads [visualizer]) -> PlayerSettingsLoaded.

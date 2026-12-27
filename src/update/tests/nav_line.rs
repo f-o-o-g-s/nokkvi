@@ -21,8 +21,7 @@ const OWNER_WIDE: &str = "row(36.8, col(square, browsing-art, now-playing-card),
 /// Their narrow one: no main pane, the nav at home.
 const OWNER_NARROW: &str = "col(48.2, queue, col(square, browsing-art, now-playing-card))";
 
-/// The globals the line turns on, set for One Strip and put back on drop.
-/// Take `THEME_MODE_LOCK` first.
+/// The flags the line turns on, set for One Strip and put back on drop.
 struct LineLook {
     nav: NavLayout,
     toolbar: ToolbarStyle,

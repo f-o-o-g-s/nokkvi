@@ -1011,7 +1011,7 @@ impl SlotListConfig {
 
     /// [`Self::with_dynamic_slots`] against an explicit target row height
     /// instead of the live setting. The slot-count tests call this with a
-    /// fixed target: the settings tests write the global setting in parallel.
+    /// fixed target.
     fn with_dynamic_slots_at(
         window_height: f32,
         chrome_height: f32,
@@ -3322,8 +3322,7 @@ mod tests {
     }
 
     /// The 70 px target row height (`SlotRowHeight::Default`, Medium in
-    /// Settings) the slot-count math tests pin, so a settings test writing the live
-    /// setting in parallel can't move their expected counts.
+    /// Settings) the slot-count math tests pin.
     fn default_target() -> f32 {
         f32::from(nokkvi_data::types::player_settings::SlotRowHeight::Default.to_pixels())
     }
@@ -3483,8 +3482,6 @@ mod tests {
 
     #[test]
     fn highlight_slots_force_legible_ink() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // Normal (unhighlighted) slot -> hover text is the bright accent.
         let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
@@ -3540,8 +3537,6 @@ mod tests {
     /// — calmer `playing_fill`, no glow, and they KEEP the highlight ring.
     #[test]
     fn now_playing_wears_loud_fill_and_seeds_glow() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // Actively-playing row: is_highlighted + is_playing.
         let playing = SlotListSlotStyle::for_slot(false, true, true, false, false, 1.0, 0);
@@ -3597,8 +3592,6 @@ mod tests {
     /// `now_playing_wears_loud_fill_and_seeds_glow`.)
     #[test]
     fn selection_is_border_only_accent_ring() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let normal = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
         let multi_selected = SlotListSlotStyle::for_slot(false, false, false, true, false, 1.0, 0);
@@ -3626,9 +3619,6 @@ mod tests {
         }
     }
 
-    /// A floating drag-preview ghost deliberately keeps the BOLD loud-fill look
-    /// (not the quiet in-list border-only selection ring), so the dragged row
-    /// shouts over whatever content it floats above.
     /// The centre row wears the ring while nothing says otherwise: not beside
     /// several ticked rows, nor while Ctrl or Shift is ticking them.
     #[test]
@@ -3649,10 +3639,11 @@ mod tests {
         assert!(!is_ringed(&[], Modifiers::SHIFT));
     }
 
+    /// A floating drag-preview ghost deliberately keeps the BOLD loud-fill look
+    /// (not the quiet in-list border-only selection ring), so the dragged row
+    /// shouts over whatever content it floats above.
     #[test]
     fn drag_preview_keeps_bold_fill() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let ghost = SlotListSlotStyle::drag_preview();
         assert_eq!(ghost.bg_color, crate::theme::selected_fill_resolved());
@@ -3674,8 +3665,6 @@ mod tests {
     /// no other test would catch it.
     #[test]
     fn now_playing_and_parent_win_over_selection() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // Now-playing AND selected (with an active multi-selection) renders
         // identically to a plain now-playing row.
@@ -3710,8 +3699,6 @@ mod tests {
     /// an active explicit multi-selection, falling back to the plain 1px hairline.
     #[test]
     fn selection_is_opaque_under_gradient_and_yields_to_multi_selection() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // (1) A selected row asked to render at a faded opacity ignores it: ring,
         // bg, and text all stay fully opaque so the selection can never fade out.
@@ -3776,8 +3763,6 @@ mod tests {
     /// style is the static fill + border, with the glow living in the overlay.
     #[test]
     fn now_playing_container_style_is_a_normal_slot() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let playing = SlotListSlotStyle::for_slot(false, true, true, false, false, 1.0, 0);
         let style = playing.to_container_style();
@@ -3849,8 +3834,6 @@ mod tests {
     /// stays tonally consistent with its siblings.
     #[test]
     fn focused_ring_is_contrast_floored_and_fill_follows_ramp() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         for depth in 0u8..=2 {
             let bg = match depth {
@@ -4119,8 +4102,6 @@ mod tests {
 
     #[test]
     fn slot_style_forwards_ctx_fields_into_for_slot() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // Configs whose (is_center, is_selected, has_multi_selection) triples
         // differ pairwise, so swapping any two context-owned fields inside

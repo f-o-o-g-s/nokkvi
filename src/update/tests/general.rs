@@ -1323,9 +1323,8 @@ mod slot_count_resync {
 
     use crate::{test_helpers::test_app, theme};
 
-    // Crate-wide theme lock — a stray `set_artwork_column_mode` in a
-    // sibling test must not race against our reads here, so serialize with
-    // every other family that mutates the theme atomics.
+    // The theme's lock, which keeps no other test out: the look is each test's
+    // own (`per_thread!`).
     fn lock_atomics() -> crate::theme::ThemeModeGuard {
         crate::theme::THEME_MODE_LOCK.lock()
     }

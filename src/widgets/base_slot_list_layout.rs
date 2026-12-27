@@ -1618,11 +1618,8 @@ mod tests {
         crate::theme::set_light_mode(prior);
     }
 
-    /// All tests in this module mutate the global theme atomics for artwork
-    /// column mode/fit/width_pct. Acquire the crate-wide theme lock at the
-    /// start of each test so they serialize against every other test family
-    /// that touches the same atomics (`theme::tests`, the settings handler
-    /// tests, the slot-count resync tests).
+    /// The theme's lock, which keeps no other test out: the artwork column's
+    /// mode, fit and width are each test's own (`per_thread!`).
     fn lock_atomics() -> crate::theme::ThemeModeGuard {
         crate::theme::THEME_MODE_LOCK.lock()
     }

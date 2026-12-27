@@ -684,7 +684,6 @@ fn load_lyrics_setting(app: &mut crate::Nokkvi, mode: LyricsMode) {
 
 #[test]
 fn lyrics_off_from_a_settings_load_clears_the_sheet() {
-    // The handler mirrors the process-global theme atomics.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = test_app();
     seed_matched(&mut app, "song_1", timed_doc(&[1_000, 2_000]));
@@ -721,9 +720,8 @@ fn a_settings_load_that_keeps_lyrics_on_keeps_the_sheet() {
 
 // ---------------------------------------------------------------------------
 // Motion (C2): the frame tick publishes the eased center to a process-global
-// atomic, so these tests serialize on a local lock and reset it in setup —
-// cargo runs tests concurrently in one process and unserialized global-atomic
-// tests are flaky by construction (the THEME_MODE_LOCK precedent).
+// atomic, which is not per thread as the theme's are, so these tests serialize
+// on a local lock and reset it in setup.
 // ---------------------------------------------------------------------------
 
 pub(super) static LYRICS_MOTION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -20,9 +20,6 @@ use crate::test_helpers::*;
 
 #[test]
 fn handle_player_settings_loaded_replaces_settings_substruct() {
-    // The handler mirrors every process-global theme atomic (and re-reads
-    // light_mode from the real config), so serialize with the other
-    // theme-mutating test families.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = test_app();
 
@@ -242,10 +239,9 @@ fn every_interface_field_is_applied_on_settings_load() {
         settings_data::InterfaceSettingsData,
     };
 
-    // `font_family` is a process-wide font other tests draw with, so both
-    // loads carry the same value (it is also set on its own path,
-    // `SettingsAction::WriteFontFamily`). `player_in_pane` is read off the
-    // panes, not the settings.
+    // Both loads carry the same value for these. `font_family` is also set on
+    // its own path (`SettingsAction::WriteFontFamily`), and `player_in_pane` is
+    // read off the panes, not the settings.
     const SAME_IN_BOTH: &[&str] = &["font_family", "player_in_pane"];
 
     // The shipped defaults, as a fresh install loads them.
@@ -337,8 +333,6 @@ fn every_interface_field_is_applied_on_settings_load() {
         "`changed` must differ from the shipped settings in every field: {unchanged:?}"
     );
 
-    // The handler mirrors every process-global theme atomic, so serialize
-    // with the other theme-mutating tests.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = test_app();
     for live in [&changed, &shipped] {

@@ -9,8 +9,6 @@ use crate::{test_helpers::test_app, visualizer_config::SharedVisualizerConfigExt
 
 #[test]
 fn player_settings_loaded_applies_visualizer_to_shared_config() {
-    // The load handler mirrors every theme atomic: serialize with the other
-    // theme-mutating tests (THEME_MODE_LOCK).
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = test_app();
     let mut settings = nokkvi_data::types::player_settings::LivePlayerSettings::default();
@@ -117,8 +115,6 @@ fn cycling_the_visualizer_points_the_fft_worker_at_each_mode() {
 /// and leaving MilkDrop through a reload moves it off the analyzer.
 #[test]
 fn loaded_settings_point_the_fft_worker_at_their_mode() {
-    // The load handler mirrors every theme atomic: serialize with the other
-    // theme-mutating tests (THEME_MODE_LOCK).
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use nokkvi_data::types::player_settings::{LivePlayerSettings, VisualizationMode as Setting};
 

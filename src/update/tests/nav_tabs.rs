@@ -23,8 +23,7 @@ use crate::{
     },
 };
 
-/// The globals the bar is drawn by, put back on drop. Take `THEME_MODE_LOCK`
-/// first.
+/// The flags the bar is drawn by, put back on drop.
 struct BarLook {
     display: NavDisplayMode,
     rounded: RoundedMode,

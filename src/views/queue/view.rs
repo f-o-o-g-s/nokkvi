@@ -1513,9 +1513,8 @@ mod tests {
         assert!(!cover_shows_now_playing(false, false, false, None, false));
     }
 
-    /// The band-width test mutates the artwork-column-mode
-    /// atomics that `resolve_artwork_layout` reads. Take the crate-wide theme
-    /// lock so they serialize against every other atomic-mutating test family.
+    /// Auto's artwork column at the resolver tests' share, for the band-width
+    /// test.
     fn with_auto_artwork_mode() -> crate::theme::ThemeModeGuard {
         use nokkvi_data::types::player_settings::ArtworkColumnMode;
         let guard = crate::theme::THEME_MODE_LOCK.lock();

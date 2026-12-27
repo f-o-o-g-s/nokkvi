@@ -9,10 +9,6 @@
 //! adding a new mode or layout fail loudly instead of silently shifting
 //! one row by one pixel.
 //!
-//! Tests acquire `crate::theme::THEME_MODE_LOCK` to serialize against
-//! other tests that mutate `UI_MODE` atomics, and restore the original
-//! atomics on exit.
-//!
 //! Also pins `Nokkvi::mini_player_artwork`: in `MiniPlayer` mode the
 //! resolver returns the cached large-artwork handle; in every other
 //! `TrackInfoDisplay` mode it short-circuits to `None` (so other strip
@@ -41,9 +37,7 @@ use crate::{
     },
 };
 
-/// Snapshot relevant UI_MODE atomics so a test that mutates them leaves
-/// the global state exactly as it found it — neighboring tests in the
-/// same binary read the baseline.
+/// The `UI_MODE` flags these tests change, put back as they were on drop.
 struct UiModeGuard {
     saved_tid: TrackInfoDisplay,
     saved_nav: NavLayout,

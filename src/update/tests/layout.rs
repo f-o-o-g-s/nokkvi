@@ -4128,7 +4128,7 @@ fn the_editor_gives_each_pane_room_for_its_title_bar() {
 // ============================================================================
 
 /// A strip mode for the length of a test, and the strip back on its bar
-/// after it: both are globals the whole test binary reads.
+/// after it.
 struct StripModeGuard(nokkvi_data::types::player_settings::TrackInfoDisplay);
 
 impl StripModeGuard {
@@ -6252,9 +6252,8 @@ fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
 // ============================================================================
 
 /// A nav layout for the length of a test, and what was there before after
-/// it, with the navigation back on the bars: both are globals the whole
-/// test binary reads, and an app with a Navigation pane on screen sets the
-/// second.
+/// it, with the navigation back on the bars: an app with a Navigation pane on
+/// screen takes it off them.
 struct NavGuard(nokkvi_data::types::player_settings::NavLayout);
 
 impl NavGuard {

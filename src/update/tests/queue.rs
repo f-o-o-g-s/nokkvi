@@ -3004,9 +3004,8 @@ fn batch_drop_through_root_past_the_end_appends() {
 
 /// A 40-row queue with the playing playlist's detail block open, at a window
 /// height where the block changes the slot count (and at least 9 rows
-/// render). Holds the theme lock and the Full toolbar (the detail block opens
-/// only under it) for the test's lifetime, so the artwork / auto-hide atomics
-/// stay put.
+/// render). Under the Full toolbar while the guard lives: the detail block
+/// opens only there.
 fn detail_drag_app() -> (crate::Nokkvi, crate::test_helpers::FullToolbar) {
     use nokkvi_data::types::player_settings::ArtworkColumnMode;
 

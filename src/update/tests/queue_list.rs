@@ -1702,7 +1702,6 @@ fn hints(app: &Nokkvi) -> usize {
 /// when Albums finds them scattered.
 #[test]
 fn picking_a_layout_never_moves_a_song() {
-    // The load writes every theme atomic other tests read.
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = scattered(QueueLayout::Slots);
     let before = order(&app);
@@ -1901,7 +1900,6 @@ fn random_moves_never_leave_the_list_broken() {
     const KEYS: [Modifiers; 3] = [Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT];
     const SEARCHES: [&str; 5] = ["", "", "Song 1", "Album 3", "nothing has this"];
 
-    // Row heights and bars are process-wide, and other tests change them.
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
 
     for seed in 0..60 {

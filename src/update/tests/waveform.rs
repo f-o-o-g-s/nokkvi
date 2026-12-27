@@ -1,9 +1,6 @@
 //! Waveform seek bar: the tick's bookkeeping and the result handlers. The
 //! scheduling decisions themselves are pinned in `state::waveform`; the look
 //! is the owner's to judge in the running app.
-//!
-//! The seek bar style lives in process-global theme atomics, so the tests that
-//! set it take `THEME_MODE_LOCK` and restore what they changed.
 
 use std::sync::Arc;
 

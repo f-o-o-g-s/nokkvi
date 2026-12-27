@@ -315,7 +315,6 @@ fn check(app: &Nokkvi, trail: &str) {
 fn random_moves_never_leave_an_open_parent_broken() {
     const KEYS: [Modifiers; 3] = [Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT];
 
-    // Row heights and bars are process-wide, and other tests change them.
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let slot = |message| Message::Artists(ArtistsMessage::SlotList(message));
     let heights = [ListRowHeight::OneLine, ListRowHeight::TwoLines];

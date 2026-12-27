@@ -15,9 +15,8 @@ use crate::{View, test_helpers::*, update::modals::ActiveModal};
 /// KEY_VOICECOMMAND, the G20S voice button: iced has no name for it.
 const VOICE: u32 = 582;
 
-/// Holds the theme lock with the nav layout set, and puts the old layout back
-/// when dropped, a failed assertion included: the layout is app-wide state
-/// other tests read.
+/// The nav layout set, and the old one back when dropped, a failed assertion
+/// included.
 struct NavLayoutGuard {
     prior: nokkvi_data::types::player_settings::NavLayout,
     _lock: crate::theme::ThemeModeGuard,
