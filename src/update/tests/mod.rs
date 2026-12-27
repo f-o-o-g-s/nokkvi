@@ -106,6 +106,7 @@ mod settings_slider;
 mod similar_artists_modal;
 mod similar_list;
 mod slot_list;
+mod slot_rows;
 mod song_notification;
 mod songs_list;
 mod split_view;

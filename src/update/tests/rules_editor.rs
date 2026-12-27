@@ -2709,3 +2709,81 @@ fn saving_rules_someone_else_changed_overwrites_nothing() {
         assert_eq!(written, !changed, "{server_name}");
     }
 }
+
+/// Each cell of the form, clicked by what it says, opens its own rule's cell,
+/// and each button of the bar sends what it is named for.
+#[tokio::test]
+async fn a_click_on_the_form_lands_on_the_cell_it_reads() {
+    use crate::{app_message::EditorMessage, test_helpers::Hand};
+
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = capable_app_064();
+    (app.window.width, app.window.height) = (1400.0, 800.0);
+    let mut row = smart_row("sp1", "Loved", "user-9");
+    row.public = false;
+    row.rules = Some(serde_json::json!({
+        "all": [
+            { "is": { "loved": true } },
+            { "any": [ { "gt": { "rating": 3 } }, { "contains": { "title": "sea" } } ] },
+        ],
+        "sort": "dateloved",
+        "limit": 100,
+    }));
+    app.library.playlists.append_page(vec![row], 1);
+    let _ = app.update(Message::SplitView(SplitViewMessage::EnterRulesMode {
+        target: RulesEntryTarget::Edit {
+            playlist_id: "sp1".into(),
+        },
+    }));
+
+    let window = app.view(iced::window::Id::unique());
+    let mut hand = Hand::new(&renderer, window, (1400.0, 800.0));
+    let rows = &session(&app).rows;
+    let rule = |path: &[usize]| FormRow::Rule(path.to_vec());
+    for (text, row, cell) in [
+        ("All", FormRow::Match, FormCell::ConjunctionPill),
+        ("loved", rule(&[0]), FormCell::Field),
+        ("is", rule(&[0]), FormCell::Operator),
+        ("On", rule(&[0]), FormCell::Value),
+        ("rating", rule(&[1, 0]), FormCell::Field),
+        ("is greater than", rule(&[1, 0]), FormCell::Operator),
+        ("3", rule(&[1, 0]), FormCell::Value),
+        ("title", rule(&[1, 1]), FormCell::Field),
+        ("contains", rule(&[1, 1]), FormCell::Operator),
+        ("sea", rule(&[1, 1]), FormCell::Value),
+        ("+ Add rule", FormRow::AddRule(vec![1]), FormCell::RowAction),
+        ("+ Add group", FormRow::AddGroup, FormCell::RowAction),
+        ("dateloved", FormRow::SortKey(0), FormCell::SortField),
+        ("asc", FormRow::SortKey(0), FormCell::SortDirection),
+        ("+ Add sort", FormRow::AddSortKey, FormCell::RowAction),
+        ("100", FormRow::Limit, FormCell::LimitValue),
+        ("#", FormRow::Limit, FormCell::LimitMode),
+        ("default", FormRow::Refresh, FormCell::RefreshValue),
+        ("Edit as JSON…", FormRow::JsonToggle, FormCell::RowAction),
+    ] {
+        match hand.click_on(text)[..] {
+            [Message::RulesEditor(R::ClickCell { row: at, cell: hit })] => {
+                assert_eq!((&rows[at], hit), (&row, cell), "{text}");
+            }
+            ref other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    let private = hand.click_on("Private");
+    assert!(
+        matches!(
+            private[..],
+            [Message::Editor(EditorMessage::PublicToggled(true))]
+        ),
+        "{private:?}"
+    );
+    for (button, sends) in [
+        ("Preview", "Preview"),
+        ("Save", "Save"),
+        ("Save as new…", "SaveAsNew"),
+        ("Discard", "EscapePressed"),
+    ] {
+        let sent = format!("{:?}", hand.click_on(button));
+        assert_eq!(sent, format!("[RulesEditor({sends})]"), "{button}");
+    }
+}

@@ -280,3 +280,32 @@ fn the_login_screen_reads_the_clock_when_it_comes_up() {
 
     assert!(app.accounts.as_of > 0);
 }
+
+/// The login screen as drawn: a saved account's row signs in as that account,
+/// the button at its end removes that one, and Login logs in.
+#[tokio::test]
+async fn a_click_on_a_saved_account_is_for_that_account() {
+    let renderer = software_renderer().await;
+    let mut app = test_app();
+    let ann = account("http://one.example", "ann", SavedSessionState::Unknown);
+    let bob = account("http://two.example", "bob", SavedSessionState::Unknown);
+    app.accounts.list = vec![ann, bob];
+    let mut hand = Hand::new(
+        &renderer,
+        app.login_page.view(app.login_view_data()),
+        (1400.0, 800.0),
+    );
+
+    for (name, server) in [("ann", "http://one.example"), ("bob", "http://two.example")] {
+        let who = owner(server, name);
+        // The row, the button in it, and the row again to its end.
+        let sent = hand.across(Some(name));
+        let expected = [
+            LoginMessage::AccountPressed(who.clone()),
+            LoginMessage::RemoveAccountPressed(who.clone()),
+            LoginMessage::AccountPressed(who),
+        ];
+        assert_eq!(format!("{sent:?}"), format!("{expected:?}"));
+    }
+    assert_eq!(format!("{:?}", hand.click_on("Login")), "[LoginPressed]");
+}
