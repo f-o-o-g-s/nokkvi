@@ -156,23 +156,6 @@ fn picker_click_clear_unsets_default_and_closes() {
 }
 
 #[test]
-fn picker_activate_center_selects_centered_entry() {
-    use crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage;
-
-    let mut app = test_app();
-    seed_playlists(&mut app, vec![("p1", "Workout"), ("p2", "Chill")]);
-    let _ = app.handle_default_playlist_picker(DefaultPlaylistPickerMessage::Open);
-
-    // Move down once to put the first real playlist in the center.
-    let _ = app.handle_default_playlist_picker(DefaultPlaylistPickerMessage::SlotListDown);
-    let _ = app.handle_default_playlist_picker(DefaultPlaylistPickerMessage::ActivateCenter);
-
-    // Either Clear or Workout could be centered depending on slot list center index;
-    // the contract is just that the picker closes and *some* selection happened.
-    assert!(app.default_playlist_picker.is_none());
-}
-
-#[test]
 fn picker_open_with_empty_library_still_offers_clear_entry() {
     use crate::widgets::default_playlist_picker::{DefaultPlaylistPickerMessage, PickerEntry};
 
@@ -448,8 +431,10 @@ fn save_edits_only_refreshes_banner_when_playing_the_edited_playlist() {
         String::new(),
     )));
     assert_eq!(
-        app.active_playlist_info.as_ref().map(|c| c.id.as_str()),
-        Some("playing"),
+        app.active_playlist_info
+            .as_ref()
+            .map(|c| (c.id.as_str(), c.name.as_str())),
+        Some(("playing", "Currently Playing")),
         "saving an unrelated playlist must not steal the banner"
     );
 
@@ -470,9 +455,11 @@ fn save_edits_only_refreshes_banner_when_playing_the_edited_playlist() {
         String::new(),
     )));
     assert_eq!(
-        app.active_playlist_info.as_ref().map(|c| c.id.as_str()),
-        Some("edited"),
-        "saving the currently-playing playlist keeps the banner on it"
+        app.active_playlist_info
+            .as_ref()
+            .map(|c| (c.id.as_str(), c.name.as_str())),
+        Some(("edited", "Being Edited")),
+        "saving the currently-playing playlist shows its new name"
     );
 }
 
@@ -770,8 +757,8 @@ fn picker_excludes_smart_playlists() {
     );
 }
 
-/// `picker_activate_center_selects_centered_entry` sees the picker close;
-/// this, that the row under the cursor became the default and stays it.
+/// The row under the cursor becomes the default and stays it, and the picker
+/// closes.
 #[test]
 fn enter_in_the_picker_saves_the_playlist_under_the_cursor() {
     use crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage;
@@ -784,6 +771,7 @@ fn enter_in_the_picker_saves_the_playlist_under_the_cursor() {
     ] {
         session.run(|app| app.handle_default_playlist_picker(step));
     }
+    assert!(session.app.default_playlist_picker.is_none());
     session.until("p1 is the default playlist", |s| {
         s.saved().default_playlist_id.as_deref() == Some("p1")
     });

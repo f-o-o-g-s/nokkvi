@@ -596,11 +596,21 @@ fn a_slider_drag_plays_each_step_and_writes_at_its_end() {
     assert!(app.toast.toasts.is_empty());
 }
 
+/// Work started is a write: the gains are read when it runs.
 #[test]
 fn a_commit_with_nothing_moved_writes_nothing() {
-    let mut app = graphic_app();
-    let _ = app.handle_eq_modal(M::GainCommitted);
-    assert!(!app.eq_modal.gains_unsaved);
+    let mut session = crate::test_session::Session::start();
+    session.run(|app| app.handle_eq_modal(M::Open));
+    for (moved, writes) in [(false, 0), (true, 1)] {
+        session.run(|app| {
+            if moved {
+                let _ = app.handle_eq_modal(M::GainChanged(2, 4.0));
+            }
+            let commit = app.handle_eq_modal(M::GainCommitted);
+            assert_eq!(commit.units(), writes, "moved {moved}");
+            commit
+        });
+    }
 }
 
 /// A release the window never saw (the pointer let go over another app)

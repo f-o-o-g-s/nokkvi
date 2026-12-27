@@ -118,7 +118,7 @@ fn toolbar(app: &Nokkvi, view: LibraryList) -> Shown {
 }
 
 /// Send `view` a pick that has to do with rows, not with its own columns.
-fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) {
+fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) -> iced::Task<Message> {
     macro_rules! send {
         ($handler:ident, $message:ident) => {
             app.$handler(views::$message::List(match pick {
@@ -128,7 +128,7 @@ fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) {
             }))
         };
     }
-    let _: iced::Task<Message> = match view {
+    match view {
         LibraryList::Albums => send!(handle_albums, AlbumsMessage),
         LibraryList::Artists => send!(handle_artists, ArtistsMessage),
         LibraryList::Songs => send!(handle_songs, SongsMessage),
@@ -137,7 +137,7 @@ fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) {
         LibraryList::Similar => send!(handle_similar_message, SimilarMessage),
         LibraryList::Radios => send!(handle_radios, RadiosMessage),
         LibraryList::PlaylistEditor => unreachable!("the editor has no button"),
-    };
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -165,7 +165,7 @@ fn the_layout_button_turns_its_own_view() {
         let mut app = test_app();
         app.open_menu = Some(columns_menu_of(View::Songs));
         app.settings_page.config_dirty = false;
-        pick(&mut app, view, Pick::List(true));
+        let _ = pick(&mut app, view, Pick::List(true));
         for each in LibraryList::ALL.iter().copied() {
             assert_eq!(app.settings.library_lists.has(each), each == view);
         }
@@ -174,7 +174,7 @@ fn the_layout_button_turns_its_own_view() {
         if view != LibraryList::Similar {
             assert_eq!(toolbar(&app, view).layout, Some(QueueLayout::List));
         }
-        pick(&mut app, view, Pick::List(false));
+        let _ = pick(&mut app, view, Pick::List(false));
         assert!(!app.settings.library_lists.has(view));
         if view != LibraryList::Similar {
             assert_eq!(toolbar(&app, view).layout, Some(QueueLayout::Slots));
@@ -216,26 +216,46 @@ fn the_browsing_panels_full_toolbar_has_no_layout_button() {
     }
 }
 
-/// Row Height and Spacing are saved from any view's menu, which stays open.
+/// Row Height and Spacing are saved from any view's menu, each as itself, and
+/// the menu stays open.
 #[test]
 fn every_views_menu_sets_the_row_height_and_spacing() {
+    let mut session = crate::test_session::Session::start();
+    // The first load brings the saved panes, which closes any menu.
+    let loaded = session.saved();
+    session.run(|app| app.handle_player_settings_loaded(loaded));
+    session.app.open_menu = Some(columns_menu_of(View::Songs));
     for view in LibraryList::ALL.iter().copied() {
         if view == LibraryList::PlaylistEditor {
             continue;
         }
-        let mut app = test_app();
-        app.open_menu = Some(columns_menu_of(View::Songs));
-        for choice in [
-            Pick::Height(ListRowHeight::OneLine),
-            Pick::Spacing(ListSpacing::Roomy),
-        ] {
-            app.settings_page.config_dirty = false;
-            pick(&mut app, view, choice);
-            // The value itself comes with the backend, which a test has none of.
-            assert!(app.settings_page.config_dirty, "{view:?}");
-        }
+        let was = session.saved();
+        let height = match was.list_row_height {
+            ListRowHeight::OneLine => ListRowHeight::TwoLines,
+            ListRowHeight::TwoLines => ListRowHeight::OneLine,
+        };
+        session.app.settings_page.config_dirty = false;
+        session.run(|app| pick(app, view, Pick::Height(height)));
+        assert!(session.app.settings_page.config_dirty, "{view:?}");
+        session.until(&format!("{view:?}: the row height is saved"), |s| {
+            s.saved().list_row_height == height
+        });
+        assert_eq!(session.saved().list_spacing, was.list_spacing, "{view:?}");
+
+        let spacing = match was.list_spacing {
+            ListSpacing::Roomy => ListSpacing::Tight,
+            ListSpacing::Tight | ListSpacing::Medium => ListSpacing::Roomy,
+        };
+        session.app.settings_page.config_dirty = false;
+        session.run(|app| pick(app, view, Pick::Spacing(spacing)));
+        assert!(session.app.settings_page.config_dirty, "{view:?}");
+        session.until(&format!("{view:?}: the spacing is saved"), |s| {
+            s.saved().list_spacing == spacing
+        });
+        assert_eq!(session.saved().list_row_height, height, "{view:?}");
+
         assert_eq!(
-            app.open_menu,
+            session.app.open_menu,
             Some(columns_menu_of(View::Songs)),
             "{view:?}"
         );
@@ -448,39 +468,15 @@ fn a_badge_of_show_as_a_list_turns_its_view() {
     }
 }
 
-/// Each choice of a view's menu writes its own setting:
-/// `every_views_menu_sets_the_row_height_and_spacing` only sees that one was
-/// written.
+/// The columns are kept as the view's own setting.
 #[test]
-fn a_views_menu_saves_the_choice_that_was_picked() {
+fn a_column_ticked_in_a_views_menu_is_saved() {
     use crate::{test_session::Session, views::SongsMessage};
-    let songs = |pick| Message::Songs(SongsMessage::List(pick));
-
     let mut session = Session::start();
-    let was = session.saved();
-    let height = match was.list_row_height {
-        ListRowHeight::OneLine => ListRowHeight::TwoLines,
-        ListRowHeight::TwoLines => ListRowHeight::OneLine,
-    };
-    session.send(songs(ListMenuMessage::RowHeight(height)));
-    session.until("the row height is saved", |s| {
-        s.saved().list_row_height == height
-    });
-    assert_eq!(session.saved().list_spacing, was.list_spacing);
-
-    let spacing = match was.list_spacing {
-        ListSpacing::Roomy => ListSpacing::Tight,
-        ListSpacing::Tight | ListSpacing::Medium => ListSpacing::Roomy,
-    };
-    session.send(songs(ListMenuMessage::Spacing(spacing)));
-    session.until("the spacing is saved", |s| {
-        s.saved().list_spacing == spacing
-    });
-    assert_eq!(session.saved().list_row_height, height);
-
-    session.send(songs(ListMenuMessage::Column(SongsListColumn::Album)));
+    let was = session.saved().songs_list_columns;
+    let column = ListMenuMessage::Column(SongsListColumn::Album);
+    session.send(Message::Songs(SongsMessage::List(column)));
     session.until("the column is saved", |s| {
-        s.saved().songs_list_columns.has(SongsListColumn::Album)
-            != was.songs_list_columns.has(SongsListColumn::Album)
+        s.saved().songs_list_columns.has(SongsListColumn::Album) != was.has(SongsListColumn::Album)
     });
 }

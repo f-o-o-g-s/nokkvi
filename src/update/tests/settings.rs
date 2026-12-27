@@ -95,20 +95,6 @@ fn side_effect_toast_error_pushes_error_toast() {
 }
 
 #[test]
-fn side_effect_load_artists_does_not_push_a_toast() {
-    // The `Task<Message>` returned by `dispatch_settings_side_effect` is
-    // opaque to unit tests, so we can only assert on observable state. The
-    // important property is that emitting `LoadArtists` does NOT also push
-    // a toast — that would be a UX regression on the show-album-artists
-    // toggle, where the legacy arm intentionally ran silent.
-    let mut app = test_app();
-
-    let _task = app.dispatch_settings_side_effect(SettingsSideEffect::LoadArtists);
-
-    assert!(app.toast.toasts.is_empty());
-}
-
-#[test]
 fn side_effect_set_light_mode_atomic_does_not_push_a_toast() {
     crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -282,9 +268,8 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         SlotRowHeight, StripClickAction, StripSeparator, TrackInfoDisplay,
     };
 
-    // Serialize against the 5 artwork-overlay tests: this sweep sets the same
-    // process-global `*_artwork_overlay` atomics (plus ~22 others), so without
-    // the shared lock one test's restore could clobber another's assertion.
+    // The looks that are more than on or off; the switches are in
+    // `each_look_switch_loads_its_own_value`.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
 
     // --- Snapshot every mutated atomic so nothing bleeds into other tests. ---
@@ -293,28 +278,14 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     let prior_nav_display_mode = crate::theme::nav_display_mode();
     let prior_track_info_display = crate::theme::track_info_display();
     let prior_slot_row_height = crate::theme::slot_row_height_variant();
-    let prior_opacity_gradient = crate::theme::is_opacity_gradient();
-    let prior_slot_text_links = crate::theme::is_slot_text_links();
-    let prior_horizontal_volume = crate::theme::is_horizontal_volume();
     let prior_font_family = crate::theme::font_family();
-    let prior_strip_show_title = crate::theme::strip_show_title();
-    let prior_strip_show_artist = crate::theme::strip_show_artist();
-    let prior_strip_show_album = crate::theme::strip_show_album();
-    let prior_strip_show_format_info = crate::theme::strip_show_format_info();
-    let prior_strip_merged_mode = crate::theme::strip_merged_mode();
     let prior_strip_click_action = crate::theme::strip_click_action();
-    let prior_strip_show_labels = crate::theme::strip_show_labels();
     let prior_strip_separator = crate::theme::strip_separator();
-    let prior_albums_overlay = crate::theme::albums_artwork_overlay();
-    let prior_artists_overlay = crate::theme::artists_artwork_overlay();
-    let prior_songs_overlay = crate::theme::songs_artwork_overlay();
-    let prior_playlists_overlay = crate::theme::playlists_artwork_overlay();
     let prior_artwork_column_mode = crate::theme::artwork_column_mode();
     let prior_artwork_column_stretch_fit = crate::theme::artwork_column_stretch_fit();
     let prior_artwork_cover = crate::theme::artwork_cover();
     let prior_cover_pane_fit = crate::theme::cover_pane_fit();
     let prior_theater_cover_fit = crate::theme::theater_cover_fit();
-    let prior_cover_extend_edges = crate::theme::cover_extend_edges();
     let prior_artwork_column_width_pct = crate::theme::artwork_column_width_pct();
     let prior_artwork_auto_max_pct = crate::theme::artwork_auto_max_pct();
     let prior_artwork_vertical_height_pct = crate::theme::artwork_vertical_height_pct();
@@ -328,28 +299,14 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_nav_display_mode(NavDisplayMode::TextOnly);
     crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
     crate::theme::set_slot_row_height(SlotRowHeight::Default);
-    crate::theme::set_opacity_gradient(false);
-    crate::theme::set_slot_text_links(false);
-    crate::theme::set_horizontal_volume(false);
     crate::theme::set_font_family("NokkviPreSeedDistinctFont".to_string());
-    crate::theme::set_strip_show_title(false);
-    crate::theme::set_strip_show_artist(false);
-    crate::theme::set_strip_show_album(false);
-    crate::theme::set_strip_show_format_info(false);
-    crate::theme::set_strip_merged_mode(false);
     crate::theme::set_strip_click_action(StripClickAction::GoToQueue);
-    crate::theme::set_strip_show_labels(false);
     crate::theme::set_strip_separator(StripSeparator::Dot);
-    crate::theme::set_albums_artwork_overlay(false);
-    crate::theme::set_artists_artwork_overlay(false);
-    crate::theme::set_songs_artwork_overlay(false);
-    crate::theme::set_playlists_artwork_overlay(false);
     crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
     crate::theme::set_artwork_column_stretch_fit(ArtworkStretchFit::Cover);
     crate::theme::set_artwork_cover(nokkvi_data::types::player_settings::ArtworkCover::Show);
     crate::theme::set_cover_pane_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
     crate::theme::set_theater_cover_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
-    crate::theme::set_cover_extend_edges(false);
     crate::theme::set_artwork_column_width_pct(0.99);
     crate::theme::set_artwork_auto_max_pct(0.99);
     crate::theme::set_artwork_vertical_height_pct(0.99);
@@ -363,28 +320,14 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         nav_display_mode: NavDisplayMode::IconsOnly,
         track_info_display: TrackInfoDisplay::TopBar,
         slot_row_height: SlotRowHeight::Spacious,
-        opacity_gradient: true,
-        slot_text_links: true,
-        horizontal_volume: true,
         font_family: "NokkviTestSentinelFont".to_string(),
-        strip_show_title: true,
-        strip_show_artist: true,
-        strip_show_album: true,
-        strip_show_format_info: true,
-        strip_merged_mode: true,
         strip_click_action: StripClickAction::CopyTrackInfo,
-        strip_show_labels: true,
         strip_separator: StripSeparator::Pipe,
-        albums_artwork_overlay: true,
-        artists_artwork_overlay: true,
-        songs_artwork_overlay: true,
-        playlists_artwork_overlay: true,
         artwork_column_mode: ArtworkColumnMode::AlwaysVerticalStretched,
         artwork_column_stretch_fit: ArtworkStretchFit::Fill,
         artwork_cover: nokkvi_data::types::player_settings::ArtworkCover::HideEverywhere,
         cover_pane_fit: nokkvi_data::types::player_settings::CoverPaneFit::Stretch,
         theater_cover_fit: nokkvi_data::types::player_settings::CoverPaneFit::Crop,
-        cover_extend_edges: true,
         artwork_column_width_pct: 0.37,
         artwork_auto_max_pct: 0.55,
         artwork_vertical_height_pct: 0.42,
@@ -423,49 +366,9 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         "slot_row_height not mirrored (missing set_slot_row_height)"
     );
     assert_eq!(
-        crate::theme::is_opacity_gradient(),
-        settings.opacity_gradient,
-        "opacity_gradient not mirrored (missing set_opacity_gradient)"
-    );
-    assert_eq!(
-        crate::theme::is_slot_text_links(),
-        settings.slot_text_links,
-        "slot_text_links not mirrored (missing set_slot_text_links)"
-    );
-    assert_eq!(
-        crate::theme::is_horizontal_volume(),
-        settings.horizontal_volume,
-        "horizontal_volume not mirrored (missing set_horizontal_volume)"
-    );
-    assert_eq!(
         crate::theme::font_family(),
         settings.font_family,
         "font_family not mirrored (missing set_font_family)"
-    );
-    assert_eq!(
-        crate::theme::strip_show_title(),
-        settings.strip_show_title,
-        "strip_show_title not mirrored (missing set_strip_show_title)"
-    );
-    assert_eq!(
-        crate::theme::strip_show_artist(),
-        settings.strip_show_artist,
-        "strip_show_artist not mirrored (missing set_strip_show_artist)"
-    );
-    assert_eq!(
-        crate::theme::strip_show_album(),
-        settings.strip_show_album,
-        "strip_show_album not mirrored (missing set_strip_show_album)"
-    );
-    assert_eq!(
-        crate::theme::strip_show_format_info(),
-        settings.strip_show_format_info,
-        "strip_show_format_info not mirrored (missing set_strip_show_format_info)"
-    );
-    assert_eq!(
-        crate::theme::strip_merged_mode(),
-        settings.strip_merged_mode,
-        "strip_merged_mode not mirrored (missing set_strip_merged_mode)"
     );
     assert_eq!(
         crate::theme::strip_click_action(),
@@ -473,34 +376,9 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         "strip_click_action not mirrored (missing set_strip_click_action)"
     );
     assert_eq!(
-        crate::theme::strip_show_labels(),
-        settings.strip_show_labels,
-        "strip_show_labels not mirrored (missing set_strip_show_labels)"
-    );
-    assert_eq!(
         crate::theme::strip_separator(),
         settings.strip_separator,
         "strip_separator not mirrored (missing set_strip_separator)"
-    );
-    assert_eq!(
-        crate::theme::albums_artwork_overlay(),
-        settings.albums_artwork_overlay,
-        "albums_artwork_overlay not mirrored (missing set_albums_artwork_overlay)"
-    );
-    assert_eq!(
-        crate::theme::artists_artwork_overlay(),
-        settings.artists_artwork_overlay,
-        "artists_artwork_overlay not mirrored (missing set_artists_artwork_overlay)"
-    );
-    assert_eq!(
-        crate::theme::songs_artwork_overlay(),
-        settings.songs_artwork_overlay,
-        "songs_artwork_overlay not mirrored (missing set_songs_artwork_overlay)"
-    );
-    assert_eq!(
-        crate::theme::playlists_artwork_overlay(),
-        settings.playlists_artwork_overlay,
-        "playlists_artwork_overlay not mirrored (missing set_playlists_artwork_overlay)"
     );
     assert_eq!(
         crate::theme::artwork_column_mode(),
@@ -528,11 +406,6 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         "theater_cover_fit not mirrored (missing set_theater_cover_fit)"
     );
     assert_eq!(
-        crate::theme::cover_extend_edges(),
-        settings.cover_extend_edges,
-        "cover_extend_edges not mirrored (missing set_cover_extend_edges)"
-    );
-    assert_eq!(
         crate::theme::artwork_column_width_pct(),
         settings.artwork_column_width_pct,
         "artwork_column_width_pct not mirrored (missing set_artwork_column_width_pct)"
@@ -554,28 +427,14 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_nav_display_mode(prior_nav_display_mode);
     crate::theme::set_strip_or_mini(prior_track_info_display);
     crate::theme::set_slot_row_height(prior_slot_row_height);
-    crate::theme::set_opacity_gradient(prior_opacity_gradient);
-    crate::theme::set_slot_text_links(prior_slot_text_links);
-    crate::theme::set_horizontal_volume(prior_horizontal_volume);
     crate::theme::set_font_family(prior_font_family);
-    crate::theme::set_strip_show_title(prior_strip_show_title);
-    crate::theme::set_strip_show_artist(prior_strip_show_artist);
-    crate::theme::set_strip_show_album(prior_strip_show_album);
-    crate::theme::set_strip_show_format_info(prior_strip_show_format_info);
-    crate::theme::set_strip_merged_mode(prior_strip_merged_mode);
     crate::theme::set_strip_click_action(prior_strip_click_action);
-    crate::theme::set_strip_show_labels(prior_strip_show_labels);
     crate::theme::set_strip_separator(prior_strip_separator);
-    crate::theme::set_albums_artwork_overlay(prior_albums_overlay);
-    crate::theme::set_artists_artwork_overlay(prior_artists_overlay);
-    crate::theme::set_songs_artwork_overlay(prior_songs_overlay);
-    crate::theme::set_playlists_artwork_overlay(prior_playlists_overlay);
     crate::theme::set_artwork_column_mode(prior_artwork_column_mode);
     crate::theme::set_artwork_column_stretch_fit(prior_artwork_column_stretch_fit);
     crate::theme::set_artwork_cover(prior_artwork_cover);
     crate::theme::set_cover_pane_fit(prior_cover_pane_fit);
     crate::theme::set_theater_cover_fit(prior_theater_cover_fit);
-    crate::theme::set_cover_extend_edges(prior_cover_extend_edges);
     crate::theme::set_artwork_column_width_pct(prior_artwork_column_width_pct);
     crate::theme::set_artwork_auto_max_pct(prior_artwork_auto_max_pct);
     crate::theme::set_artwork_vertical_height_pct(prior_artwork_vertical_height_pct);
@@ -1462,36 +1321,62 @@ fn show_album_artists_only_loads_the_artists_again() {
     let mut app = test_app();
     let sent = ready(app.dispatch_settings_side_effect(SettingsSideEffect::LoadArtists));
     assert_eq!(loaded(&sent), [crate::View::Artists], "{sent:?}");
+    assert!(app.toast.toasts.is_empty(), "the switch itself says enough");
 }
 
-/// Neighbouring switches get different values here: a line that reads its
-/// neighbour's goes unseen while they all agree.
-#[test]
-fn each_views_overlay_switch_loads_its_own_value() {
-    use crate::theme::{
-        albums_artwork_overlay, artists_artwork_overlay, playlists_artwork_overlay,
-        songs_artwork_overlay,
+/// Every look setting that is on or off, with the function the views read it
+/// through.
+macro_rules! look_switches {
+    ($($field:ident => $shown:ident),* $(,)?) => {
+        const LOOK_SWITCHES: &[(&str, fn(&mut LivePlayerSettings, bool), fn() -> bool)] = &[
+            $((
+                stringify!($field),
+                |settings, on| settings.$field = on,
+                crate::theme::$shown,
+            ),)*
+        ];
     };
+}
+
+look_switches! {
+    opacity_gradient => is_opacity_gradient,
+    slot_text_links => is_slot_text_links,
+    horizontal_volume => is_horizontal_volume,
+    autohide_toolbar => is_autohide_toolbar,
+    autohide_toolbar_grip => is_autohide_toolbar_grip,
+    mini_player_show_volume => mini_player_show_volume,
+    mini_player_show_modes => mini_player_show_modes,
+    mini_player_show_artwork => mini_player_show_artwork,
+    strip_show_title => strip_show_title,
+    strip_show_artist => strip_show_artist,
+    strip_show_album => strip_show_album,
+    strip_show_format_info => strip_show_format_info,
+    strip_merged_mode => strip_merged_mode,
+    strip_show_labels => strip_show_labels,
+    albums_artwork_overlay => albums_artwork_overlay,
+    artists_artwork_overlay => artists_artwork_overlay,
+    songs_artwork_overlay => songs_artwork_overlay,
+    playlists_artwork_overlay => playlists_artwork_overlay,
+    cover_extend_edges => cover_extend_edges,
+}
+
+/// One switch differs from all the others at a time: a line that reads its
+/// neighbour's value goes unseen while the two agree.
+#[test]
+fn each_look_switch_loads_its_own_value() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let shipped = nokkvi_data::services::settings_tables::shipped_live_settings;
     let mut app = test_app();
     for on in [true, false] {
-        for only in 0..4 {
-            let of = |view| if view == only { on } else { !on };
-            let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-                albums_artwork_overlay: of(0),
-                artists_artwork_overlay: of(1),
-                songs_artwork_overlay: of(2),
-                playlists_artwork_overlay: of(3),
-                ..shipped()
-            });
-            let shown = [
-                albums_artwork_overlay(),
-                artists_artwork_overlay(),
-                songs_artwork_overlay(),
-                playlists_artwork_overlay(),
-            ];
-            assert_eq!(shown, [of(0), of(1), of(2), of(3)]);
+        for (only, _, _) in LOOK_SWITCHES {
+            let mut settings = shipped();
+            for (name, set, _) in LOOK_SWITCHES {
+                set(&mut settings, (name == only) == on);
+            }
+            let _ = app.handle_player_settings_loaded(settings);
+            for (name, _, shown) in LOOK_SWITCHES {
+                assert_eq!(shown(), (name == only) == on, "{name}, {only} alone {on}");
+            }
         }
     }
     let _ = app.handle_player_settings_loaded(shipped());
