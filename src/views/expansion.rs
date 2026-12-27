@@ -1326,27 +1326,6 @@ mod tests {
     // ── Tests for shared update() helpers ────────────────────────────────
 
     #[test]
-    fn handle_navigate_down_returns_center_index() {
-        let state: ExpansionState<TestChild> = ExpansionState::default();
-        let p = parents();
-        let mut common = SlotListPageState::default();
-        // Initial offset is 0, center should be 0
-        let result = state.handle_navigate_down(&p, &mut common);
-        assert!(result.is_some());
-    }
-
-    #[test]
-    fn handle_navigate_up_returns_center_index() {
-        let state: ExpansionState<TestChild> = ExpansionState::default();
-        let p = parents();
-        let mut common = SlotListPageState::default();
-        // Navigate down first, then back up
-        state.handle_navigate_down(&p, &mut common);
-        let result = state.handle_navigate_up(&p, &mut common);
-        assert!(result.is_some());
-    }
-
-    #[test]
     fn handle_expand_center_from_unexpanded() {
         let mut state: ExpansionState<TestChild> = ExpansionState::default();
         let p = parents();

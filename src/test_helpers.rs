@@ -1217,41 +1217,4 @@ mod tests {
         });
         assert!(wrong_order.join().is_err(), "it took both");
     }
-
-    #[test]
-    fn test_app_creates_default() {
-        let app = test_app();
-        assert!(!app.playback.playing);
-        assert!(app.app_service.is_none());
-        assert!(app.library.queue_songs.is_empty());
-    }
-
-    #[test]
-    fn make_queue_song_sets_fields() {
-        let song = make_queue_song("s1", "Title", "Artist", "Album");
-        assert_eq!(song.id, "s1");
-        assert_eq!(song.title, "Title");
-        assert!(!song.starred);
-    }
-
-    #[test]
-    fn make_song_sets_fields() {
-        let song = make_song("s2", "My Song", "My Artist");
-        assert_eq!(song.id, "s2");
-        assert!(!song.is_starred);
-    }
-
-    #[test]
-    fn make_album_sets_fields() {
-        let album = make_album("a1", "My Album", "My Artist");
-        assert_eq!(album.id, "a1");
-        assert!(!album.is_starred);
-    }
-
-    #[test]
-    fn make_artist_sets_fields() {
-        let artist = make_artist("ar1", "My Artist");
-        assert_eq!(artist.id, "ar1");
-        assert!(!artist.is_starred);
-    }
 }

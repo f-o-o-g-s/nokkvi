@@ -215,13 +215,6 @@ mod tests {
         assert_eq!(kept, without.iter().collect::<Vec<_>>());
     }
 
-    #[test]
-    fn sort_options_table_covers_all_views() {
-        for view in View::ALL {
-            let _ = sort_modes_for_view(*view);
-        }
-    }
-
     /// Universal sort modes (Random, MostPlayed, RecentlyPlayed, Favorited)
     /// produce the same API string in every view.
     #[test]

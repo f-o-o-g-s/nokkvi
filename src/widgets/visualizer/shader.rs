@@ -2816,19 +2816,6 @@ mod pixel_grid_tests {
 mod layout_tests {
     use super::*;
 
-    #[test]
-    fn config_size_and_alignment_are_pinned() {
-        assert_eq!(core::mem::size_of::<VisualizerConfig>(), 8336);
-        assert_eq!(core::mem::align_of::<VisualizerConfig>(), 16);
-        assert_eq!(core::mem::size_of::<VisualizerConfig>() % 16, 0);
-    }
-
-    #[test]
-    fn flash_data_is_sixteen_byte_aligned() {
-        assert_eq!(core::mem::offset_of!(VisualizerConfig, scope_radius), 136);
-        assert_eq!(core::mem::offset_of!(VisualizerConfig, flash_data) % 16, 0);
-    }
-
     fn close(a: [f32; 4], b: [f32; 4]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3)
     }

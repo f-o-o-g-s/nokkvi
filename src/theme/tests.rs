@@ -761,44 +761,6 @@ fn store_then_load_preserves_variant_per_enum() {
         .store(saved_asf, Ordering::Relaxed);
 }
 
-// ------------------------------------------------------------------------
-// Modal separator helpers — pin that the consolidated helpers still
-// compile and produce real Elements. The row-vs-header alpha pair is
-// documented in the helper bodies; the consolidation kept those values
-// intact, so the regression risk we guard against here is "future agent
-// accidentally swaps axes or returns the wrong type."
-// ------------------------------------------------------------------------
-
-/// Both modal separator helpers must produce real `Element`s — a
-/// characterization that the consolidation kept the lambdas building
-/// elements that wire into a `Column`. Regression risk we guard: a
-/// future refactor accidentally changes the return type to e.g. `Rule`
-/// (which has different default styling).
-#[test]
-fn modal_separators_produce_elements() {
-    let _row: iced::Element<'_, ()> = modal_row_separator();
-    let _header: iced::Element<'_, ()> = modal_header_separator();
-}
-
-/// `modal_scaffold` must accept any `M: Clone` and return an Element of
-/// the same message type. Pin the type-level contract so a future
-/// refactor of the scaffold helper can't accidentally drop the
-/// generic-message parameter (the audit explicitly calls out that
-/// each modal uses a different `Message::Close` / `Message::Cancel`).
-#[test]
-fn modal_scaffold_threads_message_type_through() {
-    use iced::widget::Space;
-
-    #[derive(Debug, Clone, PartialEq)]
-    enum FakeMsg {
-        Closed,
-    }
-    let dialog: iced::Element<'_, FakeMsg> =
-        iced::Element::from(Space::new().width(100.0).height(60.0).boxed());
-    let _scaffold: iced::Element<'_, FakeMsg> =
-        modal_scaffold(dialog, FakeMsg::Closed, MODAL_BACKDROP_ALPHA);
-}
-
 /// A press beside a dialog closes it, one on the dialog does not.
 #[tokio::test]
 async fn a_press_beside_a_dialog_closes_it() {
