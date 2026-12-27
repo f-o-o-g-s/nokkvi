@@ -9,10 +9,9 @@
 //!   pair can trigger.
 //! - `compute_queue_drop_slot` reads the queue's hovered slot directly —
 //!   no `cursor_y` argument, no chrome math, no slot-count divergence.
-//!   It additionally rejects payloads whose `items_len` no longer matches
-//!   the live queue length, so a mid-drag mutation (consume auto-advance,
-//!   SSE library refresh) cancels the drop instead of dropping at a stale
-//!   index.
+//!   The row it names is looked up in the live queue, so a queue that changed
+//!   mid-drag (consume auto-advance, SSE library refresh) still takes the
+//!   drop, and one that no longer has the row refuses it.
 //! - `handle_cross_pane_drag_pressed` reads the active browser view's
 //!   hovered slot — the press at the "wrong-track-dragged" scenario from
 //!   the math-fix branch is now structurally unreachable because the
@@ -37,12 +36,16 @@
 //!    slot's index inside the slot list's own coordinate space (see
 //!    `slot_list_view_with_drag`), so the constant doesn't exist.
 
+use iced::Point;
+
 use crate::{
+    app_message::{CrossPaneDragMessage, Message},
     test_helpers::{
         albums_indexed, artists_indexed, expand_albums_with, expand_artists_with,
         expand_genres_with, genres_indexed, make_album, make_queue_song, make_song,
         press_held_back, seed_albums, seed_artists, seed_genres, test_app,
     },
+    test_session::Session,
     views,
     widgets::{HoveredSlot, SlotListPageMessage},
 };
@@ -153,23 +156,23 @@ fn hover_exit_clears_only_if_payload_matches() {
     assert_eq!(app.queue_page.common.slot_list.hovered_slot, None);
 }
 
+/// The row under the pointer is where a drop lands, wherever the list is
+/// scrolled and whatever the window's size and the stored row count are: each
+/// of those once put the drop several rows off.
 #[test]
 fn compute_queue_drop_slot_returns_hovered_item_index() {
-    // The fundamental contract: `compute_queue_drop_slot` IS just a
-    // structural read of `queue_page.common.slot_list.hovered_slot`. No
-    // cursor coordinate. No chrome math. The item index baked into the
-    // hover payload at render time IS the insertion index.
     let mut app = test_app();
     populate_queue(&mut app, 50);
     let hover = queue_hover(&app, 6, 27);
     app.queue_page.common.slot_list.hovered_slot = Some(hover);
+    assert_eq!(app.compute_queue_drop_slot(), Some(27));
 
-    assert_eq!(
-        app.compute_queue_drop_slot(),
-        Some(27),
-        "drop slot must echo the hovered item index — structural read, \
-         no derivation"
-    );
+    app.queue_page.common.slot_list.viewport_offset = 18;
+    assert_eq!(app.compute_queue_drop_slot(), Some(27), "scrolled");
+    app.queue_page.common.slot_list.slot_count = 5;
+    assert_eq!(app.compute_queue_drop_slot(), Some(27), "a stale row count");
+    (app.window.width, app.window.height) = (600.0, 400.0);
+    assert_eq!(app.compute_queue_drop_slot(), Some(27), "a small window");
 }
 
 #[test]
@@ -202,94 +205,6 @@ fn compute_queue_drop_slot_none_when_no_hover() {
         None,
         "no hovered queue slot must yield no drop target — drag is then \
          cancelled rather than appended (no chrome heuristic to fill in)"
-    );
-}
-
-#[test]
-fn compute_queue_drop_slot_is_unaffected_by_window_resize() {
-    // The bug class the math fix patched: any change in chrome
-    // (artwork mode, nav layout, edit bar, select header, window size)
-    // shifted `slot_list_start_y` and broke cursor → slot mapping.
-    //
-    // Structurally, none of those inputs feed `compute_queue_drop_slot`
-    // now: it only reads `hovered_slot`. Resizing the window from
-    // 1920×1080 down to a 600×400 portrait — the same scenario the math
-    // fix had to handle with vertical-artwork chrome compensation — must
-    // not change the result for a fixed hover payload.
-    let mut app = test_app();
-    populate_queue(&mut app, 100);
-    let hover = queue_hover(&app, 2, 42);
-    app.queue_page.common.slot_list.hovered_slot = Some(hover);
-
-    app.window.width = 1920.0;
-    app.window.height = 1080.0;
-    let wide = app.compute_queue_drop_slot();
-
-    app.window.width = 600.0;
-    app.window.height = 400.0;
-    let narrow = app.compute_queue_drop_slot();
-
-    assert_eq!(wide, Some(42));
-    assert_eq!(
-        narrow, wide,
-        "chrome / window-size variation must not perturb the drop slot — \
-         the value flows from the hover payload only"
-    );
-}
-
-#[test]
-fn compute_queue_drop_slot_is_unaffected_by_viewport_offset() {
-    // Bug 2 from the math-fix commit: forward (cursor→slot) and
-    // back-projection (item→slot) used different `effective_center` at
-    // any `viewport_offset > 0`, putting the drop line several slots
-    // away from the cursor.
-    //
-    // Structurally, `item_index` is baked into the hover payload at the
-    // moment `build_slot_list_slots` rendered the slot — using the same
-    // `effective_center` the slot got. The two computations can no
-    // longer disagree. Verify by hovering an item far past where the
-    // viewport starts and asserting we get the baked index back.
-    let mut app = test_app();
-    populate_queue(&mut app, 13_500);
-    app.queue_page.common.slot_list.viewport_offset = 5_000;
-    let hover = queue_hover(&app, 4, 5_001);
-    app.queue_page.common.slot_list.hovered_slot = Some(hover);
-
-    assert_eq!(
-        app.compute_queue_drop_slot(),
-        Some(5_001),
-        "scrolled viewport must NOT reapply effective_center — the hover \
-         payload was built with the correct value already"
-    );
-}
-
-#[test]
-fn compute_queue_drop_slot_ignores_stale_stored_slot_count() {
-    // Bug 2's stored-vs-inline slot_count divergence concretely: in
-    // Auto-vertical-artwork split-view, `resync_slot_counts` used to write a
-    // slot_count based on the full content-pane width, while the queue
-    // pane renders against `content_pane_width * 0.55`. At certain
-    // aspect ratios the two diverged (live 13, stored 5 in the user-
-    // reported case). The resync now sizes the queue at its pane width
-    // (`queue_resync_parity` in `tests/window.rs`); this test pins that the
-    // cross-pane drop never depended on the stored count at all.
-    //
-    // Structurally, `compute_queue_drop_slot` never calls
-    // `slot_to_item_index` — it reads the item index straight from a
-    // payload baked with the inline (correct) value. Stash a deliberately
-    // stale `slot_count = 5` and verify the drop slot is unchanged.
-    let mut app = test_app();
-    populate_queue(&mut app, 20);
-    app.queue_page.common.slot_list.viewport_offset = 18;
-    app.queue_page.common.slot_list.slot_count = 5; // stale on purpose
-    let hover = queue_hover(&app, 12, 17);
-    app.queue_page.common.slot_list.hovered_slot = Some(hover);
-
-    assert_eq!(
-        app.compute_queue_drop_slot(),
-        Some(17),
-        "stored slot_count value MUST NOT enter the calculation — the \
-         hover payload's item_index is authoritative"
     );
 }
 
@@ -370,18 +285,6 @@ fn compute_queue_drop_slot_none_when_hovered_index_out_of_range_mid_drag() {
         "a hovered index that no longer addresses a live row is \
          unresolvable and must yield None"
     );
-}
-
-#[test]
-fn compute_queue_drop_slot_accepts_payload_when_queue_unchanged() {
-    // Pair to the resolution tests: when nothing mutates, the hovered row
-    // resolves to its own (identical) full index.
-    let mut app = test_app();
-    populate_queue(&mut app, 20);
-    let hover = queue_hover(&app, 4, 12);
-    app.queue_page.common.slot_list.hovered_slot = Some(hover);
-
-    assert_eq!(app.compute_queue_drop_slot(), Some(12));
 }
 
 #[test]
@@ -669,6 +572,91 @@ fn press_no_op_with_ctrl_or_shift_modifier() {
     app.window.keyboard_modifiers = iced::keyboard::Modifiers::SHIFT;
     let _ = app.handle_cross_pane_drag_pressed();
     assert_eq!(app.cross_pane_drag.pressed_item, None);
+}
+
+// ============================================================================
+// The whole gesture: press, move, release
+// ============================================================================
+
+/// Songs s0 to s9 in the browsing panel, the pointer on row `row`, and songs
+/// s0 to s2 in the queue.
+fn songs_beside_the_queue(row: usize) -> Session {
+    let mut session = Session::start();
+    session.queue(3, 0);
+    let app = &mut session.app;
+    app.current_view = crate::View::Queue;
+    app.library
+        .songs
+        .set_from_vec(crate::test_helpers::songs_indexed(10));
+    open_browsing_panel(app, views::BrowsingView::Songs);
+    app.songs_page.common.slot_list.hovered_slot = Some(songs_hover(app, row, row));
+    session
+}
+
+fn drag(session: &mut Session, message: CrossPaneDragMessage) {
+    session.follow(Message::CrossPaneDrag(message));
+}
+
+/// A song dragged without a tick goes alone: the ticked ones stay behind and
+/// lose their ticks. A ticked one takes them all along.
+#[test]
+fn a_drag_takes_the_pressed_song_or_the_ticked_ones_it_is_part_of() {
+    for (pressed, queued) in [
+        (9, vec!["s0", "s9", "s1", "s2"]),
+        (4, vec!["s0", "s4", "s5", "s1", "s2"]),
+    ] {
+        let mut session = songs_beside_the_queue(pressed);
+        let ticks = &mut session.app.songs_page.common.slot_list.selected_indices;
+        ticks.extend([4, 5]);
+
+        drag(&mut session, CrossPaneDragMessage::Pressed);
+        drag(
+            &mut session,
+            CrossPaneDragMessage::Moved(Point::new(200.0, 0.0)),
+        );
+        let count = session.app.cross_pane_drag.selection_count;
+        assert_eq!(count, queued.len() - 3, "the count on the drag's label");
+        let over = queue_hover(&session.app, 1, 1);
+        session.app.queue_page.common.slot_list.hovered_slot = Some(over);
+        drag(&mut session, CrossPaneDragMessage::Released);
+
+        assert_eq!(session.queued(), queued, "row {pressed} was dragged");
+    }
+}
+
+/// A click with a shaky hand is a click.
+#[test]
+fn a_press_that_moves_a_little_starts_no_drag() {
+    let mut session = songs_beside_the_queue(4);
+    drag(&mut session, CrossPaneDragMessage::Pressed);
+    drag(
+        &mut session,
+        CrossPaneDragMessage::Moved(Point::new(2.0, 3.0)),
+    );
+    assert!(session.app.cross_pane_drag.active.is_none());
+    assert!(
+        session
+            .app
+            .songs_page
+            .common
+            .slot_list
+            .selected_indices
+            .is_empty()
+    );
+    drag(
+        &mut session,
+        CrossPaneDragMessage::Moved(Point::new(4.0, 6.0)),
+    );
+    assert!(session.app.cross_pane_drag.active.is_some());
+}
+
+/// The lists wait behind Theater Mode, their last hovered row with them.
+#[test]
+fn a_press_in_theater_mode_picks_up_no_hidden_row() {
+    let mut session = songs_beside_the_queue(4);
+    session.app.theater.active = true;
+    drag(&mut session, CrossPaneDragMessage::Pressed);
+    assert_eq!(session.app.cross_pane_drag.pressed_item, None);
 }
 
 // --- Editor drop-target resolution (empty-playlist drop bug) ---------------
