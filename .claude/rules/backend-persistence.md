@@ -4,7 +4,8 @@ paths:
   - "data/src/{accounts,credentials}.rs"
   - "data/src/backend/auth.rs"
   - "data/src/services/api/{players,transcodings}.rs"
-  - "data/src/types/player_override.rs"
+  - "data/src/types/{player_override,saved_names}.rs"
+  - "data/src/services/testdata/{saved_names.toml,user_settings.golden.json}"
 ---
 
 # Backend: Persistence, Sessions and Credentials
@@ -16,6 +17,13 @@ config.toml and the theme files: backend-settings.md. The queue's blobs and thei
 - Generic key/value: `save` / `load` (JSON), `save_binary` / `load_binary` (bincode), `load_raw` / `write_batch` to move blobs between keys in one transaction, `transact(|txn| …)` for a read-then-write that must not go stale (redb runs one write transaction at a time).
 - **A session's handle retires** (one open handle per run: CLAUDE.md): `reset_session_state` calls `retire()` on the session's `session_view()` as its last step, after which every write through it fails. The queue and the settings are whole blobs under fixed keys, so a save from a task that outlived its session (an iced task holding the old backend, which the TaskManager drain cannot reach) would otherwise land under the next account's keys. Anything that writes after its session ended takes its own `session_view()` (the logout's key revoke) or the launch's handle (the saved accounts).
 - **A blob that can't be read is copied before anything is saved over it** (`services/unreadable.rs`: `set_aside`, one write that also stores the sentence the next login that stands toasts, `LoginSuccess::unreadable`; the queue per owner, `slots::set_aside_unreadable`). A copy that fails leaves the original alone. `user_settings` is then read value by value (`readable_part`), because a newer nokkvi's mode, sort or hotkey name fails the whole blob, and the volume and default playlist live nowhere else.
+
+## Frozen names
+
+A round trip reads with the table it wrote with, so it can't see a renamed word. These are held against literal copies, and the one that fails says what to do:
+
+- **The words users save** (`testdata/saved_names.toml`, read by `types/saved_names.rs`): each line is `saved_word = "RustVariant"`. A new item adds its line. A Rust variant renamed on its own changes the right-hand side. A changed word keeps the old line, teaches the reader the old word, and adds a line for the new one. Rule operators are Navidrome's words, so they change only when the server's do.
+- **The names inside app.redb**: its table and encodings (`the_file_keeps_its_table_and_its_encodings`), the keys and the separator (`storage_keys.rs`'s tests), the account records (`the_saved_account_records_of_an_older_app_redb_still_read`) and the `user_settings` blob (`a_saved_blob_keeps_its_sorts_and_hotkeys`). Every app.redb out there has the old name, so write the migration that reads it first, keep the old bytes in the test, and pin the new name beside them. A field that is only added goes into the golden copy, with a serde default for the files that lack it.
 
 ## Sessions and credentials (`credentials.rs`, `accounts.rs`)
 
