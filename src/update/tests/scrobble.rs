@@ -291,9 +291,11 @@ fn a_failure_for_the_play_before_leaves_the_new_plays_guard_up() {
 }
 
 /// An accepted scrobble for a play already left still counted on the server,
-/// so what follows a confirmed play (here the rating reminder) follows it.
+/// so what follows a confirmed play (the lists' play count, the rating
+/// reminder) follows it.
 #[test]
 fn an_accepted_play_already_left_still_counts_locally() {
+    use crate::app_message::{HotkeyMessage, Message};
     let mut app = test_app();
     app.settings.rating_reminder_enabled = true;
     app.library.queue_songs = vec![make_queue_song("a", "Title", "Artist", "Album")].into();
@@ -303,8 +305,12 @@ fn an_accepted_play_already_left_still_counts_locally() {
     app.scrobble
         .reset_for_new_song(Some("b".to_string()), 0.0, 200);
 
-    let _ = app.handle_scrobble_submission_result(play_before, Ok(app.scrobbled_song("a".into())));
+    let sent = crate::test_session::ready(
+        app.handle_scrobble_submission_result(play_before, Ok(app.scrobbled_song("a".into()))),
+    );
 
+    let counted = |m: &Message| matches!(m, Message::Hotkey(HotkeyMessage::SongPlayCountIncremented(id)) if id == "a");
+    assert!(sent.iter().any(counted), "{sent:?}");
     assert_eq!(app.last_reminded_song_id.as_deref(), Some("a"));
 }
 
@@ -842,7 +848,8 @@ fn confirmed_scrobble_refreshes_the_lists_it_changed() {
 /// A failed submission changed nothing on the server, so nothing reloads.
 #[test]
 fn failed_scrobble_refreshes_nothing() {
-    let mut app = test_app();
+    // Signed in: on the login screen no list reloads anyway.
+    let mut app = home_app();
     seed_albums(&mut app, vec![make_album("a0", "Album 0", "Artist")]);
     seed_songs(&mut app, vec![make_song("s0", "Song 0", "Artist")]);
     app.scrobble.submission_in_flight = true;
@@ -1039,4 +1046,6 @@ fn a_short_song_heard_to_its_end_is_submitted_when_a_long_one_follows() {
             if song_id == "short")
     };
     assert!(sent.iter().any(submitted), "{sent:?}");
+    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("long"));
+    assert_eq!(app.scrobble.current_song_duration, 360);
 }

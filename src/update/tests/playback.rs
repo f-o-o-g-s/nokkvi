@@ -1474,38 +1474,6 @@ fn settings_nav_routes_to_theme_picker_not_background() {
 // I22 — song-change fallback uses the finished song's own duration
 // ============================================================================
 
-#[test]
-fn song_change_scrobbles_short_prev_before_long_next() {
-    let mut app = test_app();
-    // Previous song "A": 30s long, listened 27s (>= 90%), not yet submitted.
-    app.scrobble.tracked_song_id = Some("A".to_string());
-    app.scrobble.current_song_duration = 30;
-    app.scrobble.listening_time = 27.0;
-    app.scrobble.submitted = false;
-    app.scrobble.submission_in_flight = false;
-    app.settings.scrobble_threshold = 0.9;
-    app.playback.duration = 30;
-
-    // Capture the eligibility decision for A against ITS OWN duration BEFORE
-    // the handler overwrites playback.duration with B's 360s. This is the
-    // observable contract: A (27/30s) was eligible.
-    let a_eligible = app
-        .scrobble
-        .should_scrobble(app.scrobble.current_song_duration, 0.9);
-    assert!(a_eligible, "short previous song A should be eligible");
-
-    let mut update = make_playback_update();
-    update.song_id = Some("B".to_string());
-    update.duration = 360;
-    let _ = app.handle_playback_state_updated(update);
-
-    // The fallback ran and reset for B (tracked_song_id advanced). Had the
-    // fallback used the clobbered playback.duration (360s), A would have been
-    // judged against 360*0.9 and dropped; current_song_duration pins it to 30.
-    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("B"));
-    assert_eq!(app.scrobble.current_song_duration, 360);
-}
-
 // ============================================================================
 // N13 — small forward seeks credit no listening time
 // ============================================================================

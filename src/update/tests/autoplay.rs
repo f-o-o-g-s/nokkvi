@@ -564,16 +564,6 @@ fn a_moved_ran_out_count_marks_the_resume_and_asks_at_once() {
 }
 
 #[test]
-fn a_run_out_with_a_fill_in_flight_keeps_that_fill() {
-    let mut app = autoplay_app();
-    let _ = app.handle_playback_state_updated(make_playback_update());
-    app.autoplay.in_flight = true;
-    let _ = app.handle_playback_state_updated(ran_out_tick(1));
-    assert!(app.autoplay.resume_pending);
-    assert!(app.autoplay.in_flight);
-}
-
-#[test]
 fn a_run_out_while_off_or_under_repeat_marks_nothing() {
     let mut app = test_app();
     let _ = app.handle_playback_state_updated(make_playback_update());
@@ -753,8 +743,8 @@ fn a_batch_that_lands_after_the_run_out_plays() {
     assert_eq!(session.streamed(), ["s1"]);
 }
 
-/// `a_run_out_with_a_fill_in_flight_keeps_that_fill` sees the flags; this
-/// counts the asks.
+/// A batch already on its way is the one that plays on: the queue's end marks
+/// the resume and asks for no second batch.
 #[test]
 fn a_run_out_asks_for_one_batch_at_a_time() {
     use crate::app_message::{Message, PlaybackMessage};
@@ -771,4 +761,6 @@ fn a_run_out_asks_for_one_batch_at_a_time() {
     };
     assert_eq!(asks(1, false), 1, "nothing is out");
     assert_eq!(asks(2, true), 0, "one is out already");
+    assert!(session.app.autoplay.resume_pending);
+    assert!(session.app.autoplay.in_flight);
 }

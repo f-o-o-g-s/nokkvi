@@ -781,27 +781,24 @@ fn sort_queue_ascending_then_descending_inverts() {
 // Fix shape: `QueueAction::RemoveFromQueue` carries `Vec<u64>` of per-row
 // `entry_id`s — distinct even when two rows share a song_id, so right-click
 // removal targets one row instead of every duplicate. The optimistic local
-// removal echoes the same `entry_id` set; `handle_queue_loaded` /
-// `apply_queue_sort` clear `selected_indices`.
+// removal echoes the same `entry_id` set; `handle_queue_loaded` puts each tick
+// back on its own song, and `apply_queue_sort` clears `selected_indices`.
 
+/// A tick goes back on its own song after a reload
+/// (`queue_list::ticks_stay_on_their_songs_through_a_song_change`); with that
+/// song gone it must not land on the one now in its place.
 #[test]
-fn handle_queue_loaded_clears_selected_indices() {
+fn a_replaced_queue_takes_no_ticks_over() {
+    let songs = |ids: [&str; 3]| ids.map(|id| make_queue_song(id, id, "Artist", "Album"));
     let mut app = test_app();
-    // User had multi-selected before the backend pushed a queue update.
+    app.library.queue_songs = songs(["x", "y", "z"]).to_vec().into();
     app.queue_page.common.slot_list.selected_indices.insert(0);
     app.queue_page.common.slot_list.selected_indices.insert(2);
 
-    let new_songs = vec![
-        make_queue_song("a", "A", "Artist", "Album"),
-        make_queue_song("b", "B", "Artist", "Album"),
-        make_queue_song("c", "C", "Artist", "Album"),
-    ];
-    let _ = app.handle_queue_loaded(Ok(new_songs));
+    let _ = app.handle_queue_loaded(Ok(songs(["a", "b", "c"]).to_vec()));
 
-    assert!(
-        app.queue_page.common.slot_list.selected_indices.is_empty(),
-        "selected_indices must clear on queue reload — stale indices point at different songs after refresh"
-    );
+    let ticks = &app.queue_page.common.slot_list.selected_indices;
+    assert!(ticks.is_empty(), "{ticks:?}");
 }
 
 #[test]
@@ -2932,20 +2929,28 @@ fn sort_order_toggle_under_search_recenters_on_filtered_position() {
 
 #[test]
 fn play_song_under_search_indexes_filtered_rows() {
-    use crate::views::{QueueMessage, queue::QueueContextEntry};
+    use crate::{
+        app_message::Message,
+        views::{QueueMessage, queue::QueueContextEntry},
+    };
 
-    let mut app = app_with_beta_queue();
-    app.queue_page.common.search_query = "beta".to_string();
+    let play = |row| {
+        Message::Queue(QueueMessage::ContextMenuAction(
+            row,
+            QueueContextEntry::Play,
+        ))
+    };
+    let mut session = crate::test_session::Session::start();
+    session.queue(13, 0);
+    session.app.queue_page.common.search_query = "song 1".to_owned();
 
-    // Filtered row 2 doesn't exist (the search keeps two rows), though full
-    // row 2 does: nothing plays.
-    let _ = app.handle_queue(QueueMessage::ContextMenuAction(2, QueueContextEntry::Play));
-    assert!(!app.suppress_next_auto_center);
+    // The search keeps Song 1, 10, 11 and 12: there is no row 5, though the
+    // whole queue has one.
+    session.send(play(5));
+    assert!(session.streamed().is_empty(), "{:?}", session.streamed());
 
-    // Filtered row 1 exists: the play path runs (it suppresses the
-    // auto-center for the track change it starts).
-    let _ = app.handle_queue(QueueMessage::ContextMenuAction(1, QueueContextEntry::Play));
-    assert!(app.suppress_next_auto_center);
+    session.send(play(1));
+    assert_eq!(session.streamed(), ["s10"]);
 }
 
 /// The artwork tail prefetches the rows the view shows. With a real shell and

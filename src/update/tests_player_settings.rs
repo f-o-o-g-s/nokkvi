@@ -2,9 +2,7 @@
 //!
 //! Pins the shape of the player-settings consolidation: the 18 persisted
 //! fields that previously hung loose on `Nokkvi` now live inside the
-//! `settings: LivePlayerSettings` substruct. UI-runtime flags (e.g.
-//! `start_view_applied`, `pending_expand`) stay loose on `Nokkvi` and
-//! must remain directly accessible.
+//! `settings: LivePlayerSettings` substruct.
 //!
 //! Also pins the EQ-modal sibling pattern: `eq_modal: EqModalState`
 //! is a peer of `info_modal` / `about_modal`, replacing the 4 EQ-modal
@@ -168,22 +166,11 @@ fn build_settings_view_data_reads_from_substruct() {
     assert_eq!(data.playback.skip_low_rated.as_ref(), "2 stars and below");
 }
 
+/// The Start View has yet to be opened and the first song change centres the
+/// queue: a leftover here skips one of them at every launch.
 #[test]
-fn ui_runtime_flags_stay_loose_on_nokkvi() {
+fn a_launch_starts_with_nothing_applied_or_pending() {
     let app = test_app();
-
-    // Each of these field accesses is a compile-time pin: removing one
-    // of the loose UI-runtime fields (or accidentally moving it into the
-    // `settings` substruct) will fail to compile here, NOT silently in
-    // a 1500-LOC update handler.
-    let _: bool = app.start_view_applied;
-    let _: bool = app.suppress_next_auto_center;
-    let _: bool = app.pending_expand.center_only;
-    let _: &Option<crate::state::PendingExpand> = &app.pending_expand.target;
-    let _: &Option<crate::state::PendingTopPin> = &app.pending_expand.top_pin;
-    let _: &Option<String> = &app.server_version;
-
-    // Spot-check the defaults so the test does work beyond field access.
     assert!(!app.start_view_applied);
     assert!(!app.suppress_next_auto_center);
     assert!(!app.pending_expand.center_only);

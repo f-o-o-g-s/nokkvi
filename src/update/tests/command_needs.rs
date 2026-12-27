@@ -2,6 +2,7 @@
 //! surface that sends one (an IPC verb, MPRIS, the tray, a key) meets the
 //! same conditions, checked once.
 
+use iced::Task;
 use nokkvi_ipc::{IpcRequest, IpcResponse, PROTOCOL_VERSION};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -390,20 +391,26 @@ const CONTROLS: [Control; 7] = [
     Control::TrayPlayPause,
 ];
 
-fn press(app: &mut Nokkvi, control: Control) {
+/// Press `control`, for what it asks the player.
+fn pressed(app: &mut Nokkvi, control: Control) -> Task<Message> {
+    use super::ipc::verb;
     use crate::{
         app_message::PlaybackMessage,
         services::{mpris::MprisEvent, tray::TrayEvent},
     };
     match control {
-        Control::PlayButton => drop(app.update(Message::Playback(PlaybackMessage::Play))),
-        Control::Toggle => drop(app.update(Message::Playback(PlaybackMessage::TogglePlay))),
-        Control::MprisPlay => drop(app.handle_mpris(MprisEvent::Play)),
-        Control::MprisPlayPause => drop(app.handle_mpris(MprisEvent::PlayPause)),
-        Control::VerbPlay => drop(drive(app, "play")),
-        Control::VerbPlayPause => drop(drive(app, "play-pause")),
-        Control::TrayPlayPause => drop(app.handle_tray(TrayEvent::PlayPause)),
+        Control::PlayButton => app.update(Message::Playback(PlaybackMessage::Play)),
+        Control::Toggle => app.update(Message::Playback(PlaybackMessage::TogglePlay)),
+        Control::MprisPlay => app.handle_mpris(MprisEvent::Play),
+        Control::MprisPlayPause => app.handle_mpris(MprisEvent::PlayPause),
+        Control::VerbPlay => app.update(verb("play", Value::Null)),
+        Control::VerbPlayPause => app.update(verb("play-pause", Value::Null)),
+        Control::TrayPlayPause => app.handle_tray(TrayEvent::PlayPause),
     }
+}
+
+fn press(app: &mut Nokkvi, control: Control) {
+    drop(pressed(app, control));
 }
 
 /// A stopped queue of three songs: the queue's song is row 0, and the
@@ -411,8 +418,6 @@ fn press(app: &mut Nokkvi, control: Control) {
 /// (after a Stop) or nothing played this session.
 fn stopped_queue(held: bool) -> Nokkvi {
     let mut app = home_app();
-    app.main_window_id = Some(iced::window::Id::unique());
-    app.current_view = crate::View::Queue;
     app.library.queue_songs = (0..3)
         .map(|i| {
             let mut song =
@@ -421,16 +426,27 @@ fn stopped_queue(held: bool) -> Nokkvi {
             song
         })
         .collect();
+    stop_over_row_2(&mut app, held);
+    app
+}
+
+/// [`stopped_queue`] for an app that holds the three songs already.
+fn stop_over_row_2(app: &mut Nokkvi, held: bool) {
+    app.main_window_id = Some(iced::window::Id::unique());
+    app.current_view = crate::View::Queue;
     app.scrobble.tracked_song_id = Some("s0".into());
-    app.queue_current.entry_id = Some(0);
+    app.queue_current.entry_id = Some(app.library.queue_songs[0].entry_id);
     drop(
         app.update(Message::Queue(crate::views::QueueMessage::SlotList(
             crate::widgets::SlotListPageMessage::SetOffset(2, iced::keyboard::Modifiers::default()),
         ))),
     );
-    assert_eq!(app.cold_start_entry_id(), Some(2), "row 2 is highlighted");
+    assert_eq!(
+        app.cold_start_entry_id(),
+        Some(app.library.queue_songs[2].entry_id),
+        "row 2 is highlighted"
+    );
     app.playback.engine_loaded = held;
-    app
 }
 
 /// After Stop the Play button, `nokkvi play` and MPRIS Play started the
@@ -439,18 +455,29 @@ fn stopped_queue(held: bool) -> Nokkvi {
 /// call, 2026-12-12).
 #[test]
 fn after_stop_every_control_starts_the_stopped_song() {
+    use crate::{views::QueueMessage, widgets::SlotListPageMessage};
     for control in CONTROLS {
-        let mut app = stopped_queue(true);
-        press(&mut app, control);
+        let mut session = crate::test_session::Session::start();
+        session.queue(3, 0);
+        let click = SlotListPageMessage::ClickPlay(0);
+        session.send(Message::Queue(QueueMessage::SlotList(click)));
+        assert_eq!(session.streamed(), ["s0"], "precondition: s0 played");
+        let asked = session.asked("stream").len();
+        stop_over_row_2(&mut session.app, true);
+
+        session.run(|app| pressed(app, control));
+
         assert!(
-            !app.suppress_next_auto_center,
+            session.asked("stream").len() > asked,
+            "{control:?} started nothing"
+        );
+        assert_eq!(
+            session.streamed(),
+            ["s0"],
             "{control:?} started the highlighted row instead of the stopped song"
         );
-        assert!(
-            app.toast.toasts.is_empty(),
-            "{control:?}: {:?}",
-            app.toast.toasts
-        );
+        let toasts = &session.app.toast.toasts;
+        assert!(toasts.is_empty(), "{control:?}: {toasts:?}");
     }
 }
 

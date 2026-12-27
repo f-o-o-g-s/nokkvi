@@ -137,15 +137,6 @@ fn scrobble_trigger_silent_in_percentage_mode() {
 // --- Rate-change confirmation gate ---------------------------------------------
 
 #[test]
-fn notify_rating_changed_is_safe_noop_when_disabled() {
-    let mut app = test_app();
-    app.settings.rating_change_notification_enabled = false;
-    // No dbus connection in tests; the disabled gate must short-circuit
-    // without touching the (absent) connection handle.
-    app.notify_rating_changed("Song", "Artist", 4);
-}
-
-#[test]
 fn notify_rating_changed_is_safe_noop_without_connection() {
     let mut app = test_app();
     app.settings.rating_change_notification_enabled = true;
@@ -158,15 +149,6 @@ fn notify_rating_changed_is_safe_noop_without_connection() {
 // --- Love-change confirmation gate ---------------------------------------------
 
 #[test]
-fn notify_love_changed_is_safe_noop_when_disabled() {
-    let mut app = test_app();
-    app.settings.love_change_notification_enabled = false;
-    // No dbus connection in tests; the disabled gate must short-circuit
-    // without touching the (absent) connection handle.
-    app.notify_love_changed("Song", "Artist", true);
-}
-
-#[test]
 fn notify_love_changed_is_safe_noop_without_connection() {
     let mut app = test_app();
     app.settings.love_change_notification_enabled = true;
@@ -176,8 +158,8 @@ fn notify_love_changed_is_safe_noop_without_connection() {
     app.notify_love_changed("Song", "Artist", false);
 }
 
-/// The tests above have no notification service to send to. With one: nothing
-/// while the settings are off, as shipped, and the change itself while on.
+/// Nothing while the settings are off, as shipped, and the change itself while
+/// they are on.
 #[test]
 fn a_rating_and_a_love_are_told_only_while_their_settings_are_on() {
     use crate::services::notifications::{NotificationCommand, NotificationConnection};

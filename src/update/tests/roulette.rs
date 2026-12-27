@@ -257,12 +257,10 @@ fn roulette_start_on_queue_preserves_active_playlist_info() {
     );
 }
 
+/// The spin replaces nothing yet: the playlist header goes when the album it
+/// lands on plays.
 #[test]
-fn roulette_start_on_albums_clears_via_settle_path() {
-    // The roulette start itself no longer touches active_playlist_info —
-    // each settle dispatch handles its own context entry. Queue-replacing
-    // views (Albums here) clear the header when the settle's play action
-    // runs, not when the spin begins.
+fn a_spin_on_albums_keeps_the_playlist_header() {
     use crate::state::ActivePlaylistContext;
 
     let mut app = test_app();
@@ -280,11 +278,8 @@ fn roulette_start_on_albums_clears_via_settle_path() {
 
     let _ = app.handle_roulette_message(crate::app_message::RouletteMessage::Start(View::Albums));
 
-    assert!(
-        app.active_playlist_info.is_some(),
-        "roulette start arms the spin; the header is cleared later by the \
-         settle dispatch's play handler, not by handle_roulette_start"
-    );
+    assert!(app.roulette.is_some(), "precondition: it spins");
+    assert!(app.active_playlist_info.is_some());
 }
 
 #[test]

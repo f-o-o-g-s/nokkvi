@@ -1060,8 +1060,10 @@ fn seek_accepts_relative_offsets_and_echoes_the_offset() {
     assert_eq!(resp.data, Some(json!({ "offset": -5.0 })));
 }
 
+/// The reply alone: that no seek goes out is `state::seek`'s
+/// `a_zero_relative_request_dispatches_nothing`.
 #[test]
-fn seek_accepts_a_zero_offset_and_dispatches_nothing() {
+fn a_seek_by_a_zero_offset_is_no_error() {
     for raw in ["+0", "-0"] {
         let resp = drive_with_args("seek", json!({ "position": raw }));
         assert!(
@@ -1151,12 +1153,21 @@ fn volume_accepts_boundary_absolutes() {
 }
 
 #[test]
-fn volume_accepts_delta_strings() {
-    // Default test_app volume is 1.0, so positive deltas clamp; negatives
-    // produce in-range values. Either way the responder must fire ok.
-    for delta in ["+0.05", "-0.05", "+0.5", "-0.5", "+0", "-0"] {
-        let resp = drive_with_args("volume", json!({"value": delta}));
-        assert!(resp.error.is_none(), "{delta}: delta must accept");
+fn volume_echoes_where_a_step_lands() {
+    // Past either end a step stops at the end; it is no error.
+    for (step, echoed) in [
+        ("+0.05", 0.55),
+        ("-0.05", 0.45),
+        ("+0.6", 1.0),
+        ("-0.6", 0.0),
+        ("+0", 0.5),
+        ("-0", 0.5),
+    ] {
+        let mut app = home_app();
+        app.settings.volume = 0.5;
+        let resp = drive_on_with_args(&mut app, "volume", json!({ "value": step }));
+        assert!(resp.error.is_none(), "{step}: {:?}", resp.error);
+        assert_eq!(resp.data, Some(json!({ "volume": echoed })), "{step}");
     }
 }
 
@@ -1205,15 +1216,16 @@ fn volume_rejects_empty_value() {
 
 #[test]
 fn clear_queue_responds_ok_from_any_view() {
-    // `clear-queue` is an `act` verb that bypasses the in-app handler's
-    // queue-view gate. The IPC contract is: responder fires ok with
-    // an {"ok":true} acknowledgement regardless of which view the running
-    // instance is on. The actual backend wipe is exercised by the
-    // playback-handler tests.
-    let resp = drive("clear-queue");
-    assert_eq!(resp.request_id, 7);
-    assert_eq!(resp.data, Some(json!({ "ok": true })));
-    assert!(resp.error.is_none());
+    // The key needs the Queue on screen, the verb does not. That the queue
+    // empties is `the_clear_queue_verb_empties_the_queue_from_any_view`.
+    for view in [crate::View::Queue, crate::View::Albums, crate::View::Radios] {
+        let mut app = home_app();
+        app.current_view = view;
+        let resp = drive_on(&mut app, "clear-queue");
+        assert_eq!(resp.request_id, 7);
+        assert!(resp.error.is_none(), "{view:?}: {:?}", resp.error);
+        assert_eq!(resp.data, Some(json!({ "ok": true })), "{view:?}");
+    }
 }
 
 #[test]
@@ -1447,10 +1459,26 @@ fn drive_rate_with_song(delta: &str) -> IpcResponse {
 }
 
 #[test]
-fn rate_accepts_delta_strings() {
-    for delta in ["+1", "-1", "+2", "-2", "+0", "-0"] {
-        let resp = drive_rate_with_song(delta);
-        assert!(resp.error.is_none(), "{delta}: should accept");
+fn rate_echoes_where_a_step_lands() {
+    // Past either end a step stops at the end; it is no error.
+    for (step, echoed) in [
+        ("+1", 4),
+        ("-1", 2),
+        ("+2", 5),
+        ("-2", 1),
+        ("+3", 5),
+        ("-4", 0),
+        ("+0", 3),
+        ("-0", 3),
+    ] {
+        let mut app = home_app();
+        let mut song = crate::test_helpers::make_queue_song("song-123", "Title", "Artist", "Album");
+        song.rating = Some(3);
+        app.library.queue_songs = vec![song].into();
+        app.scrobble.tracked_song_id = Some("song-123".into());
+        let resp = drive_on_with_args(&mut app, "rate", json!({ "delta": step }));
+        assert!(resp.error.is_none(), "{step}: {:?}", resp.error);
+        assert_eq!(resp.data, Some(json!({ "rating": echoed })), "{step}");
     }
 }
 
@@ -1714,8 +1742,12 @@ fn preset_lock_and_favorite_are_explicit_not_toggles() {
 
 #[test]
 fn preset_refuses_on_login_and_outside_milkdrop_mode() {
-    let resp = drive_with_args("preset", json!({ "action": "next" }));
+    // Everything but the session is there, so nothing else can refuse.
+    let mut login = milkdrop_app();
+    login.screen = crate::Screen::Login;
+    let resp = drive_on_with_args(&mut login, "preset", json!({ "action": "lock" }));
     assert_eq!(resp.error.expect("login refuses").code, "unavailable");
+    assert!(!login.milkdrop.locked);
 
     let mut app = home_app();
     let resp = drive_on_with_args(&mut app, "preset", json!({ "action": "next" }));

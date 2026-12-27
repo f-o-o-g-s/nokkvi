@@ -35,41 +35,6 @@ fn reset_session_state_clears_stranded_within_list_drag() {
 }
 
 #[test]
-fn reset_session_state_clears_artwork_cache() {
-    // `reset_session_state()` calls `navidrome_sse::clear()`; serialize against
-    // the other SSE-slot tests so the shared static cannot race.
-    let _guard = sse_slot_guard();
-    let mut app = test_app();
-
-    // Seed a sentinel into ArtworkState. `loading_large_artwork` is the
-    // cheapest signal — no `image::Handle` construction needed, and the
-    // `Default` impl puts it back to `None` on reset.
-    app.artwork.loading_large_artwork = Some("seed-album-id".into());
-
-    // Sanity: the seed actually landed.
-    assert_eq!(
-        app.artwork.loading_large_artwork.as_deref(),
-        Some("seed-album-id"),
-    );
-
-    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
-
-    assert!(
-        app.artwork.loading_large_artwork.is_none(),
-        "artwork cache leaks across sessions: server-A art could be served \
-         for server-B IDs after re-login",
-    );
-    assert!(
-        app.artwork.album_art.is_empty(),
-        "album_art LRU must be empty after reset",
-    );
-    assert!(
-        app.artwork.large_artwork.is_empty(),
-        "large_artwork LRU must be empty after reset",
-    );
-}
-
-#[test]
 fn navidrome_sse_clear_is_idempotent() {
     let _guard = sse_slot_guard();
     // `clear()` must be safe to call without a prior `register()`, and
@@ -387,8 +352,7 @@ fn a_new_session_or_a_logout_retires_the_open_event_stream() {
     navidrome_sse::clear();
 }
 
-/// `reset_session_state_clears_artwork_cache` seeds the large cover's flag
-/// alone, so the covers themselves could stay for the next account.
+/// The next account can use the same ids for other albums.
 #[test]
 fn a_logout_drops_the_covers() {
     let _guard = sse_slot_guard();
@@ -396,7 +360,9 @@ fn a_logout_drops_the_covers() {
     let cover = || iced::widget::image::Handle::from_bytes(vec![0u8]);
     app.artwork.album_art.put("a0".to_owned(), cover());
     app.artwork.large_artwork.put("a0".to_owned(), cover());
+    app.artwork.loading_large_artwork = Some("a0".to_owned());
     let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(app.artwork.album_art.is_empty());
     assert!(app.artwork.large_artwork.is_empty());
+    assert!(app.artwork.loading_large_artwork.is_none());
 }

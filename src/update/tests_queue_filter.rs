@@ -69,7 +69,7 @@ fn filtered_index_maps_to_correct_unfiltered_song() {
 }
 
 #[test]
-fn star_filtered_song_targets_correct_unfiltered_entry() {
+fn a_star_lands_on_the_middle_song_of_three() {
     let mut app = test_app();
     app.library.queue_songs = vec![
         make_queue_song("s1", "Alpha Song", "A", "Album"),
@@ -78,17 +78,10 @@ fn star_filtered_song_targets_correct_unfiltered_entry() {
     ]
     .into();
 
-    // Star "s2" (which would be filtered.get(0).unwrap() if query="Beta")
     let _ = app.handle_song_starred_status_updated("s2".to_string(), true);
-    assert!(app.library.queue_songs[1].starred, "s2 should be starred");
-    assert!(
-        !app.library.queue_songs[0].starred,
-        "s1 should not be starred"
-    );
-    assert!(
-        !app.library.queue_songs[2].starred,
-        "s3 should not be starred"
-    );
+
+    let starred: Vec<bool> = app.library.queue_songs.iter().map(|s| s.starred).collect();
+    assert_eq!(starred, [false, true, false]);
 }
 
 #[test]
