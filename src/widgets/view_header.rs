@@ -308,9 +308,8 @@ pub(crate) const HIDDEN_CATCH_HEIGHT: f32 = 3.0;
 pub(crate) const COUNT_STRIP_HEIGHT: f32 = 24.0;
 
 /// Pixel-perfect cell width for header icon buttons. Mirrors
-/// `.nk-ctrl-btn { width: 44px }` from the design CSS — narrower than
-/// `ICON_BUTTON_SIZE` (40 px) gets, because the divider hairlines on
-/// either side of the cell already separate it from its neighbors.
+/// `.nk-ctrl-btn { width: 44px }` from the design CSS: the divider hairlines
+/// on either side of the cell already separate it from its neighbors.
 pub(crate) const ICON_CELL_WIDTH: f32 = 44.0;
 
 /// Min-width of the sort-dropdown cell. Matches

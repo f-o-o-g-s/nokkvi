@@ -925,7 +925,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // gradient_mode discriminants: 0=static, 2=wave, 3=drift, 4=swell,
         // 5=pulse, 6=ripple. 1u is intentionally
         // unused — see BarsConfig::get_gradient_mode_value in
-        // data/src/types/visualizer_config.rs; the bars_gradient_mode_never_emits_dead_1u
+        // data/src/types/visualizer_config.rs; the bars_gradient_mode_emits_expected_discriminants
         // test pins the emitted set so a future agent who picks 1u as a
         // discriminant fails before shipping a dead branch. (Modes 3–5 —
         // shimmer/energy/alternate — were removed; the glow/bloom/beat effects

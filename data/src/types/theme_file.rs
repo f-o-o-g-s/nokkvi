@@ -16,9 +16,8 @@ use serde::{Deserialize, Serialize};
 /// Bundled Everforest theme TOML. Everforest is no longer the first-run
 /// default — that is Svalbard, via `DEFAULT_THEME` in `theme_loader.rs`. This
 /// const remains the schema-evolution baseline and the deep corrupt-file
-/// fallback (`ThemeFile::default`). Pulled into a module-level constant so the
-/// parse test (`everforest_toml_parses_cleanly`) and the `Default` impl share
-/// the same string.
+/// fallback (`ThemeFile::default`). That it parses is held by `theme_loader`'s
+/// `test_all_builtin_themes_parse`.
 const EVERFOREST_TOML: &str = include_str!("../../../themes/everforest.toml");
 
 /// Complete theme file — the root struct for `{name}.toml`.

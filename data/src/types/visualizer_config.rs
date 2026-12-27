@@ -45,7 +45,7 @@ crate::wire_enum! {
     /// Discriminants match the integer dispatch in
     /// `widgets/visualizer/shaders/bars.wgsl`. `1` is intentionally skipped —
     /// `bars.wgsl` has no branch for it and would silently fall through to
-    /// the static gradient. See the `bars_gradient_mode_never_emits_dead_1u`
+    /// the static gradient. See the `bars_gradient_mode_emits_expected_discriminants`
     /// test below. (The old 3 Shimmer / 4 Energy / 5 Alternate modes were
     /// removed; configs still naming them fall back to Wave via
     /// `deserialize_or_default`. Their numbers now belong to the animated
