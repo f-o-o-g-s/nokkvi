@@ -768,13 +768,22 @@ mod tests {
                     ("accent_bright", fitted.accent_bright),
                     ("accent_border_light", fitted.accent_border_light),
                 ] {
+                    // Written out, not asked of `clears_accent_floors`: a
+                    // floor lowered there would pass its own test.
+                    let on = |bg| contrast_ratio(color, bg);
+                    let text = [
+                        palette.bg0_hard,
+                        palette.bg0,
+                        palette.bg0_soft,
+                        palette.bg1,
+                        palette.bg2,
+                    ];
                     assert!(
-                        clears_accent_floors(color, palette),
+                        text.into_iter().all(|bg| on(bg) >= 4.5) && on(palette.bg3) >= 3.0,
                         "{theme} {token} {color:?} from {seed:?} misses a floor \
-                         (bg0_hard {:.2}:1, bg1 {:.2}:1, bg3 {:.2}:1)",
-                        contrast_ratio(color, palette.bg0_hard),
-                        contrast_ratio(color, palette.bg1),
-                        contrast_ratio(color, palette.bg3),
+                         ({:.2}:1 on the text tiers, bg3 {:.2}:1)",
+                        text.into_iter().map(on).fold(f32::INFINITY, f32::min),
+                        on(palette.bg3),
                     );
                 }
             }
