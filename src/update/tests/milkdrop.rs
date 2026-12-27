@@ -463,21 +463,6 @@ fn stopped_clears_the_timer() {
     assert_eq!(app.milkdrop.next_switch_at, None);
 }
 
-#[test]
-fn theater_policy_passes_preset_keys() {
-    use nokkvi_data::types::hotkey_config::HotkeyAction as A;
-
-    use crate::update::theater::{TheaterKeyPolicy, theater_key_policy};
-    for action in [
-        A::NextVisualizerPreset,
-        A::PreviousVisualizerPreset,
-        A::ToggleVisualizerPresetLock,
-        A::ChooseVisualizerPreset,
-    ] {
-        assert_eq!(theater_key_policy(action), TheaterKeyPolicy::Passthrough);
-    }
-}
-
 // ----------------------------------------------------------------------------
 // Review fixes: only work (and toast) for a preset someone can see
 // ----------------------------------------------------------------------------

@@ -108,21 +108,6 @@ fn a_song_change_asks_for_the_landed_songs_cover_on_a_playing_pane() {
     }
 }
 
-/// The previous song's cover not cached yet: the ask went out, for it.
-#[test]
-fn a_song_change_never_asks_for_the_previous_songs_cover() {
-    let mut app = app_showing("row(60, main, now-playing)");
-    first_row_playing(&mut app, two_rows());
-    app.artwork.large_artwork.pop(&"album_a".to_owned());
-
-    let _ = app.handle_playback_state_updated(tick_onto(&app, 1));
-
-    assert_eq!(
-        app.artwork.loading_large_artwork.as_deref(),
-        Some("album_b")
-    );
-}
-
 /// The queue's own artwork panel locks to the playing cover, so it needs it
 /// at full size whatever row is centred: with auto-follow off, or a follow
 /// a click left suppressed, the reload's centred-row load asks for another

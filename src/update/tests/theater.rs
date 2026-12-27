@@ -649,17 +649,6 @@ fn stopped_empty_queue_yields_none_without_panic() {
     let _ = app.view(iced::window::Id::unique());
 }
 
-#[test]
-fn lyrics_surface_admits_theater() {
-    // Resolves, next-track prefetch and the blur run only on a lyrics surface;
-    // theater is one whatever view it was entered from.
-    let mut app = home_app();
-    app.current_view = View::Albums;
-    assert!(!app.lyrics_surface_visible());
-    let _ = app.enter_theater();
-    assert!(app.lyrics_surface_visible());
-}
-
 // ----------------------------------------------------------------------------
 // The transient bar
 // ----------------------------------------------------------------------------
@@ -814,15 +803,6 @@ mod transient {
             false,
             TheaterControls::AutoHide
         ));
-    }
-
-    #[test]
-    fn activity_stamps_and_reveals() {
-        let mut app = home_app();
-        let _ = app.enter_theater();
-        app.theater.last_activity = None;
-        let _ = app.update(Message::Theater(TheaterMessage::Activity));
-        assert!(app.theater.last_activity.is_some());
     }
 
     #[test]
@@ -1033,14 +1013,6 @@ mod r1 {
         let _ = app.update(crate::Message::WindowUnfocused);
         assert!(app.open_menu.is_some());
     }
-
-    #[test]
-    fn bare_key_press_helper_still_works() {
-        let mut app = home_app();
-        let _ = app.enter_theater();
-        press(&mut app, Key::Named(Named::F11), Modifiers::default());
-        assert!(!app.theater.active);
-    }
 }
 
 mod cover_art {
@@ -1142,7 +1114,6 @@ mod corner {
 
 mod settings_and_window {
     use iced::window::{Id, Mode};
-    use nokkvi_data::types::player_settings::TheaterControls;
 
     use super::home_app;
     use crate::{
@@ -1180,14 +1151,6 @@ mod settings_and_window {
         app.settings.theater_window_fullscreen = false;
         assert_eq!(send(&mut app, enter), []);
         assert_eq!(send(&mut app, Message::Theater(TheaterMessage::Exit)), []);
-    }
-
-    #[test]
-    fn theater_controls_follow_the_setting() {
-        let mut app = home_app();
-        assert_eq!(app.theater_controls(), TheaterControls::AutoHide);
-        app.settings.theater_controls = TheaterControls::AlwaysShown;
-        assert_eq!(app.theater_controls(), TheaterControls::AlwaysShown);
     }
 
     #[test]

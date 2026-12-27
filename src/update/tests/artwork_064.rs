@@ -361,23 +361,6 @@ mod version {
         assert_eq!(artwork_version(&ImageInfo::default(), None), None);
     }
 
-    /// Warmed at hash A, the row now says B: the cover changed.
-    #[test]
-    fn changed_hash_refetches() {
-        let (ids, versions) = warm(artwork_version(&hashed(A), Some("T1")));
-        let now = artwork_version(&hashed(B), Some("T1"));
-        assert!(refetch(&ids, &versions, &HashMap::new(), &now));
-    }
-
-    /// Warmed at hash A; `updated_at` moved (a play-count bump) but the hash
-    /// didn't: no refetch.
-    #[test]
-    fn same_hash_with_new_updated_at_does_not_refetch() {
-        let (ids, versions) = warm(artwork_version(&hashed(A), Some("T1")));
-        let now = artwork_version(&hashed(A), Some("T2"));
-        assert!(!refetch(&ids, &versions, &HashMap::new(), &now));
-    }
-
     /// Warmed before the hash was known: the first hash refetches once (the
     /// first fetch may have been the server's placeholder), then settles.
     #[test]

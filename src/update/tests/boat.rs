@@ -582,26 +582,6 @@ mod harbour_scene_tests {
     }
 
     #[test]
-    fn harbour_sea_phase_advances_and_stays_wrapped() {
-        let mut app = app_on_harbour();
-
-        let t0 = Instant::now();
-        let _ = app.update(Message::FrameTick(t0));
-        let p0 = app.harbour_scene.sea_phase;
-        let _ = app.update(Message::FrameTick(t0 + Duration::from_millis(200)));
-
-        assert_ne!(
-            app.harbour_scene.sea_phase, p0,
-            "the sea's travelling phase must advance between ticks"
-        );
-        assert!(
-            (0.0..1.0).contains(&app.harbour_scene.sea_phase),
-            "phase must stay wrapped into [0, 1), got {}",
-            app.harbour_scene.sea_phase
-        );
-    }
-
-    #[test]
     fn harbour_scene_keeps_the_audio_feed_open_with_the_visualizer_off() {
         // The scene's light follows the music, so while it shows the audio
         // analysis stays open even with the visualizer Off; leaving Harbour

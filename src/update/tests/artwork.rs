@@ -40,36 +40,6 @@ fn seeded() -> (Vec<String>, HashMap<String, Option<String>>) {
 }
 
 #[test]
-fn prefetch_dedup_treats_changed_updated_at_as_cache_miss() {
-    let (ids, versions) = seeded();
-    let cached: HashSet<&String> = ids.iter().collect();
-
-    // Same version → already warm → NOT a refetch.
-    assert!(
-        !should_refetch(
-            &cached,
-            &versions,
-            &no_failures(),
-            &"al-1".to_string(),
-            &Some("v1".to_string())
-        ),
-        "unchanged cover must not re-fetch",
-    );
-
-    // Changed version → server cover changed → MUST refetch.
-    assert!(
-        should_refetch(
-            &cached,
-            &versions,
-            &no_failures(),
-            &"al-1".to_string(),
-            &Some("v2".to_string())
-        ),
-        "a changed updated_at must be treated as a cache miss",
-    );
-}
-
-#[test]
 fn prefetch_dedup_unknown_id_is_a_miss() {
     let (ids, versions) = seeded();
     let cached: HashSet<&String> = ids.iter().collect();

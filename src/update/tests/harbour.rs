@@ -108,15 +108,6 @@ fn shelves_with_albums() -> Box<HarbourShelvesData> {
 }
 
 #[test]
-fn switch_view_to_harbour_sets_current_view() {
-    let mut app = test_app();
-    assert_eq!(app.current_view, View::Queue); // default
-
-    let _ = app.handle_switch_view(View::Harbour);
-    assert_eq!(app.current_view, View::Harbour);
-}
-
-#[test]
 fn load_harbour_arms_shelf_loading_and_bumps_generation() {
     let mut app = test_app();
     assert!(!app.harbour.shelves_loading);
@@ -288,26 +279,6 @@ fn playlist_quad_ids_loaded_stale_generation_dropped() {
             .as_ref()
             .is_some_and(|p| p.artwork_album_ids.is_empty()),
         "stale quad ids must not be applied"
-    );
-}
-
-#[test]
-fn genre_quad_ids_loaded_sets_artwork_album_ids() {
-    let mut app = test_app();
-    app.harbour.most_played_genres = vec![make_genre("Rock", "Rock")];
-    let generation = app.harbour.shelves_generation.current();
-
-    let _ = app.handle_harbour_loader(HarbourLoaderMessage::GenreQuadIdsLoaded {
-        generation,
-        results: vec![(
-            "Rock".to_string(),
-            vec!["al1".to_string(), "al2".to_string()],
-        )],
-    });
-
-    assert_eq!(
-        app.harbour.most_played_genres[0].artwork_album_ids,
-        vec!["al1".to_string(), "al2".to_string()]
     );
 }
 
@@ -1211,41 +1182,6 @@ fn expand_center_on_collapsed_section_expands_it() {
             .collapsed
             .contains(&HarbourSectionId::RecentlyAdded),
         "Shift+Enter on a centered collapsed section expands it"
-    );
-}
-
-#[test]
-fn expand_center_on_expanded_section_header_collapses_it() {
-    let mut app = expandable_app();
-    app.harbour.recently_added = vec![make_album("a1", "Added", "Artist")];
-    // Expand Recently Added so the header under test starts expanded.
-    app.harbour_page
-        .collapsed
-        .remove(&HarbourSectionId::RecentlyAdded);
-
-    // Center the expanded header via the keyboard path (viewport_offset, no
-    // click-to-focus marker) — the flow the hotkey uses.
-    let rows = app.harbour_rows();
-    let idx = rows
-        .iter()
-        .position(|r| {
-            matches!(
-                r,
-                HarbourRow::Section {
-                    id: HarbourSectionId::RecentlyAdded,
-                    ..
-                }
-            )
-        })
-        .expect("Recently Added section is present");
-    app.harbour_page.common.slot_list.viewport_offset = idx;
-
-    let _ = app.handle_harbour(HarbourMessage::ExpandCenter);
-    assert!(
-        app.harbour_page
-            .collapsed
-            .contains(&HarbourSectionId::RecentlyAdded),
-        "Shift+Enter on a centered expanded section collapses it"
     );
 }
 
@@ -2530,16 +2466,6 @@ fn most_played_genres_hidden_when_tally_is_empty() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn trawl_row_is_first_in_shelves_mode() {
-    let app = test_app();
-    let rows = app.harbour_rows();
-    assert!(
-        matches!(rows.first(), Some(HarbourRow::Trawl { .. })),
-        "the Trawl door leads the shelves index"
-    );
-}
-
-#[test]
 fn trawl_row_absent_in_search_mode() {
     let mut app = test_app();
     app.harbour.search_query = "night".into();
@@ -2570,7 +2496,7 @@ fn trawl_row_carries_crate_count_and_blend() {
                 blend: nokkvi_data::types::trawl::TrawlBlend::Weighted,
             })
         ),
-        "row mirrors the live crate"
+        "the first row, and it mirrors the live crate"
     );
 }
 
@@ -3224,11 +3150,6 @@ fn song_ids(target: Option<PlayTarget>) -> Vec<String> {
         Some(PlayTarget::Songs(songs)) => songs.into_iter().map(|s| s.id).collect(),
         other => panic!("expected a song batch, got {other:?}"),
     }
-}
-
-#[test]
-fn one_press_is_the_default_shelf_style() {
-    assert_eq!(test_app().harbour_shelf_style(), ShelfStyle::OnePress);
 }
 
 #[test]

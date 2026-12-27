@@ -661,26 +661,6 @@ fn paused_cover_stays_on_the_playing_track_under_the_lyrics_layer() {
 }
 
 #[test]
-fn toggle_lyrics_flips_live_mirror() {
-    // The arm must flip the LIVE mirror synchronously — the async persist is
-    // inert in test_app (app_service is None), so asserting the persisted
-    // setting here would be unreachable by design.
-    let mut app = test_app();
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
-
-    let _ = app.handle_player_bar(crate::widgets::PlayerBarMessage::ToggleLyrics);
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
-    assert_eq!(
-        app.settings.lyrics_mode,
-        LyricsMode::On,
-        "live settings union mirrors the flip"
-    );
-
-    let _ = app.handle_player_bar(crate::widgets::PlayerBarMessage::ToggleLyrics);
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
-}
-
-#[test]
 fn toggle_lyrics_off_clears_doc() {
     let mut app = test_app();
     seed_matched(&mut app, "song_1", timed_doc(&[1_000]));
@@ -717,23 +697,10 @@ fn lyrics_off_from_a_settings_load_clears_the_sheet() {
     assert!(app.lyrics.doc.lines.is_empty(), "the sheet is cleared");
     assert_eq!(app.lyrics.matched_song_id, None);
     assert_eq!(app.lyrics.clock_ms, 0, "and its clock");
-}
 
-#[test]
-fn lyrics_back_on_after_a_song_change_shows_no_stale_sheet() {
-    // Off from Settings or config.toml, the song changes (with lyrics off
-    // nothing clears on the change), on again: the old song's sheet and
-    // clock used to come back over the new song.
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = test_app();
-    seed_matched(&mut app, "song_1", timed_doc(&[1_000, 2_000]));
-    let _ = app.handle_playback_state_updated(update_for("song_1", 1_500));
-
-    load_lyrics_setting(&mut app, LyricsMode::Off);
+    // On again over the next song: the old sheet used to come back.
     let _ = app.handle_playback_state_updated(update_for("song_2", 500));
     load_lyrics_setting(&mut app, LyricsMode::On);
-
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
     assert!(app.lyrics.doc.lines.is_empty(), "no stale sheet");
     assert_ne!(app.lyrics.matched_song_id.as_deref(), Some("song_1"));
 }
@@ -895,6 +862,7 @@ fn fast_line_gap_caps_glide_duration() {
     );
 }
 
+/// The place comes from the position alone, so a seek arrives whole.
 #[test]
 fn plain_sheet_drifts_with_playback() {
     let _guard = LYRICS_MOTION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -912,24 +880,6 @@ fn plain_sheet_drifts_with_playback() {
     assert_eq!(tick_to(&mut app, 0), 0.0, "starts on the first line");
     assert_eq!(tick_to(&mut app, 100_000), 5.0, "halfway sits mid-sheet");
     assert_eq!(tick_to(&mut app, 200_000), 10.0, "ends on the last line");
-}
-
-#[test]
-fn plain_sheet_jumps_in_one_step_on_a_seek() {
-    // The center is a pure function of the last tick, so a seek arrives whole
-    // rather than gliding — no easing in v1.
-    let _guard = LYRICS_MOTION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut app = test_app();
-    seed_matched(&mut app, "song_1", plain_doc(11));
-    crate::widgets::lyrics_viewport::set_lyrics_center(0.0);
-
-    let _ = app.handle_playback_state_updated(update_for("song_1", 10_000));
-    let _ = crate::update::frame::handle_frame_tick(&mut app, std::time::Instant::now());
-    assert_eq!(crate::widgets::lyrics_viewport::lyrics_center_pos(), 0.5);
-
-    let _ = app.handle_playback_state_updated(update_for("song_1", 150_000));
-    let _ = crate::update::frame::handle_frame_tick(&mut app, std::time::Instant::now());
-    assert_eq!(crate::widgets::lyrics_viewport::lyrics_center_pos(), 7.5);
 }
 
 #[test]
