@@ -4,7 +4,8 @@
 //! row list (sections + items + hints) built by `build_harbour_rows`, driven
 //! through the shared `SlotList(SlotListPageMessage)` carrier. All assertions
 //! are on observable `Nokkvi` / `HarbourPage` state — `app_service` is `None`
-//! under `test_app()`, so `shell_task` / play helpers yield no async work.
+//! under `test_app()`, so `shell_task` / play helpers yield no async work. The
+//! tests at the end run it, with a [`Session`].
 
 use nokkvi_data::types::player_settings::TrackArtwork;
 
@@ -13,6 +14,7 @@ use crate::{
     View,
     app_message::{HarbourLoaderMessage, HarbourShelvesData, PlaybackStateUpdate},
     test_helpers::*,
+    test_session::Session,
     views::{
         HarbourMessage,
         harbour::{HarbourRow, HarbourSection, HarbourSectionId},
@@ -1497,6 +1499,25 @@ fn see_all_playlists_routes_to_playlists_with_query() {
     assert_eq!(app.current_view, View::Playlists);
     assert_eq!(app.playlists_page.common.search_query, "late");
     assert!(app.playlists_page.common.active_filter.is_none());
+}
+
+/// The two tests above, for the other groups of a search.
+#[test]
+fn see_all_opens_the_groups_own_view() {
+    for (section, view) in [
+        (HarbourSection::Artists, View::Artists),
+        (HarbourSection::Songs, View::Songs),
+        (HarbourSection::Genres, View::Genres),
+    ] {
+        let mut app = test_app();
+        app.harbour.search_query = "night".into();
+
+        let _ = app.handle_harbour(HarbourMessage::SeeAll(section));
+
+        assert_eq!(app.current_view, view);
+        let page = app.view_page(view).expect("a list view");
+        assert_eq!(page.common().search_query, "night", "{view:?}");
+    }
 }
 
 #[test]
@@ -4514,7 +4535,7 @@ fn the_first_instant_mix_seed_warms_its_thumbnail_with_the_shelves() {
 /// Each shelf is filled from the list it is named for.
 #[test]
 fn a_loaded_harbour_fills_each_shelf_from_its_own_list() {
-    use crate::{Message, test_session::Session};
+    use crate::Message;
 
     // One row for each list, named after the order it was asked in.
     let mut session = Session::answering(|request| {
@@ -4546,4 +4567,58 @@ fn a_loaded_harbour_fills_each_shelf_from_its_own_list() {
     assert_eq!(albums(&harbour.most_played_albums), ["play_count"]);
     let artists: Vec<_> = harbour.most_played_artists.iter().map(|a| &a.id).collect();
     assert_eq!(artists, ["play_count"]);
+}
+
+// ============================================================================
+// What a press plays and queues (a real backend and its server)
+// ============================================================================
+
+/// [`one_press_app`]'s shelves and a drawn batch of random songs, signed in.
+fn signed_in_harbour() -> Session {
+    let mut session = Session::start();
+    session.app.harbour = one_press_app().harbour;
+    session.app.harbour.random_songs = vec![
+        make_recent_song("rs1", "One", "A", "al1"),
+        make_recent_song("rs2", "Two", "B", "al2"),
+    ];
+    session.app.current_view = View::Harbour;
+    session
+}
+
+fn press(session: &mut Session, key: SlotListPageMessage) {
+    session.run(|app| app.handle_harbour(HarbourMessage::SlotList(key)));
+}
+
+/// Enter on a one-press shelf, and on a pick of an opened one.
+#[test]
+fn enter_on_a_shelf_or_a_pick_plays_it() {
+    let mut session = signed_in_harbour();
+    center_shelf(&mut session.app, HarbourSectionId::RecentlyPlayed);
+    press(&mut session, SlotListPageMessage::ActivateCenter(false));
+    assert_eq!(session.streamed(), ["rp1"]);
+    assert_eq!(session.queued(), ["rp1", "rp2"]);
+
+    let mut session = signed_in_harbour();
+    session.app.settings.harbour_expandable_shelves = true;
+    let page = &mut session.app.harbour_page;
+    page.collapsed.remove(&HarbourSectionId::RecentlyPlayed);
+    let (header, total) = section_row_index(&session.app, HarbourSectionId::RecentlyPlayed);
+    let list = &mut session.app.harbour_page.common.slot_list;
+    list.set_selected(header + 2, total);
+    press(&mut session, SlotListPageMessage::ActivateCenter(false));
+    assert_eq!(session.streamed(), ["rp2"]);
+}
+
+/// Shift+A on a one-press shelf, and on a Random row.
+#[test]
+fn shift_a_on_a_shelf_or_a_random_row_queues_it() {
+    let mut session = signed_in_harbour();
+    center_shelf(&mut session.app, HarbourSectionId::RecentlyPlayed);
+    press(&mut session, SlotListPageMessage::AddCenterToQueue);
+    assert_eq!(session.queued(), ["rp1", "rp2"], "the shelf");
+
+    center_random_play_row(&mut session.app, crate::views::harbour::RandomKind::Songs);
+    press(&mut session, SlotListPageMessage::AddCenterToQueue);
+    assert_eq!(session.queued(), ["rp1", "rp2", "rs1", "rs2"]);
+    assert_eq!(session.streamed(), Vec::<String>::new(), "only added");
 }
