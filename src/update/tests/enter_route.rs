@@ -389,7 +389,8 @@ fn enter_takes_one_route_for_every_row_kind() {
                     (case.press)(&mut app, force);
                     let got = observed(&app, chain, split);
                     let want = expected(behavior, split);
-                    // Only an add leaves the queue the playlist's.
+                    // Only an add leaves the queue the playlist's: a play, Append &
+                    // Play too, drops the header the queue no longer matches.
                     let kept = header_kept(&app);
                     if got != want || kept != split {
                         wrong.push(format!(
@@ -403,19 +404,4 @@ fn enter_takes_one_route_for_every_row_kind() {
         }
     }
     assert!(wrong.is_empty(), "wrong routes:\n{}", wrong.join("\n"));
-}
-
-/// Append & Play keeps the queue, so a queue it no longer matches loses its
-/// Playing From header; an add from the split view keeps it.
-#[test]
-fn append_and_play_drops_the_playing_from_header() {
-    let (mut app, _chain) = app_for(EnterBehavior::AppendAndPlay, false);
-    app.active_playlist_info = Some(super::components::make_playlist_ctx());
-    seed_albums(&mut app, vec![make_album("a1", "Album", "Band")]);
-    expand_albums_with(&mut app, "a1", vec![make_song("t1", "Track", "Band")]);
-    app.albums_page.common.slot_list.selected_offset = Some(1);
-
-    albums_enter(&mut app, false);
-
-    assert!(app.active_playlist_info.is_none());
 }
