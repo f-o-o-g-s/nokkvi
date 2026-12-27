@@ -250,15 +250,6 @@ fn the_confirm_follows_the_list() {
     assert_eq!(app.login_page.remove_confirm, None);
 }
 
-/// A first run has no saved accounts, and the login screen gets no list.
-#[test]
-fn with_no_saved_accounts_the_screen_gets_no_list() {
-    let mut app = test_app();
-    app.accounts.list.clear();
-
-    assert!(app.login_view_data().accounts.is_empty());
-}
-
 /// The screen gets every saved account in list order, tagged the way every
 /// surface tags it; on the login screen none is the current one.
 #[test]

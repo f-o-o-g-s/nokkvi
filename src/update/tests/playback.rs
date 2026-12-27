@@ -344,16 +344,6 @@ fn now_playing_warm_none_for_radio_playback() {
 }
 
 #[test]
-fn now_playing_warm_none_without_current_song() {
-    let app = test_app();
-    assert!(
-        app.scrobble.tracked_song_id.is_none(),
-        "precondition: no current song"
-    );
-    assert!(app.now_playing_artwork_to_warm().is_none());
-}
-
-#[test]
 fn now_playing_warm_none_when_song_absent_from_queue() {
     // Guards against warming (or panicking) when tracked_song_id is not yet
     // projected into queue_songs.

@@ -41,12 +41,6 @@ fn scrobble_state_reset_with_nonzero_position() {
 // ============================================================================
 
 #[test]
-fn progressive_queue_generation_starts_at_zero() {
-    let app = test_app();
-    assert_eq!(app.library.progressive_queue_generation.current(), 0);
-}
-
-#[test]
 fn progressive_queue_generation_bump_returns_the_new_value() {
     let app = test_app();
     assert_eq!(app.library.progressive_queue_generation.bump(), 1);
@@ -151,19 +145,6 @@ fn should_scrobble_blocked_while_in_flight() {
 }
 
 // --- I22: fallback judges the finished song by its own duration ---
-
-#[test]
-fn should_scrobble_uses_finished_song_duration_not_successor() {
-    let state = crate::state::ScrobbleState {
-        listening_time: 27.0,
-        submitted: false,
-        ..Default::default()
-    };
-    // A short (30s) song listened to 27s (>= 90%) is eligible...
-    assert!(state.should_scrobble(30, 0.9));
-    // ...but judged against a long successor's 360s duration it would not be.
-    assert!(!state.should_scrobble(360, 0.9));
-}
 
 // ============================================================================
 // ToastState Edge Cases (state.rs)

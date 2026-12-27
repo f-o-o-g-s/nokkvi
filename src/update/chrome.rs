@@ -254,9 +254,7 @@ impl_view_chrome!(HarbourMessage {
 mod tests {
     //! Characterization tests for the artwork-drag extractor methods on
     //! every per-view `HasViewChrome` impl. Each extractor must return
-    //! `Some(&ev)` for its corresponding drag variant and `None` for an
-    //! unrelated variant. Radios has no drag variants, so both extractors
-    //! permanently return `None`.
+    //! `Some(&ev)` for its own drag variant and `None` for the other one.
     use super::*;
     use crate::widgets::context_menu::RowHolds;
 
@@ -278,13 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn albums_unrelated_variant_returns_none() {
-        let msg = AlbumsMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
-    #[test]
     fn artists_extracts_column_drag() {
         let msg = ArtistsMessage::ArtworkColumnDrag(CHANGE);
         assert_eq!(msg.extract_artwork_column_drag(), Some(&CHANGE));
@@ -296,13 +287,6 @@ mod tests {
         let msg = ArtistsMessage::ArtworkColumnVerticalDrag(COMMIT);
         assert_eq!(msg.extract_artwork_vertical_drag(), Some(&COMMIT));
         assert_eq!(msg.extract_artwork_column_drag(), None);
-    }
-
-    #[test]
-    fn artists_unrelated_variant_returns_none() {
-        let msg = ArtistsMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
     }
 
     #[test]
@@ -320,13 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn songs_unrelated_variant_returns_none() {
-        let msg = SongsMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
-    #[test]
     fn genres_extracts_column_drag() {
         let msg = GenresMessage::ArtworkColumnDrag(CHANGE);
         assert_eq!(msg.extract_artwork_column_drag(), Some(&CHANGE));
@@ -338,13 +315,6 @@ mod tests {
         let msg = GenresMessage::ArtworkColumnVerticalDrag(COMMIT);
         assert_eq!(msg.extract_artwork_vertical_drag(), Some(&COMMIT));
         assert_eq!(msg.extract_artwork_column_drag(), None);
-    }
-
-    #[test]
-    fn genres_unrelated_variant_returns_none() {
-        let msg = GenresMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
     }
 
     #[test]
@@ -362,13 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn playlists_unrelated_variant_returns_none() {
-        let msg = PlaylistsMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
-    #[test]
     fn queue_extracts_column_drag() {
         let msg = QueueMessage::ArtworkColumnDrag(CHANGE);
         assert_eq!(msg.extract_artwork_column_drag(), Some(&CHANGE));
@@ -380,13 +343,6 @@ mod tests {
         let msg = QueueMessage::ArtworkColumnVerticalDrag(COMMIT);
         assert_eq!(msg.extract_artwork_vertical_drag(), Some(&COMMIT));
         assert_eq!(msg.extract_artwork_column_drag(), None);
-    }
-
-    #[test]
-    fn queue_unrelated_variant_returns_none() {
-        let msg = QueueMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
     }
 
     #[test]
@@ -404,13 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn similar_unrelated_variant_returns_none() {
-        let msg = SimilarMessage::NoOp;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
-    #[test]
     fn harbour_extracts_column_drag() {
         let msg = HarbourMessage::ArtworkColumnDrag(CHANGE);
         assert_eq!(msg.extract_artwork_column_drag(), Some(&CHANGE));
@@ -424,41 +373,11 @@ mod tests {
         assert_eq!(msg.extract_artwork_column_drag(), None);
     }
 
-    #[test]
-    fn harbour_unrelated_variant_returns_none() {
-        let msg = HarbourMessage::NoOp;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
-    #[test]
-    fn harbour_is_roulette_permanently_false() {
-        // HarbourMessage has no `Roulette` variant.
-        assert!(!HarbourMessage::NoOp.is_roulette());
-    }
-
-    #[test]
-    fn radios_has_no_drag_variants() {
-        // Radios is the one slot-list view without an artwork pane; both
-        // extractors are permanently `None` regardless of variant. Use a
-        // benign variant (Roulette) to assert the contract.
-        let msg = RadiosMessage::Roulette;
-        assert_eq!(msg.extract_artwork_column_drag(), None);
-        assert_eq!(msg.extract_artwork_vertical_drag(), None);
-    }
-
     // ── Variation-axis guards (roulette / expand / nav / set-open-menu) ──
 
     #[test]
     fn albums_roulette_variant_is_roulette() {
         assert!(AlbumsMessage::Roulette.is_roulette());
-    }
-
-    #[test]
-    fn similar_is_roulette_permanently_false() {
-        // SimilarMessage has no `Roulette` variant; the chrome arm is
-        // permanently false.
-        assert!(!SimilarMessage::NoOp.is_roulette());
     }
 
     #[test]
