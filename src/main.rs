@@ -2195,6 +2195,16 @@ pub(crate) fn main_window_settings() -> iced::window::Settings {
 }
 
 #[cfg(test)]
+mod main_window_tests {
+    /// Closing the window asks the app, which keeps running under Close to
+    /// Tray; iced would quit by itself.
+    #[test]
+    fn closing_the_window_is_left_to_the_app() {
+        assert!(!super::main_window_settings().exit_on_close_request);
+    }
+}
+
+#[cfg(test)]
 mod cli_help_tests {
     use super::{switch_view_help, verb_help};
 
