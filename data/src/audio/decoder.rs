@@ -3313,12 +3313,30 @@ pub(crate) mod tests {
         );
     }
 
-    /// A dead station is given up on in seconds: ten for the connection and
-    /// fifteen without a byte, by the client as well as by the buffer's own
-    /// task.
+    /// A station whose connection never completes is given up on after ten
+    /// seconds. This one takes the socket and leaves the TLS handshake
+    /// unanswered, which counts as connecting still. The clock is paused, so
+    /// the wait costs no time; with no limit of its own on the connection the
+    /// client would hold on until the fifteen seconds of the read timeout.
+    #[tokio::test(start_paused = true)]
+    async fn a_station_that_never_connects_is_given_up_on_after_ten_seconds() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/live.mp3", listener.local_addr().unwrap());
+        let client = AudioDecoder::stream_client().expect("a client");
+
+        let started = tokio::time::Instant::now();
+        let error = client.get(&url).send().await.expect_err("no answer");
+        let waited = started.elapsed();
+
+        assert!(error.is_connect() && error.is_timeout(), "{error:?}");
+        assert_eq!(waited.as_secs(), 10, "{waited:?}");
+    }
+
+    /// A stream that sends nothing for fifteen seconds is given up on, by the
+    /// buffer's own task and by the client under it (read off the built
+    /// client, which prints this limit but not the connection's).
     #[test]
-    fn a_dead_station_is_given_up_on_in_seconds() {
-        assert_eq!(STREAM_CONNECT_TIMEOUT, std::time::Duration::from_secs(10));
+    fn a_silent_stream_is_given_up_on_after_fifteen_seconds() {
         assert_eq!(STREAM_READ_TIMEOUT, std::time::Duration::from_secs(15));
         let client = format!("{:?}", AudioDecoder::stream_client().expect("a client"));
         assert!(client.contains("read_timeout: 15s"), "{client}");
