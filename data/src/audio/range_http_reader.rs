@@ -27,8 +27,8 @@ use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Seek, SeekFrom},
     sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
+        Arc, LazyLock,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -75,14 +75,14 @@ const MAX_RETRIES: u32 = 5;
 /// lock and copy the bytes *without* holding it — a concurrent insert/evict can
 /// never free bytes mid-copy. Note: NOT single-writer — both the read-path
 /// miss-fallback and the prefetch task insert here; the `Mutex` serializes them.
-struct ChunkStore {
+pub(super) struct ChunkStore {
     chunks: HashMap<u64, Arc<Vec<u8>>>,
     /// LRU order: oldest at front, newest at back.
     chunk_order: VecDeque<u64>,
 }
 
 impl ChunkStore {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             chunks: HashMap::new(),
             chunk_order: VecDeque::new(),
@@ -94,7 +94,7 @@ impl ChunkStore {
     }
 
     /// Fetch a chunk handle, bumping it to most-recently-used.
-    fn get(&mut self, idx: u64) -> Option<Arc<Vec<u8>>> {
+    pub(super) fn get(&mut self, idx: u64) -> Option<Arc<Vec<u8>>> {
         let bytes = self.chunks.get(&idx)?.clone();
         self.chunk_order.retain(|&i| i != idx);
         self.chunk_order.push_back(idx);
@@ -106,7 +106,7 @@ impl ChunkStore {
     /// chunk) can never push a duplicate and desync the eviction count.
     /// Callers re-check `contains` after re-acquiring the lock, so an insert of
     /// an already-present index is not expected in practice.
-    fn insert(&mut self, idx: u64, bytes: Arc<Vec<u8>>) {
+    pub(super) fn insert(&mut self, idx: u64, bytes: Arc<Vec<u8>>) {
         self.chunk_order.retain(|&i| i != idx);
         while self.chunks.len() >= MAX_CACHED_CHUNKS {
             match self.chunk_order.pop_front() {
@@ -118,6 +118,39 @@ impl ChunkStore {
         }
         self.chunks.insert(idx, bytes);
         self.chunk_order.push_back(idx);
+    }
+}
+
+/// How many of playback's fetches are under way, so work that can wait (the
+/// waveform scan's download) leaves them the link. The app has one
+/// ([`Self::of_the_app`]); a test gives its readers their own.
+#[derive(Clone, Default)]
+pub(super) struct PlaybackLink(Arc<AtomicUsize>);
+
+impl PlaybackLink {
+    pub(super) fn of_the_app() -> Self {
+        static APP: LazyLock<PlaybackLink> = LazyLock::new(PlaybackLink::default);
+        APP.clone()
+    }
+
+    /// Playback fetches for as long as the answer is held.
+    pub(super) fn fetching(&self) -> PlaybackFetch {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        PlaybackFetch(Arc::clone(&self.0))
+    }
+
+    /// Whether playback is waiting on the server for a piece of a song.
+    pub(super) fn is_busy(&self) -> bool {
+        self.0.load(Ordering::Relaxed) > 0
+    }
+}
+
+/// One fetch of playback's under way ([`PlaybackLink::fetching`]).
+pub(super) struct PlaybackFetch(Arc<AtomicUsize>);
+
+impl Drop for PlaybackFetch {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -261,6 +294,8 @@ impl RangeUrl {
 pub(super) struct RangeHttpReader {
     /// Blocking client for the synchronous read-path miss-fallback.
     client: reqwest::blocking::Client,
+    /// Marks each fetch as playback's.
+    link: PlaybackLink,
     /// URL to fetch from.
     url: RangeUrl,
     /// Total content length.
@@ -287,6 +322,7 @@ impl RangeHttpReader {
     pub(super) fn new(url: String, content_length: u64) -> Self {
         Self {
             client: Self::create_client(),
+            link: PlaybackLink::of_the_app(),
             url: RangeUrl::new(url),
             content_length,
             position: 0,
@@ -332,7 +368,7 @@ impl RangeHttpReader {
     /// one (`AudioDecoder::open_input` is async; the chunk reads that follow
     /// are under `block_in_place`, which tokio allows). A release build has
     /// no such check, so this is what lets `cargo run` play a sized track.
-    fn create_client() -> reqwest::blocking::Client {
+    pub(super) fn create_client() -> reqwest::blocking::Client {
         std::thread::scope(|scope| {
             scope
                 .spawn(Self::build_client)
@@ -382,6 +418,7 @@ impl RangeHttpReader {
         if fetch_start >= self.content_length {
             return Ok(()); // Beyond EOF
         }
+        let _fetch = self.link.fetching();
 
         let range_header = format!("bytes={}-{}", fetch_start, fetch_end - 1);
         let mut last_error = None;
@@ -538,6 +575,7 @@ impl RangeHttpReader {
             content_length,
             store,
             read_cursor,
+            self.link.clone(),
             cancel,
         )));
     }
@@ -623,6 +661,7 @@ async fn prefetch_loop(
     content_length: u64,
     store: Arc<Mutex<ChunkStore>>,
     read_cursor: Arc<AtomicU64>,
+    link: PlaybackLink,
     cancel: CancellationToken,
 ) {
     let client = match crate::utils::http::client_builder()
@@ -671,6 +710,9 @@ async fn prefetch_loop(
             continue;
         }
 
+        // Over the whole refill, not each piece: the gaps between are no
+        // room for anyone else.
+        let _fetch = link.fetching();
         for idx in missing {
             if cancel.is_cancelled() {
                 return;
@@ -831,6 +873,7 @@ impl Drop for RangeHttpReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::chunk_server::{ChunkReply, body_of, spawn_chunk_server};
 
     fn arc(bytes: &[u8]) -> Arc<Vec<u8>> {
         Arc::new(bytes.to_vec())
@@ -850,101 +893,6 @@ mod tests {
         let mut out = Vec::new();
         reader.read_to_end(&mut out).expect("read the seeded chunk");
         assert_eq!(out, body);
-    }
-
-    /// How [`spawn_chunk_server`] answers a Range request.
-    #[derive(Clone, Copy)]
-    enum ChunkReply {
-        /// Like `http.ServeContent`: a 206 for exactly the range asked for.
-        WellBehaved,
-        /// The Range header stripped on the way: 200 and the whole file.
-        IgnoresRange,
-        /// A 206 for the range one byte later than asked.
-        WrongStart,
-        /// A 206 for only the first 1000 bytes of the range asked.
-        Capped,
-        /// The first answer says it is the whole range and stops after 1000
-        /// bytes; every later one is whole.
-        CutOnce,
-    }
-
-    /// A server answering Range requests for `body` per `reply`. Returns the
-    /// URL and the number of requests served.
-    async fn spawn_chunk_server(
-        reply: ChunkReply,
-        body: Vec<u8>,
-    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
-        use tokio::{
-            io::{AsyncReadExt, AsyncWriteExt},
-            net::TcpListener,
-        };
-        let body = Arc::new(body);
-        let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let count = served.clone();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let nth = count.fetch_add(1, Ordering::SeqCst);
-                let body = body.clone();
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
-                    let len = socket.read(&mut buf).await.unwrap_or(0);
-                    let text = String::from_utf8_lossy(&buf[..len]).into_owned();
-                    let (start, end) = text
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("range")
-                                .then(|| value.trim().to_owned())
-                        })
-                        .and_then(|r| {
-                            let (start, end) = r.strip_prefix("bytes=")?.split_once('-')?;
-                            Some((start.parse::<usize>().ok()?, end.parse::<usize>().ok()?))
-                        })
-                        .unwrap_or((0, body.len() - 1));
-                    let end = end.min(body.len() - 1);
-                    let (status, range, payload) = match reply {
-                        ChunkReply::CutOnce if nth == 0 => (
-                            "206 Partial Content",
-                            Some((start, end)),
-                            &body[start..start + 1_000],
-                        ),
-                        ChunkReply::WellBehaved | ChunkReply::CutOnce => (
-                            "206 Partial Content",
-                            Some((start, end)),
-                            &body[start..=end],
-                        ),
-                        ChunkReply::IgnoresRange => ("200 OK", None, &body[..]),
-                        ChunkReply::WrongStart => {
-                            let (s, e) = (start + 1, (end + 1).min(body.len() - 1));
-                            ("206 Partial Content", Some((s, e)), &body[s..=e])
-                        }
-                        ChunkReply::Capped => {
-                            let e = (start + 999).min(end);
-                            ("206 Partial Content", Some((start, e)), &body[start..=e])
-                        }
-                    };
-                    let mut headers = format!(
-                        "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\n",
-                        payload.len()
-                    );
-                    if let Some((s, e)) = range {
-                        headers
-                            .push_str(&format!("Content-Range: bytes {s}-{e}/{}\r\n", body.len()));
-                    }
-                    headers.push_str("Connection: close\r\n\r\n");
-                    let _ = socket.write_all(headers.as_bytes()).await;
-                    let _ = socket.write_all(payload).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        (format!("http://{addr}/rest/stream?id=s1"), served)
-    }
-
-    fn body_of(len: usize) -> Vec<u8> {
-        (0..len).map(|i| (i % 251) as u8).collect()
     }
 
     /// Read all of `reader` the way the decoder does (on a runtime thread).
@@ -1260,5 +1208,48 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(store.strong_count(), 0, "the read-ahead runs on");
+    }
+
+    /// Both ways playback fetches a piece mark the link as busy until the
+    /// piece is in, which holds the waveform scan's download back: unmarked,
+    /// the scan fills a distant link and a hi-res song drops out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn playbacks_fetches_mark_the_link_as_busy() {
+        let len = CHUNK_SIZE * 8;
+        let (url, _served) = spawn_chunk_server(ChunkReply::FarAway, body_of(len as usize)).await;
+        async fn busy_becomes(link: &PlaybackLink, busy: bool) {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while link.is_busy() != busy {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the link never read busy={busy}"));
+        }
+
+        let read = PlaybackLink::default();
+        let mut reader = RangeHttpReader::new(url.clone(), len);
+        reader.link = read.clone();
+        let reading = tokio::task::spawn_blocking(move || reader.ensure_chunk(0));
+        busy_becomes(&read, true).await;
+        reading.await.unwrap().expect("the piece");
+        assert!(!read.is_busy(), "the read's piece is in");
+
+        let ahead = PlaybackLink::default();
+        let store = Arc::new(Mutex::new(ChunkStore::new()));
+        let cancel = CancellationToken::new();
+        let task = tokio::spawn(prefetch_loop(
+            RangeUrl::new(url),
+            len,
+            Arc::clone(&store),
+            Arc::new(AtomicU64::new(0)),
+            ahead.clone(),
+            cancel.clone(),
+        ));
+        busy_becomes(&ahead, true).await;
+        busy_becomes(&ahead, false).await;
+        assert!(store.lock().contains(1), "the read-ahead's pieces are in");
+        cancel.cancel();
+        task.await.unwrap();
     }
 }

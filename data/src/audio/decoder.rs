@@ -23,7 +23,10 @@ use tokio_util::{
 };
 use tracing::{debug, error, info, trace, warn};
 
-use super::range_http_reader::{CHUNK_SIZE, ContentRange, RangeHttpReader, RangeUrl};
+use super::{
+    front_to_back_reader::FrontToBackReader,
+    range_http_reader::{CHUNK_SIZE, ContentRange, RangeHttpReader, RangeUrl},
+};
 use crate::{
     audio::{AudioBuffer, AudioFormat, SampleFormat, symphonia_registry},
     utils::{
@@ -815,6 +818,9 @@ pub struct AudioDecoder {
     /// resume set a shorter one: they run while the old stream plays, or
     /// while the ring drains.
     answer_timeout: Option<std::time::Duration>,
+    /// Set when the song is read once from front to back, as fast as it comes
+    /// ([`Self::set_reads_front_to_back`]); cancelled, the reading stops.
+    reads_front_to_back: Option<CancellationToken>,
     /// Maps the real timeline onto Symphonia's internal one for `seek()`.
     /// 1.0 except when `sanitize_probed_duration` overrode the probe: the
     /// format reader still believes the probed total, so coarse seeks must be
@@ -1266,6 +1272,7 @@ impl AudioDecoder {
             expected_duration_ms: None,
             expected_file_size: None,
             answer_timeout: None,
+            reads_front_to_back: None,
             seek_scale: 1.0,
             live_icy_metadata,
             live_codec: None,
@@ -1296,6 +1303,13 @@ impl AudioDecoder {
     /// (see the field doc).
     pub fn set_answer_timeout(&mut self, timeout: Option<std::time::Duration>) {
         self.answer_timeout = timeout;
+    }
+
+    /// Say before `init()` that the whole song is read at once rather than
+    /// played, until `cancel`: a sized stream then downloads in long runs that
+    /// give way to playback ([`FrontToBackReader`]) instead of piece by piece.
+    pub fn set_reads_front_to_back(&mut self, cancel: CancellationToken) {
+        self.reads_front_to_back = Some(cancel);
     }
 
     /// Say what this decoder is for before `init()`: a queue song
@@ -1675,12 +1689,20 @@ impl AudioDecoder {
                     trace!(" [DECODER] Detected format from URL: {}", format);
                 }
 
-                // Create Range-based reader - fetches only needed bytes on demand
-                let reader = RangeHttpReader::new(self.url.clone(), len);
                 self.delivery = StreamDelivery::Sized;
                 self.byte_len = Some(len);
 
-                let media_source: Box<dyn MediaSource> = Box::new(reader);
+                let media_source: Box<dyn MediaSource> =
+                    if let Some(cancel) = &self.reads_front_to_back {
+                        Box::new(FrontToBackReader::new(
+                            self.url.clone(),
+                            len,
+                            cancel.clone(),
+                        ))
+                    } else {
+                        // Fetches only needed bytes on demand
+                        Box::new(RangeHttpReader::new(self.url.clone(), len))
+                    };
                 MediaSourceStream::new(media_source, Default::default())
             } else {
                 // No length. A station is a live stream. A queue song is still

@@ -2,9 +2,10 @@
 //!
 //! The scan opens the stream with playback's own [`AudioDecoder`] (same
 //! redirect guard, error-envelope check, probe and codecs, so whatever plays
-//! also scans), then folds every decoded buffer into a [`WaveformBuilder`] on
-//! a blocking thread. It gives up — and caches nothing — when it is cancelled,
-//! when the link is too slow to scan without crowding playback, or when the
+//! also scans), reading the file front to back in long runs, then folds
+//! every decoded buffer into a [`WaveformBuilder`] on a blocking thread. It
+//! gives up — and caches nothing — when it is cancelled, when the link is too
+//! slow to scan without crowding playback, or when the
 //! stream ends well short of the song's length (a dropped connection reads as
 //! a clean end of file, and caching it would stretch half a song across the
 //! whole bar).
@@ -127,6 +128,7 @@ pub(super) async fn scan_stream(
     let span = tracing::debug_span!("waveform_scan", song = %song_id);
     let mut decoder = AudioDecoder::new(Arc::new(std::sync::RwLock::new(None)));
     decoder.set_expected_duration_ms(expected_ms);
+    decoder.set_reads_front_to_back(cancel.clone());
     let opened = async {
         tokio::select! {
             opened = decoder.init(url) => opened.map(|()| true),
@@ -134,9 +136,12 @@ pub(super) async fn scan_stream(
         }
     }
     .instrument(span.clone())
-    .await
-    .context("open the stream for the waveform scan")?;
-    if !opened {
+    .await;
+    // Cancelled during the probe, the open ends in an error of its own.
+    if cancel.is_cancelled() {
+        return Ok(ScanEnd::Cancelled);
+    }
+    if !opened.context("open the stream for the waveform scan")? {
         return Ok(ScanEnd::Cancelled);
     }
     tokio::task::spawn_blocking(move || {

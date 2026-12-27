@@ -8,6 +8,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub mod buffer;
+#[cfg(test)]
+pub(crate) mod chunk_server;
 mod crossfade_liveness;
 pub mod crossfade_policy;
 pub mod decoder;
@@ -15,6 +17,7 @@ pub mod engine;
 pub mod eq;
 pub mod fade_curve;
 pub mod format;
+mod front_to_back_reader;
 mod generation;
 pub mod normalization;
 

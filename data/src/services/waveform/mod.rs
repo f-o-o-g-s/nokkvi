@@ -264,10 +264,19 @@ mod tests {
 
     /// A mono 16-bit 8 kHz WAV: one quiet second, then one loud second.
     fn wav(path: &std::path::Path) {
+        wav_of(path, 2);
+    }
+
+    /// A mono 16-bit 8 kHz WAV: a quiet half, then a loud half.
+    fn wav_of(path: &std::path::Path, seconds: u32) {
         let rate: u32 = 8000;
-        let samples: Vec<i16> = (0..2 * rate)
+        let samples: Vec<i16> = (0..seconds * rate)
             .map(|i| {
-                let amp = if i < rate { 2000.0 } else { 24000.0 };
+                let amp = if i < seconds * rate / 2 {
+                    2000.0
+                } else {
+                    24000.0
+                };
                 (amp * (i as f32 * 0.3).sin()) as i16
             })
             .collect();
@@ -333,6 +342,37 @@ mod tests {
                 .as_deref(),
             Some(&*waveform)
         );
+    }
+
+    /// Over the network a scan downloads the song once, in a run of pieces a
+    /// request. Piece by piece, each piece cost a round trip and most were
+    /// fetched twice, so a remote server's waveforms took several times the
+    /// download.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_scan_downloads_the_song_once_in_long_runs() {
+        use crate::audio::chunk_server::{ChunkReply, spawn_chunk_server};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("song.wav");
+        // 60 s: several of the range reader's pieces.
+        wav_of(&file, 60);
+        let (url, gets) =
+            spawn_chunk_server(ChunkReply::FarAway, std::fs::read(&file).unwrap()).await;
+        let service = WaveformService::with_root(tmp.path().join("cache"));
+
+        let end = service
+            .scan(
+                "http://server",
+                &wav_identity(),
+                Some(60_000),
+                &url,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(end, ScanEnd::Ready(_)), "{end:?}");
+        assert_eq!(gets.load(Ordering::SeqCst), 1);
     }
 
     /// A cache that can't be written still hands the envelope to the bar.
