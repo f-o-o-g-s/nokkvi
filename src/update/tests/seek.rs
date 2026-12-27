@@ -2,7 +2,8 @@
 //!
 //! These drive the real route (`handle_seek` with a shell attached), but
 //! nothing runs the seek's task: each test plays the engine's part itself,
-//! with a tick (`tick`) or an answer (`land`).
+//! with a tick (`tick`) or an answer (`land`). The two at the end ask the
+//! real engine.
 
 use crate::{
     Nokkvi,
@@ -679,5 +680,36 @@ fn a_seek_step_keeps_its_direction() {
             assert_eq!(app.seek.awaited(), Some(SeekRequest::Relative(step)));
             task
         });
+    }
+}
+
+/// Every seek goes to the player, and a step goes the way it was asked to:
+/// what comes back is where the player then stands. A song whose skip is
+/// still loading takes a seek without sound.
+#[test]
+fn the_player_is_asked_for_each_seek() {
+    use crate::{app_message::PlaybackMessage, test_session::Session};
+    let mut session = Session::start();
+    session.queue(1, 0);
+    let engine = session.shell.playback().audio_engine();
+    let step = |by| Message::Playback(PlaybackMessage::SeekRelative(by));
+    session.ask(async |_| engine.lock().await.plan_skip_fade().await);
+    for (seek, lands) in [
+        (Message::PlayerBar(PlayerBarMessage::Seek(60.0)), 60.0),
+        (step(-10.0), 50.0),
+        (step(5.0), 55.0),
+    ] {
+        let asked = format!("{seek:?}");
+        let sent = session.send(seek);
+        let landed = sent.into_iter().find_map(|message| match message {
+            Message::Playback(PlaybackMessage::SeekApplied { epoch, landed }) => {
+                Some((epoch, landed))
+            }
+            _ => None,
+        });
+        let (epoch, landed) = landed.unwrap_or_else(|| panic!("{asked}: no answer"));
+        assert_eq!(landed, Some(lands), "{asked}");
+        assert_eq!(engine.blocking_lock().position() as f32, lands * 1000.0);
+        let _ = session.app.handle_seek_applied(epoch, landed);
     }
 }
