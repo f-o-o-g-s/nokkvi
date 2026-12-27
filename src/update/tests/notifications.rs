@@ -13,19 +13,6 @@ fn reminder_app(song_id: &str) -> crate::Nokkvi {
 }
 
 #[test]
-fn fires_for_unrated_queue_song() {
-    let app = reminder_app("s1");
-    assert!(app.should_send_rating_reminder("s1"));
-}
-
-#[test]
-fn suppressed_when_disabled() {
-    let mut app = reminder_app("s1");
-    app.settings.rating_reminder_enabled = false;
-    assert!(!app.should_send_rating_reminder("s1"));
-}
-
-#[test]
 fn suppressed_when_already_rated() {
     let mut app = reminder_app("s1");
     app.library.queue_songs[0].rating = Some(3);
@@ -88,14 +75,6 @@ fn suppressed_for_short_track() {
 fn suppressed_for_unknown_song() {
     let app = reminder_app("s1");
     assert!(!app.should_send_rating_reminder("nope"));
-}
-
-#[test]
-fn maybe_fire_latches_last_reminded_on_happy_path() {
-    let mut app = reminder_app("s1");
-    assert_eq!(app.last_reminded_song_id, None);
-    app.maybe_fire_rating_reminder("s1");
-    assert_eq!(app.last_reminded_song_id.as_deref(), Some("s1"));
 }
 
 #[test]

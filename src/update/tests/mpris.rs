@@ -52,24 +52,6 @@ fn loop_status_playlist_maps_to_repeat_playlist() {
 // ============================================================================
 
 #[test]
-fn raise_reopens_a_tray_hidden_window() {
-    let mut app = test_app();
-    app.tray_window_hidden = true;
-    app.main_window_id = None;
-
-    let _ = app.handle_mpris(MprisEvent::Raise);
-
-    assert!(
-        !app.tray_window_hidden,
-        "Raise must reopen a window closed to the tray"
-    );
-    assert_eq!(
-        app.main_window_id, None,
-        "the new id arrives via WindowOpened"
-    );
-}
-
-#[test]
 fn raise_with_an_open_window_leaves_it_alone() {
     let mut app = test_app();
     let id = iced::window::Id::unique();

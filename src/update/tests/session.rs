@@ -34,17 +34,6 @@ fn reset_session_state_clears_stranded_within_list_drag() {
     assert!(app.queue_page.drag_cursor.is_none());
 }
 
-#[test]
-fn navidrome_sse_clear_is_idempotent() {
-    let _guard = sse_slot_guard();
-    // `clear()` must be safe to call without a prior `register()`, and
-    // safe to call repeatedly. The reset path runs unconditionally on
-    // logout / session-expired; if `clear()` panicked on an empty slot
-    // or on a double-clear, every logout would take the app down.
-    crate::services::navidrome_sse::clear();
-    crate::services::navidrome_sse::clear();
-}
-
 /// Build a throwaway `SseConnectionInfo` for the slot-state regression tests.
 /// `AuthGateway::new()` is pure (no I/O / keyring) so this is cheap.
 fn test_sse_info() -> crate::services::navidrome_sse::SseConnectionInfo {
@@ -329,6 +318,8 @@ fn a_new_session_or_a_logout_retires_the_open_event_stream() {
     use crate::services::navidrome_sse;
 
     let _guard = sse_slot_guard();
+    // The slot may be empty already: a logout clears it either way.
+    navidrome_sse::clear();
     navidrome_sse::clear();
 
     navidrome_sse::register(test_sse_info());

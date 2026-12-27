@@ -127,6 +127,7 @@ fn a_window_verb_needs_an_open_window() {
         let resp = drive(&mut app, verb);
         let refused = refused_for(&resp, "needs an open window");
         assert_eq!(refused, *verb == "theater", "{verb}: {resp:?}");
+        assert!(!app.theater.active, "{verb}");
     }
 }
 
@@ -230,11 +231,13 @@ fn the_tray_and_mpris_window_commands_work_logged_out() {
 
     let mut app = test_app();
     app.tray_window_hidden = true;
+    app.main_window_id = None;
     drop(app.handle_mpris(crate::services::mpris::MprisEvent::Raise));
     assert!(
         !app.tray_window_hidden,
         "Raise reopens the window logged out"
     );
+    assert_eq!(app.main_window_id, None, "the new id comes with the window");
 }
 
 // ----------------------------------------------------------------------------

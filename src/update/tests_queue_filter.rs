@@ -49,26 +49,6 @@ fn filter_returns_subset_matching_query() {
 }
 
 #[test]
-fn filtered_index_maps_to_correct_unfiltered_song() {
-    let mut app = test_app();
-    app.library.queue_songs = vec![
-        make_queue_song_full("s1", "Pop Song", "A", "Album", 1, 180, "Pop"),
-        make_queue_song_full("s2", "Rock Song 1", "B", "Album", 2, 180, "Rock"),
-        make_queue_song_full("s3", "Jazz Song", "C", "Album", 3, 180, "Jazz"),
-        make_queue_song_full("s4", "Rock Song 2", "D", "Album", 4, 180, "Rock"),
-        make_queue_song_full("s5", "Blues Song", "E", "Album", 5, 180, "Blues"),
-    ]
-    .into();
-    app.queue_page.common.search_query = "Rock".to_string();
-
-    let filtered = app.filter_queue_songs();
-    // filtered.get(0).unwrap() = "Rock Song 1" (s2, unfiltered index 1)
-    // filtered.get(1).unwrap() = "Rock Song 2" (s4, unfiltered index 3)
-    assert_eq!(filtered.get(0).unwrap().id, "s2");
-    assert_eq!(filtered.get(1).unwrap().id, "s4");
-}
-
-#[test]
 fn a_star_lands_on_the_middle_song_of_three() {
     let mut app = test_app();
     app.library.queue_songs = vec![

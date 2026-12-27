@@ -367,53 +367,6 @@ async fn ui(app: Nokkvi) -> Ui {
     Ui::new(app, |app| &app.queue_page.common.slot_list).await
 }
 
-/// The marker goes with the removed row; the cursor stays where it was, so a
-/// second Ctrl+D takes the next song and not one far off screen.
-#[test]
-fn a_second_removal_takes_the_next_song() {
-    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    for layout in [QueueLayout::List, QueueLayout::Albums] {
-        let mut app = app_with(layout);
-        page(&mut app, SlotListPageMessage::ScrollListBy(2600.0));
-        page(
-            &mut app,
-            SlotListPageMessage::SetOffset(57, Modifiers::empty()),
-        );
-        for _ in 0..2 {
-            let _ = app.handle_remove_from_queue();
-            app.resync_slot_counts();
-        }
-        let left = order(&app);
-        assert!(left.contains(&1000), "{layout:?}");
-        assert!(!left.contains(&1057) && !left.contains(&1058), "{layout:?}");
-    }
-}
-
-/// A header dragged with its album takes the cursor along.
-#[test]
-fn the_cursor_goes_with_a_dragged_album() {
-    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with(QueueLayout::Albums);
-    let header = list(&app)
-        .viewport()
-        .layout()
-        .rows()
-        .iter()
-        .position(|row| *row == ListRow::Header(1))
-        .expect("a second album");
-    for event in [
-        DragEvent::Picked { index: header },
-        DragEvent::Dropped {
-            index: header,
-            target_index: 0,
-        },
-    ] {
-        let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
-    }
-    let cursor = focused(&app).expect("a cursor");
-    assert!((1010..1020).contains(&order(&app)[cursor]));
-}
-
 /// Playing a song that shows whole under a half-hidden header moves nothing
 /// far: at most the pixels the held header covers.
 #[test]

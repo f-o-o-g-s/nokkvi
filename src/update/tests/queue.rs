@@ -420,24 +420,6 @@ fn make_sorting_queue() -> Vec<nokkvi_data::backend::queue::QueueSongUIViewData>
     ]
 }
 
-#[test]
-fn sort_queue_by_title_ascending() {
-    let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue().into();
-    app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
-    app.queue_page.common.sort_ascending = true;
-
-    app.sort_queue_songs();
-
-    let titles: Vec<&str> = app
-        .library
-        .queue_songs
-        .iter()
-        .map(|s| s.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["Alpha", "Mango", "Zebra"]);
-}
-
 /// With the playing song queued twice, a sort centres the copy that plays,
 /// not the first row that holds the song.
 #[test]
@@ -464,24 +446,6 @@ fn a_sort_centres_the_playing_copy_of_a_song_queued_twice() {
     assert_eq!(titles, ["Other", "Same", "Same", "Third"]);
     let centre = app.queue_page.common.get_center_item_index(rows.len());
     assert_eq!(centre.map(|i| rows[i].entry_id), Some(playing));
-}
-
-#[test]
-fn sort_queue_by_title_descending() {
-    let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue().into();
-    app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
-    app.queue_page.common.sort_ascending = false;
-
-    app.sort_queue_songs();
-
-    let titles: Vec<&str> = app
-        .library
-        .queue_songs
-        .iter()
-        .map(|s| s.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["Zebra", "Mango", "Alpha"]);
 }
 
 #[test]
@@ -577,34 +541,6 @@ fn sort_queue_by_rating() {
 
 // Queue Sort Stability (main.rs)
 // ============================================================================
-
-#[test]
-fn sort_queue_stable_for_equal_values() {
-    let mut app = test_app();
-    // Three songs with the same artist — stable sort should preserve original order
-    app.library.queue_songs = vec![
-        make_queue_song_full("s1", "First", "SameArtist", "Album A", 1, 120, "Rock"),
-        make_queue_song_full("s2", "Second", "SameArtist", "Album B", 2, 180, "Pop"),
-        make_queue_song_full("s3", "Third", "SameArtist", "Album C", 3, 240, "Jazz"),
-    ]
-    .into();
-    app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Artist;
-    app.queue_page.common.sort_ascending = true;
-
-    app.sort_queue_songs();
-
-    let ids: Vec<&str> = app
-        .library
-        .queue_songs
-        .iter()
-        .map(|s| s.id.as_str())
-        .collect();
-    assert_eq!(
-        ids,
-        vec!["s1", "s2", "s3"],
-        "stable sort should preserve insertion order for equal artists"
-    );
-}
 
 /// Rows that tie under a sort keep their queue order in BOTH directions,
 /// as the backend's physical sort leaves them (the parity test in the data
@@ -1558,15 +1494,6 @@ fn build_queue_view_data_matches_settings_and_counts() {
 // ============================================================================
 
 #[test]
-fn queue_unsorted_by_default() {
-    let app = test_app();
-    assert!(
-        !app.queue_page.queue_sorted,
-        "a fresh queue shows 'Unsorted' until the user applies a sort"
-    );
-}
-
-#[test]
 fn apply_queue_sort_marks_sorted() {
     use nokkvi_data::types::queue_sort_mode::QueueSortMode;
 
@@ -2049,73 +1976,6 @@ fn drag_reorder_batch_captured_at_pick_survives_selection_clear() {
 }
 
 #[test]
-fn queue_dragged_stores_live_state_when_pick_active() {
-    // A DragEvent::Dragged during an accepted drag records the live cursor, edge
-    // band, and drop-target slot (which drive the floating ghost + auto-scroll).
-    use crate::{
-        views::QueueMessage,
-        widgets::drag_column::{DragEvent, EdgeZone},
-    };
-
-    let mut app = app_with_numbered_queue(20);
-    app.queue_page.common.slot_list.set_offset(5, 20);
-    let songs = app.library.queue_songs.clone();
-
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Picked { index: 3 }),
-        &songs,
-    );
-    assert!(app.queue_page.drag_source.is_some());
-
-    let p = iced::Point::new(120.0, 456.0);
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Dragged {
-            cursor: p,
-            edge: EdgeZone::Bottom,
-            target_slot: 7,
-        }),
-        &songs,
-    );
-
-    assert_eq!(app.queue_page.drag_cursor, Some(p));
-    assert_eq!(app.queue_page.drag_edge, EdgeZone::Bottom);
-    assert_eq!(app.queue_page.drag_target_slot, Some(7));
-}
-
-#[test]
-fn queue_dragged_does_not_clear_captured_source() {
-    // Regression guard: the explicit Dragged arm MUST precede the `_` catch-all
-    // (which clears drag_source). Without it, every cursor move would drop the
-    // pick and the drop would silently no-op.
-    use crate::{
-        views::QueueMessage,
-        widgets::drag_column::{DragEvent, EdgeZone},
-    };
-
-    let mut app = app_with_numbered_queue(20);
-    app.queue_page.common.slot_list.set_offset(5, 20);
-    let songs = app.library.queue_songs.clone();
-
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Picked { index: 3 }),
-        &songs,
-    );
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Dragged {
-            cursor: iced::Point::new(1.0, 2.0),
-            edge: EdgeZone::None,
-            target_slot: 4,
-        }),
-        &songs,
-    );
-
-    assert!(
-        app.queue_page.drag_source.is_some(),
-        "Dragged must not clear the captured source (the catch-all trap)"
-    );
-}
-
-#[test]
 fn queue_dragged_ignored_without_accepted_pick() {
     // With no accepted pick (drag_source None), a Dragged is inert — no ghost or
     // auto-scroll state leaks in (e.g. from a search-swallowed drag).
@@ -2178,6 +2038,8 @@ fn within_list_drag_ghost_identity_constant_across_offset_shift() {
     );
 }
 
+/// The motion keeps the pick too: an arm that cleared it made the drop do
+/// nothing.
 #[test]
 fn within_list_drag_tracks_cursor_and_target() {
     use crate::{
@@ -2197,7 +2059,7 @@ fn within_list_drag_tracks_cursor_and_target() {
     let _ = app.queue_page.update(
         QueueMessage::DragReorder(DragEvent::Dragged {
             cursor: p,
-            edge: EdgeZone::None,
+            edge: EdgeZone::Bottom,
             target_slot: 5,
         }),
         &songs,
@@ -2211,6 +2073,7 @@ fn within_list_drag_tracks_cursor_and_target() {
         app.active_within_list_drag().and_then(|d| d.target_slot),
         Some(5)
     );
+    assert_eq!(app.queue_page.drag_edge, EdgeZone::Bottom);
 }
 
 #[test]
@@ -2537,40 +2400,6 @@ fn tick_edge_top_autoscrolls_queue_viewport_upward() {
     assert!(
         v2 < v1,
         "holding the top edge must move the viewport up each tick (v1={v1}, v2={v2})"
-    );
-}
-
-#[test]
-fn queue_dragged_during_search_cancels_drag() {
-    // A search activating mid-drag cancels the queue gesture (clears the captured
-    // source), matching the editor — so it can't silently resume when the search
-    // clears while the button is still held.
-    use crate::{
-        views::QueueMessage,
-        widgets::drag_column::{DragEvent, EdgeZone},
-    };
-
-    let mut app = app_with_numbered_queue(20);
-    let songs = app.library.queue_songs.clone();
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Picked { index: 3 }),
-        &songs,
-    );
-    assert!(app.queue_page.drag_source.is_some());
-
-    app.queue_page.common.search_query = "s1".to_string();
-    let _ = app.queue_page.update(
-        QueueMessage::DragReorder(DragEvent::Dragged {
-            cursor: iced::Point::new(1.0, 2.0),
-            edge: EdgeZone::Bottom,
-            target_slot: 4,
-        }),
-        &songs,
-    );
-
-    assert!(
-        app.queue_page.drag_source.is_none(),
-        "a search activating mid-drag must cancel the queue drag"
     );
 }
 

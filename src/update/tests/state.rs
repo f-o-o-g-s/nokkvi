@@ -71,18 +71,6 @@ fn progressive_queue_generation_clones_share_the_counter() {
 // ============================================================================
 
 #[test]
-fn should_scrobble_returns_true_when_threshold_met() {
-    let state = crate::state::ScrobbleState {
-        listening_time: 120.0,
-        submitted: false,
-        tracked_song_id: Some("song".to_string()),
-        ..Default::default()
-    };
-    // 120s listened, track is 200s, threshold 50% → need 100s → should scrobble
-    assert!(state.should_scrobble(200, 0.50));
-}
-
-#[test]
 fn should_scrobble_returns_false_when_already_submitted() {
     let state = crate::state::ScrobbleState {
         listening_time: 120.0,

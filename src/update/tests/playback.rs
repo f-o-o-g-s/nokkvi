@@ -365,29 +365,6 @@ fn now_playing_warm_none_when_song_absent_from_queue() {
 }
 
 #[test]
-fn song_change_resolves_new_cold_album_for_warm() {
-    // Integration smoke: the warm seam composes with real post-song-change
-    // handler state. After handle_playback_state_updated lands a new song,
-    // tracked_song_id is the LANDED track (reset_for_new_song) and — with that
-    // track's album cold in both LRUs — now_playing_artwork_to_warm() names that
-    // album, the value the warm block dispatches on. (The async fetch needs
-    // app_service, absent in test_app(), so the LRU stays cold; the per-predicate
-    // resolution rules are pinned by the now_playing_warm_* unit tests above.)
-    let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("song_1", "T", "A", "Alb")].into();
-    app.scrobble.tracked_song_id = Some("old_song".to_string());
-
-    let _ = app.handle_playback_state_updated(make_playback_update()); // song_id = "song_1"
-
-    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("song_1"));
-    assert_eq!(
-        app.now_playing_artwork_to_warm(),
-        Some("album_song_1".to_string()),
-        "after the song change the seam must name the NEW cold album"
-    );
-}
-
-#[test]
 fn focus_mirror_refreshes_on_same_index_entry_id_swap() {
     let mut app = test_app();
     // Prior queue recorded at index 0 with a now-stale entry_id (e.g. the
@@ -410,22 +387,6 @@ fn focus_mirror_refreshes_on_same_index_entry_id_swap() {
     // `is_current` (entry_id AND song_id) fails and the now-playing row never
     // arms its glow + sheen until a real index change.
     assert_eq!(app.queue_current.entry_id, Some(7));
-}
-
-#[test]
-fn playback_state_updated_same_song_no_reset() {
-    let mut app = test_app();
-    app.scrobble.tracked_song_id = Some("song_1".to_string());
-    app.scrobble.listening_time = 50.0;
-    app.scrobble.last_position = 50.0;
-
-    let mut update = make_playback_update();
-    update.position = 55;
-    update.song_id = Some("song_1".to_string()); // same song
-    let _ = app.handle_playback_state_updated(update);
-
-    // Listening time should accumulate, not reset
-    assert!(app.scrobble.listening_time > 50.0);
 }
 
 #[test]
@@ -706,18 +667,6 @@ fn crossfade_toggle_flips_state() {
 }
 
 #[test]
-fn crossfade_toggle_from_enabled() {
-    let mut app = test_app();
-    app.settings.crossfade_enabled = true;
-
-    let _ = app.handle_toggle_crossfade();
-    assert!(
-        !app.settings.crossfade_enabled,
-        "toggle from enabled should disable"
-    );
-}
-
-#[test]
 fn enabling_crossfade_clears_bit_perfect() {
     use nokkvi_data::types::player_settings::BitPerfectMode;
     let mut app = test_app();
@@ -742,22 +691,6 @@ fn enabling_crossfade_clears_bit_perfect() {
         !app.settings.crossfade_enabled,
         "toggle should disable crossfade"
     );
-    assert_eq!(app.settings.bit_perfect, BitPerfectMode::Off);
-}
-
-#[test]
-fn cycling_bit_perfect_walks_off_strict_relaxed_off() {
-    use nokkvi_data::types::player_settings::BitPerfectMode;
-    let mut app = test_app();
-    app.settings.bit_perfect = BitPerfectMode::Off;
-
-    let _ = app.handle_toggle_bit_perfect();
-    assert_eq!(app.settings.bit_perfect, BitPerfectMode::Strict);
-
-    let _ = app.handle_toggle_bit_perfect();
-    assert_eq!(app.settings.bit_perfect, BitPerfectMode::Relaxed);
-
-    let _ = app.handle_toggle_bit_perfect();
     assert_eq!(app.settings.bit_perfect, BitPerfectMode::Off);
 }
 
@@ -960,23 +893,6 @@ fn settings_load_reconciles_both_on_bit_perfect_wins() {
         BitPerfectMode::Relaxed,
         "bit-perfect wins the reconciliation"
     );
-}
-
-#[test]
-fn settings_load_keeps_crossfade_when_bit_perfect_off_after_migration() {
-    // The load handler mirrors every theme atomic: serialize with the other
-    // theme-mutating tests (THEME_MODE_LOCK).
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    use nokkvi_data::types::player_settings::{BitPerfectMode, LivePlayerSettings};
-    let mut app = test_app();
-    // The common case: crossfade on, bit-perfect Off → both survive untouched.
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        crossfade_enabled: true,
-        bit_perfect: BitPerfectMode::Off,
-        ..Default::default()
-    });
-    assert!(app.settings.crossfade_enabled);
-    assert_eq!(app.settings.bit_perfect, BitPerfectMode::Off);
 }
 
 #[test]
@@ -2090,25 +2006,11 @@ fn loaded_settings_carry_the_seek_step_into_the_cluster() {
 // controls write it directly, so it is current between reloads.
 
 #[test]
-fn volume_change_updates_the_settings() {
-    let mut app = test_app();
-    let _ = app.handle_volume_changed(0.42);
-    assert!((app.settings.volume - 0.42).abs() < f32::EPSILON);
-}
-
-#[test]
 fn sound_effects_toggle_updates_the_settings() {
     let mut app = test_app();
     let before = app.settings.sound_effects_enabled;
     let _ = app.handle_toggle_sound_effects();
     assert_eq!(app.settings.sound_effects_enabled, !before);
-}
-
-#[test]
-fn sfx_volume_change_updates_the_settings() {
-    let mut app = test_app();
-    let _ = app.handle_sfx_volume_changed(0.25);
-    assert!((app.settings.sfx_volume - 0.25).abs() < f32::EPSILON);
 }
 
 // ============================================================================

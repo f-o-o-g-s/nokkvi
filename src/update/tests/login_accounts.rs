@@ -61,19 +61,6 @@ fn escape() -> LoginMessage {
     }))
 }
 
-/// The page asks root to switch to the account on the row, nothing else.
-#[test]
-fn a_row_press_asks_for_that_account() {
-    let mut page = LoginPage::default();
-
-    let (_task, action) = page.update(LoginMessage::AccountPressed(owner(DEMO, "demo")));
-
-    match action {
-        LoginAction::SwitchAccount(who) => assert_eq!(who, owner(DEMO, "demo")),
-        other => panic!("expected a switch, got {other:?}"),
-    }
-}
-
 /// Through root, the press is the core's switch: an account that needs its
 /// password fills the form in, a ready one starts resuming.
 #[test]

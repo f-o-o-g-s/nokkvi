@@ -4026,11 +4026,6 @@ mod resolve_device_rate_tests {
     }
 
     #[test]
-    fn single_matching_rate_is_the_device() {
-        assert_eq!(resolve_device_rate(&[96_000], 96_000), Some(96_000));
-    }
-
-    #[test]
     fn single_non_matching_rate_is_resampled_to_it() {
         // One device open at 48k while the track is 96k → resampled to 48k.
         assert_eq!(resolve_device_rate(&[48_000], 96_000), Some(48_000));

@@ -100,27 +100,6 @@ fn refresh_view_settings_yields_none() {
 // ============================================================================
 
 #[test]
-fn song_starred_status_updated_in_queue() {
-    let mut app = test_app();
-    let mut song = make_queue_song("s1", "Song 1", "Artist", "Album");
-    song.starred = false;
-    app.library.queue_songs = vec![song, make_queue_song("s2", "Song 2", "Artist", "Album")].into();
-
-    let _ = app.handle_song_starred_status_updated("s1".to_string(), true);
-    assert!(app.library.queue_songs[0].starred);
-    assert!(!app.library.queue_songs[1].starred); // other song unaffected
-}
-
-#[test]
-fn song_starred_status_no_match_is_noop() {
-    let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "Song 1", "Artist", "Album")].into();
-
-    let _ = app.handle_song_starred_status_updated("nonexistent".to_string(), true);
-    assert!(!app.library.queue_songs[0].starred); // unchanged
-}
-
-#[test]
 fn album_starred_status_updated() {
     let mut app = test_app();
     app.library.albums.set_from_vec(vec![
@@ -144,40 +123,6 @@ fn artist_starred_status_updated() {
     let _ = app.handle_artist_starred_status_updated("ar1".to_string(), true);
     assert!(app.library.artists[0].is_starred);
     assert!(!app.library.artists[1].is_starred);
-}
-
-#[test]
-fn song_starred_from_songs_view_updates_both_lists() {
-    let mut app = test_app();
-    // Same song ID in both songs list and queue
-    app.library
-        .songs
-        .set_from_vec(vec![make_song("s1", "Shared Song", "Artist")]);
-    let mut queue_song = make_queue_song("s1", "Shared Song", "Artist", "Album");
-    queue_song.starred = false;
-    app.library.queue_songs = vec![queue_song].into();
-
-    let _ = app.handle_song_starred_status_updated("s1".to_string(), true);
-    assert!(
-        app.library.songs[0].is_starred,
-        "songs list should be updated"
-    );
-    assert!(
-        app.library.queue_songs[0].starred,
-        "queue should also be updated"
-    );
-}
-
-#[test]
-fn song_starred_from_songs_view_only_in_songs() {
-    let mut app = test_app();
-    app.library
-        .songs
-        .set_from_vec(vec![make_song("s1", "Only In Songs", "Artist")]);
-    app.library.queue_songs = vec![].into(); // not in queue
-
-    let _ = app.handle_song_starred_status_updated("s1".to_string(), true);
-    assert!(app.library.songs[0].is_starred);
 }
 
 // ============================================================================

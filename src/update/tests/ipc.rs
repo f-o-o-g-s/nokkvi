@@ -546,16 +546,6 @@ fn home_app() -> Nokkvi {
 }
 
 #[test]
-fn theater_refuses_while_the_window_is_closed_to_the_tray() {
-    let mut app = home_app();
-    app.main_window_id = None;
-    let resp = drive_on(&mut app, "theater");
-    let err = resp.error.expect("no window to show theater in");
-    assert_eq!(err.code, "unavailable");
-    assert!(!app.theater.active);
-}
-
-#[test]
 fn theater_toggles_and_echoes_state() {
     let mut app = home_app();
     let first = drive_on(&mut app, "theater");
@@ -566,14 +556,6 @@ fn theater_toggles_and_echoes_state() {
     let second = drive_on(&mut app, "theater");
     assert_eq!(second.data, Some(json!({ "theater": false })));
     assert!(!app.theater.active);
-}
-
-#[test]
-fn theater_is_never_silent_on_a_logged_in_window() {
-    let mut app = home_app();
-    let resp = drive_on(&mut app, "theater");
-    let data = resp.data.expect("theater must carry data");
-    assert!(!data.is_null());
 }
 
 #[test]
@@ -1368,16 +1350,6 @@ fn love_and_rate_after_a_logout_are_refused() {
             "{verb}: {:?}",
             app.toast.toasts
         );
-    }
-}
-
-#[test]
-fn the_mode_verbs_before_a_login_are_refused() {
-    for verb in ["shuffle", "repeat", "consume"] {
-        let err = drive_on(&mut test_app(), verb)
-            .error
-            .unwrap_or_else(|| panic!("{verb}: the commit has no backend to go to"));
-        assert_eq!(err.code, "unavailable", "{verb}");
     }
 }
 

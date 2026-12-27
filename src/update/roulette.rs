@@ -1076,15 +1076,4 @@ mod tests {
         let bigger = cruise_rate_for(revolutions_for(100_000), 100_000);
         assert_eq!(bigger, super::CRUISE_RATE_MAX_POS_PER_SEC);
     }
-
-    #[test]
-    fn xorshift_never_emits_zero_after_nonzero_seed() {
-        // xorshift's fixed point is 0; the seed mixer guarantees we
-        // start off it. Drawing many values must never settle on stuck
-        // zero.
-        let mut rng = XorShift64::seeded_now();
-        for _ in 0..1000 {
-            assert_ne!(rng.next(), 0, "xorshift should never emit zero");
-        }
-    }
 }

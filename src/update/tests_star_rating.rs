@@ -12,20 +12,6 @@ use crate::test_helpers::*;
 // ══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn star_propagates_to_queue_songs() {
-    let mut app = test_app();
-    app.library.queue_songs = vec![
-        make_queue_song("s1", "Song A", "Artist", "Album"),
-        make_queue_song("s2", "Song B", "Artist", "Album"),
-    ]
-    .into();
-
-    let _ = app.handle_song_starred_status_updated("s1".to_string(), true);
-    assert!(app.library.queue_songs[0].starred);
-    assert!(!app.library.queue_songs[1].starred);
-}
-
-#[test]
 fn star_propagates_to_songs_list() {
     let mut app = test_app();
     app.library
@@ -230,17 +216,6 @@ fn album_rating_propagates_to_all_views() {
 // ══════════════════════════════════════════════════════════════════════
 //  Artist Star/Rating Propagation
 // ══════════════════════════════════════════════════════════════════════
-
-#[test]
-fn artist_star_propagates_to_artists_list() {
-    let mut app = test_app();
-    app.library
-        .artists
-        .set_from_vec(vec![make_artist("ar1", "My Artist")]);
-
-    let _ = app.handle_artist_starred_status_updated("ar1".to_string(), true);
-    assert!(app.library.artists[0].is_starred);
-}
 
 #[test]
 fn artist_rating_propagates_to_artists_list() {

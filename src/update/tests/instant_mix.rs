@@ -413,13 +413,6 @@ fn a_mix_outrun_by_a_station_is_dropped() {
 }
 
 #[test]
-fn a_mix_asked_for_on_a_station_still_plays_while_it_is_tuned_in() {
-    let mut app = test_app();
-    let ticket = ask_on_a_station(&mut app);
-    assert!(app.mix_still_wanted(&ticket));
-}
-
-#[test]
 fn the_landing_goes_to_the_queue_only_while_the_user_stayed() {
     let mut app = test_app();
     app.current_view = View::Albums;
