@@ -1160,6 +1160,23 @@ fn pending_top_pin_cleared_on_navigate_and_filter() {
     assert!(app.pending_expand.top_pin.is_none());
 }
 
+/// Whatever it looks for: albums, artists and genres share the line.
+#[test]
+fn pending_target_cleared_on_navigate_and_filter() {
+    let mut app = test_app();
+    arm_pending_album(&mut app, "a1");
+
+    let _ = app.handle_navigate_and_filter(
+        View::Songs,
+        nokkvi_data::types::filter::LibraryFilter::ArtistId {
+            id: "ar1".to_string(),
+            name: "Artist".to_string(),
+        },
+    );
+
+    assert!(app.pending_expand.target.is_none());
+}
+
 // ============================================================================
 // Navigate-and-Expand-Genre (single-shot mirror — genres don't paginate)
 // ============================================================================
@@ -3267,4 +3284,30 @@ fn a_slow_jump_names_what_it_looks_for() {
         assert_eq!(toasts.len(), 1, "{name}");
         assert!(toasts[0].message.contains(name), "{name}: {toasts:?}");
     }
+}
+
+#[test]
+fn pending_timeout_does_not_toast_when_target_already_resolved() {
+    let mut app = test_app();
+    assert!(app.pending_expand.target.is_none());
+
+    let _ = app.handle_pending_expand_timeout(pending_album("a1"));
+
+    assert!(
+        app.toast.toasts.is_empty(),
+        "no toast when target already gone",
+    );
+}
+
+#[test]
+fn pending_timeout_does_not_toast_for_stale_id() {
+    let mut app = test_app();
+    arm_pending_album(&mut app, "newer");
+
+    let _ = app.handle_pending_expand_timeout(pending_album("older"));
+
+    assert!(
+        app.toast.toasts.is_empty(),
+        "stale timeout (different id) should not toast",
+    );
 }

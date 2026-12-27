@@ -8,8 +8,8 @@
 //! Pattern: `for_each_expandable_entity!($scenarios)` invokes the scenarios
 //! macro three times with entity tokens. The scenarios macro dispatches by
 //! `kernel_set` to either `find_chain_scenarios_full` (album/artist — paginated)
-//! or `find_chain_scenarios_single_shot` (genre — no pagination, no stale-id
-//! timeout test, top-pin assertion folded into _finds_loaded_).
+//! or `find_chain_scenarios_single_shot` (genre — no pagination, top-pin
+//! assertion folded into _finds_loaded_).
 //!
 //! Each kernel macro emits a `mod $name { use super::*; #[test] fn ... }` block
 //! so test names stay searchable: `cargo test album::navigate_and_expand_…`
@@ -19,6 +19,9 @@
 //! Genre quirks kept bespoke in `navigation.rs`:
 //!  - `try_resolve_pending_expand_genre_matches_by_name_not_internal_id`
 //!  - `try_resolve_pending_expand_genre_clears_when_idle_and_missing`
+//!
+//! What the three share one line of code for has one test each in
+//! `navigation.rs`: a new link ends a running jump, and the "Finding…" toast.
 //!
 //! See `~/nokkvi-audit-results/dry-tests.md` §4 for the original mirror table.
 
@@ -43,7 +46,6 @@ macro_rules! for_each_expandable_entity {
             library_field:           albums,
             pending_var:             crate::state::PendingExpand::Album,
             pending_field:           album_id,
-            pending_factory:         pending_album,
             pin_var:                 crate::state::PendingTopPin::Album,
             view_const:              crate::View::Albums,
             children_loaded_msg:     crate::views::AlbumsMessage::TracksLoaded,
@@ -70,7 +72,6 @@ macro_rules! for_each_expandable_entity {
             library_field:           artists,
             pending_var:             crate::state::PendingExpand::Artist,
             pending_field:           artist_id,
-            pending_factory:         pending_artist,
             pin_var:                 crate::state::PendingTopPin::Artist,
             view_const:              crate::View::Artists,
             children_loaded_msg:     crate::views::ArtistsMessage::AlbumsLoaded,
@@ -97,7 +98,6 @@ macro_rules! for_each_expandable_entity {
             library_field:           genres,
             pending_var:             crate::state::PendingExpand::Genre,
             pending_field:           genre_name,
-            pending_factory:         pending_genre,
             pin_var:                 crate::state::PendingTopPin::Genre,
             view_const:              crate::View::Genres,
             children_loaded_msg:     crate::views::GenresMessage::AlbumsLoaded,
@@ -131,7 +131,7 @@ macro_rules! find_chain_scenarios {
 }
 
 // ============================================================================
-// Full kernel set — album + artist (paginated, has stale-id timeout test)
+// Full kernel set — album + artist (paginated)
 // ============================================================================
 
 macro_rules! find_chain_scenarios_full {
@@ -144,7 +144,6 @@ macro_rules! find_chain_scenarios_full {
         library_field:           $lib:ident,
         pending_var:             $pending_var:path,
         pending_field:           $pfield:ident,
-        pending_factory:         $pending_factory:ident,
         pin_var:                 $pin_var:path,
         view_const:              $view:path,
         children_loaded_msg:     $children_msg:path,
@@ -248,22 +247,6 @@ macro_rules! find_chain_scenarios_full {
                     app.pending_expand.target.is_some(),
                     "switching to the entity's own view should not cancel the in-flight find chain",
                 );
-            }
-
-            #[test]
-            fn pending_target_cleared_on_navigate_and_filter() {
-                let mut app = test_app();
-                $arm_pending(&mut app, "a1");
-
-                let _ = app.handle_navigate_and_filter(
-                    View::Songs,
-                    nokkvi_data::types::filter::LibraryFilter::ArtistId {
-                        id: "ar1".to_string(),
-                        name: "Artist".to_string(),
-                    },
-                );
-
-                assert!(app.pending_expand.target.is_none());
             }
 
             #[test]
@@ -385,42 +368,6 @@ macro_rules! find_chain_scenarios_full {
             }
 
             #[test]
-            fn pending_timeout_does_not_toast_when_target_already_resolved() {
-                let mut app = test_app();
-                assert!(app.pending_expand.target.is_none());
-
-                let _ = app.handle_pending_expand_timeout($pending_factory("a1"));
-
-                assert!(
-                    app.toast.toasts.is_empty(),
-                    "no toast when target already gone",
-                );
-            }
-
-            #[test]
-            fn pending_timeout_does_not_toast_for_stale_id() {
-                let mut app = test_app();
-                $arm_pending(&mut app, "newer");
-
-                let _ = app.handle_pending_expand_timeout($pending_factory("older"));
-
-                assert!(
-                    app.toast.toasts.is_empty(),
-                    "stale timeout (different id) should not toast",
-                );
-            }
-
-            #[test]
-            fn pending_timeout_toasts_when_target_still_in_flight() {
-                let mut app = test_app();
-                $arm_pending(&mut app, "a1");
-
-                let _ = app.handle_pending_expand_timeout($pending_factory("a1"));
-
-                assert_eq!(app.toast.toasts.len(), 1);
-            }
-
-            #[test]
             fn try_resolve_sets_top_pin_when_target_found() {
                 let mut app = test_app();
                 $arm_pending(&mut app, $target_in_3);
@@ -470,9 +417,8 @@ macro_rules! find_chain_scenarios_full {
 // Differences from `_full`:
 //  - No `try_resolve_kicks_next_page_when_idle_and_more_remain` (genre is single-shot).
 //  - No `try_resolve_bypasses_scroll_edge_gate_when_paging` (no pagination).
-//  - No `pending_timeout_does_not_toast_for_stale_id` (only one stale variant
-//    in the original genre block; the prose `clears_when_idle_and_missing`
-//    test stays bespoke for the single-shot quirk).
+//  - No `try_resolve_clears_when_fully_loaded_and_missing`: the bespoke
+//    `clears_when_idle_and_missing` has the single-shot quirk.
 //  - No standalone `try_resolve_sets_top_pin_when_target_found` — the
 //    `try_resolve_finds_loaded_and_takes_target` body asserts the pin inline.
 //  - `try_resolve_returns_none_when_loading` doesn't pre-seed a page (a single
@@ -488,7 +434,6 @@ macro_rules! find_chain_scenarios_single_shot {
         library_field:           $lib:ident,
         pending_var:             $pending_var:path,
         pending_field:           $pfield:ident,
-        pending_factory:         $pending_factory:ident,
         pin_var:                 $pin_var:path,
         view_const:              $view:path,
         children_loaded_msg:     $children_msg:path,
@@ -594,22 +539,6 @@ macro_rules! find_chain_scenarios_single_shot {
             }
 
             #[test]
-            fn pending_target_cleared_on_navigate_and_filter() {
-                let mut app = test_app();
-                $arm_pending(&mut app, "Rock");
-
-                let _ = app.handle_navigate_and_filter(
-                    View::Songs,
-                    nokkvi_data::types::filter::LibraryFilter::ArtistId {
-                        id: "ar1".to_string(),
-                        name: "Artist".to_string(),
-                    },
-                );
-
-                assert!(app.pending_expand.target.is_none());
-            }
-
-            #[test]
             fn try_resolve_finds_loaded_and_takes_target() {
                 let mut app = test_app();
                 $arm_pending(&mut app, $target_in_3);
@@ -663,25 +592,6 @@ macro_rules! find_chain_scenarios_single_shot {
 
                 assert!(task.is_none(), "should wait while load is in flight");
                 assert!(app.pending_expand.target.is_some());
-            }
-
-            #[test]
-            fn pending_timeout_does_not_toast_when_target_already_resolved() {
-                let mut app = test_app();
-
-                let _ = app.handle_pending_expand_timeout($pending_factory("Rock"));
-
-                assert!(app.toast.toasts.is_empty());
-            }
-
-            #[test]
-            fn pending_timeout_toasts_when_target_still_in_flight() {
-                let mut app = test_app();
-                $arm_pending(&mut app, "Rock");
-
-                let _ = app.handle_pending_expand_timeout($pending_factory("Rock"));
-
-                assert_eq!(app.toast.toasts.len(), 1);
             }
 
             #[test]
