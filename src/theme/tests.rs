@@ -765,7 +765,6 @@ fn store_then_load_preserves_variant_per_enum() {
 #[tokio::test]
 async fn a_press_beside_a_dialog_closes_it() {
     let renderer = crate::test_helpers::software_renderer().await;
-    let _guard = THEME_MODE_LOCK.lock();
     let dialog = iced::widget::Space::new().width(100.0).height(60.0).boxed();
     let modal = modal_scaffold(dialog, "close", MODAL_BACKDROP_ALPHA);
     let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (400.0, 300.0));

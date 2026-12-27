@@ -864,8 +864,12 @@ mod tests {
                     ("accent_fill", fitted.accent_fill),
                     ("accent_fill_calm", fitted.accent_fill_calm),
                 ] {
+                    // Written out, not asked of `clears_fill_floor`: a floor
+                    // lowered there would pass its own test.
+                    let on = |bg| contrast_ratio(fill, bg);
+                    let tiers = [palette.bg0_hard, palette.bg0, palette.bg0_soft, palette.bg1];
                     assert!(
-                        clears_fill_floor(fill, palette),
+                        tiers.into_iter().all(|bg| on(bg) >= 3.0) && on(palette.bg2) >= 2.0,
                         "{theme} {token} {fill:?} from {seed:?} blends into the chrome \
                          (bg0_hard {:.2}:1, bg2 {:.2}:1)",
                         contrast_ratio(fill, palette.bg0_hard),
@@ -929,6 +933,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where a cover's own shade and one a step nearer the background both
+    /// stand out, the loud fill is the cover's own and the calm one is that
+    /// step nearer, unless no ink would read on the two.
+    #[test]
+    fn the_loud_fill_is_the_covers_own_shade_and_the_calm_one_a_step_nearer() {
+        let mut checked = [0; 2];
+        for Fitted {
+            theme,
+            palette,
+            fits,
+        } in fitted_to_every_theme()
+        {
+            let dark_bg = legible_text_on(palette.bg0_hard) == Color::WHITE;
+            for (seed, f) in fits {
+                let (own_l, calm_l) = if dark_bg {
+                    let own = seed.lightness.min(BAND_LIGHTEST - BRIGHT_STEP);
+                    (own, own - BRIGHT_STEP)
+                } else {
+                    let own = seed.lightness.max(BAND_DARKEST + BRIGHT_STEP);
+                    (own, own + BRIGHT_STEP)
+                };
+                let [own, calm] =
+                    [own_l, calm_l].map(|l| seed_color_at(*seed, saturation(*seed), l));
+                if ![own, calm].iter().all(|c| clears_fill_floor(*c, palette)) {
+                    continue;
+                }
+                assert_eq!(f.accent_fill, own, "{theme}: loud, from {seed:?}");
+                checked[0] += 1;
+                let both = [own, calm];
+                if min_contrast(fill_ink(palette, &both), &both) >= LEGIBLE_TEXT_CONTRAST {
+                    assert_eq!(f.accent_fill_calm, calm, "{theme}: calm, from {seed:?}");
+                    checked[1] += 1;
+                }
+            }
+        }
+        assert!(checked.iter().all(|n| *n > 1000), "{checked:?}");
     }
 
     /// The case the owner flagged: a red cover's accent went salmon on dark
