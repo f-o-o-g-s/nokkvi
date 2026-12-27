@@ -451,7 +451,14 @@ mod tests {
     #[test]
     fn the_theme_keeps_its_border() {
         let (_, _, palette) = all_builtin_palettes().remove(0);
-        let base = VisualizerColors::default();
+        let shipped = VisualizerColors::default();
+        let base = VisualizerColors {
+            border_color: "#123456".to_string(),
+            border_opacity: 0.37,
+            led_border_opacity: 0.61,
+            ..shipped.clone()
+        };
+        assert_ne!(base.border_color, shipped.border_color);
         let viz = visualizer_colors(&covers()[0], &palette, &base);
         assert_eq!(viz.border_color, base.border_color);
         assert_eq!(viz.border_opacity, base.border_opacity);
@@ -479,6 +486,22 @@ mod tests {
                 "{name}/{mode} top hue {:.2}",
                 last.h
             );
+        }
+    }
+
+    /// Between two hues the gradient takes the short way round the color
+    /// wheel: red to violet passes pink, not yellow, green and blue.
+    #[test]
+    fn a_gradient_takes_the_short_way_between_two_hues() {
+        let red = seed(0xd0, 0x28, 0x30);
+        let violet = seed(0x8a, 0x3c, 0xd0);
+        for (from, to) in [(red, violet), (violet, red)] {
+            let apart = hue_distance(from.hue, to.hue);
+            let halfway = Anchor::of(from).mix(Anchor::of(to), 0.5);
+            for end in [from, to] {
+                let off = (hue_distance(halfway.hue, end.hue) - apart / 2.0).abs();
+                assert!(off < 1e-3, "halfway is hue {}", halfway.hue);
+            }
         }
     }
 

@@ -805,14 +805,23 @@ mod tests {
     }
 
     #[test]
-    fn lighten_oklch_preserves_hue_in_gamut() {
-        // Hue is held exactly in Oklch; observable drift only comes from sRGB
-        // gamut clamping on out-of-gamut lifts. A muted sample lifted modestly
-        // stays in gamut, so the held hue is preserved to float precision.
-        let c = Color::from_rgb(0.35, 0.45, 0.62);
-        let h0 = c.into_oklch().h;
-        let h1 = lighten_oklch(c, 0.25).into_oklch().h;
-        assert!((h1 - h0).abs() < 1e-2, "hue drifted: {h0} -> {h1}");
+    fn lighten_oklch_preserves_hue_and_chroma_in_gamut() {
+        // Both are held in Oklch; drift only comes from sRGB clamping an
+        // out-of-gamut lift. A deep red has the room to be lifted by a quarter.
+        // A blend toward white would keep its hue and wash the color out.
+        let deep_red = Color::from_rgb(0.5, 0.1, 0.1);
+        let (from, to) = (
+            deep_red.into_oklch(),
+            lighten_oklch(deep_red, 0.25).into_oklch(),
+        );
+        assert!(from.c > 0.12, "precondition: a strong color, {}", from.c);
+        assert!((to.h - from.h).abs() < 1e-2, "hue: {} -> {}", from.h, to.h);
+        assert!(
+            (to.c - from.c).abs() < 1e-2,
+            "chroma: {} -> {}",
+            from.c,
+            to.c
+        );
     }
 
     #[test]

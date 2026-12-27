@@ -1394,9 +1394,14 @@ mod tests {
     /// A speck (under the hue share floor) cannot color the app.
     #[test]
     fn a_speck_of_color_does_not_win() {
-        let (w, h, px) = image_of(&[([0x20, 0x70, 0xd0], 1016), ([0xff, 0x00, 0x00], 8)]);
+        // A muted cover, so on strength alone the magenta would win: its 14
+        // pixels outscore the slate's 400.
+        let slate = [78, 102, 126];
+        let grey = ([0x80, 0x80, 0x80], 610);
+        let (w, h, px) = image_of(&[(slate, 400), grey, ([0xff, 0x00, 0xff], 14)]);
         let seed = seed_from_rgba(w, h, &px).expect("has color");
-        assert!(hue_distance(seed.hue, hue_of(0x20, 0x70, 0xd0)) < 0.05);
+        let [r, g, b] = slate;
+        assert!(hue_distance(seed.hue, hue_of(r, g, b)) < 0.05, "{seed:?}");
     }
 
     /// One red speck on an otherwise grey cover is not a colored cover.

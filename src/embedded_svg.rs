@@ -1156,7 +1156,7 @@ mod tests {
     /// returns the mapped Phosphor bytes; under Lucide the same path returns the
     /// Lucide bytes. Guards against a silent revert-to-Lucide or an inverted
     /// condition that fmt, clippy, and every other test would pass (the sibling
-    /// `every_known_path_resolves_to_unique_content` only checks `!= FALLBACK`,
+    /// `no_known_path_draws_the_fallback` only checks `!= FALLBACK`,
     /// which a wholesale revert would survive). Holds `THEME_MODE_LOCK` (the
     /// process-global theme-atomic serializer) and restores the icon set so no
     /// sibling test observes a leaked value.
@@ -1749,19 +1749,24 @@ mod tests {
         );
     }
 
-    /// Sanity check: every registered path resolves to non-fallback content
-    /// (except `play.svg`, which IS the fallback).
+    /// No registered path but `play.svg` itself draws the play button that
+    /// `get_svg` falls back to, in either icon set. The texts are compared: the
+    /// fallback is a string of its own, so its address never matches.
     #[test]
-    fn every_known_path_resolves_to_unique_content() {
-        for &path in generated::KNOWN_PATHS {
-            let result = get_svg(path);
-            if path != "assets/icons/play.svg" {
-                assert_ne!(
-                    result as *const str,
-                    generated::FALLBACK as *const str,
-                    "Path '{path}' resolved to FALLBACK — generator bug"
-                );
-            }
+    fn no_known_path_draws_the_fallback() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let before = crate::theme::icon_set();
+        let mut fell_back = Vec::new();
+        for set in [IconSet::Lucide, IconSet::Phosphor] {
+            crate::theme::set_icon_set(set);
+            fell_back.extend(
+                generated::KNOWN_PATHS
+                    .iter()
+                    .filter(|path| get_svg(path) == generated::FALLBACK)
+                    .map(|path| (set, *path)),
+            );
         }
+        crate::theme::set_icon_set(before);
+        assert_eq!(fell_back, [(IconSet::Lucide, "assets/icons/play.svg")]);
     }
 }

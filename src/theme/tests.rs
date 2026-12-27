@@ -474,7 +474,7 @@ fn strip_text_tiers_read_on_their_surface() {
             darken(t.bg0_hard, 0.17)
         };
         for (tier, color) in [("fg2", t.fg2), ("fg3", t.fg3)] {
-            let txt = legible_against(color, surface, LEGIBLE_TEXT_CONTRAST);
+            let txt = legible_strip_text(color, surface);
             let cr = contrast_ratio(txt, surface);
             assert!(
                 cr >= LEGIBLE_TEXT_CONTRAST,
@@ -840,6 +840,38 @@ fn modal_scaffold_threads_message_type_through() {
         iced::Element::from(Space::new().width(100.0).height(60.0).boxed());
     let _scaffold: iced::Element<'_, FakeMsg> =
         modal_scaffold(dialog, FakeMsg::Closed, MODAL_BACKDROP_ALPHA);
+}
+
+/// A press beside a dialog closes it, one on the dialog does not.
+#[tokio::test]
+async fn a_press_beside_a_dialog_closes_it() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let _guard = THEME_MODE_LOCK.lock();
+    let dialog = iced::widget::Space::new().width(100.0).height(60.0).boxed();
+    let modal = modal_scaffold(dialog, "close", MODAL_BACKDROP_ALPHA);
+    let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (400.0, 300.0));
+    let press = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+    for (x, y) in [(20.0, 150.0), (380.0, 150.0), (200.0, 20.0), (200.0, 280.0)] {
+        let sent = hand.gesture(&[(press, iced::Point::new(x, y))]);
+        assert_eq!(sent, ["close"], "at {x}, {y}");
+    }
+    assert!(hand.click().is_empty(), "the dialog's own middle");
+}
+
+/// The visualizer draws in the colors the theme gives the mode on screen.
+#[test]
+fn the_visualizer_takes_the_colors_of_the_mode_on_screen() {
+    let _guard = THEME_MODE_LOCK.lock();
+    let was_light = is_light_mode();
+    let colors = |light| {
+        set_light_mode(light);
+        format!("{:?}", get_visualizer_colors())
+    };
+    let (dark, light) = (colors(false), colors(true));
+    set_light_mode(was_light);
+    assert_eq!(dark, format!("{:?}", get_visualizer_colors_dark()));
+    // The default theme fades the bars' border on a light window.
+    assert_ne!(light, dark, "the light mode's colors are its own");
 }
 
 // ------------------------------------------------------------------------

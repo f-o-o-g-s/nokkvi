@@ -272,8 +272,29 @@ mod tests {
 
     use super::{
         BUILT_IN_FONT_LABEL, FAMILY_WEIGHTS, bundled_weight, css_to_weight, effective_weight,
-        font_family_label_with, nearest_available_weight, resolve_family, weight_to_css,
+        font_family, font_family_label_with, nearest_available_weight, resolve_family,
+        set_font_family, ui_font, weight_to_css, weighted_ui_font,
     };
+
+    /// The picked family is the one text asks for, at every weight, and going
+    /// back to the built-in font takes only the weights that one ships.
+    #[test]
+    fn text_is_drawn_in_the_picked_font() {
+        let _lock = crate::theme::THEME_MODE_LOCK.lock();
+        let before = font_family();
+        // No font of the machine's: its family is only ever asked for.
+        let picked = "nokkvi test family";
+        set_font_family(picked.to_string());
+        let (body, title) = (ui_font(), weighted_ui_font(Weight::Semibold));
+        set_font_family(String::new());
+        let (built_in, its_title) = (ui_font(), weighted_ui_font(Weight::Semibold));
+        set_font_family(before);
+        let family = iced::font::Family::name(picked);
+        assert_eq!((body.family, title.family), (family, family));
+        assert_eq!(built_in, iced::Font::DEFAULT);
+        assert_eq!(its_title.family, iced::Font::DEFAULT.family);
+        assert_eq!(its_title.weight, Weight::Bold);
+    }
 
     #[test]
     fn system_choice_resolves_to_the_desktop_sans_serif() {
