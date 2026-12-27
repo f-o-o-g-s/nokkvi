@@ -1303,6 +1303,37 @@ fn wandering_notes(w: f32, h: f32, phase: f32, cycle: u32, busy: bool) -> Vec<No
         .collect()
 }
 
+/// The far sail's heading (1 = right, -1 = left) and its place across the
+/// panel (0..1), `p` (0..1) of the way through its run. It always runs toward
+/// the panel's middle.
+fn far_sail(cycle: u32, p: f32) -> (f32, f32) {
+    let dir = if hash01(cycle, SAIL_SALT.wrapping_add(1)) < 0.5 {
+        -1.0
+    } else {
+        1.0
+    };
+    let span = hash01(cycle, SAIL_SALT.wrapping_add(3));
+    let x0 = if dir > 0.0 {
+        0.13 + 0.36 * span
+    } else {
+        0.87 - 0.36 * span
+    };
+    (dir, x0 + dir * 0.28 * p)
+}
+
+/// The serpent's passage of this cycle: the phase it starts at, its heading
+/// (1 = right, -1 = left) and its depth (0..1 of the panel's height).
+fn serpent_passage(cycle: u32) -> (f32, f32, f32) {
+    let start = 0.06 + 0.72 * hash01(cycle, 0xDEEA);
+    let dir = if hash01(cycle, 0xDEEC) < 0.5 {
+        -1.0
+    } else {
+        1.0
+    };
+    let lane_y = SERPENT_LANE_TOP + SERPENT_LANE_SPAN * hash01(cycle, 0xDEEB);
+    (start, dir, lane_y)
+}
+
 /// The longship's song this frame: a small pool of notes climbing from the
 /// mast (`waterline_y` = the water's y under the hull), swaying as they
 /// rise, fading in at birth and out near the top. Each rider loops on an
@@ -2011,18 +2042,7 @@ impl<Message> canvas::Program<Message> for SeaCanvas<'_> {
                 if (0.0..SAIL_DUR).contains(&t) {
                     let p = t / SAIL_DUR;
                     let env = (std::f32::consts::PI * p).sin();
-                    let dir = if hash01(self.cycle, SAIL_SALT.wrapping_add(1)) < 0.5 {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    let span = hash01(self.cycle, SAIL_SALT.wrapping_add(3));
-                    let x0 = if dir > 0.0 {
-                        0.13 + 0.36 * span
-                    } else {
-                        0.87 - 0.36 * span
-                    };
-                    let xf = x0 + dir * 0.28 * p;
+                    let (dir, xf) = far_sail(self.cycle, p);
                     let x = xf * w;
                     let y = h - (back_swell_height(xf as f64, phase) as f32) * h + 1.0;
                     let s = 7.0 * glyph_scale;
@@ -2259,17 +2279,12 @@ impl<Message> canvas::Program<Message> for SeaCanvas<'_> {
         // source and every bed silhouette; mid-kelp tips stop ~0.875h).
         // Drawn BEFORE the school so the school glides in front — depth.
         if hash01(self.cycle, 0xDEE9) < SERPENT_CHANCE {
-            let start = 0.06 + 0.72 * hash01(self.cycle, 0xDEEA);
+            let (start, dir, lane_y) = serpent_passage(self.cycle);
             let t = phase - start;
             if (0.0..SERPENT_WINDOW).contains(&t) {
                 let p = t / SERPENT_WINDOW;
                 let env = (std::f32::consts::PI * p).sin();
-                let dir = if hash01(self.cycle, 0xDEEC) < 0.5 {
-                    -1.0_f32
-                } else {
-                    1.0
-                };
-                let y0 = (SERPENT_LANE_TOP + SERPENT_LANE_SPAN * hash01(self.cycle, 0xDEEB)) * h;
+                let y0 = lane_y * h;
                 let gs = glyph_scale;
                 let l = 80.0 * gs;
                 // Head traverses 0.62w centered on the panel.
@@ -2678,18 +2693,28 @@ mod tests {
         }
     }
 
+    /// A note in the sky when the cycle turns over would jump: its place is
+    /// dealt from the cycle's number.
     #[test]
     fn wandering_note_windows_stay_inside_the_cycle() {
-        // A wandering note's window must never straddle the cycle boundary
-        // — its position hash would change mid-appearance. Max start
-        // (0.05 + 0.68) + SKY_NOTE_DUR must stay below 1.0.
-        const _: () = assert!(0.05 + 0.68 + SKY_NOTE_DUR < 1.0);
-        // And the note's hashed spot must vary across cycles.
-        let salt = 0x407E;
-        assert_ne!(
-            hash01(1, salt + 1),
-            hash01(2, salt + 1),
-            "consecutive cycles must deal different note positions"
+        let first_seen = |cycle: u32| {
+            (0..1000).find_map(|i| {
+                let phase = i as f32 / 1000.0;
+                let notes = wandering_notes(800.0, 400.0, phase, cycle, false);
+                notes.first().map(|note| note.center.x)
+            })
+        };
+        let mut places = Vec::new();
+        for cycle in 0..200 {
+            for turn in [0.0, 0.999] {
+                let notes = wandering_notes(800.0, 400.0, turn, cycle, false);
+                assert!(notes.is_empty(), "cycle {cycle} at {turn}: {notes:?}");
+            }
+            places.push(first_seen(cycle).expect("a note in every cycle"));
+        }
+        assert!(
+            places.windows(2).all(|pair| pair[0] != pair[1]),
+            "two cycles in a row deal the same place: {places:?}"
         );
     }
 
@@ -2909,38 +2934,31 @@ mod tests {
 
     #[test]
     fn sail_run_stays_inside_the_panel_for_both_headings() {
-        // Recompute dir/span/x0 exactly as the draw does for many cycles
-        // and pin the full run (sprite half-width ~0.03w) inside the
-        // panel for both headings.
+        // The sprite is ~0.03w to either side of its place.
+        let mut headings = [false; 2];
         for cycle in 0..500_u32 {
-            let dir = if hash01(cycle, SAIL_SALT.wrapping_add(1)) < 0.5 {
-                -1.0_f32
-            } else {
-                1.0
-            };
-            let span = hash01(cycle, SAIL_SALT.wrapping_add(3));
-            let x0 = if dir > 0.0 {
-                0.13 + 0.36 * span
-            } else {
-                0.87 - 0.36 * span
-            };
             for p in [0.0_f32, 0.5, 1.0] {
-                let xf = x0 + dir * 0.28 * p;
+                let (dir, x) = far_sail(cycle, p);
+                headings[usize::from(dir > 0.0)] = true;
                 assert!(
-                    (0.08..=0.92).contains(&xf),
-                    "cycle {cycle} heading {dir}: sail at {xf} leaves the panel"
+                    (0.08..=0.92).contains(&x),
+                    "cycle {cycle} heading {dir}: sail at {x} leaves the panel"
                 );
             }
         }
+        assert_eq!(headings, [true; 2], "both headings were dealt");
     }
 
     #[test]
     fn serpent_deals_vary_across_cycles() {
-        // Consecutive cycles must not replay the same passage — timing
-        // and depth both re-hash (the wandering-note contract). Band
-        // clearances are const-asserted beside the SERPENT_* consts.
-        assert_ne!(hash01(1, 0xDEEA), hash01(2, 0xDEEA));
-        assert_ne!(hash01(1, 0xDEEB), hash01(2, 0xDEEB));
+        // Timing and depth are both dealt anew. The lane's clearances are
+        // const-asserted beside the SERPENT_* consts.
+        for cycle in 0..200 {
+            let (start, _, depth) = serpent_passage(cycle);
+            let (next_start, _, next_depth) = serpent_passage(cycle + 1);
+            assert_ne!(start, next_start, "cycle {cycle}");
+            assert_ne!(depth, next_depth, "cycle {cycle}");
+        }
     }
 
     #[test]

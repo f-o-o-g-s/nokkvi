@@ -4,8 +4,8 @@ use super::{
     boat_physics::{
         ANCHOR_INTERVAL_MAX_SECS, ANCHOR_INTERVAL_MIN_SECS, BPM_SCALE_MAX, BPM_SCALE_MIN,
         LONG_ONSET_AMP, LONG_ONSET_FLOOR, MAX_ANCHOR_SWAY, MAX_TILT, MAX_X_V, MIN_SAILING_VELOCITY,
-        ONSET_AMP, REFERENCE_BPM, SLOPE_GATE_FLOOR, TACK_INTERVAL_MAX_SECS, TACK_INTERVAL_MIN_SECS,
-        TACK_RAMP_SECS, pick_facing, sample_line_height,
+        ONSET_AMP, REFERENCE_BPM, SLOPE_GATE_FLOOR, SLOPE_GATE_RAMP, TACK_INTERVAL_MAX_SECS,
+        TACK_INTERVAL_MIN_SECS, TACK_RAMP_SECS, pick_facing, sample_line_height,
     },
     *,
 };
@@ -17,13 +17,22 @@ use super::{
 /// same global palette state.
 use crate::theme::THEME_MODE_LOCK as THEME_MUTATION_LOCK;
 
+/// Stands in for a drawing made in the old theme's colors. The drawings read
+/// the dark palette in both modes, so the light/dark flip these tests change
+/// the theme with draws the same bytes: a cached drawing that outlived the flip
+/// is only told from a new one when it is something else.
+fn old_drawing() -> iced::widget::svg::Handle {
+    iced::widget::svg::Handle::from_memory(b"<svg/>".to_vec())
+}
+
 /// Theme-change invalidation: a `theme_generation()` advance must drop the
 /// cached handle so the next build picks up new colors. The boat is now
 /// mode-stable (it reads each theme's dark palette regardless of light/dark),
 /// so a light/dark flip produces identical bytes — we therefore assert the
-/// invalidation *mechanism* (a generation bump makes the cache miss) rather
-/// than a byte/id change. Without `clear_if_theme_changed`, editing the active
-/// theme's colors would leave the boat showing the old palette until restart.
+/// invalidation *mechanism* (a generation bump makes the cache miss, and the
+/// next build doesn't hand out what was in it) rather than a byte change.
+/// Without `clear_if_theme_changed`, editing the active theme's colors would
+/// leave the boat showing the old palette until restart.
 #[test]
 fn cache_handle_for_invalidates_when_theme_generation_advances() {
     let _guard = THEME_MUTATION_LOCK.lock();
@@ -32,16 +41,19 @@ fn cache_handle_for_invalidates_when_theme_generation_advances() {
     let initial_mode = crate::theme::is_light_mode();
 
     // Build + cache a handle for this orientation, then confirm it's a hit.
-    let _ = state.cache_handle_for(0.0, 1.0, false);
+    let fresh = state.cache_handle_for(0.0, 1.0, false).id();
     let cached_before = state.cached_handle_for(0.0, 1.0, false).is_some();
+    for handle in state.tilt_handles.values_mut() {
+        *handle = old_drawing();
+    }
 
     // A theme/mode change bumps theme_generation(); the cache must miss.
     crate::theme::set_light_mode(!initial_mode);
     let invalidated = state.cached_handle_for(0.0, 1.0, false).is_none();
 
-    // Rebuilding after the change repopulates the cache for that orientation.
-    let _ = state.cache_handle_for(0.0, 1.0, false);
-    let cached_after_rebuild = state.cached_handle_for(0.0, 1.0, false).is_some();
+    // Building after the change draws the boat anew and caches that.
+    let rebuilt = state.cache_handle_for(0.0, 1.0, false).id();
+    let cached_after_rebuild = state.cached_handle_for(0.0, 1.0, false).map(|h| h.id());
 
     // Restore before any assertion fires so a panic still leaves global
     // state clean for other tests in this group.
@@ -53,8 +65,13 @@ fn cache_handle_for_invalidates_when_theme_generation_advances() {
         "a theme-generation advance must invalidate the cached handle \
          (stale-cache guard); otherwise the boat keeps old colors until restart"
     );
-    assert!(
+    assert_eq!(
+        rebuilt, fresh,
+        "the boat must be drawn anew, not taken from the old cache"
+    );
+    assert_eq!(
         cached_after_rebuild,
+        Some(rebuilt),
         "rebuilding after the change must repopulate the cache"
     );
 }
@@ -466,9 +483,11 @@ fn step_seam_slope_cancels_under_symmetric_low_edges() {
     // curve symmetric about the seam the two samples cancel and the
     // slope force vanishes — drive + inertia carry the boat through.
     //
-    // Worst case: bars shaped like `sin(π·t)`, low at both ends,
-    // peaked in the middle. Place the boat at x=0 with phase tuned
-    // so step()'s drive force lands at exactly 0 this tick. With the
+    // Worst case: bars shaped like `0.3 + 0.6·sin(π·t)`, lower at both ends,
+    // peaked in the middle, and at the ends still high enough that the height
+    // gate (which mutes the slope in quiet water) leaves the slope alone.
+    // Place the boat at x=0 with phase tuned so step()'s drive force
+    // lands at exactly 0 this tick. With the
     // fix the only force acting is slope; symmetry guarantees it's
     // near zero. Without the fix the slope would push the boat
     // inward at ~0.003 ratio/sec on the very first tick.
@@ -476,9 +495,13 @@ fn step_seam_slope_cancels_under_symmetric_low_edges() {
     let bars: Vec<f64> = (0..n)
         .map(|i| {
             let t = i as f64 / (n - 1) as f64;
-            (std::f64::consts::PI * t).sin()
+            0.3 + 0.6 * (std::f64::consts::PI * t).sin()
         })
         .collect();
+    assert!(
+        sample_line_height(&bars, 0.0, false) >= SLOPE_GATE_FLOOR + SLOPE_GATE_RAMP,
+        "precondition: the height gate is fully open at the seam"
+    );
     assert!(
         (bars[0] - bars[n - 1]).abs() < 1e-9,
         "precondition: bars must be symmetric so any non-zero slope \
@@ -545,10 +568,10 @@ fn step_slope_force_is_gated_when_local_height_is_low() {
     let flat = vec![0.01_f64; bars.len()];
     let dt = Duration::from_millis(50);
     let template = BoatState {
-        // pos ≈ 8.6 in a 33-bar buffer — far enough below the peak
-        // (pos 16) that local_height is the flat baseline, but the
-        // right slope sample reaches up the rising face.
-        x_ratio: 0.27,
+        // pos ≈ 12.2 in a 33-bar buffer: the water there is the flat
+        // baseline, and the right slope sample (pos ≈ 13.8) reaches up
+        // the peak's rising face.
+        x_ratio: 0.38,
         x_velocity: 0.0,
         facing: 1.0,
         rng_state: 0x12345,
@@ -1050,6 +1073,15 @@ fn step_sail_thrust_pushes_along_facing_left() {
     );
 }
 
+/// Music with barely an onset, and the speed floor it gives the boat.
+fn faint_music() -> (MusicSignals, f32) {
+    let music = MusicSignals {
+        onset_energy: 0.1,
+        ..Default::default()
+    };
+    (music, MIN_SAILING_VELOCITY * ONSET_AMP * music.onset_energy)
+}
+
 #[test]
 fn step_velocity_floor_holds_against_max_uphill() {
     // The whole point of the rewrite: no wave shape can stall the boat
@@ -1058,28 +1090,23 @@ fn step_velocity_floor_holds_against_max_uphill() {
     // starting at the music-scaled floor, x_velocity after the tick
     // must remain at least at the floor — slope can shave excess
     // speed but never take the boat below the floor while music is on.
+    // The music is faint: loud music out-pulls the slope by itself, and
+    // the boat would never come down to the floor.
+    let (faint, floor) = faint_music();
     let bars: Vec<f64> = (0..16).map(|i| i as f64 / 15.0).collect();
     let mut state = BoatState {
         x_ratio: 0.5,
-        x_velocity: MIN_SAILING_VELOCITY,
+        x_velocity: floor,
         facing: 1.0,
         rng_state: 0x12345,
         secs_until_next_tack: 1e6,
         ..Default::default()
     };
-    step(
-        &mut state,
-        Duration::from_millis(50),
-        &bars,
-        false,
-        music_on(),
-    );
+    step(&mut state, Duration::from_millis(50), &bars, false, faint);
     assert!(
-        state.x_velocity >= MIN_SAILING_VELOCITY - 1e-6,
-        "velocity floor must hold under max uphill slope force when \
-         music is at full intensity (facing = +1, floor = {}, got \
-         x_velocity = {})",
-        MIN_SAILING_VELOCITY,
+        state.x_velocity >= floor - 1e-6,
+        "velocity floor must hold under max uphill slope force \
+         (facing = +1, floor = {floor}, got x_velocity = {})",
         state.x_velocity
     );
 }
@@ -1087,30 +1114,23 @@ fn step_velocity_floor_holds_against_max_uphill() {
 #[test]
 fn step_velocity_floor_holds_against_max_uphill_left() {
     // Mirror: bars ramp upward to the LEFT (slope force pushes right),
-    // facing = -1, music at saturation. Floor must keep x_velocity
-    // at or below -MIN_SAILING_VELOCITY.
+    // facing = -1.
+    let (faint, floor) = faint_music();
     let bars: Vec<f64> = (0..16).map(|i| (15 - i) as f64 / 15.0).collect();
     let mut state = BoatState {
         x_ratio: 0.5,
-        x_velocity: -MIN_SAILING_VELOCITY,
+        x_velocity: -floor,
         facing: -1.0,
         rng_state: 0x12345,
         secs_until_next_tack: 1e6,
         ..Default::default()
     };
-    step(
-        &mut state,
-        Duration::from_millis(50),
-        &bars,
-        false,
-        music_on(),
-    );
+    step(&mut state, Duration::from_millis(50), &bars, false, faint);
     assert!(
-        state.x_velocity <= -MIN_SAILING_VELOCITY + 1e-6,
+        state.x_velocity <= -floor + 1e-6,
         "velocity floor must hold under max uphill slope force \
-         (facing = -1, music saturating, floor = {}, got x_velocity \
-         = {})",
-        -MIN_SAILING_VELOCITY,
+         (facing = -1, floor = {}, got x_velocity = {})",
+        -floor,
         state.x_velocity
     );
 }
@@ -1581,16 +1601,17 @@ fn cache_anchor_handle_invalidates_when_theme_generation_advances() {
 
     // The anchor is mode-stable (dark visualizer border regardless of mode), so
     // a light/dark flip produces identical bytes; assert the invalidation
-    // *mechanism* (a generation bump clears the cache) rather than a byte/id
+    // *mechanism* (a generation bump clears the cache) rather than a byte
     // change — same contract as the boat-handle cache.
-    let _ = state.cache_anchor_handle();
+    let fresh = state.cache_anchor_handle().id();
     let cached_before = state.cached_anchor_handle().is_some();
+    state.anchor_handle = Some(old_drawing());
 
     crate::theme::set_light_mode(!initial_mode);
     let invalidated = state.cached_anchor_handle().is_none();
 
-    let _ = state.cache_anchor_handle();
-    let cached_after_rebuild = state.cached_anchor_handle().is_some();
+    let rebuilt = state.cache_anchor_handle().id();
+    let cached_after_rebuild = state.cached_anchor_handle().map(|h| h.id());
 
     crate::theme::set_light_mode(initial_mode); // restore before asserting
 
@@ -1600,8 +1621,10 @@ fn cache_anchor_handle_invalidates_when_theme_generation_advances() {
         "a theme-generation advance must invalidate the cached anchor handle \
          (stale-cache guard)"
     );
-    assert!(
+    assert_eq!(rebuilt, fresh, "the anchor must be drawn anew");
+    assert_eq!(
         cached_after_rebuild,
+        Some(rebuilt),
         "rebuilding after the change must repopulate the anchor cache"
     );
 }
@@ -1931,12 +1954,18 @@ fn step_bpm_clamps_extreme_tags() {
         long_onset_energy: 0.1,
         bar_energy: 0.0,
     });
-    let v_clamped_max = terminal_velocity_under(MusicSignals {
-        bpm: Some(400),
-        onset_energy: 0.0,
-        long_onset_energy: 0.1,
-        bar_energy: 0.0,
-    });
+    // A mistagged 400 sails like the fastest tempo the scale knows. The
+    // onset is low: at full cruise both would sit at the same ceiling.
+    let v_tagged = |bpm: f32| {
+        terminal_velocity_under(MusicSignals {
+            bpm: Some(bpm as u32),
+            onset_energy: 0.0,
+            long_onset_energy: 0.04,
+            bar_energy: 0.0,
+        })
+    };
+    let v_clamped_max = v_tagged(400.0);
+    let v_fastest = v_tagged(REFERENCE_BPM * BPM_SCALE_MAX);
     assert!(
         v_clamped_min > MIN_SAILING_VELOCITY * 0.5,
         "extreme-low BPM (30) must NOT strand the boat below the \
@@ -1946,6 +1975,10 @@ fn step_bpm_clamps_extreme_tags() {
         v_clamped_max < MAX_X_V,
         "extreme-high BPM (400) must NOT exceed the hard velocity \
          cap (got {v_clamped_max} vs MAX_X_V={MAX_X_V})"
+    );
+    assert!(
+        v_clamped_max <= v_fastest + 0.002,
+        "400 BPM sails at {v_clamped_max}, 240 at {v_fastest}"
     );
 }
 
@@ -2777,22 +2810,28 @@ fn moon_veil_cache_is_keyed_by_the_quantized_alphas() {
     );
 }
 
-/// A theme-generation advance drops the veil cache with every other
-/// handle — a stale veiled document would keep the old palette's moon
-/// mid-dream until restart.
+/// A theme-generation advance drops the veil cache and the resting moon with
+/// every other handle — a stale veiled document would keep the old palette's
+/// moon mid-dream until restart.
 #[test]
 fn moon_veil_cache_invalidates_when_theme_generation_advances() {
     let _guard = THEME_MUTATION_LOCK.lock();
     let mut state = BoatState::default();
     let initial_mode = crate::theme::is_light_mode();
 
-    let _ = state.cache_moon_veil_handle([8, 32, 32, 32]);
+    let fresh = state.cache_moon_veil_handle([8, 32, 32, 32]).id();
+    let fresh_moon = state.cache_moon_handle().id();
     let cached_before = state.cached_moon_veil_handle([8, 32, 32, 32]).is_some();
+    for handle in state.moon_veil_handles.values_mut() {
+        *handle = old_drawing();
+    }
+    state.moon_handle = Some(old_drawing());
 
     crate::theme::set_light_mode(!initial_mode);
     let invalidated = state.cached_moon_veil_handle([8, 32, 32, 32]).is_none();
-    let _ = state.cache_moon_veil_handle([8, 32, 32, 32]);
+    let rebuilt = state.cache_moon_veil_handle([8, 32, 32, 32]).id();
     let repopulated = state.cached_moon_veil_handle([8, 32, 32, 32]).is_some();
+    let rebuilt_moon = state.cache_moon_handle().id();
 
     crate::theme::set_light_mode(initial_mode);
 
@@ -2801,6 +2840,8 @@ fn moon_veil_cache_invalidates_when_theme_generation_advances() {
         invalidated,
         "a generation advance must invalidate the veil cache"
     );
+    assert_eq!(rebuilt, fresh, "the veiled moon must be drawn anew");
+    assert_eq!(rebuilt_moon, fresh_moon, "so must the resting moon");
     assert!(repopulated, "rebuilding after the change must repopulate");
 }
 
