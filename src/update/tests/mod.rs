@@ -1,6 +1,7 @@
 //! Tests for update handlers.
 //!
-//! Covers pure-state-mutation handlers that don't require app_service or async.
+//! A test looks at what a handler sends on or asks the backend for
+//! (`crate::test_session`), as well as at the state it changes.
 //! Sub-modules group tests by the handler family they exercise; some files mix
 //! a few related concerns where the original single-file section markers had
 //! drifted (e.g. `general.rs` covers server version, light mode, task manager,
