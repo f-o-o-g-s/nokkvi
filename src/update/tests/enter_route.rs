@@ -43,13 +43,15 @@ fn expected(behavior: EnterBehavior, split: bool) -> Route {
     }
 }
 
-/// A station on air, a Songs load filling the queue, the behaviour set, and in
-/// the split view a stale drop position the add would take.
+/// A station on air, a Songs load filling the queue, a playlist in its Playing
+/// From header, the behaviour set, and in the split view a stale drop position
+/// the add would take.
 fn app_for(behavior: EnterBehavior, split: bool) -> (Nokkvi, u64) {
     let mut app = test_app();
     let chain = app.library.start_progressive_queue_load(500);
     app.settings.enter_behavior = behavior;
     seed_radio_playback(&mut app);
+    app.active_playlist_info = Some(super::components::make_playlist_ctx());
     if split {
         app.browsing_panel = Some(BrowsingPanel::new());
         app.cross_pane_drag.pending_queue_insert_position = Some(0);
@@ -67,6 +69,14 @@ fn observed(app: &Nokkvi, chain: u64, split: bool) -> Route {
         (false, true) => Route::AppendAndPlay,
         (false, false) => Route::Replace,
     }
+}
+
+/// Whether the queue still says it plays from the playlist it had.
+fn header_kept(app: &Nokkvi) -> bool {
+    let playlist = super::components::make_playlist_ctx();
+    app.active_playlist_info
+        .as_ref()
+        .is_some_and(|playing| playing.id == playlist.id)
 }
 
 /// One row kind: put the row (or the selection) under the cursor and press
@@ -379,10 +389,12 @@ fn enter_takes_one_route_for_every_row_kind() {
                     (case.press)(&mut app, force);
                     let got = observed(&app, chain, split);
                     let want = expected(behavior, split);
-                    if got != want {
+                    // Only an add leaves the queue the playlist's.
+                    let kept = header_kept(&app);
+                    if got != want || kept != split {
                         wrong.push(format!(
                             "{} ({behavior:?}, split view {split}, Ctrl {force}): \
-                             {got:?}, expected {want:?}",
+                             {got:?}, expected {want:?}; header kept: {kept}",
                             case.name
                         ));
                     }
