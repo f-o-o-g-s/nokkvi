@@ -6,9 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- With Quick Add to Playlist on, right-click menus offer both: your default playlist by name in one click, and Add to Playlist… to pick another.
-
 ### Changed
+
+### Fixed
+
+### Removed
+
+## v0.38.1 — 2026-12-27
+
+### Added
+
+- With Quick Add to Playlist on, right-click menus offer both: your default playlist by name in one click, and Add to Playlist… to pick another.
 
 ### Fixed
 
@@ -20,10 +28,8 @@ All notable changes to this project will be documented in this file.
 - Harbour and Get Info no longer say "0 months ago" for something 30 days old.
 - A short network pause can no longer leave a radio station garbled, with its song titles stuck.
 - Editing a radio station no longer erases its home page on the server.
-- The Waveform seek bar draws several times sooner for a new song on a remote server, and downloads the song once instead of twice.
-- A malformed message from another program can no longer cut off media keys, the tray icon and notifications until a restart (RUSTSEC-2026-0724).
-
-### Removed
+- The Waveform seek bar draws several times sooner for a new song on a remote server, and uses about half the data to do it.
+- A malformed message from another program can no longer cut Nokkvi off from media keys, the tray icon and notifications (RUSTSEC-2026-0724).
 
 ## v0.38.0 — 2026-12-26
 
