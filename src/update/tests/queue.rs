@@ -614,19 +614,21 @@ fn sort_queue_stable_for_equal_values() {
 /// song on top, Enter played it, the play changed the backend's index, and
 /// the reload that follows put the block back in queue order, so the song
 /// just played jumped to the bottom of the block. Each field takes two
-/// values over two interleaved groups; the titles also differ in case only,
-/// which ties too.
+/// values over two interleaved groups; under Title they also differ in case
+/// only, which ties too, and under any other field they run against the queue
+/// order, so a tie settled by title shows.
 #[test]
 fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
     use nokkvi_data::types::queue_sort_mode::QueueSortMode;
 
-    let queue = || {
+    let queue = |mode| {
         ["a", "b", "c", "d", "e", "f"]
             .into_iter()
             .enumerate()
             .map(|(i, id)| {
                 let first_group = i % 2 == 0;
                 let title = match i {
+                    _ if mode != QueueSortMode::Title => ["6", "5", "4", "3", "2", "1"][i],
                     0 => "Same",
                     2 => "SAME",
                     4 => "same",
@@ -660,7 +662,7 @@ fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
     for mode in deterministic {
         for ascending in [true, false] {
             let mut app = test_app();
-            app.library.queue_songs = queue().into();
+            app.library.queue_songs = queue(mode).into();
             app.queue_page.queue_sort_mode = mode;
             app.queue_page.common.sort_ascending = ascending;
 
