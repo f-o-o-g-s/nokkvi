@@ -137,8 +137,17 @@ impl Drop for SlotTestGuard {
 /// (forgetting one made `navidrome_sse_register_never_silently_drops_under_contention`
 /// fail about one run in three). A poisoned lock is recovered, so one
 /// failing test doesn't take the others with it.
+///
+/// A test that also holds config.toml takes the slot first. Two tests that take
+/// the two in opposite orders wait for each other forever, and a run that hangs
+/// names no test: the wrong order fails here instead.
 #[cfg(test)]
 pub(crate) fn own_slot_for_test() -> SlotTestGuard {
+    assert!(
+        !crate::test_helpers::ConfigFile::is_held(),
+        "this test holds config.toml already (ConfigFile::hold, or an app with a real backend): \
+         take the SSE slot before it, on the test's first line"
+    );
     let serial = SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     TEST_OWNS_SLOT.set(true);
     SlotTestGuard { _serial: serial }

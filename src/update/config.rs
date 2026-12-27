@@ -44,6 +44,8 @@ impl Nokkvi {
 
     /// Write `light_mode` to config.toml, the one setting only the file holds.
     pub(super) fn write_light_mode(&self, on: bool) {
+        #[cfg(test)]
+        crate::test_helpers::ConfigFile::assert_held();
         let written = nokkvi_data::utils::paths::get_config_path()
             .and_then(|path| {
                 nokkvi_data::services::toml_settings_io::ensure_settings_section(

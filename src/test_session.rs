@@ -198,9 +198,6 @@ impl Session {
                 (404, String::new())
             }
         };
-        // The backend starts on config.toml, before it gets a file of its own
-        // below, and light mode and the theme are always saved there.
-        ConfigFile::hold();
         // Not a current-thread runtime: the decoder reads its stream in
         // `block_in_place`.
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -209,7 +206,7 @@ impl Session {
             .build()
             .expect("a runtime");
         let db_path = test_db_path("test_session");
-        let (server, shell) = runtime.block_on(async {
+        let start = async {
             let server = ScriptedServer::start(respond).await;
             let storage = StateStorage::new(db_path.clone()).expect("a database");
             let shell = AppService::new_with_storage(storage)
@@ -231,7 +228,11 @@ impl Session {
                 .await
                 .expect("a session");
             (server, shell)
-        });
+        };
+        // It starts on the config.toml every test shares, and saves to its own
+        // from there on. Light mode and the theme alone go to the shared one:
+        // a test that changes those holds it.
+        let (server, shell) = ConfigFile::hold_for(|| runtime.block_on(start));
         let mut app = home_app();
         app.app_service = Some(shell.clone());
         Self {
@@ -414,6 +415,19 @@ mod tests {
         let refused = session.ask(async |_| client.get("http://192.0.2.1/").send().await);
         let error = format!("{:?}", refused.expect_err("another host answered"));
         assert!(error.contains("only reaches this machine"), "{error}");
+    }
+
+    /// Its backend saves to a file of its own once started, but light mode goes
+    /// to the config.toml every test shares: a test that changes it holds that
+    /// file, or it fails here and not some other test now and then.
+    #[test]
+    fn a_session_that_saves_to_the_shared_file_without_it_fails() {
+        let mut session = Session::start();
+        assert!(!ConfigFile::is_held(), "let go of once started");
+        let save = std::panic::AssertUnwindSafe(|| session.send(Message::ToggleLightMode));
+        let refused = std::panic::catch_unwind(save).expect_err("it was saved");
+        let why = refused.downcast_ref::<&str>().expect("a reason");
+        assert!(why.contains("ConfigFile::hold()"), "{why}");
     }
 
     /// `send`, and the streams the server was asked for.

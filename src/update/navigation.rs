@@ -1071,6 +1071,8 @@ impl Nokkvi {
                                 Box::pin(async move { progress.send(p).await })
                             };
                             teardown.await;
+                            #[cfg(test)]
+                            crate::test_helpers::ConfigFile::assert_held();
                             let shell = match cached {
                                 Some(storage) => AppService::new_with_storage(storage).await,
                                 None => AppService::new().await,
@@ -1143,6 +1145,8 @@ impl Nokkvi {
                     Box::pin(async move { progress.send(p).await })
                 };
                 teardown.await;
+                #[cfg(test)]
+                crate::test_helpers::ConfigFile::assert_held();
                 let shell = match cached {
                     Some(storage) => AppService::new_with_storage(storage).await,
                     None => AppService::new().await,
@@ -1207,6 +1211,8 @@ impl Nokkvi {
                 // Save server_url + username to config.toml (no password).
                 // A broken config.toml is left untouched and reported, not
                 // rewritten with just these two keys.
+                #[cfg(test)]
+                crate::test_helpers::ConfigFile::assert_held();
                 if let Err(e) = nokkvi_data::credentials::save_credentials(
                     &self.login_page.server_url,
                     &self.login_page.username,

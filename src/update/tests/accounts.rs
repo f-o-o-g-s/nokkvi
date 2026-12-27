@@ -503,10 +503,17 @@ mod signing_in {
             .collect()
     }
 
+    /// A sign-in or a resume starts a backend of its own, on the config.toml
+    /// every test shares.
+    fn session_to_sign_in() -> Session {
+        crate::test_helpers::ConfigFile::hold();
+        Session::start()
+    }
+
     /// Resume ann's saved session: the server, how it ended, and whether the
     /// session is still saved.
     fn resumed(takes: Takes) -> (Vec<String>, usize, Result<(), LoginFailure>, bool) {
-        let mut session = Session::start();
+        let mut session = session_to_sign_in();
         let server = session.ask(async |_| server_that(takes).await);
         let storage: StateStorage = session.shell.storage().session_view();
         let ann = owner(&server.base_url, "ann");
@@ -579,7 +586,7 @@ mod signing_in {
     /// and the session saved for the next launch.
     #[test]
     fn a_password_sign_in_is_checked_and_saved() {
-        let mut session = Session::start();
+        let mut session = session_to_sign_in();
         let server = session.ask(async |_| server_that(Takes::Both).await);
         let storage = session.shell.storage().session_view();
         session.app.cached_storage = Some(storage.session_view());

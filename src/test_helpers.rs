@@ -67,8 +67,8 @@ pub(crate) fn test_db_path(prefix: &str) -> std::path::PathBuf {
 /// that leaves the player's style changed failed five others, in whichever
 /// order put them after it.
 ///
-/// Take `sse_slot_guard` before either: two tests that take the two in
-/// opposite orders wait forever.
+/// Take `sse_slot_guard` before either (it fails a test that does not): two
+/// tests that take the two in opposite orders wait for each other forever.
 pub(crate) struct ConfigFile {
     path: std::path::PathBuf,
     /// The file as this test found it; `None` where there was none.
@@ -115,6 +115,19 @@ impl ConfigFile {
                 }
             });
         });
+    }
+
+    /// Hold the file for `work` alone: a helper that starts a backend on it
+    /// and gives that one a file of its own lets the next test have it. A test
+    /// that held it before keeps it.
+    pub(crate) fn hold_for<T>(work: impl FnOnce() -> T) -> T {
+        let held_before = Self::is_held();
+        Self::hold();
+        let done = work();
+        if !held_before {
+            drop(CONFIG_FILE.take());
+        }
+        done
     }
 
     /// Whether this test holds the file.
@@ -1188,6 +1201,17 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Left to a doc comment, the wrong order was a hang once another test took
+    /// the two the right way round.
+    #[test]
+    fn the_sse_slot_after_config_toml_fails_at_once() {
+        let wrong_order = std::thread::spawn(|| {
+            ConfigFile::hold();
+            let _slot = crate::services::navidrome_sse::own_slot_for_test();
+        });
+        assert!(wrong_order.join().is_err(), "it took both");
+    }
 
     #[test]
     fn test_app_creates_default() {
