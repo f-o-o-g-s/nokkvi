@@ -47,3 +47,14 @@ jobs:
         run: |
           echo "Shuffle seed: $SEED" | tee -a "$GITHUB_STEP_SUMMARY"
           cargo +nightly test --workspace --no-fail-fast -- -Z unstable-options --shuffle-seed "$SEED"
+
+      # The whole bundled MilkDrop pack, which no test of a normal run compiles:
+      # it is too slow for every run, and it needs no GPU. A name that matches
+      # nothing passes with 0 tests, so the step asks for the one.
+      - name: Compile the bundled visualizer presets
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo +nightly test --workspace --bin nokkvi -- --ignored --exact \
+            widgets::visualizer::milkdrop::tests::bundled_pack_compiles | tee pack.log
+          grep -q '^test result: ok. 1 passed' pack.log

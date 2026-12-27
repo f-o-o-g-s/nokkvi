@@ -427,10 +427,11 @@ mod tests {
     }
 
     /// Slow (naga over every preset): `cargo test -p nokkvi -- --ignored
-    /// bundled_pack_compiles`. Lists every preset whose shaders fail to
-    /// translate; drop those files from `assets/milkdrop/`.
+    /// bundled_pack_compiles`. `test-order.yml` runs it once a week, under its
+    /// full path. Lists every preset whose shaders fail to translate; drop
+    /// those files from `assets/milkdrop/`.
     #[test]
-    #[ignore = "slow; run by hand when the pack changes"]
+    #[ignore = "slow; run by hand when the pack changes, and weekly in CI"]
     fn bundled_pack_compiles() {
         let failures: Vec<String> = BUNDLED_MILKDROP_PRESETS
             .iter()
