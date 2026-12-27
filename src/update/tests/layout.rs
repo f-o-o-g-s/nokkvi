@@ -7063,11 +7063,41 @@ fn a_square_artwork_pane_steps_aside_like_a_cover_pane() {
     );
 }
 
+/// Every subject draws its panel from the view's own data: an empty library, a
+/// loaded one, the playing song.
 #[tokio::test]
 async fn the_artwork_pane_draws_every_views_panel() {
-    // Every subject draws its panel from the view's own data: an empty
-    // library, a loaded one, the playing song.
-    use iced::Widget as _;
+    use iced::{Widget as _, widget::image::Handle};
+    use nokkvi_data::types::radio_station::RadioStation;
+
+    use crate::state::ArtworkState;
+
+    // The cover of each view's first row in a colour of its own, so that a
+    // panel drawn under another view shows.
+    type Put = fn(&mut ArtworkState, Handle);
+    let covers: [(View, [u8; 3], Put); 7] = [
+        (View::Albums, [200, 0, 0], |art, cover| {
+            art.large_artwork.put("a0".to_string(), cover);
+        }),
+        (View::Artists, [0, 200, 0], |art, cover| {
+            art.large_artwork.put("ar0".to_string(), cover);
+        }),
+        (View::Songs, [0, 0, 200], |art, cover| {
+            art.large_artwork.put("album_s0".to_string(), cover);
+        }),
+        (View::Genres, [200, 200, 0], |art, cover| {
+            art.genre.mini.put("uuid-0".to_string(), cover);
+        }),
+        (View::Playlists, [200, 0, 200], |art, cover| {
+            art.playlist.mini.put("p0".to_string(), cover);
+        }),
+        (View::Radios, [0, 200, 200], |art, cover| {
+            art.radio_large_art.put("r0".to_string(), cover);
+        }),
+        (View::Queue, [250, 120, 0], |art, cover| {
+            art.large_artwork.put("album_q0".to_string(), cover);
+        }),
+    ];
     let mut renderer = software_renderer().await;
     let mut app = app_with_layout(View::Albums, ARTWORK);
     for seeded in [false, true] {
@@ -7075,26 +7105,44 @@ async fn the_artwork_pane_draws_every_views_panel() {
             seed_albums(&mut app, albums_indexed(5));
             seed_artists(&mut app, artists_indexed(5));
             seed_songs(&mut app, songs_indexed(5));
+            seed_genres(&mut app, genres_indexed(5));
+            let playlists = vec![make_playlist("p0", "Playlist 0")];
+            app.library.playlists.set_from_vec(playlists);
+            app.library.radio_stations = vec![RadioStation {
+                id: "r0".into(),
+                name: "Station 0".into(),
+                stream_url: "http://station.invalid/stream".into(),
+                home_page_url: None,
+                cover_art: None,
+            }]
+            .into();
+            app.library.queue_songs = vec![make_queue_song("q0", "Song", "Artist", "Al")].into();
+            app.scrobble.tracked_song_id = Some("q0".to_string());
+            for (_, [r, g, b], put) in covers {
+                let cover = Handle::from_rgba(1, 1, vec![r, g, b, 255]);
+                put(&mut app.artwork, cover);
+            }
         }
-        for view in [
-            View::Albums,
-            View::Artists,
-            View::Songs,
-            View::Genres,
-            View::Playlists,
-            View::Radios,
-            View::Harbour,
-            View::Queue,
-        ] {
+        // Harbour opens on the Trawl scene, which has no cover.
+        for view in covers.iter().map(|cover| cover.0).chain([View::Harbour]) {
             let _ = app.handle_switch_view(view);
             assert!(app.artwork_pane_on_screen(), "{view:?}");
-            let size = iced::Size::new(80, 80);
+            // Large enough for the cover to show around the text over it.
+            let size = iced::Size::new(240, 240);
             let drawn = picture(&mut renderer, app.artwork_pane(), size);
             let blank = picture::<Message>(&mut renderer, iced::widget::Space::new().boxed(), size);
             assert!(
                 drawn != blank,
                 "{view:?}, seeded {seeded}: nothing is drawn"
             );
+            let has = |colour: [u8; 3]| drawn.chunks(4).any(|pixel| pixel[..3] == colour);
+            for (of, colour, _) in covers {
+                assert_eq!(
+                    has(colour),
+                    seeded && of == view,
+                    "the cover of {of:?}, under {view:?}, seeded {seeded}"
+                );
+            }
         }
     }
 }
