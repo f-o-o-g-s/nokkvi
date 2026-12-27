@@ -284,7 +284,6 @@ mod tests {
     #[tokio::test]
     async fn a_press_on_a_chip_sends_that_chips_key() {
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let sent = crate::test_helpers::Hand::new(
             &renderer,
             chips(PillVariant::Single),
@@ -299,7 +298,6 @@ mod tests {
     #[tokio::test]
     async fn the_chip_under_the_keys_is_marked() {
         let mut renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let mut drawn = |variant| {
             let size = iced::Size::new(300, 40);
             crate::test_helpers::picture(&mut renderer, chips(variant), size)

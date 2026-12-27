@@ -4039,7 +4039,6 @@ mod tests {
         }
 
         let renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 1);
         let click = |row, is_center, modifiers, stable_viewport| {
             let ctx = SlotListRowContext {
@@ -4165,7 +4164,6 @@ mod tests {
     #[tokio::test]
     async fn a_row_has_a_check_box_only_with_the_column_on() {
         let renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         for (show, sends) in [(false, "[]"), (true, "[SelectionToggle(0)]")] {
             let ctx = dummy_row_context(false, Modifiers::default());
             let song = iced::widget::text("a song").boxed();

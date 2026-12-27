@@ -1775,7 +1775,6 @@ mod tests {
         use iced::advanced::renderer::Headless;
 
         let mut renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let lines = ["above", "sung", "below"].map(|text| LrcLine {
             time_ms: 0,
             text: text.into(),

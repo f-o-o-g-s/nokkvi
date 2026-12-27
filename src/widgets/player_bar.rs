@@ -3084,7 +3084,6 @@ mod section_width_tests {
         use crate::theme;
 
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let width = |button: Element<'_, PlayerBarMessage>| {
             crate::test_helpers::laid_out(&renderer, button, Size::new(200.0, 72.0)).width
         };

@@ -2193,7 +2193,6 @@ mod tests {
     #[tokio::test]
     async fn a_columns_menu_ticks_and_switches_its_own_columns() {
         let mut renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let columns = [("Stars", true), ("Album", false), ("Duration", true)];
         let menu = || {
             HeaderMenu::columns(
@@ -2218,7 +2217,6 @@ mod tests {
     #[tokio::test]
     async fn a_header_menu_of_commands_runs_the_one_pressed_and_closes() {
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let command = |name: &'static str, icon| (name.to_string(), icon, name, "What it does");
         let menu = HeaderMenu::actions(
             "assets/icons/arrow-down-up.svg",

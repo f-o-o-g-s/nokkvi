@@ -2029,7 +2029,6 @@ mod tests {
         };
 
         let renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let cell = || {
             let icon = "assets/icons/locate.svg";
             header_icon_cell(IconCell::full(), icon, "Center on Playing", "center")
@@ -2636,9 +2635,7 @@ mod tests {
         // Typing into the Queue's search turns "59 songs" into "12 of 59
         // songs"; on a narrow pane the wider label makes the playlist identity
         // drop the count cell. The search input's state (its focus) must
-        // survive that re-render, or the field blurs after one keystroke. The
-        // headers are built one by one, and the toolbar's style is part of
-        // their shape: no other test may switch it in between.
+        // survive that re-render, or the field blurs after one keystroke.
         let _mode = crate::theme::THEME_MODE_LOCK.lock();
         let tag =
             Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
