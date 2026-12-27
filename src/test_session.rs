@@ -388,10 +388,17 @@ impl Drop for Session {
 
 #[cfg(test)]
 mod tests {
-    use nokkvi_data::types::library_lists::LibraryList;
+    use nokkvi_data::types::{
+        library_lists::LibraryList,
+        player_settings::{CoverPaneFit, ListRowHeight},
+    };
 
     use super::*;
-    use crate::app_message::{HotkeyMessage, PlaybackMessage};
+    use crate::{
+        app_message::{HotkeyMessage, PlaybackMessage},
+        theme,
+        views::{SongsMessage, list_menu::ListMenuMessage},
+    };
 
     /// Two pieces of work ahead of a message: the batch stops at them, and
     /// the message comes at a later look.
@@ -470,6 +477,47 @@ mod tests {
         session.until("the layout of Songs is saved", |s| {
             s.saved().library_lists.has(LibraryList::Songs) != was
         });
+    }
+
+    /// Saving one setting loads them all, and a load puts the whole look on the
+    /// flags the views draw with. It reaches the test that did it and no test
+    /// beside it: while the flags were the process's, a pick in one test turned
+    /// up in whichever other one was reading them, now and then.
+    #[test]
+    fn a_settings_load_changes_the_look_of_its_own_test_alone() {
+        let look = || {
+            (
+                theme::theater_cover_fit(),
+                theme::font_family(),
+                theme::theme_generation(),
+            )
+        };
+        let set = || {
+            theme::set_theater_cover_fit(CoverPaneFit::Stretch);
+            theme::set_font_family("A font of this test".to_owned());
+        };
+        set();
+        let mine = look();
+
+        let beside = std::thread::spawn(move || {
+            let mut session = Session::start();
+            set();
+            let before = look();
+            let height = match session.saved().list_row_height {
+                ListRowHeight::OneLine => ListRowHeight::TwoLines,
+                ListRowHeight::TwoLines => ListRowHeight::OneLine,
+            };
+            session.send(Message::Songs(SongsMessage::List(
+                ListMenuMessage::RowHeight(height),
+            )));
+            (before, look())
+        });
+        let (before, after) = beside.join().expect("the test beside this one");
+
+        assert_ne!(after.0, before.0, "the load reached its own test's flags");
+        assert_ne!(after.1, before.1, "and its font");
+        assert_ne!(after.2, before.2, "and its theme's generation");
+        assert_eq!(look(), mine);
     }
 
     /// Not even by a test that answers everything: playing it would open a
