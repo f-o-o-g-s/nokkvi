@@ -15,7 +15,6 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     test_helpers::*,
-    theme::THEME_MODE_LOCK,
     views::header_row::shown::texts,
 };
 
@@ -62,7 +61,6 @@ fn pane_box(app: &Nokkvi, kind: PanelKind) -> Rectangle {
 #[tokio::test]
 async fn every_pane_shows_its_own_panel() {
     let renderer = software_renderer().await;
-    let _sizes = THEME_MODE_LOCK.lock();
     let mut app = window("row(50, main, col(50, songs, row(50, lyrics, visualizer)))");
     // Each of the two says so in its own pane while it has nothing to draw.
     app.settings.visualization_mode = VisualizationMode::Off;
@@ -87,7 +85,6 @@ async fn every_pane_shows_its_own_panel() {
 #[tokio::test]
 async fn the_player_bar_is_drawn_along_the_windows_bottom_edge() {
     let renderer = software_renderer().await;
-    let _sizes = THEME_MODE_LOCK.lock();
     for spec in ["", "row(50, main, songs)"] {
         let app = window(spec);
         let bar = app.window.height - crate::widgets::player_bar::player_bar_height();
@@ -102,7 +99,6 @@ async fn the_player_bar_is_drawn_along_the_windows_bottom_edge() {
 #[tokio::test]
 async fn a_built_in_layouts_chip_applies_that_layout() {
     let renderer = software_renderer().await;
-    let _sizes = THEME_MODE_LOCK.lock();
     let mut app = window("row(50, main, songs)");
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     let shown = shown(&app, &renderer);
@@ -121,7 +117,6 @@ async fn a_built_in_layouts_chip_applies_that_layout() {
 #[tokio::test]
 async fn a_pane_titles_buttons_do_what_their_icons_say() {
     let renderer = software_renderer().await;
-    let _sizes = THEME_MODE_LOCK.lock();
     let mut app = window("row(50, main, songs)");
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     settle(&mut app);
@@ -161,7 +156,6 @@ async fn a_pane_titles_buttons_do_what_their_icons_say() {
 #[tokio::test]
 async fn a_song_lists_time_column_follows_its_tick() {
     let renderer = software_renderer().await;
-    let _sizes = THEME_MODE_LOCK.lock();
     for ticked in [true, false] {
         let mut app = window("row(50, songs, queue)");
         let mut row = make_queue_song("q", "Queued", "Artist", "Album");
