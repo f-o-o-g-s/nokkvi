@@ -33,7 +33,7 @@ fn a_played_mix_opens_the_queue() {
     );
 }
 
-/// A request to the server (`star_rating.rs`).
+/// A request to the server (`star_rating.rs`, shortened).
 #[test]
 fn a_click_on_a_queue_rows_stars_reaches_the_server() {
     let mut session = crate::test_session::Session::start();
