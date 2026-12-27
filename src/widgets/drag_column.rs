@@ -714,7 +714,7 @@ mod tests {
             0,
             LinkText::new("two").size(12.0).boxed(),
             vec![LibraryContextEntry::GetInfo],
-            None,
+            crate::widgets::context_menu::RowMenus::default(),
             |_, _| (),
             |_| (),
         );

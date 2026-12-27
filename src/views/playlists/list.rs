@@ -52,7 +52,7 @@ impl PlaylistsPage {
     ) -> Element<'a, PlaylistsMessage> {
         let playlists = data.playlists;
         let artwork = PlaylistRowArtwork::of(data);
-        let (open_menu, session_user_id) = (data.open_menu, data.session_user_id);
+        let (menus, session_user_id) = (data.menus, data.session_user_id);
         // A server that stars and rates no playlist has nothing to show there.
         let mut ticks = if self.annotations {
             ticks
@@ -108,7 +108,7 @@ impl PlaylistsPage {
                         playlist,
                         ctx.item_index,
                         button,
-                        open_menu,
+                        menus,
                         session_user_id,
                         Some(open),
                     )
@@ -118,7 +118,7 @@ impl PlaylistsPage {
                     ctx.item_index,
                     button,
                     playlist_child_entries(open_is_smart),
-                    open_menu,
+                    menus,
                     PlaylistsMessage::ContextMenuAction,
                     PlaylistsMessage::SetOpenMenu,
                 ),

@@ -665,7 +665,7 @@ pub fn non_smart_name_pairs(playlists: &[Playlist]) -> Vec<(String, String)> {
 }
 
 /// The quick-add-site variant: `(id, name, is_smart)` triples over the FULL
-/// (pre-filter) list. The hotkey quick-add bypass must SEE smart rows to
+/// (pre-filter) list. Quick Add must SEE smart rows to
 /// refuse a smart default-playlist with the right toast; its dialog rows
 /// are the filtered projection of these triples.
 pub fn playlist_add_target_triples(playlists: &[Playlist]) -> Vec<(String, String, bool)> {
@@ -1517,8 +1517,8 @@ mod tests {
         );
     }
 
-    /// The quick-add variant keeps smart rows visible (flagged) — the
-    /// bypass must SEE a smart default to refuse it with the right toast.
+    /// The quick-add variant keeps smart rows visible (flagged): Quick
+    /// Add must SEE a smart default to refuse it with the right toast.
     #[test]
     fn playlist_add_target_triples_keep_smart_rows_flagged() {
         let rows = vec![

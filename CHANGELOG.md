@@ -6,10 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- With Quick Add to Playlist on, right-click menus offer both: your default playlist by name in one click, and Add to Playlist… to pick another.
+
 ### Changed
 
 ### Fixed
 
+- Create Playlist from All Found, on the Similar and Top Songs tabs, no longer adds to the default playlist when Quick Add is on.
+- A default playlist that was renamed no longer keeps its old name in Nokkvi once your playlists load.
 - Enter on an empty playlist or station name no longer breaks the dialog, which in Add to Playlist could overwrite a playlist with the queue.
 - Harbour and Get Info no longer say "0 months ago" for something 30 days old.
 - A short network pause can no longer leave a radio station garbled, with its song titles stuck.

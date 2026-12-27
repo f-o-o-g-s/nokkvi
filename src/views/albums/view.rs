@@ -205,7 +205,7 @@ impl AlbumsPage {
             let (menu_open, menu_position, on_menu_change) =
                 crate::widgets::context_menu::artwork_panel_open_state(
                     crate::View::Albums,
-                    data.open_menu,
+                    data.menus.open,
                     AlbumsMessage::SetOpenMenu,
                 );
             self.artwork_panel(
@@ -264,7 +264,7 @@ impl AlbumsPage {
                         },
                         current_sort_mode,
                         data.stable_viewport,
-                        data.open_menu,
+                        data.menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -282,7 +282,7 @@ impl AlbumsPage {
                         &ctx,
                         &sub_index_label,
                         data.stable_viewport,
-                        data.open_menu,
+                        data.menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -440,7 +440,7 @@ impl AlbumsPage {
         covers: crate::views::RowCovers<'a>,
         current_sort_mode: SortMode,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, AlbumsMessage> {
         use crate::widgets::slot_list::{SLOT_LIST_SLOT_PADDING, slot_list_index_column};
 
@@ -644,7 +644,7 @@ impl AlbumsPage {
             ctx.item_index,
             slot_button,
             Self::parent_menu(),
-            open_menu,
+            menus,
             AlbumsMessage::ContextMenuAction,
             AlbumsMessage::SetOpenMenu,
         )
@@ -656,7 +656,7 @@ impl AlbumsPage {
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         sub_index_label: &str,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, AlbumsMessage> {
         let track_el = super::super::expansion::render_child_track_row(
             song,
@@ -680,7 +680,7 @@ impl AlbumsPage {
             ctx.item_index,
             track_el,
             Self::child_menu(),
-            open_menu,
+            menus,
             AlbumsMessage::ContextMenuAction,
             AlbumsMessage::SetOpenMenu,
         )

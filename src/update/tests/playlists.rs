@@ -259,10 +259,11 @@ fn quick_add_smart_default_toasts_and_opens_dialog() {
         ("sp1".to_owned(), "Never Played".to_owned(), true),
         ("pl1".to_owned(), "Road Trip".to_owned(), false),
     ];
-    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist(
-        triples,
-        vec!["song1".into()],
-    ));
+    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: triples,
+        song_ids: vec!["song1".into()],
+        quick_add: app.quick_add_target(),
+    });
 
     let (level, msg) = last_toast(&app).expect("smart-default toast expected");
     assert_eq!(level, ToastLevel::Warning);
@@ -286,10 +287,11 @@ fn quick_add_missing_default_toasts_unavailable() {
     app.settings.default_playlist_name = "Deleted One".into();
 
     let triples = vec![("pl1".to_owned(), "Road Trip".to_owned(), false)];
-    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist(
-        triples,
-        vec!["song1".into()],
-    ));
+    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: triples,
+        song_ids: vec!["song1".into()],
+        quick_add: app.quick_add_target(),
+    });
 
     let (level, msg) = last_toast(&app).expect("unavailable toast expected");
     assert_eq!(level, ToastLevel::Warning);
@@ -770,10 +772,11 @@ fn quick_add_to_a_regular_default_opens_no_dialog() {
     app.settings.default_playlist_name = "Road Trip".into();
 
     let triples = vec![("pl1".to_owned(), "Road Trip".to_owned(), false)];
-    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist(
-        triples,
-        vec!["song1".into()],
-    ));
+    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: triples,
+        song_ids: vec!["song1".into()],
+        quick_add: app.quick_add_target(),
+    });
 
     assert!(!app.text_input_dialog.visible);
     assert!(last_toast(&app).is_none(), "no warning on the happy path");
@@ -811,6 +814,83 @@ fn appended_toast_counts_songs_and_skips() {
 
 // --- Two adds to one playlist never check at the same time -------------------
 
+/// What the views draw their row menus from: Quick Add's playlist is there only
+/// while it is on and a default is set.
+#[test]
+fn row_menus_name_the_quick_add_playlist() {
+    let mut app = test_app();
+    for (on, id, named) in [
+        (true, Some("pl1"), Some("Road Trip")),
+        (false, Some("pl1"), None),
+        (true, None, None),
+    ] {
+        app.settings.quick_add_to_playlist = on;
+        app.settings.default_playlist_id = id.map(str::to_owned);
+        app.settings.default_playlist_name = "Road Trip".into();
+        assert_eq!(app.row_menus().quick_add, named, "on: {on}, id: {id:?}");
+    }
+}
+
+/// The default playlist renamed on the server: the next load of the list
+/// brings the new name into the menus, and it is saved.
+#[test]
+fn a_renamed_default_playlist_keeps_its_name_up_to_date() {
+    use crate::app_message::PlaylistsLoaderMessage;
+    let mut session = crate::test_session::Session::start();
+    let app = &mut session.app;
+    app.settings.quick_add_to_playlist = true;
+    app.settings.default_playlist_id = Some("pl2".into());
+    app.settings.default_playlist_name = "Road Trip".into();
+    seed_playlists(
+        app,
+        vec![("pl1", "Other", false), ("pl2", "Long Drive", false)],
+    );
+    let rows: Vec<_> = app.library.playlists.iter().cloned().collect();
+    app.current_view = crate::View::Settings;
+    app.settings_page.active_category = crate::views::settings::SettingsTab::Playback;
+    session.send(Message::PlaylistsLoader(PlaylistsLoaderMessage::Loaded(
+        Ok(rows),
+        2,
+        None,
+        true,
+    )));
+    assert_eq!(session.app.row_menus().quick_add, Some("Long Drive"));
+    let shown = format!("{:?}", session.app.settings_page.cached_entries);
+    assert!(shown.contains("Long Drive"), "the open Settings page");
+    session.until("the new name is saved", |s| {
+        let saved = s.saved();
+        saved.default_playlist_id.as_deref() == Some("pl2")
+            && saved.default_playlist_name == "Long Drive"
+    });
+}
+
+/// An add reads the whole list of playlists, so a new name is noticed there
+/// too, and the add goes by it.
+#[test]
+fn an_add_notices_that_the_default_playlist_was_renamed() {
+    let mut app = home_app();
+    app.settings.quick_add_to_playlist = true;
+    app.settings.default_playlist_id = Some("pl1".into());
+    app.settings.default_playlist_name = "Old Name".into();
+    let landing = Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: vec![
+            ("pl2".to_owned(), "Gym".to_owned(), false),
+            ("pl1".to_owned(), "Road Trip".to_owned(), false),
+        ],
+        song_ids: vec!["song1".into()],
+        quick_add: app.quick_add_target(),
+    };
+    // The second add waits for the first, and shows what it goes by.
+    let _ = app.update(landing.clone());
+    let _ = app.update(landing);
+    assert_eq!(app.row_menus().quick_add, Some("Road Trip"));
+    let waiting = format!("{:?}", app.playlist_appends);
+    assert!(
+        waiting.contains(r#"playlist_name: "Road Trip""#),
+        "{waiting}"
+    );
+}
+
 /// Quick-add `song_ids` to the default playlist "pl1" (the add task itself
 /// needs a live session, so tests drive the bookkeeping around it).
 fn quick_add(app: &mut crate::Nokkvi, song_ids: &[&str]) {
@@ -818,10 +898,11 @@ fn quick_add(app: &mut crate::Nokkvi, song_ids: &[&str]) {
     app.settings.default_playlist_id = Some("pl1".into());
     app.settings.default_playlist_name = "Road Trip".into();
     let triples = vec![("pl1".to_owned(), "Road Trip".to_owned(), false)];
-    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist(
-        triples,
-        song_ids.iter().map(|id| (*id).to_string()).collect(),
-    ));
+    let _ = app.update(Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: triples,
+        song_ids: song_ids.iter().map(|id| (*id).to_string()).collect(),
+        quick_add: app.quick_add_target(),
+    });
 }
 
 fn finished(ticket: u64, then: Message) -> Message {

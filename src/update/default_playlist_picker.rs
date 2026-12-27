@@ -6,7 +6,7 @@
 //! (`shell.settings().set_default_playlist`).
 
 use iced::Task;
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::{
     Nokkvi,
@@ -107,6 +107,36 @@ impl Nokkvi {
         rebuilt.list.set_offset(saved_offset.min(total));
 
         self.default_playlist_picker = Some(rebuilt);
+    }
+
+    /// [`Self::follow_default_playlist_name`] with the playlists just loaded.
+    pub(crate) fn refresh_default_playlist_name_after_load(&mut self) {
+        let loaded = self.library.playlists.iter();
+        let mut loaded = loaded.map(|p| (p.id.as_str(), p.name.as_str()));
+        let id = self.settings.default_playlist_id.as_deref();
+        let name = loaded.find(|(loaded, _)| Some(*loaded) == id);
+        if let Some(name) = name.map(|(_, name)| name.to_owned()) {
+            self.follow_default_playlist_name(name);
+        }
+    }
+
+    /// The default playlist is called `name` on the server now: it may have
+    /// been renamed, here or elsewhere. Its name is saved beside its id, and
+    /// the row menus, the header chips and Settings read it.
+    pub(crate) fn follow_default_playlist_name(&mut self, name: String) {
+        let Some(id) = self.settings.default_playlist_id.clone() else {
+            return;
+        };
+        if name == self.settings.default_playlist_name {
+            return;
+        }
+        debug!(" The default playlist is now called '{name}'");
+        self.settings.default_playlist_name = name.clone();
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
+        self.shell_spawn("persist_default_playlist", move |shell| async move {
+            shell.settings().set_default_playlist(Some(id), name).await
+        });
     }
 
     fn select_picker_index(&mut self, index: usize) -> Task<Message> {

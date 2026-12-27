@@ -228,7 +228,7 @@ impl GenresPage {
         // Capture values needed in closure
         let genres = data.genres; // Borrow slice to extend lifetime
         let genre_artwork = data.genre_artwork;
-        let open_menu_for_rows = data.open_menu;
+        let menus = data.menus;
 
         // Build flattened list (genres + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(genres, |g| &g.id);
@@ -252,7 +252,7 @@ impl GenresPage {
                         genre_artwork,
                         data.album_art,
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -274,7 +274,7 @@ impl GenresPage {
                             placeholders: data.placeholders,
                         },
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -354,7 +354,7 @@ impl GenresPage {
         genre_artwork: &'a HashMap<String, image::Handle>,
         album_art: &'a HashMap<String, image::Handle>,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, GenresMessage> {
         use crate::widgets::slot_list::{SLOT_LIST_SLOT_PADDING, slot_list_index_column};
 
@@ -474,7 +474,7 @@ impl GenresPage {
             ctx.item_index,
             slot_button,
             Self::parent_menu(),
-            open_menu,
+            menus,
             GenresMessage::ContextMenuAction,
             GenresMessage::SetOpenMenu,
         )
@@ -488,7 +488,7 @@ impl GenresPage {
         sub_index_label: &str,
         covers: crate::views::RowCovers<'a>,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, GenresMessage> {
         let navigate_msg = GenresMessage::NavigateAndExpandAlbum(album.id.clone());
         let album_el = super::super::expansion::render_child_album_row(
@@ -518,7 +518,7 @@ impl GenresPage {
             ctx.item_index,
             album_el,
             Self::child_menu(),
-            open_menu,
+            menus,
             GenresMessage::ContextMenuAction,
             GenresMessage::SetOpenMenu,
         )

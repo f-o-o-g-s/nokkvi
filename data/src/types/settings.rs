@@ -410,10 +410,10 @@ crate::player_settings_schema! {
     /// Default playlist ID for quick-add (None = no default)
     #[serde(default)]
     same default_playlist_id: Option<String> = None,
-    /// Default playlist display name (for settings UI)
+    /// Default playlist display name (Settings, the header chips, the row menus)
     #[serde(default)]
     same default_playlist_name: String = String::new(),
-    /// Whether to skip the Add to Playlist dialog and use the default playlist directly
+    /// Whether the row menus also offer a one-click add to the default playlist
     #[serde(default)]
     same quick_add_to_playlist: bool = false,
     /// Whether the queue view's header shows the default playlist chip (default: false)

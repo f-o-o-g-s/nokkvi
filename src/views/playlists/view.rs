@@ -166,9 +166,11 @@ fn playlist_entry_view<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     use crate::widgets::context_menu::{library_entry_view, menu_button, menu_separator};
     match entry {
-        PlaylistContextEntry::Library(lib_entry) => library_entry_view(lib_entry, length, |e| {
-            on_action(PlaylistContextEntry::Library(e))
-        }),
+        PlaylistContextEntry::Library(lib_entry) => {
+            library_entry_view(lib_entry, length, None, |e| {
+                on_action(PlaylistContextEntry::Library(e))
+            })
+        }
         PlaylistContextEntry::Separator => menu_separator(),
         PlaylistContextEntry::Delete => menu_button(
             Some("assets/icons/trash-2.svg"),
@@ -485,7 +487,7 @@ impl PlaylistsPage {
             let (menu_open, menu_position, on_menu_change) =
                 crate::widgets::context_menu::artwork_panel_open_state(
                     crate::View::Playlists,
-                    data.open_menu,
+                    data.menus.open,
                     PlaylistsMessage::SetOpenMenu,
                 );
             self.artwork_panel(
@@ -516,7 +518,7 @@ impl PlaylistsPage {
         // Capture values needed in closure
         let playlists = data.playlists; // Borrow slice to extend lifetime
         let artwork = PlaylistRowArtwork::of(data);
-        let open_menu_for_rows = data.open_menu;
+        let menus = data.menus;
 
         // Build flattened list (playlists + injected tracks when expanded)
         let flattened = self.expansion.build_flattened_list(playlists, |p| &p.id);
@@ -539,7 +541,7 @@ impl PlaylistsPage {
                         &ctx,
                         artwork,
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                         data.session_user_id,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
@@ -564,7 +566,7 @@ impl PlaylistsPage {
                         &ctx,
                         &sub_index_label,
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                         parent_is_smart,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
@@ -754,7 +756,7 @@ impl PlaylistsPage {
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         artwork: PlaylistRowArtwork<'a>,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
         session_user_id: &str,
     ) -> Element<'a, PlaylistsMessage> {
         let PlaylistRowArtwork {
@@ -1069,7 +1071,7 @@ impl PlaylistsPage {
             playlist,
             ctx.item_index,
             slot_button,
-            open_menu,
+            menus,
             session_user_id,
             None,
         )
@@ -1081,7 +1083,7 @@ impl PlaylistsPage {
         playlist: &PlaylistUIViewData,
         item_idx: usize,
         row: Element<'a, PlaylistsMessage>,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
         session_user_id: &str,
         unfold: Option<bool>,
     ) -> Element<'a, PlaylistsMessage> {
@@ -1090,7 +1092,7 @@ impl PlaylistsPage {
             view: crate::View::Playlists,
             item_index: item_idx,
         };
-        let (cm_open, cm_position) = open_state_for(open_menu, &cm_id);
+        let (cm_open, cm_position) = open_state_for(menus.open, &cm_id);
         context_menu(
             row,
             playlist_context_entries(PlaylistRowFlags {
@@ -1125,7 +1127,7 @@ impl PlaylistsPage {
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         sub_index_label: &str,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
         parent_is_smart: bool,
     ) -> Element<'a, PlaylistsMessage> {
         let track_el = super::super::expansion::render_child_track_row(
@@ -1150,7 +1152,7 @@ impl PlaylistsPage {
             ctx.item_index,
             track_el,
             playlist_child_entries(parent_is_smart),
-            open_menu,
+            menus,
             PlaylistsMessage::ContextMenuAction,
             PlaylistsMessage::SetOpenMenu,
         )

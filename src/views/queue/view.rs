@@ -439,12 +439,25 @@ fn queue_menu<'a>(
     base: Element<'a, QueueMessage>,
     entries: Vec<QueueContextEntry>,
     cm_id: crate::app_message::ContextMenuId,
-    open_menu: Option<&OpenMenu>,
+    menus: crate::widgets::context_menu::RowMenus<'a>,
     act: impl Fn(QueueContextEntry) -> QueueMessage + Clone + 'a,
 ) -> Element<'a, QueueMessage> {
-    use crate::widgets::context_menu::{context_menu, menu_button, menu_separator};
+    use crate::widgets::context_menu::{
+        LibraryContextEntry, context_menu, menu_button, menu_separator, with_quick_add,
+    };
 
-    let (cm_open, cm_position) = crate::widgets::context_menu::open_state_for(open_menu, &cm_id);
+    let (cm_open, cm_position) = crate::widgets::context_menu::open_state_for(menus.open, &cm_id);
+    let entries = with_quick_add(
+        entries,
+        menus.quick_add,
+        |entry| {
+            matches!(
+                entry,
+                QueueContextEntry::Library(LibraryContextEntry::AddToPlaylist)
+            )
+        },
+        QueueContextEntry::Library(LibraryContextEntry::AddToDefaultPlaylist),
+    );
     context_menu(
         base,
         entries,
@@ -482,9 +495,12 @@ fn queue_menu<'a>(
             ),
             QueueContextEntry::Library(entry) => {
                 let act = act.clone();
-                crate::widgets::context_menu::library_entry_view(entry, length, move |entry| {
-                    act(QueueContextEntry::Library(entry))
-                })
+                crate::widgets::context_menu::library_entry_view(
+                    entry,
+                    length,
+                    menus.quick_add,
+                    move |entry| act(QueueContextEntry::Library(entry)),
+                )
             }
         },
         cm_open,
@@ -1181,7 +1197,7 @@ impl QueuePage {
         // `QueueMessage` each interaction emitted before extraction, and
         // supplies the queue-specific row context menu via the
         // `build_context_menu` closure — so behavior is byte-identical.
-        let overlay_open_menu = data.open_menu;
+        let menus = data.menus;
         let slot_list_content = song_list_pane(
             SongListPaneParams {
                 slot_list: &self.common.slot_list,
@@ -1219,7 +1235,7 @@ impl QueuePage {
                     slot_button,
                     super::queue_row_entries(),
                     crate::app_message::ContextMenuId::QueueRow(item_idx),
-                    overlay_open_menu,
+                    menus,
                     move |entry| QueueMessage::ContextMenuAction(item_idx, entry),
                 )
             },
@@ -1228,7 +1244,7 @@ impl QueuePage {
                     header,
                     super::queue_album_entries(),
                     crate::app_message::ContextMenuId::QueueAlbum(rows.start),
-                    overlay_open_menu,
+                    menus,
                     move |entry| QueueMessage::AlbumMenuAction(rows.clone(), entry),
                 )
             })),
@@ -1355,7 +1371,7 @@ impl QueuePage {
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =
             crate::widgets::context_menu::artwork_panel_open_state(
                 crate::View::Queue,
-                data.open_menu,
+                data.menus.open,
                 QueueMessage::SetOpenMenu,
             );
         // Over-cover visualizer overlay: render whenever the active mode is set
@@ -1799,5 +1815,54 @@ mod tests {
             Some(PLAYLIST_NAME_FLOOR_W)
         );
         assert_eq!(name_allowance(PLAYLIST_NAME_FLOOR_W - 1.0), None);
+    }
+
+    /// A queue row's menu and an album header's offer Quick Add's playlist
+    /// too, right above Add to Playlist.
+    #[tokio::test]
+    async fn the_queues_menus_offer_quick_add() {
+        use iced::Widget as _;
+
+        use super::queue_menu;
+        use crate::{
+            app_message::{ContextMenuId, OpenMenu},
+            test_helpers::{Hand, software_renderer},
+            views::QueueMessage,
+            widgets::context_menu::RowMenus,
+        };
+
+        let renderer = software_renderer().await;
+        let id = ContextMenuId::QueueRow(4);
+        let open = OpenMenu::Context {
+            id: id.clone(),
+            position: iced::Point::new(5.0, 5.0),
+        };
+        for entries in [
+            crate::views::queue::queue_row_entries(),
+            crate::views::queue::queue_album_entries(),
+        ] {
+            for quick_add in [Some("Gym"), None] {
+                let menu = queue_menu(
+                    iced::widget::Space::new().width(300).height(40).boxed(),
+                    entries.clone(),
+                    id.clone(),
+                    RowMenus {
+                        open: Some(&open),
+                        quick_add,
+                    },
+                    |entry| QueueMessage::ContextMenuAction(4, entry),
+                );
+                let sent = Hand::new(&renderer, menu, (300.0, 700.0)).down(None);
+                let sent: Vec<_> = sent.iter().map(|sent| format!("{sent:?}")).collect();
+                let at = |entry: &str| {
+                    let says = format!("ContextMenuAction(4, Library({entry}))");
+                    sent.iter().position(|sent| *sent == says)
+                };
+                let ask = at("AddToPlaylist").expect("Add to Playlist");
+                // A message that closes the menu follows each pick.
+                let quick = quick_add.map(|_| ask - 2);
+                assert_eq!(at("AddToDefaultPlaylist"), quick, "{sent:?}");
+            }
+        }
     }
 }

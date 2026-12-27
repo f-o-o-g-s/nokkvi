@@ -826,6 +826,7 @@ impl LoaderTarget for PlaylistsTarget {
 
     fn post_load_ok_hook(app: &mut Nokkvi) {
         app.refresh_default_playlist_picker_after_load();
+        app.refresh_default_playlist_name_after_load();
     }
 
     /// The reload kept its place, so no click on row 0: warm the collages

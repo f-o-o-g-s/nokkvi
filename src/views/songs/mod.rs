@@ -97,7 +97,7 @@ pub struct SongsViewData<'a> {
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     /// Borrowed root open-menu state, so the rows' and the artwork panel's
     /// context menus resolve their own open/closed status.
-    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    pub menus: crate::widgets::context_menu::RowMenus<'a>,
 }
 
 /// Messages for local song page interactions

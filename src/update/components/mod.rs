@@ -1109,6 +1109,7 @@ impl Nokkvi {
     pub(crate) fn resolve_and_add_to_playlist<F, Fut>(
         &self,
         resolve_fn: F,
+        quick_add: Option<crate::state::QuickAddTarget>,
         error_ctx: &'static str,
     ) -> Task<Message>
     where
@@ -1123,20 +1124,50 @@ impl Nokkvi {
                 let (playlists, _) = service
                     .load_playlists_with_libraries("name", "ASC", None, &library_ids)
                     .await?;
-                // PRE-filter triples: the quick-add bypass consumer must see
-                // smart rows (flagged) to refuse a smart default playlist.
+                // PRE-filter triples: Quick Add must see smart rows (flagged)
+                // to refuse a smart default playlist.
                 let triples =
                     nokkvi_data::services::api::playlists::playlist_add_target_triples(&playlists);
                 Ok((triples, song_ids))
             },
-            |result| Self::map_add_to_playlist_result(result, error_ctx),
+            move |result| Self::map_add_to_playlist_result(result, quick_add, error_ctx),
         )
     }
 
-    /// Resolve a `BatchPayload` into song IDs, fetch playlists, and open the dialog.
+    /// The id and name of the playlist Quick Add adds to: the default one,
+    /// while Quick Add is on. `None` leaves the row menus with Add to
+    /// Playlist alone.
+    fn quick_add_playlist(&self) -> Option<(&str, &str)> {
+        let settings = &self.settings;
+        let id = settings.default_playlist_id.as_deref()?;
+        settings
+            .quick_add_to_playlist
+            .then_some((id, settings.default_playlist_name.as_str()))
+    }
+
+    /// [`Self::quick_add_playlist`], to take along with an add.
+    pub(crate) fn quick_add_target(&self) -> Option<crate::state::QuickAddTarget> {
+        self.quick_add_playlist()
+            .map(|(id, name)| crate::state::QuickAddTarget {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            })
+    }
+
+    /// What the views' row menus are drawn from.
+    pub(crate) fn row_menus(&self) -> crate::widgets::context_menu::RowMenus<'_> {
+        crate::widgets::context_menu::RowMenus {
+            open: self.open_menu.as_ref(),
+            quick_add: self.quick_add_playlist().map(|(_, name)| name),
+        }
+    }
+
+    /// Resolve a `BatchPayload` into song IDs and fetch the playlists, then
+    /// add the songs to `quick_add`, or open the dialog without one.
     pub(crate) fn handle_add_batch_to_playlist(
         &self,
         batch: nokkvi_data::types::batch::BatchPayload,
+        quick_add: Option<crate::state::QuickAddTarget>,
     ) -> Task<Message> {
         let len = batch.items.len();
         debug!(" Fetching playlists for batch of {} items", len);
@@ -1145,6 +1176,7 @@ impl Nokkvi {
                 let songs = shell.resolve_batch(batch).await?;
                 Ok(songs.into_iter().map(|s| s.id).collect())
             },
+            quick_add,
             "resolve batch for playlist",
         )
     }
@@ -1385,12 +1417,15 @@ impl Nokkvi {
     /// closure annotations across albums/artists/genres handlers.
     pub(crate) fn map_add_to_playlist_result(
         result: PlaylistSongResolveResult,
+        quick_add: Option<crate::state::QuickAddTarget>,
         error_ctx: &str,
     ) -> Message {
         match result {
-            Ok((playlists, song_ids)) => {
-                Message::PlaylistsFetchedForAddToPlaylist(playlists, song_ids)
-            }
+            Ok((playlists, song_ids)) => Message::PlaylistsFetchedForAddToPlaylist {
+                playlists,
+                song_ids,
+                quick_add,
+            },
             Err(e) => {
                 if let Some(msg) = session_expired_message(&e) {
                     return msg;

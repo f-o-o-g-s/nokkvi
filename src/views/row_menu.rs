@@ -35,6 +35,8 @@ pub enum RowAction {
     ShufflePlay(BatchPayload),
     /// Add the rows to the queue (Shift+A too).
     AddToQueue(BatchPayload),
+    /// Quick Add: the rows' songs go to the default playlist, no dialog.
+    AddToDefaultPlaylist(BatchPayload),
     /// Open the add-to-playlist dialog for the rows' songs.
     AddToPlaylist(BatchPayload),
     /// Add the rows to the Trawl crate as seeds.
@@ -260,6 +262,7 @@ pub(crate) fn row_action(
     match entry {
         Entry::ShufflePlay => batch_payload(targets).map(RowAction::ShufflePlay),
         Entry::AddToQueue => batch_payload(targets).map(RowAction::AddToQueue),
+        Entry::AddToDefaultPlaylist => batch_payload(targets).map(RowAction::AddToDefaultPlaylist),
         Entry::AddToPlaylist => batch_payload(targets).map(RowAction::AddToPlaylist),
         Entry::AddToMix => {
             let seeds: Vec<TrawlSeed> = targets.iter().filter_map(|row| row.trawl_seed()).collect();

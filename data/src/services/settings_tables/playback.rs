@@ -982,7 +982,7 @@ define_settings! {
             ui_meta: {
                 label: "Quick Add to Playlist",
                 category: "Playlists",
-                subtitle: Some("Skip the playlist picker dialog · uses default playlist"),
+                subtitle: Some("Right-click menus also add to the default playlist in one click"),
                 read_field: |d| d.quick_add_to_playlist,
             },
         },

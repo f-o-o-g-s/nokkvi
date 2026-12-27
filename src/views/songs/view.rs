@@ -193,7 +193,7 @@ impl SongsPage {
             let (menu_open, menu_position, on_menu_change) =
                 crate::widgets::context_menu::artwork_panel_open_state(
                     crate::View::Songs,
-                    data.open_menu,
+                    data.menus.open,
                     SongsMessage::SetOpenMenu,
                 );
             self.artwork_panel(
@@ -229,7 +229,7 @@ impl SongsPage {
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
         let current_sort_mode = self.common.current_sort_mode;
-        let open_menu_for_rows = data.open_menu;
+        let menus = data.menus;
 
         // Render slot list using generic component with item renderer closure
         let slot_list_content = slot_list_view_with_scroll(
@@ -534,7 +534,7 @@ impl SongsPage {
                     ctx.item_index,
                     slot_button,
                     song_entries_with_folder(),
-                    open_menu_for_rows,
+                    menus,
                     SongsMessage::ContextMenuAction,
                     SongsMessage::SetOpenMenu,
                 );

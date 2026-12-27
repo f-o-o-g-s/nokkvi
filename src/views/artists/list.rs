@@ -55,7 +55,7 @@ impl ArtistsPage {
             placeholders: data.placeholders,
         };
         let (pictures, covers) = (covers(data.artist_art), covers(data.album_art));
-        let open_menu = data.open_menu;
+        let menus = data.menus;
         let layout = viewport.layout();
         let facts = [LibraryCell::AlbumCount, LibraryCell::SongCount];
         let under = ticks.facts_under_names(&facts, &layout.metrics());
@@ -99,7 +99,7 @@ impl ArtistsPage {
                     ctx.item_index,
                     button,
                     menu,
-                    open_menu,
+                    menus,
                     ArtistsMessage::ContextMenuAction,
                     ArtistsMessage::SetOpenMenu,
                 )

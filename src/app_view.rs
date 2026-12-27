@@ -2718,7 +2718,7 @@ impl Nokkvi {
             loading: self.library.albums.shows_loading(),
             stable_viewport,
             bleed,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -2748,7 +2748,7 @@ impl Nokkvi {
             loading: self.library.artists.shows_loading(),
             stable_viewport,
             bleed,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -2773,7 +2773,7 @@ impl Nokkvi {
             loading: self.library.songs.shows_loading(),
             stable_viewport,
             bleed,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -2800,7 +2800,7 @@ impl Nokkvi {
             bleed: ArtworkBleed::NONE,
             columns_at: similar_columns_menu_at(&self.open_menu),
             list: self.list_toolbar(LibraryList::Similar),
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -2827,7 +2827,7 @@ impl Nokkvi {
             loading: self.library.genres.shows_loading(),
             stable_viewport,
             bleed,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -2855,7 +2855,7 @@ impl Nokkvi {
             stable_viewport: self.settings.stable_viewport,
             bleed,
             session_user_id: &self.session_user_id,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
         }
     }
 
@@ -3412,7 +3412,7 @@ impl Nokkvi {
             total_queue_count: self.queue_total(),
             stable_viewport: self.settings.stable_viewport,
             bleed,
-            open_menu: self.open_menu.as_ref(),
+            menus: self.row_menus(),
             drop_indicator_slot: self.drop_indicator_slot(),
             // Over-cover visualizer + surfing boat (when the mode on is
             // placed there), shared with the Radios station-art panel via

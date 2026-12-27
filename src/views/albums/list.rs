@@ -46,7 +46,7 @@ impl AlbumsPage {
             minis: data.album_art,
             placeholders: data.placeholders,
         };
-        let open_menu = data.open_menu;
+        let menus = data.menus;
         let open_album = (self.expansion.expanded_id.as_deref())
             .and_then(|id| albums.iter().find(|album| album.id == id));
         let layout = viewport.layout();
@@ -82,7 +82,7 @@ impl AlbumsPage {
                     ctx.item_index,
                     button,
                     menu,
-                    open_menu,
+                    menus,
                     AlbumsMessage::ContextMenuAction,
                     AlbumsMessage::SetOpenMenu,
                 )

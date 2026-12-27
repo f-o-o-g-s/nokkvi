@@ -82,7 +82,7 @@ pub struct SimilarViewData<'a> {
     pub list: ListToolbar,
     /// Borrowed root open-menu state, so the rows' context menus resolve
     /// their own open/closed status.
-    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    pub menus: crate::widgets::context_menu::RowMenus<'a>,
 }
 
 /// Messages for local similar page interactions
@@ -268,6 +268,7 @@ impl SimilarPage {
             Entry::ShufflePlay
             | Entry::InstantMix
             | Entry::AddToQueue
+            | Entry::AddToDefaultPlaylist
             | Entry::AddToPlaylist
             | Entry::AddToMix
             | Entry::Separator
@@ -460,7 +461,7 @@ impl SimilarPage {
         let songs = data.songs;
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
-        let open_menu_for_rows = data.open_menu;
+        let menus = data.menus;
         let column_visibility = self.column_visibility;
 
         // Render slot list
@@ -626,7 +627,7 @@ impl SimilarPage {
                     ctx.item_index,
                     slot_button,
                     similar_entries(),
-                    open_menu_for_rows,
+                    menus,
                     SimilarMessage::ContextMenuAction,
                     SimilarMessage::SetOpenMenu,
                 );

@@ -402,7 +402,21 @@ fn queue_entries() -> Vec<LibraryContextEntry> {
         .collect()
 }
 
+/// The views' menus as they are drawn with Quick Add on.
 fn fixtures() -> Vec<Fixture> {
+    let mut fixtures = plain_fixtures();
+    for menu in fixtures.iter_mut().flat_map(|fixture| &mut fixture.menus) {
+        *menu = crate::widgets::context_menu::with_quick_add(
+            std::mem::take(menu),
+            Some("Road Trip"),
+            |entry| matches!(entry, LibraryContextEntry::AddToPlaylist),
+            LibraryContextEntry::AddToDefaultPlaylist,
+        );
+    }
+    fixtures
+}
+
+fn plain_fixtures() -> Vec<Fixture> {
     vec![
         Fixture {
             view: "Albums",
@@ -480,6 +494,7 @@ fn batch_ids(action: &RowAction) -> Option<Vec<String>> {
     match action {
         RowAction::ShufflePlay(payload)
         | RowAction::AddToQueue(payload)
+        | RowAction::AddToDefaultPlaylist(payload)
         | RowAction::AddToPlaylist(payload) => Some(keys(&payload.items)),
         RowAction::AddToMix(seeds) => Some(
             seeds
@@ -745,6 +760,74 @@ fn add_to_playlist_asks_for_the_playlists_and_opens_the_dialog() {
     assert_eq!(answers.len(), 1, "{answers:?}");
     session.send(answers[0].clone());
     assert!(session.app.text_input_dialog.visible, "{answers:?}");
+}
+
+/// The two adds side by side with Quick Add on: the default playlist's goes
+/// to it with no dialog, Add to Playlist asks as ever (it once skipped the
+/// dialog too, and so did Create Playlist from All Found).
+#[test]
+fn with_quick_add_on_one_entry_adds_and_the_other_asks() {
+    use nokkvi_data::services::api::test_server::subsonic_ok;
+    let mut session = crate::test_session::Session::answering(|request| {
+        (request.path == "/rest/getPlaylist").then(|| {
+            subsonic_ok(r#""playlist":{"id":"pl1","name":"Road Trip","songCount":0,"entry":[]}"#)
+        })
+    });
+    session.app.settings.quick_add_to_playlist = true;
+    session.app.settings.default_playlist_id = Some("pl1".into());
+    session.app.settings.default_playlist_name = "Road Trip".into();
+    let target_of = |answers: &[crate::app_message::Message]| match answers {
+        [
+            crate::app_message::Message::PlaylistsFetchedForAddToPlaylist {
+                song_ids,
+                quick_add,
+                ..
+            },
+        ] => (song_ids.clone(), quick_add.clone()),
+        other => panic!("{other:?}"),
+    };
+
+    let quick = RowAction::AddToDefaultPlaylist(a_song("s1"));
+    let answers = session.run(|app| app.handle_row_action(quick));
+    let target = crate::state::QuickAddTarget {
+        id: "pl1".into(),
+        name: "Road Trip".into(),
+    };
+    assert_eq!(
+        target_of(&answers),
+        (vec!["s1".to_owned()], Some(target.clone()))
+    );
+    let playlists = vec![
+        ("pl1".to_owned(), "Road Trip".to_owned(), false),
+        ("pl2".to_owned(), "Gym".to_owned(), false),
+    ];
+    session.send(
+        crate::app_message::Message::PlaylistsFetchedForAddToPlaylist {
+            playlists,
+            song_ids: vec!["s1".into()],
+            quick_add: Some(target),
+        },
+    );
+    assert!(!session.app.text_input_dialog.visible);
+    let adds = |session: &crate::test_session::Session| -> Vec<(String, String)> {
+        let requests = session.server.requests().into_iter();
+        requests
+            .filter(|r| r.path.ends_with("/tracks"))
+            .map(|r| (r.path, r.body))
+            .collect()
+    };
+    let written = vec![(
+        "/api/playlist/pl1/tracks".to_owned(),
+        r#"{"ids":["s1"]}"#.to_owned(),
+    )];
+    assert_eq!(adds(&session), written);
+
+    let ask = RowAction::AddToPlaylist(a_song("s2"));
+    let answers = session.run(|app| app.handle_row_action(ask));
+    assert_eq!(target_of(&answers), (vec!["s2".to_owned()], None));
+    session.send(answers[0].clone());
+    assert!(session.app.text_input_dialog.visible);
+    assert_eq!(adds(&session), written);
 }
 
 #[test]

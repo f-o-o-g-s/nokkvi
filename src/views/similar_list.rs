@@ -30,7 +30,7 @@ impl SimilarPage {
             minis: data.album_art,
             placeholders: data.placeholders,
         };
-        let open_menu = data.open_menu;
+        let menus = data.menus;
         let layout = viewport.layout();
         let list = LibraryListView {
             slot_list: &self.common.slot_list,
@@ -53,7 +53,7 @@ impl SimilarPage {
                     ctx.item_index,
                     button,
                     similar_entries(),
-                    open_menu,
+                    menus,
                     SimilarMessage::ContextMenuAction,
                     SimilarMessage::SetOpenMenu,
                 )

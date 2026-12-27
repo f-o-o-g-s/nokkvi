@@ -318,7 +318,7 @@ pub struct QueueViewData<'a> {
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     /// Borrowed root open-menu state, so the rows' and the artwork panel's
     /// context menus resolve their own open/closed status.
-    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    pub menus: crate::widgets::context_menu::RowMenus<'a>,
     /// Visual slot index where the cross-pane-drag drop indicator should
     /// draw — `Some` only when a drag is active and the cursor is over a
     /// queue slot. The queue view renders a 2 px accent line at the top

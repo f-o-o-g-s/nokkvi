@@ -537,27 +537,34 @@ impl Nokkvi {
                 self.text_input_dialog.open_save_playlist(&playlists);
                 Task::none()
             }
-            Message::PlaylistsFetchedForAddToPlaylist(playlists, song_ids) => {
-                // Quick-add bypass: skip dialog when default playlist is
-                // configured. The triples are PRE-filter, so the bypass can
-                // distinguish a smart default (present, flagged — the server
+            Message::PlaylistsFetchedForAddToPlaylist {
+                playlists,
+                song_ids,
+                quick_add,
+            } => {
+                // The whole list, whatever the Playlists view is searching.
+                let default = self.settings.default_playlist_id.as_ref();
+                let default = playlists.iter().find(|(id, _, _)| Some(id) == default);
+                if let Some((_, name, _)) = default {
+                    self.follow_default_playlist_name(name.clone());
+                }
+                // Quick Add skips the dialog. The triples are PRE-filter, so
+                // it can tell a smart default (present, flagged: the server
                 // would reject the append with error 50/403) from a vanished
                 // one; neither case mislabels the other, and both fall
                 // through to the picker dialog.
-                if self.settings.quick_add_to_playlist
-                    && let Some(ref default_id) = self.settings.default_playlist_id
-                {
-                    match playlists.iter().find(|(id, _, _)| id == default_id) {
+                if let Some(target) = quick_add {
+                    match playlists.iter().find(|(id, _, _)| *id == target.id) {
                         Some((_, _, true)) => {
                             self.toast_warn("Default playlist is smart — pick a target");
                         }
                         None => {
                             self.toast_warn("Default playlist unavailable — pick a target");
                         }
-                        Some((_, _, false)) => {
+                        Some((_, name, false)) => {
                             return self.append_songs_to_playlist_task(
-                                default_id.clone(),
-                                self.settings.default_playlist_name.clone(),
+                                target.id,
+                                name.clone(),
                                 song_ids,
                                 crate::state::DuplicatePolicy::Ask,
                                 "quick-add to default playlist",

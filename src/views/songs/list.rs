@@ -50,7 +50,7 @@ impl SongsPage {
             minis: data.album_art,
             placeholders: data.placeholders,
         };
-        let open_menu = data.open_menu;
+        let menus = data.menus;
         let layout = viewport.layout();
         let headings: Headings = Rc::new(AlbumHeading::on_show(viewport, songs));
         let modifiers = config.modifiers;
@@ -96,7 +96,7 @@ impl SongsPage {
                     ContextMenuId::SongsAlbum(items.start),
                     header,
                     batch_entries(),
-                    open_menu,
+                    menus,
                     move |entry| SongsMessage::AlbumMenuAction(items.clone(), entry),
                     SongsMessage::SetOpenMenu,
                 )
@@ -116,7 +116,7 @@ impl SongsPage {
                     ctx.item_index,
                     button,
                     song_entries_with_folder(),
-                    open_menu,
+                    menus,
                     SongsMessage::ContextMenuAction,
                     SongsMessage::SetOpenMenu,
                 )

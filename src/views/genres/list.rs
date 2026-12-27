@@ -45,7 +45,7 @@ impl GenresPage {
         mut ticks: RowTicks,
     ) -> Element<'a, GenresMessage> {
         let genres = data.genres;
-        let (minis, open_menu) = (data.genre_artwork, data.open_menu);
+        let (minis, menus) = (data.genre_artwork, data.menus);
         let covers = RowCovers {
             minis: data.album_art,
             placeholders: data.placeholders,
@@ -94,7 +94,7 @@ impl GenresPage {
                     ctx.item_index,
                     button,
                     menu,
-                    open_menu,
+                    menus,
                     GenresMessage::ContextMenuAction,
                     GenresMessage::SetOpenMenu,
                 )

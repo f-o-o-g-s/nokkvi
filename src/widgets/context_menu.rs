@@ -45,6 +45,17 @@ pub enum RowHolds {
     Albums,
 }
 
+/// What a view's row menus need from the app: which menu is open, and the
+/// playlist Quick Add adds to.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RowMenus<'a> {
+    pub open: Option<&'a crate::app_message::OpenMenu>,
+    /// The default playlist's name while Quick Add is on and one is set
+    /// (`Nokkvi::quick_add_target`): every menu that offers Add to Playlist
+    /// then offers that playlist by name above it.
+    pub quick_add: Option<&'a str>,
+}
+
 /// Context menu entries shared across all library views (albums, songs, artists, genres, playlists).
 /// Queue view has its own `QueueContextEntry` with queue-specific actions.
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +67,10 @@ pub enum LibraryContextEntry {
     /// one mix), replace the queue with it and play: `update/instant_mix.rs`.
     InstantMix,
     AddToQueue,
+    /// Quick Add: add to the default playlist with no dialog. Never in a
+    /// menu's own list: [`with_quick_add`] puts it in as the menu is drawn.
+    AddToDefaultPlaylist,
+    /// Pick the playlist in a dialog.
     AddToPlaylist,
     /// Add this row (or the multi-selection) to the Trawl crate as seeds.
     AddToMix,
@@ -93,6 +108,7 @@ impl LibraryContextEntry {
             Self::ShufflePlay
             | Self::InstantMix
             | Self::AddToQueue
+            | Self::AddToDefaultPlaylist
             | Self::AddToPlaylist
             | Self::AddToMix => true,
             Self::Separator
@@ -144,6 +160,22 @@ const ADDS: &[LibraryContextEntry] = &[
 
 fn library_groups(groups: &[&[LibraryContextEntry]]) -> Vec<LibraryContextEntry> {
     join_groups(groups, &LibraryContextEntry::Separator)
+}
+
+/// `entries` with Quick Add's `add` right above their Add to Playlist, for a
+/// menu that has one while Quick Add has a playlist to add to.
+pub(crate) fn with_quick_add<T>(
+    mut entries: Vec<T>,
+    quick_add: Option<&str>,
+    is_add_to_playlist: impl Fn(&T) -> bool,
+    add: T,
+) -> Vec<T> {
+    if quick_add.is_some()
+        && let Some(at) = entries.iter().position(is_add_to_playlist)
+    {
+        entries.insert(at, add);
+    }
+    entries
 }
 
 /// Context entries for a row that is only played or added: a genre (no info
@@ -276,10 +308,28 @@ pub(crate) const INSTANT_MIX_LABEL: &str = crate::views::harbour::INSTANT_MIX_TI
 /// menus are Instant Mix's).
 pub(crate) const TOP_SONGS_ICON: &str = "assets/icons/star.svg";
 
-/// Render a standard library context menu entry.
+/// How much of the default playlist's name its menu row shows: about two
+/// lines of the menu's width, with the words around it.
+const QUICK_ADD_NAME_CHARS: usize = 20;
+
+/// Quick Add's row, naming the playlist. Shortened here rather than by iced's
+/// ellipsis, which starts the second line with the space it broke at.
+fn quick_add_label(playlist: Option<&str>) -> String {
+    match playlist {
+        Some(name) if !name.is_empty() => {
+            let name = super::trawl_modal::truncate_label(name, QUICK_ADD_NAME_CHARS);
+            format!("Add to \"{name}\"")
+        }
+        _ => "Add to Default Playlist".to_string(),
+    }
+}
+
+/// Render a standard library context menu entry. `quick_add` is
+/// [`RowMenus::quick_add`].
 pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
     entry: LibraryContextEntry,
     _length: Length,
+    quick_add: Option<&str>,
     on_action: impl Fn(LibraryContextEntry) -> Message,
 ) -> Element<'a, Message> {
     match entry {
@@ -298,9 +348,23 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             "Add to Queue",
             on_action(LibraryContextEntry::AddToQueue),
         ),
+        LibraryContextEntry::AddToDefaultPlaylist => icon_row_of(
+            Some("assets/icons/pin.svg"),
+            // A name can be one long word, which only a break inside it fits.
+            menu_label(&quick_add_label(quick_add))
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .boxed(),
+            on_action(LibraryContextEntry::AddToDefaultPlaylist),
+            ROW_AIR,
+        ),
         LibraryContextEntry::AddToPlaylist => menu_button(
             Some("assets/icons/list-music.svg"),
-            "Add to Playlist",
+            // Beside the one-click add, the dots say this one asks.
+            if quick_add.is_some() {
+                "Add to Playlist…"
+            } else {
+                "Add to Playlist"
+            },
             on_action(LibraryContextEntry::AddToPlaylist),
         ),
         LibraryContextEntry::AddToMix => menu_button(
@@ -1106,7 +1170,7 @@ pub(crate) fn wrap_library_row<'a, Message>(
     item_index: usize,
     base: Element<'a, Message>,
     entries: Vec<LibraryContextEntry>,
-    open_menu: Option<&'a crate::app_message::OpenMenu>,
+    menus: RowMenus<'a>,
     on_context_action: impl Fn(usize, LibraryContextEntry) -> Message + 'a,
     on_set_open_menu: impl Fn(Option<crate::app_message::OpenMenu>) -> Message + 'a,
 ) -> Element<'a, Message>
@@ -1117,7 +1181,7 @@ where
         crate::app_message::ContextMenuId::LibraryRow { view, item_index },
         base,
         entries,
-        open_menu,
+        menus,
         move |entry| on_context_action(item_index, entry),
         on_set_open_menu,
     )
@@ -1129,7 +1193,7 @@ pub(crate) fn wrap_similar_row<'a, Message>(
     item_index: usize,
     base: Element<'a, Message>,
     entries: Vec<LibraryContextEntry>,
-    open_menu: Option<&'a crate::app_message::OpenMenu>,
+    menus: RowMenus<'a>,
     on_context_action: impl Fn(usize, LibraryContextEntry) -> Message + 'a,
     on_set_open_menu: impl Fn(Option<crate::app_message::OpenMenu>) -> Message + 'a,
 ) -> Element<'a, Message>
@@ -1140,7 +1204,7 @@ where
         crate::app_message::ContextMenuId::SimilarRow(item_index),
         base,
         entries,
-        open_menu,
+        menus,
         move |entry| on_context_action(item_index, entry),
         on_set_open_menu,
     )
@@ -1152,18 +1216,24 @@ pub(crate) fn wrap_with_library_menu<'a, Message>(
     cm_id: crate::app_message::ContextMenuId,
     base: Element<'a, Message>,
     entries: Vec<LibraryContextEntry>,
-    open_menu: Option<&'a crate::app_message::OpenMenu>,
+    menus: RowMenus<'a>,
     on_entry: impl Fn(LibraryContextEntry) -> Message + 'a,
     on_set_open_menu: impl Fn(Option<crate::app_message::OpenMenu>) -> Message + 'a,
 ) -> Element<'a, Message>
 where
     Message: Clone + 'a,
 {
-    let (cm_open, cm_position) = open_state_for(open_menu, &cm_id);
+    let (cm_open, cm_position) = open_state_for(menus.open, &cm_id);
+    let entries = with_quick_add(
+        entries,
+        menus.quick_add,
+        |entry| matches!(entry, LibraryContextEntry::AddToPlaylist),
+        LibraryContextEntry::AddToDefaultPlaylist,
+    );
     context_menu(
         base,
         entries,
-        move |entry, length| library_entry_view(entry, length, &on_entry),
+        move |entry, length| library_entry_view(entry, length, menus.quick_add, &on_entry),
         cm_open,
         cm_position,
         move |position| match position {
@@ -1813,10 +1883,28 @@ pub(crate) fn menu_button<'a, Message: Clone + 'a>(
     icon_row(icon_path, label, message, ROW_AIR)
 }
 
+/// A menu row's words.
+fn menu_label<'a>(label: &str) -> iced::widget::Text<'a> {
+    text(label.to_string())
+        .size(MENU_TEXT_SIZE)
+        .font(theme::ui_font())
+        .color(theme::fg0())
+}
+
 /// [`menu_button`] with `air` px over and under its words.
 fn icon_row<'a, Message: Clone + 'a>(
     icon_path: Option<&str>,
     label: &str,
+    message: Message,
+    air: f32,
+) -> Element<'a, Message> {
+    icon_row_of(icon_path, menu_label(label).boxed(), message, air)
+}
+
+/// [`icon_row`] around a label built by the caller.
+fn icon_row_of<'a, Message: Clone + 'a>(
+    icon_path: Option<&str>,
+    label: Element<'a, Message>,
     message: Message,
     air: f32,
 ) -> Element<'a, Message> {
@@ -1830,20 +1918,13 @@ fn icon_row<'a, Message: Clone + 'a>(
                 .style(|_theme, _status| svg::Style {
                     color: Some(theme::fg1()),
                 }),
-            text(label.to_string())
-                .size(MENU_TEXT_SIZE)
-                .font(theme::ui_font())
-                .color(theme::fg0()),
+            label,
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center)
         .boxed()
     } else {
-        text(label.to_string())
-            .size(MENU_TEXT_SIZE)
-            .font(theme::ui_font())
-            .color(theme::fg0())
-            .boxed()
+        label
     };
 
     button(
@@ -2142,7 +2223,7 @@ mod tests {
             ("Add All Found to Queue", Row::AddAllFoundToQueue),
             ("Create Playlist from All Found", Row::AddAllFoundToPlaylist),
         ] {
-            let view = library_entry_view(row, Length::Fill, |row| format!("{row:?}"));
+            let view = library_entry_view(row, Length::Fill, None, |row| format!("{row:?}"));
             sends(view, says, format!("{row:?}"));
         }
         for (says, row) in [
@@ -2170,6 +2251,100 @@ mod tests {
             let view = radio_entry_view(row, Length::Fill, |row| format!("{row:?}"));
             sends(view, says, format!("{row:?}"));
         }
+    }
+
+    /// With Quick Add on, a library row's menu names the default playlist
+    /// right above Add to Playlist, which says it asks; off, it is as it was.
+    #[tokio::test]
+    async fn a_row_menu_offers_quick_add_above_add_to_playlist() {
+        use crate::test_helpers::{Hand, software_renderer};
+
+        let renderer = software_renderer().await;
+        let open = OpenMenu::Context {
+            id: ContextMenuId::LibraryRow {
+                view: View::Songs,
+                item_index: 4,
+            },
+            position: Point::new(5.0, 5.0),
+        };
+        for (quick_add, adds) in [
+            (
+                Some("Gym"),
+                &["AddToQueue", "AddToDefaultPlaylist", "AddToPlaylist"][..],
+            ),
+            (None, &["AddToQueue", "AddToPlaylist"][..]),
+        ] {
+            let row = wrap_library_row(
+                View::Songs,
+                4,
+                iced::widget::Space::new().width(300).height(40).boxed(),
+                batch_entries(),
+                RowMenus {
+                    open: Some(&open),
+                    quick_add,
+                },
+                |row, entry| format!("{row} {entry:?}"),
+                |_| "closed".to_string(),
+            );
+            let sent = Hand::new(&renderer, row, (300.0, 400.0)).down(None);
+            let sent: Vec<_> = sent.iter().filter(|sent| *sent != "closed").collect();
+            let expected: Vec<_> = ["ShufflePlay", "InstantMix"]
+                .iter()
+                .chain(adds)
+                .chain(&["AddToMix"])
+                .map(|entry| format!("4 {entry}"))
+                .collect();
+            assert_eq!(sent, expected.iter().collect::<Vec<_>>());
+        }
+
+        for (says, row, quick_add) in [
+            (
+                "Add to \"Gym\"",
+                LibraryContextEntry::AddToDefaultPlaylist,
+                Some("Gym"),
+            ),
+            (
+                "Add to Default Playlist",
+                LibraryContextEntry::AddToDefaultPlaylist,
+                Some(""),
+            ),
+            (
+                "Add to Playlist…",
+                LibraryContextEntry::AddToPlaylist,
+                Some("Gym"),
+            ),
+            ("Add to Playlist", LibraryContextEntry::AddToPlaylist, None),
+        ] {
+            let view = library_entry_view(row, Length::Fill, quick_add, |row| format!("{row:?}"));
+            let sent = Hand::new(&renderer, view, (400.0, 40.0)).click_on(says);
+            assert_eq!(sent, [format!("{row:?}")], "{says}");
+        }
+    }
+
+    /// A playlist's name can be any length, and one long word: its row stays a
+    /// few lines high, inside the menu.
+    #[tokio::test]
+    async fn a_long_playlist_name_is_cut_short() {
+        assert_eq!(
+            quick_add_label(Some("Songs for a long drive")),
+            "Add to \"Songs for a long dr…\""
+        );
+        assert_eq!(
+            quick_add_label(Some("Songs for long roads")),
+            "Add to \"Songs for long roads\""
+        );
+
+        let renderer = crate::test_helpers::software_renderer().await;
+        let height = |name: &str| {
+            let entry = LibraryContextEntry::AddToDefaultPlaylist;
+            let mut row = library_entry_view(entry, Length::Fill, Some(name), |_| ());
+            let room = iced::Size::new(400.0, 400.0);
+            crate::test_helpers::mount(&renderer, &mut row, room)
+                .size
+                .height
+        };
+        assert!(height(&"W".repeat(20)) > height("W"), "it wraps");
+        assert_eq!(height(&"W".repeat(300)), height(&"W".repeat(20)));
     }
 
     // --- artwork_panel_open_state ------------------------------------------

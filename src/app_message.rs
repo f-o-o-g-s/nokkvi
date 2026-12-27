@@ -2329,10 +2329,15 @@ pub enum Message {
     /// overwrite target must be track-editable (D4).
     PlaylistsFetchedForDialog(Vec<(String, String)>), // (id, name) pairs
     /// Playlists fetched for Add to Playlist dialog (PRE-filter
-    /// `(id, name, is_smart)` triples + pre-resolved song_ids). The
-    /// quick-add bypass must SEE smart rows to refuse a smart default with
-    /// the right toast; the dialog rows are the filtered projection.
-    PlaylistsFetchedForAddToPlaylist(Vec<(String, String, bool)>, Vec<String>),
+    /// `(id, name, is_smart)` triples + pre-resolved song_ids). With a
+    /// `quick_add` the songs go to that playlist and no dialog opens. It must
+    /// SEE smart rows to refuse a smart default with the right toast; the
+    /// dialog rows are the filtered projection.
+    PlaylistsFetchedForAddToPlaylist {
+        playlists: Vec<(String, String, bool)>,
+        song_ids: Vec<String>,
+        quick_add: Option<crate::state::QuickAddTarget>,
+    },
     /// An add to a playlist found some of the batch already there, so
     /// nothing was written: open the confirm that asks whether to skip them.
     /// `present` = the batch's ids the playlist already holds, each once.

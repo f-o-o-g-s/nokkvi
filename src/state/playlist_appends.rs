@@ -23,6 +23,14 @@ pub struct PendingAppend {
     pub error_ctx: &'static str,
 }
 
+/// The playlist Quick Add adds to: the default playlist, as the settings
+/// name it when the menu entry is picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickAddTarget {
+    pub id: String,
+    pub name: String,
+}
+
 /// What an add does about songs the playlist already holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DuplicatePolicy {

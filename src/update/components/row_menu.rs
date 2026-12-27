@@ -20,7 +20,10 @@ impl Nokkvi {
             // The menu's resolve cleared the selection already.
             RowAction::ShufflePlay(payload) => self.play_batch_task(payload, true),
             RowAction::AddToQueue(payload) => self.add_or_insert_batch_to_queue_task(payload),
-            RowAction::AddToPlaylist(payload) => self.handle_add_batch_to_playlist(payload),
+            RowAction::AddToDefaultPlaylist(payload) => {
+                self.handle_add_batch_to_playlist(payload, self.quick_add_target())
+            }
+            RowAction::AddToPlaylist(payload) => self.handle_add_batch_to_playlist(payload, None),
             RowAction::AddToMix(seeds) => self.add_seeds_to_mix(seeds),
             RowAction::InstantMix(request) => self.start_instant_mix(request),
             RowAction::ShowInfo(InfoTarget::Item(item)) => {

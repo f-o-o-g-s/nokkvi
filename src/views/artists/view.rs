@@ -235,7 +235,7 @@ impl ArtistsPage {
         let artists = data.artists; // Borrow slice to extend lifetime
         let artist_art = data.artist_art;
         let placeholders = data.placeholders;
-        let open_menu_for_rows = data.open_menu;
+        let menus = data.menus;
 
         // Build flattened list (artists + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(artists, |a| &a.id);
@@ -261,7 +261,7 @@ impl ArtistsPage {
                             placeholders,
                         },
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -271,12 +271,8 @@ impl ArtistsPage {
                     )
                 }
                 SlotListEntry::Child(DiscographyRow::Section(header), _parent_artist_id) => {
-                    let row = Self::render_section_header_row(
-                        header,
-                        &ctx,
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                    );
+                    let row =
+                        Self::render_section_header_row(header, &ctx, data.stable_viewport, menus);
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
                         &ctx,
@@ -294,7 +290,7 @@ impl ArtistsPage {
                             placeholders,
                         },
                         data.stable_viewport,
-                        open_menu_for_rows,
+                        menus,
                     );
                     crate::widgets::slot_list::wrap_with_select_column_for(
                         data.chrome.select_visible,
@@ -440,7 +436,7 @@ impl ArtistsPage {
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         covers: crate::views::RowCovers<'a>,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, ArtistsMessage> {
         use crate::widgets::slot_list::{SLOT_LIST_SLOT_PADDING, slot_list_index_column};
 
@@ -657,7 +653,7 @@ impl ArtistsPage {
             ctx.item_index,
             slot_button,
             Self::parent_menu(),
-            open_menu,
+            menus,
             ArtistsMessage::ContextMenuAction,
             ArtistsMessage::SetOpenMenu,
         )
@@ -709,7 +705,7 @@ impl ArtistsPage {
         header: &SectionHeader,
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, ArtistsMessage> {
         use iced::widget::{Space, mouse_area, text};
 
@@ -836,7 +832,7 @@ impl ArtistsPage {
             ctx.item_index,
             header_el,
             Self::section_menu(),
-            open_menu,
+            menus,
             ArtistsMessage::ContextMenuAction,
             ArtistsMessage::SetOpenMenu,
         )
@@ -850,7 +846,7 @@ impl ArtistsPage {
         ctx: &crate::widgets::slot_list::SlotListRowContext,
         covers: crate::views::RowCovers<'a>,
         stable_viewport: bool,
-        open_menu: Option<&'a crate::app_message::OpenMenu>,
+        menus: crate::widgets::context_menu::RowMenus<'a>,
     ) -> Element<'a, ArtistsMessage> {
         let sub_index_label = self.album_sub_index_label(ctx.item_index, artists);
         let section = self.album_section(ctx.item_index, artists);
@@ -889,7 +885,7 @@ impl ArtistsPage {
             ctx.item_index,
             album_el,
             Self::child_menu(),
-            open_menu,
+            menus,
             ArtistsMessage::ContextMenuAction,
             ArtistsMessage::SetOpenMenu,
         )

@@ -1389,8 +1389,9 @@ fn stepper_button<'a>(
     btn.boxed()
 }
 
-/// Character-capped label with an ellipsis — chips have no width to spare.
-fn truncate_label(s: &str, max_chars: usize) -> String {
+/// Character-capped label with an ellipsis: chips and menu rows have no width
+/// to spare.
+pub(crate) fn truncate_label(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_string()
     } else {
