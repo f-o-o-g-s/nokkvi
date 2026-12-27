@@ -18,6 +18,8 @@ A handler answers with a `Task<Message>`. A test that writes `let _ = app.update
 | makes the window fullscreen or gives it back | `asked_of_the_window(task)`, with `app.main_window_id` set first | `WindowAsk::ItsMode(id)`, `WindowAsk::ToBe(id, mode)` |
 | only changes state | none of this | `app.…` |
 
+**`ready(task)` stops at the first wait.** It lists what is there at once, from every part of a batch, and drops each piece of work where that first waits (a request, a timer, a file). A message that comes after an await is therefore missing, and an empty list doesn't prove the handler sends nothing. For what comes after a wait use `Session`, whose `send` runs the work to its end.
+
 ## Three to copy
 
 ```rust

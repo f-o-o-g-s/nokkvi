@@ -11,7 +11,7 @@
     test,
     expect(
         clippy::let_underscore_must_use,
-        reason = "handler tests assert state, so they drop the Task a handler returns"
+        reason = "a test drops a Task it has no question about"
     )
 )]
 //! Nokkvi
