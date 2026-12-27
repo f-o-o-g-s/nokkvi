@@ -169,24 +169,10 @@ fn with_both_sources_off_the_modal_says_so_and_asks_nothing() {
     assert!(!app.artist_recs.is_awaiting(ARTIST_ID));
 }
 
-/// Enter on an artist the library has closes the modal (the navigation
-/// follows as a task); on one it lacks, the modal stays for the next row.
+/// Their page opens in the browser, and the modal stays for the next row
+/// (`enter_on_a_library_artist_goes_to_them` is the other half).
 #[test]
-fn enter_closes_the_modal_only_for_a_library_artist() {
-    for album_artist in [true, false] {
-        let mut app = app_with_queue();
-        app.artist_recs.settle_with(
-            ARTIST_ID,
-            vec![found("Travis Scott", album_artist), rec("Lil Peep")],
-        );
-        open_from_row(&mut app);
-        press(&mut app, SimilarArtistsModalMessage::ActivateCenter);
-        assert!(
-            app.similar_artists_modal.is_none(),
-            "a library artist (album artist: {album_artist}) closes the modal"
-        );
-    }
-
+fn a_press_on_an_artist_not_in_the_library_keeps_the_modal_open() {
     let mut app = app_with_queue();
     app.artist_recs
         .settle_with(ARTIST_ID, vec![rec("Lil Peep")]);
@@ -531,8 +517,10 @@ fn enter_on_a_library_artist_goes_to_them() {
     use crate::{app_message::NavigationMessage, state::PendingExpand, test_session::ready};
     for album_artist in [true, false] {
         let mut app = app_with_queue();
-        app.artist_recs
-            .settle_with(ARTIST_ID, vec![found("Travis Scott", album_artist)]);
+        app.artist_recs.settle_with(
+            ARTIST_ID,
+            vec![found("Travis Scott", album_artist), rec("Lil Peep")],
+        );
         open_from_row(&mut app);
         let enter = Message::SimilarArtistsModal(SimilarArtistsModalMessage::ActivateCenter);
         let sent = ready(app.update(enter));
@@ -550,5 +538,6 @@ fn enter_on_a_library_artist_goes_to_them() {
             _ => false,
         };
         assert!(there, "album artist {album_artist}: {sent:?}");
+        assert!(app.similar_artists_modal.is_none());
     }
 }

@@ -31,8 +31,19 @@ fn slot_list_down_navigates_when_search_not_focused() {
     app.current_view = View::Albums;
     app.albums_page.common.search_input_focused = false;
 
-    // Should NOT unfocus (already unfocused) — returns a Task dispatching SlotListNavigateDown
-    let _ = app.handle_slot_list_navigate_down();
+    let sent = crate::test_session::ready(app.handle_slot_list_navigate_down());
+
+    assert!(
+        matches!(
+            sent[..],
+            [crate::Message::Albums(
+                crate::views::AlbumsMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::NavigateDown
+                )
+            )]
+        ),
+        "{sent:?}"
+    );
     assert!(
         !app.albums_page.common.search_input_focused,
         "search should remain unfocused"

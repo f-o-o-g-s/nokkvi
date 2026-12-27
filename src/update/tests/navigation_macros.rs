@@ -237,10 +237,12 @@ macro_rules! find_chain_scenarios_full {
 
             #[test]
             fn pending_target_persists_on_switch_view_to_self() {
-                let mut app = test_app();
+                let mut app = home_app();
                 $arm_pending(&mut app, "a1");
+                settle(&mut app);
 
                 let _ = app.handle_switch_view($view);
+                settle(&mut app);
 
                 assert!(
                     app.pending_expand.target.is_some(),
@@ -441,6 +443,8 @@ macro_rules! find_chain_scenarios_full {
                     .slot_list
                     .set_selected($idx_in_3, app.library.$lib.len());
                 app.pending_expand.top_pin = Some($pin_var($expected_pin_in_3.to_string()));
+                // Rows nobody asked for are dropped (`takes_children`).
+                app.$page.expansion.await_children($expected_pin_in_3);
 
                 let _ =
                     app.$handle_view($children_msg($expected_pin_in_3.to_string(), $children_arg));
@@ -576,10 +580,12 @@ macro_rules! find_chain_scenarios_single_shot {
 
             #[test]
             fn pending_target_persists_on_switch_view_to_self() {
-                let mut app = test_app();
+                let mut app = home_app();
                 $arm_pending(&mut app, "Rock");
+                settle(&mut app);
 
                 let _ = app.handle_switch_view($view);
+                settle(&mut app);
 
                 assert!(
                     app.pending_expand.target.is_some(),
@@ -687,6 +693,8 @@ macro_rules! find_chain_scenarios_single_shot {
                     .slot_list
                     .set_selected($idx_in_3, app.library.$lib.len());
                 app.pending_expand.top_pin = Some($pin_var($expected_pin_in_3.to_string()));
+                // Rows nobody asked for are dropped (`takes_children`).
+                app.$page.expansion.await_children($expected_pin_in_3);
 
                 let _ =
                     app.$handle_view($children_msg($expected_pin_in_3.to_string(), $children_arg));

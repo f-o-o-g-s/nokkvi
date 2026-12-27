@@ -267,9 +267,9 @@ async fn a_click_on_the_count_closes_an_open_album() {
     assert!(!app.albums_page.expansion.is_expanded());
 }
 
-/// The list's menu opens a row and closes it, and so does the count.
+/// The list's menu opens a row and closes it.
 #[test]
-fn the_menu_and_the_count_close_an_open_album() {
+fn the_menu_opens_and_closes_an_open_album() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let entry = |open| LibraryContextEntry::Unfold {
         holds: RowHolds::Songs,

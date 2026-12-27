@@ -263,11 +263,14 @@ async fn toggle_invalidates_paged_buffer_generation() {
     seed_artists(&mut app, vec![make_artist("ar0", "Artist 0")]);
     seed_songs(&mut app, vec![make_song("s0", "Song 0", "Artist")]);
     seed_genres(&mut app, vec![make_genre("uuid-0", "Genre 0")]);
+    let playlists = vec![make_playlist("p0", "Playlist 0")];
+    app.library.playlists.set_from_vec(playlists);
 
     let before_albums = app.library.albums.generation();
     let before_artists = app.library.artists.generation();
     let before_songs = app.library.songs.generation();
     let before_genres = app.library.genres.generation();
+    let before_playlists = app.library.playlists.generation();
 
     let _ = app.handle_library_message(LibraryMessage::Toggle(1));
 
@@ -286,6 +289,10 @@ async fn toggle_invalidates_paged_buffer_generation() {
     assert!(
         app.library.genres.generation() > before_genres,
         "genres buffer generation must bump on toggle"
+    );
+    assert!(
+        app.library.playlists.generation() > before_playlists,
+        "playlists buffer generation must bump on toggle"
     );
 
     drop(app);
@@ -378,39 +385,34 @@ async fn loaded_prunes_deleted_library_ids() {
 // ============================================================================
 
 /// `OpenChange { open: true }` with `all_libraries` already populated
-/// must open the overlay without re-fetching — `library_count` stays
-/// stable and no toast is pushed.
-#[tokio::test]
-async fn open_change_with_loaded_libraries_does_not_refetch() {
-    let (mut app, db_path) = test_app_with_shell().await;
-    let shell = app.app_service.as_ref().expect("shell").clone();
-    shell.apply_library_refresh(vec![library(1, "Music"), library(2, "Audiobooks")]);
-    assert_eq!(shell.library_count(), 2);
-    let before = app.toast.toasts.len();
+/// must open the overlay without re-fetching: rows that change under the
+/// pointer would be ticked by mistake. With none known, it asks.
+#[test]
+fn open_change_with_loaded_libraries_does_not_refetch() {
+    for known in [true, false] {
+        let mut session = crate::test_session::Session::start();
+        if known {
+            let libraries = vec![library(1, "Music"), library(2, "Audiobooks")];
+            session.shell.apply_library_refresh(libraries);
+        }
 
-    let _ = app.handle_library_message(LibraryMessage::OpenChange {
-        open: true,
-        trigger_bounds: Some(dummy_bounds()),
-    });
+        session.run(|app| {
+            app.handle_library_message(LibraryMessage::OpenChange {
+                open: true,
+                trigger_bounds: Some(dummy_bounds()),
+            })
+        });
 
-    assert!(matches!(
-        app.open_menu,
-        Some(OpenMenu::LibrarySelector { .. })
-    ));
-    assert_eq!(
-        shell.library_count(),
-        2,
-        "cached library list must remain untouched on open"
-    );
-    assert_eq!(
-        app.toast.toasts.len(),
-        before,
-        "no toast should be emitted on open when the cache is warm"
-    );
-
-    drop(app);
-    drop(shell);
-    let _ = std::fs::remove_file(&db_path);
+        assert!(matches!(
+            session.app.open_menu,
+            Some(OpenMenu::LibrarySelector { .. })
+        ));
+        let requests = session.server.requests();
+        let asked = requests.iter().filter(|r| r.path == "/api/library");
+        let times = usize::from(!known);
+        assert_eq!(asked.count(), times, "libraries known: {known}");
+        assert!(session.app.toast.toasts.is_empty());
+    }
 }
 
 /// `OpenChange { open: true }` with an empty `all_libraries` must open
@@ -440,8 +442,7 @@ async fn open_change_with_empty_libraries_still_opens_overlay() {
 }
 
 /// Every list belongs to the libraries that were ticked: the one on screen
-/// loads again at once, and the others are emptied to load at the next visit
-/// (`toggle_invalidates_paged_buffer_generation` leaves out Playlists).
+/// loads again at once, and the others are emptied to load at the next visit.
 #[test]
 fn a_ticked_library_loads_the_list_on_screen_and_empties_playlists() {
     use crate::app_message::Message;

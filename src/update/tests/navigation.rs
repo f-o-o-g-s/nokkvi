@@ -720,55 +720,6 @@ fn closing_settings_returns_to_the_view_it_was_opened_from() {
 }
 
 // ============================================================================
-// FocusSearch routing with browsing panel open (navigation.rs)
-// ============================================================================
-//
-// When current_view == Settings and the browsing panel is open with browser
-// focus, FocusSearch (/) must route to the Settings search handler — NOT to
-// the browsing panel's active page.
-
-#[test]
-fn focus_search_on_settings_ignores_browsing_panel() {
-    // Setup: Settings view, browsing panel open with browser focus on Songs tab
-    let mut app = test_app();
-    app.current_view = View::Settings;
-    app.screen = crate::Screen::Home;
-    app.browsing_panel = Some(crate::views::BrowsingPanel::new()); // default: Songs tab
-    app.pane_focus = crate::state::PaneFocus::Browser;
-
-    // Pre-condition: songs page search is not focused
-    assert!(
-        !app.songs_page.common.search_input_focused,
-        "songs_page search should start unfocused"
-    );
-
-    // Act: trigger FocusSearch hotkey
-    let _ = app.handle_focus_search();
-
-    // Assert: songs_page must NOT have been touched — we're on Settings
-    assert!(
-        !app.songs_page.common.search_input_focused,
-        "FocusSearch on Settings should NOT focus the browsing panel's search field"
-    );
-}
-
-#[test]
-fn focus_search_on_settings_without_panel_works() {
-    // Baseline: Settings view, no browsing panel — should not panic or
-    // accidentally set any page's search_input_focused.
-    let mut app = test_app();
-    app.current_view = View::Settings;
-    app.screen = crate::Screen::Home;
-
-    let _ = app.handle_focus_search();
-
-    // No ViewPage search should be focused
-    assert!(!app.songs_page.common.search_input_focused);
-    assert!(!app.albums_page.common.search_input_focused);
-    assert!(!app.queue_page.common.search_input_focused);
-}
-
-// ============================================================================
 // Playlist Mutation → Queue Header (update/mod.rs)
 // ============================================================================
 
@@ -866,9 +817,18 @@ fn handle_navigate_and_filter_updates_view_and_defocuses() {
     );
 
     assert_eq!(app.current_view, View::Artists);
-    // search_input_focused is cleared synchronously; the actual query is set
-    // asynchronously by the batched SearchQueryChanged task.
-    assert!(!app.artists_page.common.search_input_focused);
+    let page = &app.artists_page.common;
+    assert!(!page.search_input_focused);
+    assert_eq!(page.search_query, "The Beatles");
+    assert!(
+        matches!(
+            &page.active_filter,
+            Some(nokkvi_data::types::filter::LibraryFilter::ArtistId { id, .. })
+                if id == "The Beatles"
+        ),
+        "{:?}",
+        page.active_filter
+    );
 }
 
 #[test]
@@ -3245,22 +3205,32 @@ mod asks_for_its_list {
     }
 }
 
+/// With the browsing panel left open and focused too: its page is the one the
+/// key would search on the Queue.
 #[test]
 fn slash_in_settings_opens_the_settings_search() {
     use crate::app_message::{HotkeyMessage, Message};
-    let mut app = home_app();
-    app.current_view = View::Settings;
-    let slash = Message::Hotkey(HotkeyMessage::FocusSearch);
-    let sent = crate::test_session::ready(app.update(slash));
-    assert!(
-        matches!(
-            sent[..],
-            [Message::Settings(
-                crate::views::SettingsMessage::ToggleSearch
-            )]
-        ),
-        "{sent:?}"
-    );
+    for panel in [false, true] {
+        let mut app = home_app();
+        app.current_view = View::Settings;
+        if panel {
+            // Its first tab is Songs.
+            app.browsing_panel = Some(crate::views::BrowsingPanel::new());
+            app.pane_focus = crate::state::PaneFocus::Browser;
+        }
+        let slash = Message::Hotkey(HotkeyMessage::FocusSearch);
+        let sent = crate::test_session::ready(app.update(slash));
+        assert!(
+            matches!(
+                sent[..],
+                [Message::Settings(
+                    crate::views::SettingsMessage::ToggleSearch
+                )]
+            ),
+            "panel {panel}: {sent:?}"
+        );
+        assert!(!app.songs_page.common.search_input_focused);
+    }
 }
 
 #[test]

@@ -278,26 +278,24 @@ fn library_refresh_does_not_trigger_artwork_refetch() {
     // `Handle::from_bytes` cache-busting reupload causes a one-frame
     // flicker. Cover-art replacements propagate via the parallel paged
     // reload + the user-initiated right-click "Refresh Artwork" path.
-    let mut app = home_app();
-    seed_all(&mut app);
-    // Prime the album_art LRU so any album_id is "in UI" — historically
-    // this gated the artwork refresh; today it should not change behavior.
-    app.artwork.album_art.put(
+    let mut session = crate::test_session::Session::start();
+    seed_all(&mut session.app);
+    // A cover on screen: only one the app holds is worth fetching again.
+    session.app.artwork.album_art.put(
         "a0".to_string(),
         iced::widget::image::Handle::from_bytes(vec![]),
     );
 
-    let _ = app.handle_library_changed(change_with(&["a0"], &[], &[], &[], &[]));
+    session.run(|app| app.handle_library_changed(change_with(&["a0"], &[], &[], &[], &[])));
 
-    let updated_artwork_toast = app
-        .toast
-        .toasts
-        .iter()
-        .find(|t| t.message.contains("Updated artwork for"));
+    let requests = session.server.requests();
     assert!(
-        updated_artwork_toast.is_none(),
-        "SSE library-changed must not trigger artwork re-fetch (causes per-scrobble flicker)"
+        requests.iter().any(|r| r.path == "/api/album"),
+        "precondition: the albums load again: {requests:?}"
     );
+    let covers = session.asked("getCoverArt");
+    assert!(covers.is_empty(), "{covers:?}");
+    assert!(session.app.artwork.album_art.snapshot.contains_key("a0"));
 }
 
 #[test]
