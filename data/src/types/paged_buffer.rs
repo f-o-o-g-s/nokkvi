@@ -640,7 +640,9 @@ mod tests {
     }
 
     /// `update_by` bumps the generation counter when the predicate
-    /// matches and the closure runs.
+    /// matches and the closure runs, whether or not the closure changes
+    /// anything: it is the caller's declared intent, and nothing can look
+    /// into it.
     #[test]
     fn update_by_bumps_generation_on_match() {
         let mut buf: PagedBuffer<u32> = PagedBuffer::new();
@@ -650,6 +652,10 @@ mod tests {
         assert!(matched, "predicate matched 2, closure must have run");
         assert!(buf.generation() > before, "match must bump generation");
         assert_eq!(buf[1], 42);
+
+        let before = buf.generation();
+        assert!(buf.update_by(|x| *x == 42, |_| {}));
+        assert!(buf.generation() > before, "an empty closure bumps too");
     }
 
     /// `update_by` does NOT bump the generation when no item matches
@@ -679,20 +685,6 @@ mod tests {
         assert_eq!(buf[0], 99);
         assert_eq!(buf[1], 5);
         assert_eq!(buf[2], 5);
-    }
-
-    /// Predicate matching is the bump trigger — even if the mutation
-    /// closure is observably a no-op (writing the same value back),
-    /// the generation still bumps. The closure is the caller's
-    /// declared intent; introspecting it is impossible.
-    #[test]
-    fn update_by_bumps_when_closure_is_observable_noop() {
-        let mut buf: PagedBuffer<u32> = PagedBuffer::new();
-        buf.set_first_page(vec![1, 2, 3], 100);
-        let before = buf.generation();
-        let matched = buf.update_by(|x| *x == 2, |_| {}); // empty closure
-        assert!(matched);
-        assert!(buf.generation() > before, "predicate-match-always-bumps");
     }
 
     /// A page lands only on the list it continues, right after the rows it
