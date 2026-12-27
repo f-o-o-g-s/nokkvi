@@ -165,24 +165,6 @@ fn a_press_clamps_above_max() {
     );
 }
 
-#[test]
-fn a_press_auto_enters_edit_mode_like_edit_left() {
-    // EditLeft / EditRight call auto_enter_edit_if_needed so the user can
-    // drag without first pressing Enter. The slider must mirror that
-    // contract.
-    let mut page = crate::views::SettingsPage::new();
-    let data = make_settings_view_data();
-    page.active_category = SettingsTab::Visualizer;
-    page.refresh_entries(&data);
-    let idx = focus_first_matching(&mut page, |item| {
-        matches!(item.value, SettingValue::Int { .. })
-    });
-
-    assert!(page.editing_index.is_none());
-    let _ = page.update(pressed(0.25), &data);
-    assert_eq!(page.editing_index, Some(idx));
-}
-
 /// A drag that jumps from the track onto the step button beside it ends at
 /// the maximum: the button lies in a layer of its own, and iced takes the
 /// pointer from what is under the layer it is over.

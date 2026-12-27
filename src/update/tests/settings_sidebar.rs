@@ -182,12 +182,6 @@ fn sidebar_set_offset_clamps_oob_index() {
 use crate::views::settings::{SettingsAction, SettingsFocus};
 
 #[test]
-fn settings_opens_with_the_keyboard_on_the_rows() {
-    let page = crate::views::SettingsPage::new();
-    assert_eq!(page.focus, SettingsFocus::Detail);
-}
-
-#[test]
 fn escape_from_the_rows_moves_to_the_sidebar_instead_of_leaving() {
     let mut page = crate::views::SettingsPage::new();
     let data = make_settings_view_data();

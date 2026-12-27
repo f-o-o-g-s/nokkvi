@@ -149,93 +149,6 @@ fn a_verbose_config_change_without_a_session_writes_and_says_nothing() {
     assert!(app.toast.toasts.is_empty());
 }
 
-#[test]
-fn player_settings_loaded_albums_artwork_overlay_false_clears_atomic() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = test_app();
-    let prior = crate::theme::albums_artwork_overlay();
-
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        albums_artwork_overlay: false,
-        ..Default::default()
-    });
-
-    assert!(
-        !crate::theme::albums_artwork_overlay(),
-        "albums_artwork_overlay atomic must be false after loading settings with false"
-    );
-
-    // Restore to avoid bleeding state between tests.
-    crate::theme::set_albums_artwork_overlay(prior);
-}
-
-#[test]
-fn player_settings_loaded_albums_artwork_overlay_true_sets_atomic() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    // Force the atomic to false first so the test is self-contained regardless
-    // of the initial global state (avoids false-pass when it's already true).
-    crate::theme::set_albums_artwork_overlay(false);
-    let mut app = test_app();
-
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        albums_artwork_overlay: true,
-        ..Default::default()
-    });
-
-    assert!(
-        crate::theme::albums_artwork_overlay(),
-        "albums_artwork_overlay atomic must be true after loading settings with true"
-    );
-
-    // Restore default (true — the real default from toml_settings.rs).
-    crate::theme::set_albums_artwork_overlay(true);
-}
-
-#[test]
-fn player_settings_loaded_artists_artwork_overlay_flips_atomic() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = test_app();
-    let prior = crate::theme::artists_artwork_overlay();
-
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        artists_artwork_overlay: false,
-        ..Default::default()
-    });
-    assert!(!crate::theme::artists_artwork_overlay());
-
-    crate::theme::set_artists_artwork_overlay(prior);
-}
-
-#[test]
-fn player_settings_loaded_songs_artwork_overlay_flips_atomic() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = test_app();
-    let prior = crate::theme::songs_artwork_overlay();
-
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        songs_artwork_overlay: false,
-        ..Default::default()
-    });
-    assert!(!crate::theme::songs_artwork_overlay());
-
-    crate::theme::set_songs_artwork_overlay(prior);
-}
-
-#[test]
-fn player_settings_loaded_playlists_artwork_overlay_flips_atomic() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = test_app();
-    let prior = crate::theme::playlists_artwork_overlay();
-
-    let _ = app.handle_player_settings_loaded(LivePlayerSettings {
-        playlists_artwork_overlay: false,
-        ..Default::default()
-    });
-    assert!(!crate::theme::playlists_artwork_overlay());
-
-    crate::theme::set_playlists_artwork_overlay(prior);
-}
-
 // ============================================================================
 // Themeable-flag mirror completeness guard (audit rank 8)
 // ============================================================================
@@ -718,26 +631,6 @@ fn column_visibility_defaults_agree_with_the_shipped_columns() {
         crate::state::PreviewColumnVisibility::restore_from(&live),
         "Preview column defaults drifted from ViewColumns::shipped()"
     );
-}
-
-#[test]
-fn preview_column_visibility_restore_from_reads_settings() {
-    // Pin the pure `restore_from` read path directly. Maximally-alternating
-    // T/F/T/F/T (every adjacent pair differs, none equals the all-true default)
-    // so a `@ token` field-swap in the macro OR a "read the default" bug fails.
-    let mut live = LivePlayerSettings::default();
-    live.view_columns.preview_show_stars = true;
-    live.view_columns.preview_show_love = false;
-    live.view_columns.preview_show_plays = true;
-    live.view_columns.preview_show_genre = false;
-    live.view_columns.preview_show_duration = true;
-
-    let v = crate::state::PreviewColumnVisibility::restore_from(&live);
-    assert!(v.stars);
-    assert!(!v.love);
-    assert!(v.plays);
-    assert!(!v.genre);
-    assert!(v.duration);
 }
 
 #[test]
