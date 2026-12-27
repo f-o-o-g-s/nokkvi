@@ -3,27 +3,22 @@
 //! Covers Audit finding #5 (2026-05-11 artwork audit): the new
 //! Always-Vertical drag handler had no test. Both `Change` and `Commit`
 //! variants must land the new percentage in the live theme atomic
-//! (`crate::theme::artwork_vertical_height_pct`). The `Commit` path
-//! additionally spawns a persistence task via `shell_spawn`; we cannot
-//! observe that from a `test_app()` (no `AppService` attached) so we
-//! assert only on the observable atomic state per CLAUDE.md's
-//! "observable state mutations" rule.
+//! (`crate::theme::artwork_vertical_height_pct`). That the let-go place is
+//! also saved, for both dividers, is the last test's.
 //!
-//! Note on parallelism: `artwork_vertical_height_pct` is a process-wide
-//! static atomic, read by every test that lays out a stacked cover. The two
-//! tests below hold the crate-wide `THEME_MODE_LOCK` while they write it and
-//! put it back after, so no other family sees their values.
+//! Both places are theme state, which each test thread has a copy of. The
+//! tests below put them back, for a run on one thread.
 
 use crate::{
-    app_message::Message, test_helpers::test_app, views::AlbumsMessage,
+    app_message::Message, test_helpers::test_app, test_session::Session, views::AlbumsMessage,
     widgets::artwork_split_handle::DragEvent,
 };
 
-/// The lock every test family that writes the theme atomics holds, with the
-/// stacked cover's share put back when it is let go.
+/// The two dividers' places, put back when it is let go.
 struct ShareGuard {
     _lock: crate::theme::ThemeModeGuard,
-    saved: f32,
+    height: f32,
+    width: f32,
 }
 
 impl ShareGuard {
@@ -31,14 +26,16 @@ impl ShareGuard {
         let lock = crate::theme::THEME_MODE_LOCK.lock();
         Self {
             _lock: lock,
-            saved: crate::theme::artwork_vertical_height_pct(),
+            height: crate::theme::artwork_vertical_height_pct(),
+            width: crate::theme::artwork_column_width_pct(),
         }
     }
 }
 
 impl Drop for ShareGuard {
     fn drop(&mut self) {
-        crate::theme::set_artwork_vertical_height_pct(self.saved);
+        crate::theme::set_artwork_vertical_height_pct(self.height);
+        crate::theme::set_artwork_column_width_pct(self.width);
     }
 }
 
@@ -72,9 +69,30 @@ fn vertical_drag_commit_updates_atomic() {
         (after - 0.62).abs() < 1e-5,
         "Commit(0.62) should land 0.62 in the atomic, got {after}"
     );
-    // The Commit branch additionally calls `shell_spawn(...)` to persist
-    // via the settings backend. `test_app()` has no `AppService`, so the
-    // spawn is a no-op here; we cannot positively observe it. The atomic
-    // assertion above is the observable state mutation guaranteed by the
-    // handler regardless of persistence path.
+}
+
+/// Let go, a divider keeps its place for the next launch: the one under a
+/// stacked cover and the one beside the cover column.
+#[test]
+fn a_dividers_place_is_saved_when_it_is_let_go() {
+    let _guard = ShareGuard::take();
+    let mut session = Session::start();
+    for (message, saved) in [
+        (
+            AlbumsMessage::ArtworkColumnVerticalDrag(DragEvent::Commit(0.62)),
+            (|s| s.saved().artwork_vertical_height_pct) as fn(&Session) -> f32,
+        ),
+        (
+            AlbumsMessage::ArtworkColumnDrag(DragEvent::Commit(0.31)),
+            |s| s.saved().artwork_column_width_pct,
+        ),
+    ] {
+        let was = saved(&session);
+        let what = format!("{message:?} is saved");
+        session.send(Message::Albums(message));
+        session.until(&what, |s| saved(s) != was);
+    }
+    let saved = session.saved();
+    assert_eq!(saved.artwork_vertical_height_pct, 0.62);
+    assert_eq!(saved.artwork_column_width_pct, 0.31);
 }

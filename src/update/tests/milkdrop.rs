@@ -614,10 +614,10 @@ fn off_the_panel_a_failure_does_not_retry() {
 // ----------------------------------------------------------------------------
 
 /// A unique scratch directory under the system temp dir, removed on drop.
-struct TestDir(std::path::PathBuf);
+pub(super) struct TestDir(std::path::PathBuf);
 
 impl TestDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
@@ -642,7 +642,7 @@ fn control(app: &mut Nokkvi, c: crate::app_message::MilkdropControl) {
 }
 
 /// `md_app` with the curation file in a temp dir (never the real one).
-fn curated_app(dir: &TestDir) -> Nokkvi {
+pub(super) fn curated_app(dir: &TestDir) -> Nokkvi {
     let mut app = md_app();
     app.milkdrop.user_dir = dir.path().to_path_buf();
     app.milkdrop.curation_path = dir.path().join("curation.toml");

@@ -3,9 +3,13 @@
 //! preset that was on screen. The GPU half is out of reach here (see
 //! `milkdrop.rs`); these assert the load bookkeeping the picker drives.
 
-use nokkvi_data::types::player_settings::VisualizationMode;
+use nokkvi_data::{
+    services::milkdrop_presets::Curation, types::player_settings::VisualizationMode,
+};
 
-use super::milkdrop::{built, first_frame, md_app, on_screen, past, press_plain, tick};
+use super::milkdrop::{
+    TestDir, built, curated_app, first_frame, md_app, on_screen, past, press_plain, tick,
+};
 use crate::{
     Nokkvi,
     app_message::{Message, MilkdropControl, MilkdropMessage, SlotListMessage},
@@ -374,6 +378,25 @@ fn the_eye_hides_and_unhides() {
     );
     picker(&mut app, P::ToggleHidden(name.clone()));
     assert!(!app.milkdrop.library.is_hidden(&name));
+}
+
+/// A row's heart and eye are written to curation.toml, both ways.
+#[test]
+fn the_heart_and_the_eye_are_saved() {
+    let dir = TestDir::new();
+    let mut app = curated_app(&dir);
+    on_screen(&mut app);
+    open(&mut app);
+    let rows = &app.milkdrop.picker.as_ref().expect("open").list.filtered;
+    let (loved, hidden) = (rows[2].clone(), rows[3].clone());
+    for on in [true, false] {
+        picker(&mut app, P::ToggleFavorite(loved.clone()));
+        let saved = Curation::load(&app.milkdrop.curation_path);
+        assert_eq!(saved.favorites.contains(&loved), on, "favorite");
+        picker(&mut app, P::ToggleHidden(hidden.clone()));
+        let saved = Curation::load(&app.milkdrop.curation_path);
+        assert_eq!(saved.hidden.contains(&hidden), on, "hidden");
+    }
 }
 
 #[test]
