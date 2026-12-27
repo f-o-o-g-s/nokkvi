@@ -1507,10 +1507,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Pulled-queue restore contract: `set_queue(entries, clamped)` must
-    /// anchor the derived playhead on the requested physical row and keep
-    /// duplicate song ids as distinct rows — the index-based server queue
-    /// round-trip depends on both (playhead is a POSITION, not a track id).
     /// Playing another album forgets what was heard before it: Previous on
     /// its first song stays there, though a song of the old album is in it.
     #[test]
@@ -1529,6 +1525,10 @@ pub(crate) mod tests {
         assert_eq!(qm.current_index(), Some(0));
     }
 
+    /// Pulled-queue restore contract: `set_queue(entries, clamped)` must
+    /// anchor the derived playhead on the requested physical row and keep
+    /// duplicate song ids as distinct rows — the index-based server queue
+    /// round-trip depends on both (playhead is a POSITION, not a track id).
     #[test]
     fn set_queue_anchors_cursor_and_preserves_duplicates() {
         let (mut qm, _tmp) = make_test_manager(vec![make_test_song("z")], Some(0));
