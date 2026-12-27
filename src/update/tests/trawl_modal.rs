@@ -318,20 +318,6 @@ fn play_mix_with_empty_crate_is_a_noop() {
 }
 
 #[test]
-fn play_mix_played_closes_the_modal() {
-    let mut app = test_app();
-    open_modal(&mut app);
-    app.trawl.mix.add(seed("al1"));
-
-    let _ = app.handle_trawl_modal(TrawlModalMessage::PlayMixPlayed);
-    assert!(app.trawl.modal.is_none(), "success closes the modal");
-    assert!(
-        !app.trawl.mix.is_empty(),
-        "the crate survives playing — tweak and replay is the workflow"
-    );
-}
-
-#[test]
 fn a_failed_mix_play_keeps_modal_open_and_toasts() {
     let mut app = test_app();
     open_modal(&mut app);
@@ -1132,19 +1118,19 @@ fn tray_keys_do_not_cycle_queue_sort() {
         state.search_input_focused = false;
         state.tray_cursor = Some(TrawlTrayControl::MinLength);
     }
-    // Same falsifiability note as tray_keys_do_not_touch_the_background_view:
-    // the Queue sort mutation rides a discarded Task, so the real pins are
-    // the synchronous reveal-lock and the Queue arm's focus-flag clear.
+    // Shift+arrow is the sort key. The Queue's sort itself is changed by the
+    // task's message, so what shows a sort that got through is what the key
+    // does at once: the reveal-lock and the Queue arm's focus-flag clear.
     app.queue_page.common.search_input_focused = true;
     let mode_before = app.queue_page.queue_sort_mode;
     let sorted_before = app.queue_page.queue_sorted;
 
-    arrow(&mut app, true);
+    shift_arrow(&mut app, true);
 
     assert_eq!(app.queue_page.queue_sort_mode, mode_before);
     assert_eq!(
         app.queue_page.queue_sorted, sorted_before,
-        "Left/Right must edit the tray, never the queue sort underneath"
+        "Shift+Left/Right must edit the tray, never the queue sort underneath"
     );
     assert!(
         app.queue_page.common.toolbar_reveal_until.is_none(),
@@ -1176,10 +1162,10 @@ fn newly_admitted_keys_stay_swallowed_over_other_modals() {
     app.current_view = crate::View::Songs;
     app.screen = crate::Screen::Home;
     app.info_modal.visible = true;
-    arrow(&mut app, true);
+    shift_arrow(&mut app, true);
     assert!(
         app.songs_page.common.toolbar_reveal_until.is_none(),
-        "Right over the info modal must not reach the sort-cycle handler"
+        "Shift+Right over the info modal must not reach the sort-cycle handler"
     );
 }
 
@@ -1733,10 +1719,14 @@ fn escape_that_closed_a_filters_menu_leaves_trawl_open() {
     assert!(!escape(), "the next closes Trawl");
 }
 
+/// The modal closes on it, and the crate survives playing: tweak and replay is
+/// the workflow.
 #[test]
 fn a_played_mix_opens_the_queue() {
     use crate::app_message::{Message, NavigationMessage};
     let mut app = test_app();
+    open_modal(&mut app);
+    app.trawl.mix.add(seed("al1"));
     let played = Message::TrawlModal(TrawlModalMessage::PlayMixPlayed);
     let sent = crate::test_session::ready(app.update(played));
     assert!(
@@ -1746,4 +1736,6 @@ fn a_played_mix_opens_the_queue() {
         ),
         "{sent:?}"
     );
+    assert!(app.trawl.modal.is_none(), "success closes the modal");
+    assert!(!app.trawl.mix.is_empty(), "the crate stays");
 }

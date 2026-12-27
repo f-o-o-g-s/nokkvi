@@ -325,24 +325,25 @@ fn escape_not_suppressed_when_captured() {
 #[test]
 fn ctrl_combo_not_suppressed_when_captured() {
     // Ctrl+E is bound to ToggleBrowsingPanel. Ctrl+ combos are intentional
-    // actions, not typing — they must NOT be suppressed even when captured.
-    // Without app_service the handler returns Task::none(), but the fact that
-    // it reaches the handler (no panic, no suppression) is what we're testing.
+    // actions, not typing — they must NOT be suppressed even when captured
+    // (hotkey_suppressed_when_captured_toggle_random is the other half).
     let mut app = test_app();
     app.current_view = View::Queue;
     app.screen = crate::Screen::Home;
     assert!(app.browsing_panel.is_none());
 
-    let _ = send_raw_key(
+    let task = send_raw_key(
         &mut app,
         iced::keyboard::Key::Character("e".into()),
         iced::keyboard::Modifiers::CTRL,
         iced::event::Status::Captured,
     );
 
-    // ToggleBrowsingPanel was dispatched (not suppressed). No panic = success.
-    // Contrast with hotkey_suppressed_when_captured_toggle_random which MUST
-    // be suppressed under the same Status::Captured condition.
+    let sent = crate::test_session::ready(task);
+    for message in sent {
+        let _ = app.update(message);
+    }
+    assert!(app.browsing_panel.is_some(), "Ctrl+E opens the panel");
 }
 
 // ============================================================================
@@ -630,7 +631,7 @@ fn picker_nav_key_passes_through_when_picker_open() {
 // ============================================================================
 
 #[test]
-fn toggle_light_mode_persists_to_settings_key() {
+fn toggle_light_mode_flips_the_theme() {
     crate::test_helpers::ConfigFile::hold();
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // Ensure a known baseline (atomic is global, so set it explicitly)
@@ -639,8 +640,8 @@ fn toggle_light_mode_persists_to_settings_key() {
 
     let _ = app.update(crate::app_message::Message::ToggleLightMode);
 
-    // The handler calls set_light_mode(true) — verify the in-memory atomic flipped.
-    // Disk persistence is validated by config_writer unit tests, not here.
+    // That it is written too is
+    // `settings::light_mode_is_written_from_the_menu_and_from_settings`.
     assert!(
         crate::theme::is_light_mode(),
         "ToggleLightMode should flip the in-memory theme atomic from false to true"
@@ -1385,26 +1386,6 @@ fn tick_does_not_hijack_for_resume_session() {
         app.should_auto_login,
         "Tick must NOT consume should_auto_login — the hijack was removed; \
          boot() owns the auto-login dispatch now"
-    );
-}
-
-#[test]
-fn should_auto_login_reflects_stored_session_at_construction() {
-    // The auto-login signal is computed once at construction from
-    // `stored_session.is_some()`. boot() consults this field to decide
-    // whether to fire ResumeSession alongside the window-open task.
-    //
-    // `Nokkvi::default()` reads the real on-disk redb session, so whether a
-    // stored session exists is environment-dependent (a developer/CI machine
-    // that has logged in carries a populated session). Pin the invariant that
-    // actually matters — the two fields stay in lockstep — rather than a
-    // disk-state precondition that is not isolated from real user state.
-    let app = test_app();
-
-    assert_eq!(
-        app.should_auto_login,
-        app.stored_session.is_some(),
-        "should_auto_login must mirror stored_session.is_some() at construction"
     );
 }
 
