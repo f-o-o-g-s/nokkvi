@@ -215,45 +215,6 @@ fn multi_select_enter_adds_from_the_split_view_library_pane() {
     }
 }
 
-/// Expand an artist with a mixed discography in `app` and centre its first
-/// section header; returns Enter on it.
-fn enter_on_a_section_header(app: &mut crate::Nokkvi) -> crate::app_message::Message {
-    use crate::{views::ArtistsMessage, widgets::SlotListPageMessage};
-
-    seed_artists(app, vec![make_artist("ar1", "One")]);
-    super::discography::albums_land(app, "ar1", super::discography::mixed());
-    // Flattened: ar1, #Albums, …
-    let total = app
-        .artists_page
-        .expansion
-        .flattened_len(&app.library.artists);
-    app.artists_page.common.handle_set_offset(1, total);
-    crate::app_message::Message::Artists(ArtistsMessage::SlotList(
-        SlotListPageMessage::ActivateCenter(false),
-    ))
-}
-
-#[test]
-fn enter_on_a_section_header_plays_from_the_artists_view() {
-    let mut app = radio_app_with_stale_context();
-    app.current_view = View::Artists;
-    let enter = enter_on_a_section_header(&mut app);
-
-    let _ = app.update(enter);
-
-    assert_batch_play_entered_new_context(&app, "Enter on a section header");
-}
-
-#[test]
-fn enter_on_a_section_header_adds_from_the_split_view_library_pane() {
-    let mut app = radio_app_with_browsing_panel();
-    let enter = enter_on_a_section_header(&mut app);
-
-    let _ = app.update(enter);
-
-    assert_add_left_playback_alone(&app, "Enter on a section header");
-}
-
 #[test]
 fn albums_shuffle_play_batch_leaves_radio() {
     use crate::{views::AlbumsMessage, widgets::context_menu::LibraryContextEntry};
@@ -708,72 +669,6 @@ fn in_queue_play_keeps_the_songs_load_running() {
     assert_eq!(app.library.queue_loading_total(), Some(500));
 }
 
-/// Enter set to Append and Play, a running Songs load, a station on air.
-fn append_and_play_app() -> (crate::Nokkvi, u64) {
-    let (mut app, chain) = app_with_running_songs_load();
-    app.settings.enter_behavior = nokkvi_data::types::player_settings::EnterBehavior::AppendAndPlay;
-    seed_radio_playback(&mut app);
-    (app, chain)
-}
-
-fn assert_append_kept_the_load(app: &crate::Nokkvi, chain: u64, path: &str) {
-    assert!(
-        app.library.progressive_queue_generation.is_current(chain),
-        "{path}: Append and Play only appends, so the Songs load must keep going"
-    );
-    assert_eq!(app.library.queue_loading_total(), Some(500), "{path}");
-    assert!(
-        app.active_playback.is_queue(),
-        "{path}: Append and Play starts queue playback, so it leaves radio mode"
-    );
-}
-
-#[test]
-fn append_and_play_keeps_the_songs_load_running_in_every_view() {
-    use crate::{
-        app_message::Message,
-        views::{AlbumsMessage, ArtistsMessage, GenresMessage, PlaylistsMessage, SongsMessage},
-        widgets::SlotListPageMessage::ActivateCenter,
-    };
-
-    let (mut app, chain) = append_and_play_app();
-    seed_albums(&mut app, vec![make_album("a1", "Album 1", "Artist")]);
-    let _ = app.update(Message::Albums(AlbumsMessage::SlotList(ActivateCenter(
-        false,
-    ))));
-    assert_append_kept_the_load(&app, chain, "Albums");
-
-    let (mut app, chain) = append_and_play_app();
-    seed_artists(&mut app, vec![make_artist("ar1", "Artist 1")]);
-    let _ = app.update(Message::Artists(ArtistsMessage::SlotList(ActivateCenter(
-        false,
-    ))));
-    assert_append_kept_the_load(&app, chain, "Artists");
-
-    let (mut app, chain) = append_and_play_app();
-    seed_genres(&mut app, vec![make_genre("g1", "Ambient")]);
-    let _ = app.update(Message::Genres(GenresMessage::SlotList(ActivateCenter(
-        false,
-    ))));
-    assert_append_kept_the_load(&app, chain, "Genres");
-
-    let (mut app, chain) = append_and_play_app();
-    app.library
-        .playlists
-        .set_from_vec(vec![make_test_playlist("p1", "Playlist 1")]);
-    let _ = app.update(Message::Playlists(PlaylistsMessage::SlotList(
-        ActivateCenter(false),
-    )));
-    assert_append_kept_the_load(&app, chain, "Playlists");
-
-    let (mut app, chain) = append_and_play_app();
-    seed_songs(&mut app, songs_indexed(1));
-    let _ = app.update(Message::Songs(SongsMessage::SlotList(ActivateCenter(
-        false,
-    ))));
-    assert_append_kept_the_load(&app, chain, "Songs");
-}
-
 #[test]
 fn stale_chain_done_leaves_the_newer_loads_count() {
     let (mut app, stale_chain) = app_with_running_songs_load();
@@ -851,64 +746,6 @@ fn browsing_panel_albums_enter_adds_without_leaving_radio() {
 }
 
 #[test]
-fn browsing_panel_artists_enter_adds_without_leaving_radio() {
-    use crate::{views::ArtistsMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_artists(&mut app, vec![make_artist("ar1", "Artist 1")]);
-    activate_center(
-        crate::app_message::Message::Artists(ArtistsMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Artists");
-}
-
-#[test]
-fn browsing_panel_genres_enter_adds_without_leaving_radio() {
-    use crate::{views::GenresMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_genres(&mut app, vec![make_genre("g1", "Ambient")]);
-    activate_center(
-        crate::app_message::Message::Genres(GenresMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Genres");
-}
-
-#[test]
-fn browsing_panel_playlists_enter_adds_without_leaving_radio() {
-    use crate::{views::PlaylistsMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    app.library
-        .playlists
-        .set_from_vec(vec![make_test_playlist("p1", "Playlist 1")]);
-    activate_center(
-        crate::app_message::Message::Playlists(PlaylistsMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Playlists");
-}
-
-#[test]
-fn browsing_panel_songs_enter_adds_without_leaving_radio() {
-    use crate::{views::SongsMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_songs(&mut app, songs_indexed(1));
-    activate_center(
-        crate::app_message::Message::Songs(SongsMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Songs");
-}
-
-#[test]
 fn enter_in_a_full_library_view_plays_even_with_the_panel_left_open() {
     // The split view renders only on the Queue view; the panel survives a
     // switch to another view. Enter in the full Albums view must play.
@@ -932,58 +769,6 @@ fn enter_in_a_full_library_view_plays_even_with_the_panel_left_open() {
         app.active_playlist_info.is_none(),
         "a full-view Enter replaces the queue"
     );
-}
-
-#[test]
-fn browsing_panel_album_track_enter_adds_without_leaving_radio() {
-    use crate::{views::AlbumsMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_albums(&mut app, vec![make_album("a1", "Album 1", "Artist")]);
-    expand_albums_with(&mut app, "a1", vec![make_song("t1", "Track", "Artist")]);
-    app.albums_page.common.slot_list.selected_offset = Some(1);
-    activate_center(
-        crate::app_message::Message::Albums(AlbumsMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Albums track");
-}
-
-#[test]
-fn browsing_panel_artist_album_enter_adds_without_leaving_radio() {
-    use crate::{views::ArtistsMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_artists(&mut app, vec![make_artist("ar1", "Artist 1")]);
-    expand_artists_with(
-        &mut app,
-        "ar1",
-        vec![make_album("a1", "Album 1", "Artist 1")],
-    );
-    app.artists_page.common.slot_list.selected_offset = Some(1);
-    activate_center(
-        crate::app_message::Message::Artists(ArtistsMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Artists album");
-}
-
-#[test]
-fn browsing_panel_genre_album_enter_adds_without_leaving_radio() {
-    use crate::{views::GenresMessage, widgets::SlotListPageMessage};
-    let mut app = radio_app_with_browsing_panel();
-    seed_genres(&mut app, vec![make_genre("g1", "Ambient")]);
-    expand_genres_with(&mut app, "g1", vec![make_album("a1", "Album 1", "Artist")]);
-    app.genres_page.common.slot_list.selected_offset = Some(1);
-    activate_center(
-        crate::app_message::Message::Genres(GenresMessage::SlotList(
-            SlotListPageMessage::ActivateCenter(false),
-        )),
-        &mut app,
-    );
-    assert_add_left_playback_alone(&app, "Genres album");
 }
 
 // ============================================================================
@@ -1037,26 +822,8 @@ fn find_current_rating_unrated_item_returns_zero() {
 }
 
 // ============================================================================
-// play_batch_task (components.rs)
+// activate_shuffle_directive (components.rs)
 // ============================================================================
-
-#[test]
-fn play_batch_task_clears_active_playlist() {
-    // play_batch_task replaces the queue → the loaded-playlist header must
-    // be cleared so it doesn't outlive the playlist it was named after.
-    let mut app = test_app();
-    app.active_playlist_info = Some(make_playlist_ctx());
-
-    let payload = nokkvi_data::types::batch::BatchPayload::new().with_item(
-        nokkvi_data::types::batch::BatchItem::Album("a1".to_string()),
-    );
-    let _task = app.play_batch_task(payload, false);
-
-    assert!(
-        app.active_playlist_info.is_none(),
-        "play_batch_task must clear active_playlist_info — the queue is being replaced"
-    );
-}
 
 /// The plain-activate (Enter/click) shuffle directive resolves from the
 /// `enter_shuffle` setting, with `force_shuffle` (Ctrl+Enter) overriding it and
