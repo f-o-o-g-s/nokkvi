@@ -899,18 +899,13 @@ mod tests {
     #[tokio::test]
     async fn a_click_on_the_song_is_sent() {
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
-        let was = (theme::strip_merged_mode(), theme::strip_show_title());
-        theme::set_strip_show_title(true);
-        let clicked = [false, true].map(|merged| {
+        for merged in [false, true] {
             theme::set_strip_merged_mode(merged);
             let strip = track_info_strip(&A_SONG, Some("clicked"));
             let mut hand = crate::test_helpers::Hand::new(&renderer, strip, (900.0, 24.0));
-            hand.across(None).first().copied()
-        });
-        theme::set_strip_merged_mode(was.0);
-        theme::set_strip_show_title(was.1);
-        assert_eq!(clicked, [Some("clicked"); 2]);
+            let sent = hand.across(None);
+            assert_eq!(sent.first(), Some(&"clicked"), "merged: {merged}");
+        }
     }
 
     #[test]

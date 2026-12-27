@@ -901,7 +901,6 @@ mod tests {
     #[tokio::test]
     async fn each_slider_moves_the_band_it_is_labelled_with() {
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let state = EqModalState {
             open: true,
             ..EqModalState::default()
@@ -931,7 +930,6 @@ mod tests {
     #[tokio::test]
     async fn a_bands_row_switches_and_removes_that_band() {
         let renderer = crate::test_helpers::software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let state = EqModalState {
             open: true,
             ..EqModalState::default()

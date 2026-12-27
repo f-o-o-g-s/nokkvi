@@ -4256,15 +4256,11 @@ mod clicks {
     use super::{
         PlayerBarMessage, PlayerBarViewData, mode_descriptor_tests::sample_data, player_bar,
     };
-    use crate::{
-        test_helpers::{Hand, software_renderer},
-        theme::THEME_MODE_LOCK,
-    };
+    use crate::test_helpers::{Hand, software_renderer};
 
     /// Everything a click somewhere along the bar's middle sends.
     async fn sent(data: &PlayerBarViewData) -> Vec<PlayerBarMessage> {
         let renderer = software_renderer().await;
-        let _guard = THEME_MODE_LOCK.lock();
         Hand::new(&renderer, player_bar(data, None), (1200.0, 72.0)).across(None)
     }
 

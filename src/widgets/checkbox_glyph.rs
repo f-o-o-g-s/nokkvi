@@ -238,7 +238,6 @@ mod tests {
     #[tokio::test]
     async fn a_ticked_box_shows_its_tick() {
         let mut renderer = crate::test_helpers::software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let mut tones = |checked| {
             let size = iced::Size::new(16, 16);
             let shot = crate::test_helpers::picture(&mut renderer, element::<()>(checked), size);

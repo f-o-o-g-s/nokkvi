@@ -3190,7 +3190,6 @@ mod tests {
         use crate::widgets::slot_list_page::SelectAllState;
 
         let mut renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let [empty, ticked] = [false, true].map(|checked| {
             let cell = slot_list_select_checkbox(checked, 0, |_| ());
             mark(&mut renderer, cell, iced::Size::new(40, 40))
@@ -3215,7 +3214,6 @@ mod tests {
     #[tokio::test]
     async fn each_star_of_a_row_rates_what_it_stands_for() {
         let renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
         let stars = slot_list_star_rating(2, 14.0, style, None, Some(|star| star));
         let sent = Hand::new(&renderer, stars, (200.0, 14.0)).across(None);
@@ -3232,7 +3230,6 @@ mod tests {
     #[tokio::test]
     async fn a_loved_rows_heart_is_full_and_every_star_of_a_rating_shows() {
         let mut renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 0);
         let [plain, loved] = [false, true].map(|starred| {
             let kind = FavoriteIconKind::Heart;
@@ -3250,7 +3247,6 @@ mod tests {
     #[tokio::test]
     async fn the_wheel_turned_down_goes_down_a_slot_list() {
         let renderer = software_renderer().await;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let (sl, config) = (SlotListView::new(), five_slot_config());
         let row = |_: &u8, _| Space::new().boxed();
         let list =

@@ -631,13 +631,7 @@ pub(crate) fn info_modal_overlay<'a>(
 mod tests {
     use super::*;
 
-    /// The canonical pattern for modal-header dismiss buttons is
-    /// `mouse_area(HoverOverlay(container(svg)))`. Verify that
-    /// `modal_icon_button` produces an Element accepting a `Message::Close`
-    /// (or other variant) — this is a characterization that the helper
-    /// compiles and threads the on_press through cleanly. A future regression
-    /// that switches back to bare `button(svg)` would silently lose the
-    /// hover-overlay affordance, so we pin the helper's existence here.
+    /// The modals' close, copy and folder buttons are all this one.
     #[tokio::test]
     async fn a_modal_icon_button_sends_its_message() {
         let renderer = crate::test_helpers::software_renderer().await;

@@ -822,6 +822,10 @@ pub(crate) fn send_to_overlay<M>(
 /// - One lone icon: [`Self::click`]. A drag: [`Self::drag`]. The wheel, or any
 ///   other run of events: [`Self::gesture`].
 ///
+/// The theme and its flags are the test's own and start as shipped. Set the
+/// look the test is about (`theme::set_strip_merged_mode(true)`): it takes no
+/// lock, and there is nothing to put back.
+///
 /// Never count the widget's own pixels in the test: a copy of the sum breaks
 /// with the sum. A message that changes along the line (a volume) is compared
 /// by its order. Then break the widget once and see the test fail.

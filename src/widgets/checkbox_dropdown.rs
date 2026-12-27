@@ -2288,7 +2288,6 @@ mod tests {
         };
 
         let mut renderer = software_renderer().await;
-        let _guard = theme::THEME_MODE_LOCK.lock();
         let libraries = [
             (1, "Music Library", "13,627", true),
             (2, "Longmont Potion Castle", "412", false),
