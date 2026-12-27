@@ -583,12 +583,24 @@ fn json_mode_entry_apply_and_revert() {
     );
     assert!(s.json.is_some(), "snapshot + editor content taken");
 
-    // Clean parse applies.
+    // Clean parse applies: untouched, then with an edit in it.
     let limit_before = session(&app).rules.limit;
     let _ = app.update(Message::RulesEditor(R::JsonEscape));
     let s = session(&app);
     assert_eq!(s.mode, FormMode::Cursor, "clean Escape exits JSON mode");
     assert_eq!(s.rules.limit, limit_before, "no-edit apply is lossless");
+
+    let limit_typed = Some(limit_before.unwrap_or_default() + 7);
+    let _ = app.update(Message::RulesEditor(R::EnterOnCursor));
+    app.with_rules_session(|s| {
+        let json = s.json.as_mut().expect("the JSON being edited");
+        let mut rules: serde_json::Value =
+            serde_json::from_str(&json.content.text()).expect("the rules as JSON");
+        rules["limit"] = serde_json::json!(limit_typed);
+        json.content = iced::widget::text_editor::Content::with_text(&rules.to_string());
+    });
+    let _ = app.update(Message::RulesEditor(R::JsonEscape));
+    assert_eq!(session(&app).rules.limit, limit_typed, "the edit is kept");
 
     // Parse error pins the mode + offers revert; revert restores.
     let _ = app.update(Message::RulesEditor(R::EnterOnCursor));
@@ -605,7 +617,7 @@ fn json_mode_entry_apply_and_revert() {
     let _ = app.update(Message::RulesEditor(R::JsonRevertToLastGood));
     let s = session(&app);
     assert_eq!(s.mode, FormMode::Cursor);
-    assert_eq!(s.rules.limit, limit_before, "revert restored the snapshot");
+    assert_eq!(s.rules.limit, limit_typed, "revert restored the snapshot");
 }
 
 // --- M4 interim preview semantics ------------------------------------------
@@ -770,28 +782,42 @@ fn save_completed_with_draft_skips_observe() {
     );
 }
 
-/// PreviewPageLoaded appends `_start > 0` rows of the same evaluation.
+/// A second page goes under the first one's rows.
 #[test]
 fn preview_page_loaded_appends() {
     let mut app = capable_app();
     open_edit(&mut app);
     let generation = app.rules_editor.preview_generation.current();
-    app.with_rules_session(|s| {
-        s.preview.page_loading = true;
-        s.preview.total = Some(2);
-    });
-    let song = nokkvi_data::types::song::Song {
-        id: "s-page".into(),
-        title: "Paged Song".into(),
-        ..Default::default()
+    let mut page = |id: &str| {
+        app.with_rules_session(|s| s.preview.page_loading = true);
+        let song = nokkvi_data::types::song::Song {
+            id: id.into(),
+            title: format!("Song {id}"),
+            ..Default::default()
+        };
+        let _ = app.update(Message::RulesEditor(R::PreviewPageLoaded {
+            generation,
+            rows: vec![song],
+        }));
     };
-    let _ = app.update(Message::RulesEditor(R::PreviewPageLoaded {
-        generation,
-        rows: vec![song],
-    }));
+    page("first");
+    page("second");
+
     let s = session(&app);
-    assert_eq!(s.preview.rows.len(), 1);
-    assert_eq!(s.preview.songs.len(), 1);
+    let titles: Vec<_> = s
+        .preview
+        .rows
+        .iter()
+        .map(|row| row.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Song first", "Song second"]);
+    let songs: Vec<_> = s
+        .preview
+        .songs
+        .iter()
+        .map(|song| song.id.as_str())
+        .collect();
+    assert_eq!(songs, ["first", "second"]);
     assert!(!s.preview.page_loading);
 }
 
@@ -1239,15 +1265,37 @@ fn nsp_payload(name: &str) -> crate::update::nsp_import::NspPickResult {
     ))
 }
 
-/// Unclaimed name: no dialog opens (the create runs directly).
+/// Unclaimed name: no dialog opens, and the playlist is created as the file
+/// has it.
 #[test]
 fn nsp_import_no_collision_skips_dialog() {
-    let mut app = capable_app();
-    app.library
+    let mut session = crate::test_session::Session::answering(|request| {
+        request
+            .is("POST", "/api/playlist")
+            .then(|| r#"{"id":"new"}"#.to_owned())
+    });
+    session.app.rules_editor.caps_state = capable_app().rules_editor.caps_state;
+    session
+        .app
+        .library
         .playlists
         .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Fresh Name")));
-    assert!(!app.text_input_dialog.visible, "direct create — no dialog");
+
+    session.send(Message::NspImportPicked(nsp_payload("Fresh Name")));
+
+    assert!(
+        !session.app.text_input_dialog.visible,
+        "direct create, no dialog"
+    );
+    let requests = session.server.requests();
+    let created: Vec<_> = requests.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(created.len(), 1, "{requests:#?}");
+    assert!(created[0].is("POST", "/api/playlist"));
+    let sent = created[0].json();
+    assert_eq!(sent["name"], "Fresh Name");
+    assert_eq!(sent["comment"], "from file");
+    assert_eq!(sent["public"], false);
+    assert_eq!(sent["rules"]["limit"], 500);
 }
 
 /// Owned SMART collision: the three-way dialog (Update primary, Create new
