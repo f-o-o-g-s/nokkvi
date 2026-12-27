@@ -446,8 +446,9 @@ fn a_switch_keeps_the_session_it_leaves() {
 mod signing_in {
     use nokkvi_data::{
         accounts::{activate_session, saved_session},
+        backend::app_service::AppService,
         services::{
-            api::test_server::{ScriptedServer, subsonic_failed, subsonic_ok},
+            api::test_server::{ScriptedServer, extensions, subsonic_failed, subsonic_ok},
             state_storage::StateStorage,
         },
     };
@@ -607,5 +608,107 @@ mod signing_in {
             .expect("saved for the next launch");
         assert_eq!(saved.jwt_token, "new-jwt");
         assert_eq!(saved.subsonic_credential, "u=ann&s=salt&t=tok");
+    }
+
+    /// Type `username`'s password into the form of the login screen, press
+    /// Login, and take over the backend it signs in, as the root would.
+    fn sign_in(session: &mut Session, server: &ScriptedServer, username: &str) -> AppService {
+        let form = &mut session.app.login_page;
+        form.login_in_progress = false;
+        form.server_url.clone_from(&server.base_url);
+        form.username = username.into();
+        form.password = "secret".into();
+        let sent = session.send(Message::Login(LoginMessage::LoginPressed));
+        let signed_in = sent.into_iter().find_map(|message| match message {
+            Message::LoginResult(result) => Some(result.map(|success| success.shell)),
+            _ => None,
+        });
+        signed_in.expect("the login ends").expect("signed in")
+    }
+
+    /// A Navidrome that takes API keys, for ann. Its token names her, or
+    /// nokkvi would register no key with it.
+    async fn server_with_keys() -> ScriptedServer {
+        const ANNS_TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbm4iLCJ1aWQiOiJ1MSJ9.sig";
+        ScriptedServer::start(|request| match request.path.as_str() {
+            "/auth/login" => {
+                let session = serde_json::json!({
+                    "id": "u1", "token": ANNS_TOKEN,
+                    "subsonicSalt": "salt", "subsonicToken": "tok",
+                });
+                (200, session.to_string())
+            }
+            "/rest/getOpenSubsonicExtensions" => (200, extensions(&["apiKeyAuthentication"])),
+            "/api/player" if request.method == "POST" => (200, r#"{"id":"p1"}"#.to_owned()),
+            "/api/player" => (200, "[]".to_owned()),
+            "/rest/tokenInfo" => (200, subsonic_ok(r#""tokenInfo":{"username":"ann"}"#)),
+            path if path.starts_with("/rest/") => (200, subsonic_ok("")),
+            _ => (200, "{}".to_owned()),
+        })
+        .await
+    }
+
+    /// The session is checked with the API key the sign-in just got. The
+    /// password's own pair can be under the server's failed-login lockout (a
+    /// dead session's last requests trip it), so a check with that one first
+    /// would sit it out, or be one more failed sign-in.
+    #[test]
+    fn a_password_sign_in_is_checked_with_its_new_api_key() {
+        let mut session = session_to_sign_in();
+        let server = session.ask(async |_| server_with_keys().await);
+        let storage = session.shell.storage().session_view();
+        session.app.cached_storage = Some(storage.session_view());
+
+        sign_in(&mut session, &server, "ann");
+
+        let asked = server.requests();
+        let at = |path: &str| asked.iter().position(|request| request.path == path);
+        let checked = at("/rest/ping").expect("the session is checked");
+        assert!(at("/rest/tokenInfo") < Some(checked), "after the key step");
+        let pings = asked.iter().filter(|request| request.path == "/rest/ping");
+        for ping in pings {
+            assert!(ping.param("apiKey").is_some(), "with the key: {ping:?}");
+            assert_eq!(ping.param("t"), None, "not with the pair: {ping:?}");
+        }
+        let saved = saved_session(&storage, &owner(&server.base_url, "ann"))
+            .expect("the database reads")
+            .expect("saved for the next launch");
+        assert!(saved.subsonic_credential.starts_with("apiKey="));
+    }
+
+    /// The queue on disk is the last session's. A sign-in to another account
+    /// must not show it, nor lose it: it is back with its own.
+    #[test]
+    fn each_account_signs_in_to_its_own_queue() {
+        let mut session = session_to_sign_in();
+        let server = session.ask(async |_| server_that(Takes::Both).await);
+        session.app.cached_storage = Some(session.shell.storage().session_view());
+        let queued = |session: &Session, shell: &AppService| -> Vec<String> {
+            let rows = session.ask(async |_| shell.queue().rows().await);
+            rows.into_iter().map(|row| row.id).collect()
+        };
+
+        let ann = sign_in(&mut session, &server, "ann");
+        session.ask(async |_| {
+            let _ = ann.queue().set_queue(songs(["s0", "s1"]), Some(0)).await;
+            // Her session ends, which writes what it left unsaved.
+            let budget = std::time::Duration::from_secs(5);
+            ann.task_manager().shutdown_all(budget).await;
+        });
+
+        let bob = sign_in(&mut session, &server, "bob");
+        assert_eq!(queued(&session, &bob), [""; 0], "ann's songs are not his");
+        let ann = sign_in(&mut session, &server, "ann");
+        assert_eq!(queued(&session, &ann), ["s0", "s1"]);
+    }
+
+    fn songs(ids: [&str; 2]) -> Vec<nokkvi_data::types::song::Song> {
+        let song = |id| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "artist": "A", "album": "B", "albumId": "a", "duration": 1,
+            }))
+            .expect("a song")
+        };
+        ids.map(song).into()
     }
 }
