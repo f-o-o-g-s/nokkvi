@@ -12,6 +12,7 @@ use crate::{
     app_message::{EditorMessage, Message, SplitViewMessage},
     state::PlaylistEditorState,
     test_helpers::*,
+    test_session::{Session, ready},
     views::queue::QueueContextEntry,
     widgets::drag_column::DragEvent,
 };
@@ -244,27 +245,20 @@ fn the_editing_pill_in_settings_opens_the_editor() {
     assert_eq!(app.current_view, crate::View::PlaylistEditor);
 }
 
+/// New Playlist once emptied the play queue, on screen and on disk.
 #[test]
-fn create_new_playlist_edit_does_not_clear_queue() {
-    // Regression for bug 4: "create new playlist & edit" with a populated queue
-    // previously called set_queue(Vec::new(), None), wiping the queue (and disk).
-    // Entering edit for an empty playlist must leave the queue untouched.
-    let mut app = test_app();
-    app.library.queue_songs = vec![
-        make_queue_song("q1", "Queue One", "Artist A", "Album A"),
-        make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
-        make_queue_song("q3", "Queue Three", "Artist C", "Album C"),
-    ]
-    .into();
-    let before = app.queue_song_ids();
+fn a_new_playlist_leaves_the_play_queue_alone() {
+    let mut session = Session::start();
+    session.queue(3, 0);
 
-    enter_edit(&mut app, "pl_new_empty");
+    session.send(Message::Playlists(
+        crate::views::PlaylistsMessage::NewPlaylistInEditor,
+    ));
 
-    assert_eq!(
-        app.queue_song_ids(),
-        before,
-        "creating a new (empty) playlist for edit must not clear the queue"
-    );
+    let editor = session.app.playlist_editor.as_ref().expect("an editor");
+    assert_eq!(editor.edit.playlist_id, "", "no playlist on the server yet");
+    assert_eq!(session.app.queue_song_ids(), ["s0", "s1", "s2"]);
+    assert_eq!(session.queued(), ["s0", "s1", "s2"]);
 }
 
 /// Seed a clean editor session with a small loaded buffer.
@@ -573,91 +567,185 @@ fn editor_songs_load_failed_marks_failed() {
     );
 }
 
+/// The rows of a playlist that is still loading, or that failed to load, are
+/// not the playlist: a Save then sends nothing, not even a new name.
 #[test]
 fn save_blocked_until_loaded() {
-    // A save dispatched while the session is still Loading must early-return:
-    // the empty buffer is NOT the real playlist, so persisting it would
-    // full-overwrite the server. Observable: the editor session is preserved
-    // and untouched (no replace task is built).
-    let mut app = test_app();
-    enter_edit(&mut app, "pl_1");
-    app.active_playlist_info = None;
+    use nokkvi_data::types::toast::ToastLevel;
 
-    // Session is Loading (the resolve never ran in test_app).
-    let _ = app.update(Message::SplitView(SplitViewMessage::SavePlaylistEdits));
+    for (failed, why) in [
+        (false, "Playlist hasn't finished loading"),
+        (true, "Playlist failed to load — reload before saving"),
+    ] {
+        let mut session = Session::start();
+        enter_edit(&mut session.app, "pl_1");
+        if failed {
+            session.send(Message::Editor(EditorMessage::SongsLoadFailed));
+        }
+        session.send(Message::Editor(EditorMessage::NameChanged("New".into())));
 
-    assert!(
-        app.playlist_editor.is_some(),
-        "a save blocked on a not-yet-loaded session must preserve the editor"
-    );
-    // A warn toast tells the user to wait.
-    assert_eq!(
-        app.toast.toasts.len(),
-        1,
-        "a blocked save must surface exactly one warn toast"
-    );
-    assert_eq!(
-        app.toast.toasts[0].level,
-        nokkvi_data::types::toast::ToastLevel::Warning,
-        "the blocked-save toast must be a warning"
-    );
+        session.send(Message::SplitView(SplitViewMessage::SavePlaylistEdits));
+
+        assert_eq!(playlist_writes(&session), [""; 0], "{why}");
+        assert!(session.app.playlist_editor.is_some(), "the editor stays");
+        let toast = last_toast_text(&session.app);
+        assert_eq!(toast, Some((ToastLevel::Warning, why.to_owned())));
+    }
 }
 
+/// Rows added to, or taken from, a playlist that is not there yet would be
+/// all that a later Save keeps of it.
 #[test]
-fn failed_session_blocks_track_mutations() {
-    // A Failed session must not accumulate edits: a remove on a failed-load
-    // session is a no-op (the buffer is unreliable).
+fn a_playlist_that_is_not_loaded_takes_no_track_edits() {
     use crate::state::EditorLoadState;
 
-    let mut app = test_app();
-    seeded_editor(&mut app); // Loaded with [a,b,c]
-    // Force the session Failed after loading to model a mid-session failure.
-    if let Some(editor) = app.playlist_editor.as_mut() {
-        editor.load_state = EditorLoadState::Failed;
+    let drag = |event| Message::Editor(EditorMessage::DragReorder(event));
+    let edits = [
+        vec![Message::Editor(EditorMessage::RemoveAt(1))],
+        vec![Message::Editor(EditorMessage::SongsInserted {
+            rows: vec![make_queue_song("x", "Song X", "Artist", "Album")],
+            at: 1,
+        })],
+        vec![
+            drag(DragEvent::Picked { index: 0 }),
+            drag(DragEvent::Dropped {
+                index: 0,
+                target_index: 2,
+            }),
+        ],
+    ];
+    for state in [
+        EditorLoadState::Loading,
+        EditorLoadState::Failed,
+        EditorLoadState::Loaded,
+    ] {
+        for edit in &edits {
+            let mut app = test_app();
+            seeded_editor(&mut app);
+            app.playlist_editor.as_mut().expect("an editor").load_state = state;
+            for message in edit {
+                let _ = app.update(message.clone());
+            }
+            let changed = editor_ids(&app) != ["a", "b", "c"];
+            assert_eq!(
+                changed,
+                state == EditorLoadState::Loaded,
+                "{state:?} {edit:?}"
+            );
+        }
     }
-    let before = editor_ids(&app);
+}
 
-    let _ = app.update(Message::Editor(EditorMessage::RemoveAt(1)));
+/// Setting a playlist's tracks replaces all of them, so a Save sends them only
+/// when they changed. What went out for each field is that field.
+#[test]
+fn save_sends_only_what_changed() {
+    let mut session = editor_on_the_server("T0");
+    save(&mut session);
+    assert_eq!(playlist_writes(&session), [""; 0], "nothing changed");
 
-    assert_eq!(
-        editor_ids(&app),
-        before,
-        "a Failed session must block track mutations (buffer is unreliable)"
+    for change in [
+        EditorMessage::NameChanged("New name".into()),
+        EditorMessage::CommentChanged("New comment".into()),
+        EditorMessage::PublicToggled(false),
+    ] {
+        session.send(Message::Editor(change));
+    }
+    save(&mut session);
+    assert_eq!(playlist_writes(&session), ["PUT /api/playlist/pl_1"]);
+    let requests = session.server.requests();
+    let put = requests.iter().find(|r| r.method == "PUT").expect("a PUT");
+    assert_eq!(put.json()["name"], "New name");
+    assert_eq!(put.json()["comment"], "New comment");
+    assert_eq!(put.json()["public"], false);
+}
+
+/// A Save sends every song of the playlist, in the order on screen.
+#[test]
+fn save_sends_the_songs_in_their_new_order() {
+    let mut session = editor_on_the_server("T0");
+    move_first_song_down(&mut session);
+
+    let sent = save(&mut session);
+
+    assert_eq!(playlist_writes(&session), ["createPlaylist"]);
+    let request = &session.asked("createPlaylist")[0];
+    assert_eq!(request.param("playlistId").as_deref(), Some("pl_1"));
+    let form = format!("{}&{}", request.query, request.body);
+    let songs: Vec<_> = form
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("songId="))
+        .collect();
+    assert_eq!(songs, ["b", "a", "c"]);
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Message::SplitView(SplitViewMessage::PlaylistEditsSaved(token)) if token == "T0"
+        )),
+        "{sent:?}"
     );
 }
 
+/// The playlist was changed somewhere else since the editor opened (its
+/// `updatedAt` moved on): replacing its tracks would undo that change.
 #[test]
-fn save_with_no_track_changes_preserves_clean_session() {
-    // N10 Layer 1: a save on a clean (loaded, non-dirty) editor must skip the
-    // destructive track overwrite. In test_app the replace task never runs
-    // (no app_service), so the observable guarantee is that the editor session
-    // is preserved and reports not-dirty — the gate decision did not corrupt
-    // the session.
-    let mut app = test_app();
-    seeded_editor(&mut app); // Loaded, clean [a,b,c]
-    assert!(
-        !app.playlist_editor
-            .as_ref()
-            .unwrap()
-            .edit
-            .is_dirty(&app.editor_song_ids()),
-        "freshly-loaded editor must be clean before the save"
-    );
+fn save_leaves_a_playlist_changed_elsewhere_alone() {
+    let mut session = editor_on_the_server("T1");
+    move_first_song_down(&mut session);
 
-    let _ = app.update(Message::SplitView(SplitViewMessage::SavePlaylistEdits));
+    let sent = save(&mut session);
 
-    assert!(
-        app.playlist_editor.is_some(),
-        "a clean save must preserve the editor session"
-    );
-    assert!(
-        !app.playlist_editor
-            .as_ref()
-            .unwrap()
-            .edit
-            .is_dirty(&app.editor_song_ids()),
-        "a no-track-change save must leave the session clean (no spurious dirty)"
-    );
+    assert_eq!(playlist_writes(&session), [""; 0]);
+    let told = format!("{sent:?}");
+    assert!(told.contains("Playlist changed on the server"), "{told}");
+}
+
+/// [`seeded_editor`]'s playlist, opened when its `updatedAt` was `T0`; the
+/// server says `updated_at` now.
+fn editor_on_the_server(updated_at: &'static str) -> Session {
+    let mut session = Session::answering(move |request| {
+        (request.method == "GET" && request.path == "/api/playlist/pl_1").then(|| {
+            serde_json::json!({
+                "id": "pl_1",
+                "name": "Test Playlist",
+                "comment": "Original comment",
+                "public": true,
+                "updatedAt": updated_at,
+            })
+            .to_string()
+        })
+    });
+    seeded_editor(&mut session.app);
+    let editor = session.app.playlist_editor.as_mut().expect("an editor");
+    editor.edit.set_loaded_updated_at("T0".into());
+    session
+}
+
+fn move_first_song_down(session: &mut Session) {
+    for event in [
+        DragEvent::Picked { index: 0 },
+        DragEvent::Dropped {
+            index: 0,
+            target_index: 2,
+        },
+    ] {
+        session.send(Message::Editor(EditorMessage::DragReorder(event)));
+    }
+    assert_eq!(editor_ids(&session.app), ["b", "a", "c"]);
+}
+
+fn save(session: &mut Session) -> Vec<Message> {
+    session.send(Message::SplitView(SplitViewMessage::SavePlaylistEdits))
+}
+
+/// What the server was asked to change about playlists, in order.
+fn playlist_writes(session: &Session) -> Vec<String> {
+    let requests = session.server.requests().into_iter();
+    let writes = requests.filter_map(|request| match request.path.strip_prefix("/rest/") {
+        Some(call) => call.ends_with("ePlaylist").then(|| call.to_owned()),
+        None => (request.method != "GET").then(|| format!("{} {}", request.method, request.path)),
+    });
+    writes.collect()
 }
 
 // --- Phase 4: buffer mutations (reorder / remove) ------------------------
@@ -813,41 +901,6 @@ fn editor_remove_at_deletes_row() {
         editor_ids(&app),
         vec!["a", "c"],
         "RemoveAt must delete the single targeted row"
-    );
-}
-
-#[test]
-fn editor_becomes_dirty_after_reorder() {
-    let mut app = test_app();
-    seeded_editor(&mut app);
-
-    // Freshly loaded: clean.
-    assert!(
-        !app.playlist_editor
-            .as_ref()
-            .unwrap()
-            .edit
-            .is_dirty(&app.editor_song_ids()),
-        "a freshly-loaded editor must be clean before any mutation"
-    );
-
-    let _ = app.update(Message::Editor(EditorMessage::DragReorder(
-        DragEvent::Picked { index: 0 },
-    )));
-    let _ = app.update(Message::Editor(EditorMessage::DragReorder(
-        DragEvent::Dropped {
-            index: 0,
-            target_index: 2,
-        },
-    )));
-
-    assert!(
-        app.playlist_editor
-            .as_ref()
-            .unwrap()
-            .edit
-            .is_dirty(&app.editor_song_ids()),
-        "reordering the buffer must make the session dirty (computed at render time)"
     );
 }
 
@@ -2054,6 +2107,63 @@ fn append_reload_skips_when_tracks_dirty() {
         !app.editor_matches_clean_for_reload("pl_1"),
         "a track-dirty editor must not be auto-reloaded"
     );
+}
+
+/// The songs added elsewhere to the playlist that is open show in the editor;
+/// songs added to another playlist read nothing.
+#[test]
+fn songs_added_to_the_open_playlist_reload_the_editor() {
+    let playlist = r#""playlist":{"id":"pl_1","entry":[
+        {"id":"a","title":"Song A"},{"id":"new","title":"New Song"}]}"#;
+    let body = nokkvi_data::services::api::test_server::subsonic_ok(playlist);
+    let mut session = Session::answering(move |request| {
+        (request.path == "/rest/getPlaylist").then(|| body.clone())
+    });
+    seeded_editor(&mut session.app);
+    let added = |id: &str| {
+        Message::PlaylistMutated(crate::app_message::PlaylistMutation::Appended {
+            name: "Test Playlist".into(),
+            id: id.into(),
+            added: 1,
+            skipped: 0,
+        })
+    };
+
+    session.send(added("pl_other"));
+    assert!(session.asked("getPlaylist").is_empty());
+
+    let sent = session.send(added("pl_1"));
+    for message in sent {
+        if matches!(message, Message::Editor(_)) {
+            session.send(message);
+        }
+    }
+    assert_eq!(editor_ids(&session.app), ["a", "new"]);
+}
+
+/// Edit Playlist in a playlist's menu opens the editor on that playlist.
+#[test]
+fn edit_playlist_in_the_menu_opens_the_editor() {
+    let mut app = test_app();
+    let rows = vec![
+        playlist_entry("pl_1", "First", "", ""),
+        playlist_entry("pl_2", "Second", "Its comment", ""),
+    ];
+    app.library.playlists.append_page(rows, 2);
+
+    let edit = crate::views::playlists::PlaylistContextEntry::EditPlaylist;
+    let picked = crate::views::PlaylistsMessage::PlaylistContextAction(1, edit);
+    for message in ready(app.update(Message::Playlists(picked))) {
+        let _ = app.update(message);
+    }
+
+    let editor = app.playlist_editor.as_ref().expect("an open editor");
+    let edit = &editor.edit;
+    assert_eq!(edit.playlist_id, "pl_2");
+    assert_eq!(edit.playlist_name, "Second");
+    assert_eq!(edit.playlist_comment, "Its comment");
+    assert!(edit.playlist_public);
+    assert_eq!(app.current_view, crate::View::PlaylistEditor);
 }
 
 // --- M2a: editor keyboard reorder (Shift+↑/↓) ------------------------------
