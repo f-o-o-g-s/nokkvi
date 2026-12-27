@@ -1976,12 +1976,12 @@ mod tests {
     }
 
     #[test]
-    fn always_column_width_clamped_below_window_width() {
+    fn always_column_width_is_the_share_the_user_set() {
         let _g = lock_atomics();
         reset_atomics();
         theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysNative);
         theme::set_artwork_column_width_pct(0.80);
-        // Window 600 × 0.80 = 480, below ARTWORK_MAX_SIZE so stays at 480.
+        // Window 600 × 0.80 = 480, below ARTWORK_MAX_SIZE so it stays.
         let l = resolve_artwork_layout(&cfg(600.0, 800.0, true)).expect("should show");
         assert!((l.extent - 480.0).abs() < 1e-3);
         reset_atomics();

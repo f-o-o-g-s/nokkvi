@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scale_alpha_preserves_rgb_zero_factor() {
+    fn a_dimmed_chip_fades_and_keeps_its_colour() {
         let c = Color::from_rgba(0.25, 0.5, 0.75, 0.8);
         let scaled = scale_alpha(c, 0.5);
         assert_eq!(scaled.r, 0.25);

@@ -518,11 +518,38 @@ mod tests {
         assert_ne!(base, measure_key("Title", Pixels(10.0), bold, Some(1.0)));
     }
 
-    #[test]
-    fn motion_follows_the_switch() {
-        set_marquee_motion(true);
-        assert!(marquee_motion());
-        set_marquee_motion(false);
-        assert!(!marquee_motion());
+    /// A title too long for its room asks for the next frame of its scroll
+    /// while music plays, and for none while it is paused.
+    #[tokio::test]
+    async fn motion_follows_the_switch() {
+        use iced::{Widget as _, advanced::Layout, window};
+
+        let renderer = crate::test_helpers::software_renderer().await;
+        let was = marquee_motion();
+        let asks_for_a_frame = |playing: bool| {
+            set_marquee_motion(playing);
+            let mut title: iced::Element<'_, ()> =
+                marquee_text("A title that is far too long for the room it has").boxed();
+            let room = Size::new(60.0, 20.0);
+            let mut tree = crate::test_helpers::mount(&renderer, &mut title, room);
+            let laid_out = Layout::new(tree.size);
+            let mut asked = window::RedrawRequest::Wait;
+            crate::test_helpers::answer(|shell| {
+                title.update(
+                    &mut tree,
+                    &iced::Event::Window(window::Event::RedrawRequested(Instant::now())),
+                    laid_out,
+                    mouse::Cursor::Unavailable,
+                    &renderer,
+                    shell,
+                    &Rectangle::with_size(room),
+                );
+                asked = shell.redraw_request();
+            });
+            asked != window::RedrawRequest::Wait
+        };
+        let asked = [true, false].map(asks_for_a_frame);
+        set_marquee_motion(was);
+        assert_eq!(asked, [true, false], "playing, paused");
     }
 }

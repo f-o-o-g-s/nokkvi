@@ -3098,28 +3098,30 @@ mod section_width_tests {
         assert_eq!(with_hamburger, some_culled + chrome_w + SECTION_BUTTON_GAP);
     }
 
-    #[test]
-    fn volume_width_tracks_sfx_visibility() {
-        if crate::theme::is_horizontal_volume() {
-            // Horizontal: same width regardless of SFX (SFX stacks vertically).
-            assert_eq!(
-                volume_section_width(false),
-                crate::widgets::volume_slider::HORIZONTAL_LENGTH
-            );
-            assert_eq!(
-                volume_section_width(true),
-                crate::widgets::volume_slider::HORIZONTAL_LENGTH
-            );
-        } else {
-            assert_eq!(
-                volume_section_width(false),
-                crate::widgets::volume_slider::BAR_WIDTH
-            );
-            assert_eq!(
-                volume_section_width(true),
-                2.0 * crate::widgets::volume_slider::BAR_WIDTH + SECTION_BUTTON_GAP
-            );
-        }
+    /// The room the bar keeps for the volume is what its sliders are drawn
+    /// at: one or two upright bars, or lying ones on top of each other.
+    #[tokio::test]
+    async fn the_volume_section_is_as_wide_as_its_sliders() {
+        use iced::Widget as _;
+
+        use crate::{test_helpers, theme, widgets};
+
+        let renderer = test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let was = theme::is_horizontal_volume();
+        let widths = [false, true].map(|lying| {
+            theme::set_horizontal_volume(lying);
+            let slider = widgets::volume_slider(0.5, |_| ()).horizontal(lying);
+            let room = iced::Size::new(400.0, 72.0);
+            let one = test_helpers::laid_out(&renderer, slider.boxed(), room).width;
+            let kept = [volume_section_width(false), volume_section_width(true)];
+            (one, kept)
+        });
+        theme::set_horizontal_volume(was);
+        let [(upright, side_by_side), (lying, stacked)] = widths;
+        assert_eq!(side_by_side, [upright, 2.0 * upright + SECTION_BUTTON_GAP]);
+        assert_eq!(stacked, [lying, lying]);
+        assert!(lying > upright);
     }
 }
 
@@ -3207,33 +3209,27 @@ mod layout_tests {
         assert_eq!(result.kebab_mode_count, 0);
     }
 
-    /// Tripwire for the CULL_ORDER ↔ inline-row coupling. Modes fold
-    /// rightmost-first, so the inline row's order (left→right) REVERSED must
-    /// equal CULL_ORDER — otherwise a mode folds from the wrong end and the gap
-    /// doesn't close cleanly from the right edge (a real bug an earlier
-    /// Bit-Perfect insertion hit). `INLINE_ORDER` mirrors the `if !X_in_kebab {
-    /// push }` sequence in `player_bar()`; keep the two in lockstep when adding
-    /// or reordering a mode.
+    /// The mode buttons from left to right. They fold into the menu from the
+    /// right end, and the row is drawn from this same list
+    /// (`inline_row_runs_in_reverse_cull_order`).
     #[test]
-    fn inline_row_order_reversed_matches_cull_order() {
-        const INLINE_ORDER: [ModeId; 10] = [
-            ModeId::Repeat,
-            ModeId::Shuffle,
-            ModeId::Consume,
-            ModeId::Autoplay,
-            ModeId::Eq,
-            ModeId::Sfx,
-            ModeId::BitPerfect,
-            ModeId::Crossfade,
-            ModeId::Visualizer,
-            ModeId::Lyrics,
-        ];
-        let mut reversed = INLINE_ORDER;
-        reversed.reverse();
+    fn the_mode_buttons_keep_their_order() {
+        let mut left_to_right = CULL_ORDER;
+        left_to_right.reverse();
         assert_eq!(
-            reversed, CULL_ORDER,
-            "inline render order reversed must equal CULL_ORDER (update both \
-             together) so modes fold cleanly from the right edge",
+            left_to_right,
+            [
+                ModeId::Repeat,
+                ModeId::Shuffle,
+                ModeId::Consume,
+                ModeId::Autoplay,
+                ModeId::Eq,
+                ModeId::Sfx,
+                ModeId::BitPerfect,
+                ModeId::Crossfade,
+                ModeId::Visualizer,
+                ModeId::Lyrics,
+            ]
         );
     }
 

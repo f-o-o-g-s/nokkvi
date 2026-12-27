@@ -3337,8 +3337,10 @@ mod tests {
         SlotListConfig::with_dynamic_slots_at(window_height, chrome_height, default_target())
     }
 
+    /// Row Density decides how many rows a window shows. The tests here take
+    /// `dynamic_slots`, which holds it at the default.
     #[test]
-    fn slot_count_math_ignores_the_live_row_height_setting() {
+    fn the_row_density_setting_changes_how_many_rows_show() {
         use nokkvi_data::types::player_settings::SlotRowHeight;
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let prior = crate::theme::slot_row_height_variant();
@@ -3346,9 +3348,8 @@ mod tests {
         let pinned = dynamic_slots(900.0, 134.0).slot_count;
         let live = SlotListConfig::with_dynamic_slots(900.0, 134.0).slot_count;
         crate::theme::set_slot_row_height(prior);
-        assert_eq!(pinned, 11);
-        // The production entry point follows the setting: 110 px rows fit 7.
-        assert_eq!(live, 7);
+        // 110 px rows fit 7 where the default's 70 px fit 11.
+        assert_eq!((live, pinned), (7, 11));
     }
 
     #[test]
@@ -3470,23 +3471,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn view_header_chrome_matches_rendered_widget_height() {
-        // Pins `view_header_chrome()` to the actual widget tree built by
-        // `view_header::view_header()` (a 50 px strip stacked with a 1 px
-        // sibling separator). If `view_header` adds/removes a row, this
-        // assertion fires before the slot-count math silently under-counts.
-        use crate::widgets::view_header::{HEADER_BOTTOM_SEPARATOR, HEADER_HEIGHT};
-        let _full = crate::test_helpers::FullToolbar::locked();
-        let expected = HEADER_HEIGHT + HEADER_BOTTOM_SEPARATOR;
-        assert!(
-            (view_header_chrome() - expected).abs() < f32::EPSILON,
-            "view_header_chrome() drifted from HEADER_HEIGHT + separator: got {}, expected {}",
-            view_header_chrome(),
-            expected,
-        );
     }
 
     #[test]

@@ -1158,9 +1158,6 @@ mod tests {
         assert!((view.scroll() - 103.8).abs() <= f64::from(metrics.pixel) / 2.0);
     }
 
-    /// The playing song half under the held header moves the list by what is
-    /// hidden; one that shows with the next two rows leaves it alone; one at
-    /// the bottom goes to the middle, with what comes next in view.
     /// Album "a" (header 0..60, songs to 260), a lone song, album "b".
     #[test]
     fn a_clicked_header_brings_in_songs_out_of_sight() {
@@ -1189,6 +1186,9 @@ mod tests {
         assert!(!view.reveal_group(5), "a lone song has no header");
     }
 
+    /// The playing song half under the held header moves the list by what is
+    /// hidden; one that shows with the next two rows leaves it alone; one at
+    /// the bottom goes to the middle, with what comes next in view.
     #[test]
     fn follow_keeps_what_comes_next_in_view() {
         let mut view = ListViewport::new(albums(), 200.0);

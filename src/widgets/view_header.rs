@@ -2571,6 +2571,31 @@ mod tests {
         assert!(strip_widths(&timed).count > strip_widths(&wide).count);
     }
 
+    /// The rows start under what `view_header_chrome` says the toolbar takes,
+    /// so it is the height the toolbar is drawn at, in either style.
+    #[tokio::test]
+    async fn view_header_chrome_matches_rendered_widget_height() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let drawn_and_counted = || {
+            let config = ViewHeaderConfig {
+                room: ToolbarRoom::header(900.0, false),
+                ..song_config(vec![HeaderButton::SortToggle("sort".to_string())], true)
+            };
+            let room = iced::Size::new(900.0, 200.0);
+            let drawn = crate::test_helpers::laid_out(&renderer, view_header(config), room);
+            (
+                drawn.height,
+                crate::widgets::slot_list::view_header_chrome(),
+            )
+        };
+        let (drawn, counted) = drawn_and_counted();
+        assert_eq!(drawn, counted, "Compact");
+        let _full = crate::test_helpers::FullToolbar::under_held_lock();
+        let (drawn, counted) = drawn_and_counted();
+        assert_eq!(drawn, counted, "Full");
+    }
+
     #[test]
     fn search_input_survives_the_count_cell_hiding() {
         // Typing into the Queue's search turns "59 songs" into "12 of 59
@@ -2580,31 +2605,36 @@ mod tests {
         // headers are built one by one, and the toolbar's style is part of
         // their shape: no other test may switch it in between.
         let _mode = crate::theme::THEME_MODE_LOCK.lock();
-        // Only the Full toolbar's search sits in a cell that changes shape.
-        let _full = crate::test_helpers::FullToolbar::under_held_lock();
         let tag =
             Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
-        let mut shown = identity_header(false);
-        let mut tree = Tree::new(&shown);
-        tree.diff(&mut shown);
-
-        assert!(
-            search_state_survives(&mut tree, identity_header(true), tag),
-            "hiding the count cell rebuilt the search input"
-        );
-        // And back, when clearing the search brings the count cell back.
-        assert!(
-            search_state_survives(&mut tree, identity_header(false), tag),
-            "showing the count cell rebuilt the search input"
-        );
-        // The library picker comes and goes with a Navigation pane.
-        assert!(
-            search_state_survives(
-                &mut tree,
-                identity_header_with(false, Some(library_cell(1))),
-                tag
-            ),
-            "the library picker rebuilt the search input"
-        );
+        let keeps_the_search = |style: &str| {
+            assert_eq!(theme::is_toolbar_compact(), style == "Compact");
+            let mut shown = identity_header(false);
+            let mut tree = Tree::new(&shown);
+            tree.diff(&mut shown);
+            assert!(
+                search_state_survives(&mut tree, identity_header(true), tag),
+                "{style}: hiding the count cell rebuilt the search input"
+            );
+            // And back, when clearing the search brings the count cell back.
+            assert!(
+                search_state_survives(&mut tree, identity_header(false), tag),
+                "{style}: showing the count cell rebuilt the search input"
+            );
+            // The library picker comes and goes with a Navigation pane.
+            assert!(
+                search_state_survives(
+                    &mut tree,
+                    identity_header_with(false, Some(library_cell(1))),
+                    tag
+                ),
+                "{style}: the library picker rebuilt the search input"
+            );
+        };
+        keeps_the_search("Compact");
+        // Only the Full toolbar's search sits in a cell that changes shape,
+        // where the bug was.
+        let _full = crate::test_helpers::FullToolbar::under_held_lock();
+        keeps_the_search("Full");
     }
 }

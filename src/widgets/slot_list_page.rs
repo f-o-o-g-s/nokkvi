@@ -1394,15 +1394,12 @@ mod tests {
 
     #[test]
     fn select_all_state_includes_extra_indices_still_all() {
-        // Selection is over absolute slice indices; the visible total is the
-        // filtered count. As long as every visible index is selected, the
-        // state is `All` even if `selected_indices` carries extra entries
-        // outside that range (e.g., from before a search narrowed the list).
+        // A search narrows ten rows to three while row 7 is still ticked:
+        // every row in sight is ticked, so the box is too.
         let mut state = SlotListPageState::default();
-        for i in 0..3 {
+        for i in [0, 1, 2, 7] {
             state.handle_selection_toggle(i, 10);
         }
-        // Visible total shrinks to 3 — matches what's selected.
         assert_eq!(state.select_all_state(3), SelectAllState::All);
     }
 
