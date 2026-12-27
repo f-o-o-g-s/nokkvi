@@ -18,11 +18,11 @@
 //! - **Points**: every band, switched-off ones muted, numbered 1.. so they map
 //!   to the rows of a band table. A pass filter sits on the 0 dB line.
 //! - **Input**: press a point to select it and start a drag (`on_select`,
-//!   then `on_move` once the cursor passes [`DRAG_SLOP`], and `on_release`
-//!   when a drag that moved the band ends); the wheel over a point, or during
-//!   a drag, steps its Q (`on_q`); a double-click on empty space adds a band
-//!   there (`on_add`). Every event it acts on is captured. With no callbacks
-//!   it is a read-only display and captures nothing.
+//!   then `on_drag`, step by step once the cursor passes [`DRAG_SLOP`], and
+//!   once more when a drag that moved the band ends); the wheel over a point,
+//!   or during a drag, steps its Q (`on_q`); a double-click on empty space adds
+//!   a band there (`on_add`). Every event it acts on is captured. With no
+//!   callbacks it is a read-only display and captures nothing.
 //! - **Caching**: three `canvas::Cache` layers (panel + grid, curve, points),
 //!   each cleared when a hash of what it draws changes (bands, range,
 //!   selection, hover, dimming, theme generation, font, corner radius). The
@@ -135,6 +135,13 @@ type OnQ<'a, Message> = Box<dyn Fn(usize, f64) -> Message + 'a>;
 type OnAdd<'a, Message> = Box<dyn Fn(f64, f64) -> Message + 'a>;
 type OnRelease<'a, Message> = Box<dyn Fn(usize) -> Message + 'a>;
 
+/// What a dragged point sends: each step, and its end. One comes with the
+/// other, so a drag can't go unsaved.
+struct OnDrag<'a, Message> {
+    moved: OnMove<'a, Message>,
+    released: OnRelease<'a, Message>,
+}
+
 /// The band list a curve draws: borrowed, or the equalizer's own shared list
 /// (`EqState::parametric_bands`), which a view holds no borrow of.
 pub(crate) enum CurveBands<'a> {
@@ -179,10 +186,9 @@ pub(crate) struct EqCurve<'a, Message> {
     width: Length,
     height: f32,
     on_select: Option<OnSelect<'a, Message>>,
-    on_move: Option<OnMove<'a, Message>>,
+    on_drag: Option<OnDrag<'a, Message>>,
     on_q: Option<OnQ<'a, Message>>,
     on_add: Option<OnAdd<'a, Message>>,
-    on_release: Option<OnRelease<'a, Message>>,
 }
 
 /// The response curve of `bands`, read-only until callbacks are set.
@@ -196,10 +202,9 @@ pub(crate) fn eq_curve<'a, Message: Clone + 'a>(
         width: Length::Fill,
         height: DEFAULT_HEIGHT,
         on_select: None,
-        on_move: None,
+        on_drag: None,
         on_q: None,
         on_add: None,
-        on_release: None,
     }
 }
 
@@ -232,10 +237,20 @@ impl<'a, Message: Clone + 'a> EqCurve<'a, Message> {
         self
     }
 
-    /// A point was dragged: `(band, freq Hz, gain dB)`, rounded and clamped
-    /// (a pass filter's gain stays 0).
-    pub(crate) fn on_move(mut self, f: impl Fn(usize, f64, f64) -> Message + 'a) -> Self {
-        self.on_move = Some(Box::new(f));
+    /// Points can be dragged. `moved` is each step, `(band, freq Hz, gain
+    /// dB)`, rounded and clamped (a pass filter's gain stays 0); `released`
+    /// the end of a drag that moved its band, `(band)`. A press that only
+    /// selected ends nothing, so the caller can persist once per drag instead
+    /// of on every step.
+    pub(crate) fn on_drag(
+        mut self,
+        moved: impl Fn(usize, f64, f64) -> Message + 'a,
+        released: impl Fn(usize) -> Message + 'a,
+    ) -> Self {
+        self.on_drag = Some(OnDrag {
+            moved: Box::new(moved),
+            released: Box::new(released),
+        });
         self
     }
 
@@ -248,14 +263,6 @@ impl<'a, Message: Clone + 'a> EqCurve<'a, Message> {
     /// Double-click on empty space: `(freq Hz, gain dB)` there.
     pub(crate) fn on_add(mut self, f: impl Fn(f64, f64) -> Message + 'a) -> Self {
         self.on_add = Some(Box::new(f));
-        self
-    }
-
-    /// A drag that moved its band ended (the button came up): `(band)`. A
-    /// press that only selected publishes nothing here, so the caller can
-    /// persist once per drag instead of on every `on_move`.
-    pub(crate) fn on_release(mut self, f: impl Fn(usize) -> Message + 'a) -> Self {
-        self.on_release = Some(Box::new(f));
         self
     }
 }
@@ -283,7 +290,7 @@ impl<Message> EqCurve<'_, Message> {
 
     /// Whether pointing at a point does anything.
     fn points_respond(&self) -> bool {
-        self.on_select.is_some() || self.on_move.is_some() || self.on_q.is_some()
+        self.on_select.is_some() || self.on_drag.is_some() || self.on_q.is_some()
     }
 
     /// The point under the cursor, when points respond to it.
@@ -308,11 +315,11 @@ impl<Message> EqCurve<'_, Message> {
         plot: Rectangle,
         range: f64,
     ) -> Option<Action<Message>> {
-        if self.on_select.is_some() || self.on_move.is_some() {
+        if self.on_select.is_some() || self.on_drag.is_some() {
             let hit = hit_test(self.point_centers(plot, range), at, self.selected_index());
             if let Some((band, data)) = hit.and_then(|i| self.bands.get(i).map(|b| (i, b))) {
                 state.last_click = None;
-                if self.on_move.is_some() {
+                if self.on_drag.is_some() {
                     let center = point_center(data, plot, range);
                     state.drag = Some(Drag::new(band, at, center, range));
                 }
@@ -359,9 +366,9 @@ impl<Message> EqCurve<'_, Message> {
                 return Some(Action::capture());
             };
             let at = position - Vector::new(bounds.x, bounds.y);
-            let action = match (drag.moved_to(at, band.kind, range, plot), &self.on_move) {
-                (Some((freq, gain)), Some(on_move)) => {
-                    Action::publish(on_move(drag.band, freq, gain))
+            let action = match (drag.moved_to(at, band.kind, range, plot), &self.on_drag) {
+                (Some((freq, gain)), Some(on_drag)) => {
+                    Action::publish((on_drag.moved)(drag.band, freq, gain))
                 }
                 (Some(_) | None, _) => Action::capture(),
             };
@@ -432,9 +439,9 @@ impl<Message: Clone> canvas::Program<Message> for EqCurve<'_, Message> {
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
                 state.drag.take().map(|drag| {
-                    match (&self.on_release, drag.last) {
+                    match (&self.on_drag, drag.last) {
                         // It moved the band: one message for the whole drag.
-                        (Some(on_release), Some(_)) => Action::publish(on_release(drag.band)),
+                        (Some(on_drag), Some(_)) => Action::publish((on_drag.released)(drag.band)),
                         (Some(_), None) | (None, _) => Action::request_redraw(),
                     }
                     .and_capture()
@@ -512,7 +519,7 @@ impl<Message: Clone> canvas::Program<Message> for EqCurve<'_, Message> {
             .is_none()
         {
             mouse::Interaction::default()
-        } else if self.on_move.is_some() {
+        } else if self.on_drag.is_some() {
             mouse::Interaction::Grab
         } else if self.on_select.is_some() {
             mouse::Interaction::Pointer
@@ -1522,10 +1529,9 @@ mod tests {
     fn editable(bands: &[EqBand]) -> EqCurve<'_, Msg> {
         eq_curve(bands)
             .on_select(Msg::Select)
-            .on_move(Msg::Move)
+            .on_drag(Msg::Move, Msg::Release)
             .on_q(Msg::Q)
             .on_add(Msg::Add)
-            .on_release(Msg::Release)
     }
 
     /// One mouse event with the cursor at canvas-relative `at`: the message
@@ -1636,24 +1642,6 @@ mod tests {
             send(&curve, &mut state, RELEASE, jitter),
             Some((None, true))
         );
-    }
-
-    #[test]
-    fn a_drag_without_a_release_callback_ends_silently() {
-        let bands = two_bands();
-        let curve = eq_curve(&bands[..])
-            .on_select(Msg::Select)
-            .on_move(Msg::Move);
-        let mut state = State::default();
-        let on_point = center_of(&bands, 0);
-        assert!(send(&curve, &mut state, PRESS, on_point).is_some());
-        let plot = plot_rect(BOUNDS.size());
-        let up = Point::new(on_point.x, gain_to_y(9.0, 12.0, plot));
-        assert!(matches!(
-            send(&curve, &mut state, MOVE, up),
-            Some((Some(Msg::Move(0, _, _)), true))
-        ));
-        assert_eq!(send(&curve, &mut state, RELEASE, up), Some((None, true)));
     }
 
     #[test]

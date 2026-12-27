@@ -399,8 +399,9 @@ pub(crate) fn parametric_body<'a>(data: &EqModalViewData<'a>) -> Element<'a, EqM
         .width(Length::Fill)
         .height(CURVE_HEIGHT)
         .on_select(EqModalMessage::PointPressed)
-        .on_move(EqModalMessage::BandDragged)
-        .on_release(|_| EqModalMessage::BandDragEnded)
+        .on_drag(EqModalMessage::BandDragged, |_| {
+            EqModalMessage::BandDragEnded
+        })
         .on_q(EqModalMessage::BandQStepped)
         .on_add(EqModalMessage::AddBandAt)
         .into();
