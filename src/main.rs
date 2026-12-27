@@ -2135,7 +2135,17 @@ fn refuse_starting_launch() -> ! {
 fn boot(
     startup: &nokkvi_data::types::player_settings::LivePlayerSettings,
 ) -> (Nokkvi, Task<Message>) {
-    let mut state = Nokkvi::default();
+    boot_from(Nokkvi::default(), startup)
+}
+
+/// [`boot`] from the app as [`Nokkvi::launched`] builds it: apart so a test
+/// can boot one from a database of its own and read what the launch sends.
+/// Opening the window is only asked for here; iced does it when it runs the
+/// task.
+fn boot_from(
+    mut state: Nokkvi,
+    startup: &nokkvi_data::types::player_settings::LivePlayerSettings,
+) -> (Nokkvi, Task<Message>) {
     state.start_on_saved_look(startup);
     let auto_login = state.should_auto_login;
     let (_id, open_task) = iced::window::open(main_window_settings());

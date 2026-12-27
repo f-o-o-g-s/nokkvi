@@ -1293,14 +1293,55 @@ fn task_status_changed_cancelled_no_toast() {
 // Auto-login wiring — boot() fires ResumeSession (update/mod.rs + main.rs)
 // ============================================================================
 //
-// The previous design hijacked the first `PlaybackMessage::Tick` inside the
-// central `update()` dispatcher to fire `Message::ResumeSession` whenever
-// `should_auto_login` was set. That hijack has been deleted; `boot()` now
-// includes a `Task::done(Message::ResumeSession)` in its returned Task when
-// `should_auto_login == true` at construction (see the `boot()` doc-comment
-// in `main.rs`). These tests pin the new contract:
-// 1. A `PlaybackMessage::Tick` is NOT hijacked — it dispatches normally.
-// 2. `should_auto_login` is set when `stored_session.is_some()` at construction.
+// The first `PlaybackMessage::Tick` used to be taken for the resume whenever
+// `should_auto_login` was set. `boot()` sends `Message::ResumeSession` itself
+// now (see its doc comment in `main.rs`).
+
+/// From the database to the login form, through the launch's own two steps: a
+/// session saved there resumes by itself, and without one the form waits for
+/// a password.
+#[test]
+fn a_saved_session_logs_in_by_itself_at_launch() {
+    use nokkvi_data::{
+        accounts::activate_session,
+        credentials::SessionOwner,
+        services::{settings_tables::shipped_live_settings, state_storage::StateStorage},
+    };
+
+    use crate::app_message::Message;
+    let path = test_db_path("test_launch");
+    let storage = StateStorage::new(path.clone()).expect("a database");
+    let owner = SessionOwner {
+        server_url: "http://127.0.0.1:9".to_owned(),
+        username: "tester".to_owned(),
+    };
+    let launch = || {
+        let config = Some((owner.server_url.clone(), owner.username.clone()));
+        let app = crate::Nokkvi::launched(config, Some(storage.clone()));
+        let (mut app, task) = crate::boot_from(app, &shipped_live_settings());
+        let sent = crate::test_session::ready(task);
+        let resumes = |m: &&Message| matches!(m, Message::ResumeSession);
+        let resumes = sent.iter().filter(resumes).count();
+        for message in sent {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.login_page.username, "tester");
+        (resumes, app.login_page.login_in_progress, app.screen)
+    };
+
+    assert_eq!(
+        launch(),
+        (0, false, crate::Screen::Login),
+        "nothing is saved yet"
+    );
+    activate_session(&storage, &owner, "not-a-jwt", "u=tester&t=x&s=y").expect("saved");
+    assert_eq!(
+        launch(),
+        (1, true, crate::Screen::Login),
+        "the form is busy with the resume"
+    );
+    let _ = std::fs::remove_file(path);
+}
 
 // ============================================================================
 // Slot count resync — vertical artwork modes (update/window.rs)
@@ -1503,27 +1544,4 @@ fn resume_shows_the_stored_username() {
     });
     let _ = app.update(crate::app_message::Message::ResumeSession);
     assert_eq!(app.login_page.username, "a+b@x.com");
-}
-
-/// The launch reads the database: a session saved there logs in by itself.
-#[test]
-fn a_saved_session_logs_in_by_itself_at_launch() {
-    use nokkvi_data::{
-        accounts::activate_session, credentials::SessionOwner,
-        services::state_storage::StateStorage,
-    };
-    let path = test_db_path("test_launch");
-    let storage = StateStorage::new(path.clone()).expect("a database");
-    let owner = SessionOwner {
-        server_url: "http://127.0.0.1:9".to_owned(),
-        username: "tester".to_owned(),
-    };
-    let config = || Some((owner.server_url.clone(), owner.username.clone()));
-
-    let before = crate::Nokkvi::launched(config(), Some(storage.clone()));
-    assert!(!before.should_auto_login, "nothing is saved yet");
-    activate_session(&storage, &owner, "not-a-jwt", "u=tester&t=x&s=y").expect("saved");
-    let after = crate::Nokkvi::launched(config(), Some(storage));
-    assert!(after.should_auto_login);
-    let _ = std::fs::remove_file(path);
 }
