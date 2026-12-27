@@ -1307,5 +1307,9 @@ mod tests {
             !playlist_is_owned("", "user-9"),
             "a row with no owner id must read as not-owned"
         );
+        assert!(
+            !playlist_is_owned("", ""),
+            "two unknown ids are not the same owner"
+        );
     }
 }

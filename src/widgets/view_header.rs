@@ -2580,6 +2580,8 @@ mod tests {
         // headers are built one by one, and the toolbar's style is part of
         // their shape: no other test may switch it in between.
         let _mode = crate::theme::THEME_MODE_LOCK.lock();
+        // Only the Full toolbar's search sits in a cell that changes shape.
+        let _full = crate::test_helpers::FullToolbar::under_held_lock();
         let tag =
             Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
         let mut shown = identity_header(false);

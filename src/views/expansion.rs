@@ -1467,6 +1467,10 @@ mod tests {
         assert_eq!(common.slot_list.selected_offset, Some(0));
         assert!(common.slot_list.selected_indices.contains(&0));
         assert_eq!(common.slot_list.anchor_index, Some(0));
+        // A second ticked row: `set_offset` drops a lone tick by itself, so
+        // only two show that `set_children` clears them.
+        common.handle_selection_toggle(2, p.len());
+        assert_eq!(common.slot_list.selected_indices.len(), 2);
 
         // TracksLoaded → set_children clears selected_offset via set_offset,
         // but must ALSO clear selected_indices/anchor_index to prevent

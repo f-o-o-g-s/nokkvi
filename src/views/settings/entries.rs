@@ -383,11 +383,15 @@ mod tests {
 
     #[test]
     fn label_highlight_spans_match_the_renderer_call() {
-        // The renderer recomputes highlight ranges from the live query via this
-        // exact call; lock the byte ranges it produces for a label hit.
-        let m = fuzzy::fuzzy_match("Volume Normalization", "volume").expect("label hit");
-        assert!(fuzzy::is_strong(&m, "volume"));
-        assert_eq!(m.ranges, vec![(0, 6)]);
+        // The page asks `query_match` for the letters to highlight, the same
+        // call the rows are ranked by.
+        for (query, spans) in [
+            ("volume", vec![(0, 6)]),
+            ("normalization volume", vec![(0, 6), (7, 20)]),
+        ] {
+            let hit = fuzzy::query_match("Volume Normalization", query);
+            assert_eq!(hit.expect("a label hit").ranges, spans, "{query}");
+        }
     }
 
     #[test]

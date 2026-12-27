@@ -1109,14 +1109,20 @@ mod tests {
     /// the height + grip refinements appear only for the Hairline appearance.
     #[test]
     fn autohide_subcontrols_track_toggle_and_appearance() {
-        // Disabled (default): no sub-controls at all.
-        let off = build_interface_items(&InterfaceSettingsData::default());
+        // Auto-hide's rows show under the Full toolbar only.
+        // Off: the toggle, and no sub-controls at all.
+        let off = build_interface_items(&InterfaceSettingsData {
+            toolbar_style: "Full".into(),
+            autohide_toolbar: false,
+            autohide_collapsed_appearance: "Hairline".into(),
+            ..Default::default()
+        });
+        assert!(key_pos(&off, "general.autohide_toolbar").is_some());
         assert!(key_pos(&off, "general.autohide_collapsed_appearance").is_none());
         assert!(key_pos(&off, "general.autohide_toolbar_height").is_none());
         assert!(key_pos(&off, "general.autohide_toolbar_grip").is_none());
 
         // Hairline: appearance, then height, then grip directly after the toggle.
-        // Auto-hide's rows show under the Full toolbar only.
         let hairline = build_interface_items(&InterfaceSettingsData {
             toolbar_style: "Full".into(),
             autohide_toolbar: true,
