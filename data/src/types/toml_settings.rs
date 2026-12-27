@@ -1027,13 +1027,12 @@ mod tests {
     // on-disk value and tests can pin merge behavior in isolation.
 
     #[test]
-    fn from_player_settings_with_existing_preserves_some_true() {
+    fn a_settings_rewrite_keeps_the_light_mode_on_disk() {
         let ps = crate::types::player_settings::LivePlayerSettings::default();
-        let ts = TomlSettings::from_player_settings_with_existing(&ps, Some(true));
-        assert!(
-            ts.light_mode,
-            "Some(true) must override the default — whole-section serialize would otherwise stomp on-disk truth",
-        );
+        for on_disk in [true, false] {
+            let ts = TomlSettings::from_player_settings_with_existing(&ps, Some(on_disk));
+            assert_eq!(ts.light_mode, on_disk);
+        }
     }
 
     fn parametric_settings() -> TomlSettings {

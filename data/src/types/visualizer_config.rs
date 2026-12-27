@@ -1776,24 +1776,75 @@ placement = "nowhere"
         assert_eq!(v, v.clone(), "validated config must be PartialEq-reflexive");
     }
 
-    /// Changed visualizer settings come back from `[visualizer]` as they were
-    /// saved, and saving them again writes the same text.
+    /// Every setting of `[visualizer]`, changed on its own in the file, comes
+    /// back from a load and the save after it as it was changed, with the
+    /// rest as they were. The settings are the frozen copy's, which
+    /// `an_absent_key_never_changes_its_meaning` holds complete.
     #[test]
-    fn changed_visualizer_settings_survive_a_save_and_a_load() {
-        let mut cfg = VisualizerConfig::default();
-        cfg.noise_reduction = 0.42;
-        cfg.waves = true;
-        cfg.monstercat = 0.0;
-        cfg.bars.led_bars = true;
-        cfg.bars.gradient_mode = BarsGradientMode::Static;
-        cfg.lines.point_count = 256;
-        cfg.scope.echo = 0.25;
+    fn every_changed_visualizer_setting_survives_a_load_and_a_save() {
+        use toml::Value;
 
-        let first = toml::to_string(&cfg).expect("serialize VisualizerConfig");
-        let parsed: VisualizerConfig = toml::from_str(&first).expect("parse VisualizerConfig");
-        assert_eq!(parsed, cfg);
-        let second = toml::to_string(&parsed).expect("re-serialize VisualizerConfig");
-        assert_eq!(first, second, "TOML round-trip must be byte-identical");
+        use crate::services::toml_settings_io::tidy_floats;
+
+        /// The path to each setting under `table`.
+        fn settings(table: &toml::Table) -> Vec<Vec<String>> {
+            let mut paths = Vec::new();
+            for (key, value) in table {
+                match value.as_table() {
+                    Some(inner) => paths.extend(settings(inner).into_iter().map(|mut path| {
+                        path.insert(0, key.clone());
+                        path
+                    })),
+                    None => paths.push(vec![key.clone()]),
+                }
+            }
+            paths
+        }
+
+        let words: Vec<&str> = [
+            BarsGradientMode::all_wire_strs(),
+            BarsGradientOrientation::all_wire_strs(),
+            BarsPeakGradientMode::all_wire_strs(),
+            BarsPeakMode::all_wire_strs(),
+            LinesGradientMode::all_wire_strs(),
+            LinesStyle::all_wire_strs(),
+            VisualizerPlacement::all_wire_strs(),
+            PictureVisualizerPlacement::all_wire_strs(),
+            MilkdropPresetSource::all_wire_strs(),
+            MilkdropRenderQuality::all_wire_strs(),
+        ]
+        .concat();
+        let shipped: toml::Table =
+            toml::from_str(include_str!("../services/testdata/absent_visualizer.toml"))
+                .expect("the frozen copy");
+
+        let paths = settings(&shipped);
+        let shipped = Value::Table(shipped);
+
+        for path in paths {
+            // The file with this setting at `other`, and whether it holds.
+            let holds = |other: Value| {
+                let mut file = shipped.clone();
+                let setting = path.iter().fold(&mut file, |table, key| &mut table[key]);
+                *setting = other;
+                let text = toml::to_string(&file).expect("serialize");
+                let loaded: VisualizerConfig = toml::from_str(&text).expect("parse");
+                let saved = Value::try_from(&loaded).expect("serialize");
+                tidy_floats(saved) == tidy_floats(file)
+            };
+            let survives = match path.iter().fold(&shipped, |table, key| &table[key]) {
+                Value::Boolean(on) => holds(Value::Boolean(!on)),
+                Value::Integer(n) => holds(Value::Integer(n + 1)),
+                Value::Float(x) => holds(Value::Float(x + 0.25)),
+                // A word of another setting reads as the default, so only one
+                // of its own comes back.
+                Value::String(was) => words
+                    .iter()
+                    .any(|word| word != was && holds(Value::String((*word).to_owned()))),
+                other => panic!("{path:?}: no way to change {other:?}"),
+            };
+            assert!(survives, "{path:?} is not what the file says");
+        }
     }
 
     /// M3-S8g: a sanitized REAL-shaped `[visualizer]` snapshot — color

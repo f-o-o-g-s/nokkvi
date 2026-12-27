@@ -308,10 +308,8 @@ mod tests {
         };
 
         crate::test_helpers::ConfigFile::hold();
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         seed_builtin_themes().unwrap();
         let config = get_config_path().unwrap();
-        let config_before = std::fs::read_to_string(&config).ok();
         let theme = get_themes_dir().unwrap().join("config-writer-test.toml");
         std::fs::copy(theme.with_file_name("everforest.toml"), &theme).unwrap();
         write_theme_name_to_config("config-writer-test").unwrap();
@@ -356,10 +354,6 @@ mod tests {
             Some(77)
         );
 
-        match config_before {
-            Some(text) => std::fs::write(&config, text).unwrap(),
-            None => std::fs::remove_file(&config).unwrap(),
-        }
         std::fs::remove_file(&theme).unwrap();
     }
 
