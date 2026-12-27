@@ -815,4 +815,62 @@ mod tests {
             "{request}"
         );
     }
+
+    /// Navidrome renews the session's token on every answer, and on a day of
+    /// playing from the Queue this one can be the only answer there is. The
+    /// next request goes out with it; without it the link would come back
+    /// with the token of the login and be turned away once that one ran out
+    /// (48 hours by default).
+    #[test]
+    fn the_token_renewed_on_the_live_link_is_the_sessions_from_then_on() {
+        use nokkvi_data::services::api::{players::PlayersApiService, test_server::ScriptedServer};
+
+        let _slot = own_slot_for_test();
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        runtime.block_on(async {
+            let renewed = ("X-ND-Authorization".to_owned(), "renewed-token".to_owned());
+            let server = ScriptedServer::start_with_headers(vec![renewed], |request| {
+                let answer = match request.path.as_str() {
+                    "/api/events" => "event: refreshResource\ndata: {\"album\":[\"al1\"]}\n\n",
+                    _ => "[]",
+                };
+                (200, answer.to_owned())
+            })
+            .await;
+            let auth_gateway = AuthGateway::new().expect("gateway");
+            auth_gateway
+                .resume_session(
+                    server.base_url.clone(),
+                    "alice".into(),
+                    "live-token".into(),
+                    "u=alice&t=x&s=y".into(),
+                )
+                .await
+                .expect("resume");
+            register(SseConnectionInfo {
+                server_url: server.base_url.clone(),
+                auth_gateway: auth_gateway.clone(),
+            });
+            let mut link = std::pin::pin!(run());
+            let event = tokio::time::timeout(Duration::from_secs(10), link.next()).await;
+            clear();
+            event.expect("a change comes in");
+
+            let players = auth_gateway.build_native_api(PlayersApiService::new).await;
+            let _ = players.expect("signed in").list().await;
+
+            let sent = server.requests();
+            let sent: Vec<_> = sent
+                .iter()
+                .map(|request| (&*request.path, request.header("X-ND-Authorization")))
+                .collect();
+            assert_eq!(
+                sent,
+                [
+                    ("/api/events", Some("Bearer live-token")),
+                    ("/api/player", Some("Bearer renewed-token")),
+                ]
+            );
+        });
+    }
 }
