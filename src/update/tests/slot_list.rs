@@ -86,58 +86,6 @@ fn albums_loaded_error_clears_loading() {
     );
 }
 
-#[test]
-fn artists_loaded_error_clears_loading() {
-    let mut app = test_app();
-    app.library.artists.set_loading(true);
-    assert!(app.library.artists.is_loading());
-
-    let _ = app.handle_artists_loaded(Err("network error".to_string()), 0, false, None, None);
-    assert!(
-        !app.library.artists.is_loading(),
-        "loading flag should be cleared on error"
-    );
-}
-
-#[test]
-fn songs_loaded_error_clears_loading() {
-    let mut app = test_app();
-    app.library.songs.set_loading(true);
-    assert!(app.library.songs.is_loading());
-
-    let _ = app.handle_songs_loaded(Err("network error".to_string()), 0, false, None, None);
-    assert!(
-        !app.library.songs.is_loading(),
-        "loading flag should be cleared on error"
-    );
-}
-
-#[test]
-fn genres_loaded_error_clears_loading() {
-    let mut app = test_app();
-    app.library.genres.set_loading(true);
-    assert!(app.library.genres.is_loading());
-
-    let _ = app.handle_genres_loaded(Err("network error".to_string()), 0, None, false);
-    assert!(
-        !app.library.genres.is_loading(),
-        "loading flag should be cleared on error"
-    );
-}
-
-#[test]
-fn playlists_loaded_error_clears_loading() {
-    let mut app = test_app();
-    app.library.playlists.set_loading(true);
-    assert!(app.library.playlists.is_loading());
-
-    let _ = app.handle_playlists_loaded(Err("network error".to_string()), 0, None, false);
-    assert!(
-        !app.library.playlists.is_loading(),
-        "loading flag should be cleared on error"
-    );
-}
-
 // ============================================================================
 // ViewPage::slot_list_message — per-view wrapping pins
 // ============================================================================

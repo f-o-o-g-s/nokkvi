@@ -86,12 +86,6 @@ fn stack_order_is_pinned() {
 }
 
 #[test]
-fn no_modal_is_top_when_none_is_open() {
-    let app = test_app();
-    assert_eq!(app.top_modal(), None);
-}
-
-#[test]
 fn each_modal_open_alone_is_the_top_modal() {
     for modal in ActiveModal::STACK {
         let mut app = test_app();

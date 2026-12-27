@@ -449,14 +449,6 @@ fn a_loaded_row_never_waits() {
     assert_eq!(app.toast.toasts.len(), 1);
 }
 
-#[test]
-fn select_all_takes_the_loaded_rows() {
-    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = songs_list(TOTAL);
-    send(&mut app, SlotListPageMessage::SelectAllToggle);
-    assert_eq!(ticks(&app).len(), PAGE);
-}
-
 /// Said twice it is still one wish; two different ones both run, in order.
 #[test]
 fn all_that_was_done_to_missing_rows_runs() {

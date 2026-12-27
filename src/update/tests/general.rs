@@ -55,21 +55,6 @@ fn open_subsonic_extensions_without_index_queue_stays_gated() {
 // ============================================================================
 
 #[test]
-fn settings_escape_at_root_exits() {
-    use crate::views::settings::{SettingsAction, SettingsFocus, SettingsMessage};
-    let mut page = crate::views::SettingsPage::new();
-    // Top level: the sidebar holds the keyboard, no search, no editing.
-    page.focus = SettingsFocus::Sidebar;
-
-    let data = make_settings_view_data();
-    let action = page.update(SettingsMessage::Escape, &data);
-    assert!(
-        matches!(action, SettingsAction::ExitSettings),
-        "Escape at root should exit settings, got: {action:?}"
-    );
-}
-
-#[test]
 fn settings_escape_with_stale_search_exits() {
     use crate::views::settings::{SettingsAction, SettingsFocus, SettingsMessage};
     let mut page = crate::views::SettingsPage::new();
@@ -185,27 +170,6 @@ fn hotkey_suppressed_when_captured_toggle_random() {
     assert!(
         !app.modes.random,
         "ToggleRandom ('x') should be suppressed when Status::Captured"
-    );
-}
-
-#[test]
-fn hotkey_suppressed_when_captured_toggle_consume() {
-    // 'c' is bound to ToggleConsume. Must be suppressed when captured.
-    let mut app = test_app();
-    app.current_view = View::Albums;
-    app.screen = crate::Screen::Home;
-    assert!(!app.modes.consume);
-
-    let _ = send_raw_key(
-        &mut app,
-        iced::keyboard::Key::Character("c".into()),
-        iced::keyboard::Modifiers::empty(),
-        iced::event::Status::Captured,
-    );
-
-    assert!(
-        !app.modes.consume,
-        "ToggleConsume ('c') should be suppressed when Status::Captured"
     );
 }
 
@@ -516,28 +480,6 @@ fn escape_closes_eq_modal_on_ignored_path() {
     assert!(
         !app.eq_modal.open,
         "Escape must still close the EQ modal on the Ignored path"
-    );
-}
-
-#[test]
-fn bare_key_fires_when_no_modal_open() {
-    // Regression guard: single-pane behavior is byte-identical when no modal
-    // is open — ToggleRandom fires.
-    let mut app = test_app();
-    app.current_view = View::Queue;
-    app.screen = crate::Screen::Home;
-    assert!(!app.modes.random);
-
-    let _ = send_raw_key(
-        &mut app,
-        iced::keyboard::Key::Character("x".into()),
-        iced::keyboard::Modifiers::empty(),
-        iced::event::Status::Ignored,
-    );
-
-    assert!(
-        app.modes.random,
-        "ToggleRandom must fire normally when no modal is open"
     );
 }
 

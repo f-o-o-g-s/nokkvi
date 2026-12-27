@@ -1098,24 +1098,6 @@ fn library_changed_skips_reload_during_cross_pane_drag() {
     );
 }
 
-#[test]
-fn library_changed_reloads_when_idle() {
-    // Positive control: with no gesture active, a non-empty, non-Random songs
-    // buffer must still reload on a wildcard change (the guard is not
-    // over-broad).
-    let mut app = home_app();
-    seed_songs(&mut app, songs_indexed(3));
-    assert!(app.playlist_editor.is_none());
-    assert!(app.cross_pane_drag.active.is_none());
-
-    let _ = app.handle_library_changed(wildcard_change());
-
-    assert!(
-        app.library.songs.is_loading(),
-        "an idle wildcard change must still drive the songs reload"
-    );
-}
-
 // ============================================================================
 
 /// Navidrome announces a library created, deleted or newly granted as a

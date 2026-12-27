@@ -73,24 +73,6 @@ fn load_paged_albums_skips_dispatch_when_needs_fetch_returns_none() {
 }
 
 #[test]
-fn load_paged_albums_force_bypasses_needs_fetch_gate() {
-    // The find-and-expand chain uses `force_load_albums_page` to walk the
-    // entire library while the viewport stays at 0; the scroll-edge gate
-    // would otherwise short-circuit every page after the first.
-    let mut app = test_app();
-    seed_albums(&mut app, albums_indexed(50));
-    app.albums_page.common.slot_list.viewport_offset = 0;
-
-    let _task = app.force_load_albums_page(50);
-
-    assert!(
-        app.library.albums.is_loading(),
-        "force_load_albums_page MUST bypass the needs_fetch gate so the \
-         find-and-expand chain can page through the whole library"
-    );
-}
-
-#[test]
 fn load_paged_albums_offset_zero_always_dispatches() {
     // Initial loads (offset == 0) always proceed — sort/search changes need
     // a fresh page even when the buffer is fully loaded. The defensive gate

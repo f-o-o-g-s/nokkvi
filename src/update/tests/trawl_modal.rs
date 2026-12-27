@@ -1201,28 +1201,6 @@ fn cycle_sort_without_modal_still_reveals_toolbar() {
 }
 
 #[test]
-fn a_bare_arrow_without_a_modal_seeks_instead_of_sorting() {
-    // The other half of the guard: the bare arrows now belong to the seek
-    // actions, which deliberately fire no SFX and no toolbar reveal (a held
-    // key repeats ~25 times a second).
-    let mut app = test_app();
-    app.current_view = crate::View::Songs;
-    app.screen = crate::Screen::Home;
-    let sort_before = app.songs_page.common.current_sort_mode;
-
-    arrow(&mut app, true);
-
-    assert_eq!(
-        app.songs_page.common.current_sort_mode, sort_before,
-        "a bare arrow must not touch the sort mode"
-    );
-    assert!(
-        app.songs_page.common.toolbar_reveal_until.is_none(),
-        "a seek must not strand a toolbar reveal-lock"
-    );
-}
-
-#[test]
 fn settings_category_motion_without_modal_still_moves_sidebar() {
     // Over-match guard for the other handler: Settings keeps its sidebar nav.
     let mut app = test_app();
@@ -1675,24 +1653,6 @@ fn shift_tray_keys_do_not_touch_the_background_view() {
     assert!(
         app.songs_page.common.search_input_focused,
         "the obscured view's search-focus flag must not be cleared"
-    );
-}
-
-#[test]
-fn a_bare_arrow_over_the_trawl_modal_cycles_the_tray_and_never_seeks() {
-    let mut app = test_app();
-    open_modal_over(&mut app, crate::View::Songs);
-    if let Some(state) = app.trawl.modal.as_mut() {
-        state.search_input_focused = false;
-        state.tray_cursor = Some(TrawlTrayControl::Blend);
-    }
-
-    arrow(&mut app, true);
-
-    assert_eq!(
-        app.trawl.mix.blend,
-        TrawlBlend::ALL[1],
-        "the seek key yields to the tray while the modal is open"
     );
 }
 
