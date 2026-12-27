@@ -10,6 +10,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Enter on an empty playlist or station name no longer breaks the dialog, which in Add to Playlist could overwrite a playlist with the queue.
+- Harbour and Get Info no longer say "0 months ago" for something 30 days old.
+- A short network pause can no longer leave a radio station garbled, with its song titles stuck.
+- Editing a radio station no longer erases its home page on the server.
+
 ### Removed
 
 ## v0.38.0 — 2026-12-26
