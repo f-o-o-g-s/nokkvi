@@ -1145,7 +1145,42 @@ mod settings_and_window {
     use nokkvi_data::types::player_settings::TheaterControls;
 
     use super::home_app;
-    use crate::app_message::{Message, TheaterMessage};
+    use crate::{
+        Nokkvi,
+        app_message::{Message, TheaterMessage},
+        test_session::{WindowAsk, asked_of_the_window},
+    };
+
+    /// Theater Fills the Screen: entering asks the window for its mode, the
+    /// answer makes it fullscreen, and leaving gives the mode back. Off, the
+    /// window is left alone.
+    #[test]
+    fn theater_fills_the_screen_and_gives_the_window_back() {
+        let id = Id::unique();
+        let send = |app: &mut Nokkvi, message| asked_of_the_window(app.update(message));
+        let enter = Message::Theater(TheaterMessage::Toggle);
+        let known = |mode| Message::Theater(TheaterMessage::PriorModeKnown(id, mode));
+        for before in [Mode::Windowed, Mode::Fullscreen] {
+            let mut app = home_app();
+            app.main_window_id = Some(id);
+            app.settings.theater_window_fullscreen = true;
+            assert_eq!(send(&mut app, enter.clone()), [WindowAsk::ItsMode(id)]);
+            assert_eq!(
+                send(&mut app, known(before)),
+                [WindowAsk::ToBe(id, Mode::Fullscreen)]
+            );
+            assert_eq!(
+                send(&mut app, Message::Theater(TheaterMessage::Exit)),
+                [WindowAsk::ToBe(id, before)]
+            );
+        }
+
+        let mut app = home_app();
+        app.main_window_id = Some(id);
+        app.settings.theater_window_fullscreen = false;
+        assert_eq!(send(&mut app, enter), []);
+        assert_eq!(send(&mut app, Message::Theater(TheaterMessage::Exit)), []);
+    }
 
     #[test]
     fn theater_controls_follow_the_setting() {

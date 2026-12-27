@@ -58,7 +58,8 @@
 //!   sign-in or a resume, which start a backend anew) needs
 //!   `ConfigFile::hold()` ahead of the session, and fails without it.
 //! - Out of reach: sound (the server sends no music, so no test opens a sound
-//!   device), focus, clipboard and window actions (left out of the answers),
+//!   device), focus and clipboard (left out of the answers; a window's mode is
+//!   [`asked_of_the_window`]),
 //!   any host but this machine (`utils::http`), and which button sends which
 //!   message (that is the view's).
 
@@ -98,6 +99,39 @@ const PATIENCE: Duration = Duration::from_secs(10);
 ///
 /// Work in the task is started and dropped at its first wait.
 pub(crate) fn ready(task: Task<Message>) -> Vec<Message> {
+    let sent = ready_actions(task).into_iter();
+    sent.filter_map(|action| match action {
+        Action::Output(message) => Some(bare(message)),
+        _ => None,
+    })
+    .collect()
+}
+
+/// What a handler asks of a window.
+#[derive(Debug, PartialEq)]
+pub(crate) enum WindowAsk {
+    /// Which mode it is in.
+    ItsMode(iced::window::Id),
+    /// To be in this mode.
+    ToBe(iced::window::Id, iced::window::Mode),
+}
+
+/// The window modes `task` asks for or sets without waiting for anything, in
+/// order: [`ready`], for a handler that makes the window fullscreen.
+pub(crate) fn asked_of_the_window(task: Task<Message>) -> Vec<WindowAsk> {
+    use iced_runtime::window::Action as Window;
+    let asked = ready_actions(task).into_iter();
+    asked
+        .filter_map(|action| match action {
+            Action::Window(Window::GetMode(id, _)) => Some(WindowAsk::ItsMode(id)),
+            Action::Window(Window::SetMode(id, mode)) => Some(WindowAsk::ToBe(id, mode)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Everything `task` hands to iced without waiting for anything.
+fn ready_actions(task: Task<Message>) -> Vec<Action<Message>> {
     let Some(mut stream) = into_stream(task) else {
         return Vec::new();
     };
@@ -112,23 +146,22 @@ pub(crate) fn ready(task: Task<Message>) -> Vec<Message> {
     let woken = Arc::new(Woken(AtomicBool::new(false)));
     let waker = Waker::from(Arc::clone(&woken));
     let mut cx = Context::from_waker(&waker);
-    let mut messages = Vec::new();
+    let mut actions = Vec::new();
     // Each piece of work gives its turn back once before it starts, and a
     // batch of them stops there: messages further along come at a later look.
     // The bound is for work that would ask for another turn forever.
     for _ in 0..1000 {
         while let Poll::Ready(next) = stream.poll_next_unpin(&mut cx) {
             match next {
-                Some(Action::Output(message)) => messages.push(bare(message)),
-                Some(_) => {}
-                None => return messages,
+                Some(action) => actions.push(action),
+                None => return actions,
             }
         }
         if !woken.0.swap(false, Ordering::Relaxed) {
             break;
         }
     }
-    messages
+    actions
 }
 
 struct Woken(AtomicBool);
