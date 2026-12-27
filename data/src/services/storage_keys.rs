@@ -206,10 +206,11 @@ mod tests {
         assert_eq!(bob.subsonic_credential, "apiKey=k");
 
         let bob = QueueOwner::new("http://b.example", "bob");
-        assert_eq!(
-            api_key::recorded_player_id(&storage, &bob, "u1").expect("read"),
-            Some("p1".to_owned())
-        );
+        // The player is his alone: a record whose user reads as unknown serves
+        // whoever has the name now.
+        let player = |user_id| api_key::recorded_player_id(&storage, &bob, user_id).expect("read");
+        assert_eq!(player("u1"), Some("p1".to_owned()));
+        assert_eq!(player("u2"), None);
         let QueueClaim::Replaced { playlist, .. } =
             claim(&storage, &bob, None, LegacyVerdict::Unknown).expect("claim")
         else {
