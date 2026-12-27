@@ -2,8 +2,14 @@
 //! mutations, and what a [`Session`] asks the server for and keeps on disk.
 
 use iced::widget::image;
+use nokkvi_data::services::radio_art_store::RadioArtStore;
 
-use crate::{app_message::MiniArt, state, test_helpers::test_app, test_session::Session};
+use crate::{
+    app_message::{ArtworkMessage, CustomArtworkOutcome, Message, MiniArt},
+    state,
+    test_helpers::test_app,
+    test_session::Session,
+};
 
 fn handle(bytes: &[u8]) -> image::Handle {
     image::Handle::from_bytes(bytes.to_vec())
@@ -666,4 +672,67 @@ async fn radio_logos_in_flight_are_not_requested_again() {
 
     drop(app);
     let _ = std::fs::remove_file(&db_path);
+}
+
+// ============================================================================
+// What is asked for and what is kept
+// ============================================================================
+
+/// A station started from a key, a media button or a restored session may
+/// never have been on screen in Radios: its logo is asked for at the start.
+#[test]
+fn a_started_station_asks_for_its_large_logo() {
+    for (logo, asked) in [(Some("ra-s1"), true), (None, false)] {
+        let mut session = Session::start();
+        let mut station = station("s1", "Test", logo);
+        station.stream_url = format!("{}/station/s1", session.server.base_url);
+        let sent = session.run(|app| app.start_station(station, "test"));
+        let asks = sent.iter().any(|message| {
+            matches!(message, Message::Artwork(ArtworkMessage::LoadRadioLarge(id)) if id == "s1")
+        });
+        assert_eq!(asks, asked, "{logo:?}: {sent:?}");
+    }
+}
+
+/// The new logo's name comes with the station list.
+#[test]
+fn a_logo_set_by_hand_loads_the_stations_again() {
+    let mut session = Session::start();
+    let station = station("s1", "Test", None);
+    session.run(|app| app.handle_radio_custom_artwork_set(station, CustomArtworkOutcome::Applied));
+    assert_eq!(session.asked("getInternetRadioStations").len(), 1);
+}
+
+/// A station without a logo shows its last stream picture at the next launch,
+/// until the user clears it.
+#[test]
+fn a_stations_stream_picture_is_kept_until_it_is_refreshed_or_reset() {
+    let kept = |session: &Session| {
+        session.ask(async |shell| {
+            let (server, _) = shell.queue().get_server_config().await;
+            let records = RadioArtStore::new(shell.storage().clone()).load_for_server(&server);
+            let kept = records.into_iter().map(|r| (r.station_id, r.bytes));
+            kept.collect::<Vec<_>>()
+        })
+    };
+    for reset in [false, true] {
+        let mut session = signed_in(radio_app_with_cover(None));
+        let url = "http://np.jpg".to_string();
+        let captured = &mut session.app.artwork.radio_icy_captured;
+        captured.insert("s1".into(), url.clone());
+        session.run(|app| {
+            app.handle_radio_icy_art_loaded("s1".into(), url, Some(b"nowplaying".to_vec()))
+        });
+        assert_eq!(kept(&session), [("s1".into(), b"nowplaying".to_vec())]);
+
+        let station = session.app.library.radio_stations[0].clone();
+        session.run(|app| {
+            if reset {
+                app.handle_radio_custom_artwork_reset(station, CustomArtworkOutcome::Applied)
+            } else {
+                app.handle_refresh_radio_station_artwork(station)
+            }
+        });
+        assert_eq!(kept(&session), [], "reset: {reset}");
+    }
 }

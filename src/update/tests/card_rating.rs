@@ -2,7 +2,13 @@
 //! (`Nokkvi::cover_card_song`) and a press on one
 //! (`Nokkvi::handle_rate_from_card`, `card_rating_change`).
 
-use crate::{test_helpers::*, update::components::CardRatingChange, widgets::cover_card::CardSong};
+use crate::{
+    app_message::Message,
+    test_helpers::*,
+    test_session::Session,
+    update::components::CardRatingChange,
+    widgets::{PlayerBarMessage, cover_card::CardSong},
+};
 
 /// A queue of "a" (two stars), "b" and "a" again (four stars: the copies
 /// differ here only so a test can tell which row was read), playing the
@@ -142,4 +148,16 @@ fn a_press_for_a_song_in_no_list_still_rates_it() {
 fn star_zero_rates_nothing() {
     let app = app_playing(2);
     assert_eq!(app.card_rating_change("a", 0), None);
+}
+
+#[test]
+fn a_star_pressed_on_the_card_reaches_the_server() {
+    let mut session = Session::start();
+    session.queue(2, 0);
+    let star = PlayerBarMessage::RateSong("s0".into(), 3);
+    session.send(Message::PlayerBar(star));
+    let rated = session.asked("setRating");
+    assert_eq!(rated.len(), 1);
+    assert_eq!(rated[0].param("id").as_deref(), Some("s0"));
+    assert_eq!(rated[0].param("rating").as_deref(), Some("3"));
 }
