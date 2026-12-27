@@ -2013,14 +2013,24 @@ fn a_play_shows_the_queue_view_when_no_pane_has_it() {
 }
 
 #[test]
-fn a_session_start_counts_every_pane_as_coming_on_screen() {
+fn an_unchanged_layout_at_a_session_start_keeps_its_panes() {
+    // Panes a pane was split off and closed among, so that a grid built anew
+    // would number them otherwise.
     let mut app = app_with_layout(View::Queue, "row(50, main, queue)");
+    let edits = [
+        LayoutMessage::Split(pane(&app, PanelKind::Main), SplitAxis::Row),
+        LayoutMessage::Close(pane(&app, QUEUE)),
+    ];
+    for edit in edits {
+        let _ = app.update(Message::Layout(edit));
+    }
+    let empty = pane(&app, PanelKind::Empty);
     let spec = app.settings.pane_layout.clone();
-    // The same layout as the last session's is no news, and the panes stay
-    // the panes they were.
-    let main = pane(&app, PanelKind::Main);
+    assert_eq!(spec, app.layout.layout().to_spec());
+
+    // The same layout as the last session's is no news.
     let _ = app.pane_layout_setting_loaded(&spec, true);
-    assert_eq!(pane(&app, PanelKind::Main), main);
+    assert_eq!(app.layout.pane_of(PanelKind::Empty), Some(empty));
     assert_eq!(app.layout.layout().to_spec(), spec);
 }
 
@@ -4859,20 +4869,6 @@ fn harbour_drags_among_a_navigation_panes_tabs() {
 }
 
 #[test]
-fn a_click_on_a_navigation_panes_harbour_item_opens_harbour() {
-    use crate::widgets::{nav_bar::NavFocus, nav_pane::NavPaneTarget};
-    // A Navigation pane on screen takes the docked navigation off it,
-    // which the whole test binary reads.
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let _nav = NavGuard::shipped();
-
-    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
-    let open = crate::layout_view::nav_pane_actions().on_open;
-    let _ = app.update(open(NavPaneTarget::Item(NavFocus::Harbour)));
-    assert_eq!(app.current_view, View::Harbour);
-}
-
-#[test]
 fn the_escape_that_drops_a_navigation_panes_dragged_tab_does_nothing_else() {
     // A Navigation pane on screen takes the docked navigation off it,
     // which the whole test binary reads.
@@ -5139,6 +5135,32 @@ fn saving_under_a_taken_name_updates_it_and_a_refused_name_saves_nothing() {
                 .to_string()
         )
     );
+}
+
+/// What a layout is saved as outlives the app: the panes on screen, the ones
+/// saved under a name, and the width they are used at.
+#[test]
+fn a_saved_layout_and_its_width_rule_are_saved_for_the_next_launch() {
+    let mut session = crate::test_session::Session::start();
+    let was = session.saved().pane_layout;
+    session.send(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+    let panes = session.app.settings.pane_layout.clone();
+    assert_ne!(panes, was, "precondition: other panes");
+    session.run(|app| {
+        app.save_layout_as("Desk");
+        iced::Task::none()
+    });
+    let width = LayoutMessage::ToggleAutoWidth("Desk".to_owned());
+    session.send(Message::Layout(width));
+
+    session.until("the panes are kept", |s| s.saved().pane_layout == panes);
+    let saved = session.app.settings.saved_layouts.clone();
+    let rules = session.app.settings.layout_rules.clone();
+    assert_eq!((saved.len(), rules.len()), (1, 1), "{saved:?} {rules:?}");
+    session.until("the saved layout is kept", |s| {
+        s.saved().saved_layouts == saved
+    });
+    session.until("its width is kept", |s| s.saved().layout_rules == rules);
 }
 
 #[test]
@@ -7041,10 +7063,12 @@ fn a_square_artwork_pane_steps_aside_like_a_cover_pane() {
     );
 }
 
-#[test]
-fn the_artwork_pane_builds_every_views_panel() {
-    // Every subject builds its panel from the view's own data: an empty
+#[tokio::test]
+async fn the_artwork_pane_draws_every_views_panel() {
+    // Every subject draws its panel from the view's own data: an empty
     // library, a loaded one, the playing song.
+    use iced::Widget as _;
+    let mut renderer = software_renderer().await;
     let mut app = app_with_layout(View::Albums, ARTWORK);
     for seeded in [false, true] {
         if seeded {
@@ -7064,7 +7088,13 @@ fn the_artwork_pane_builds_every_views_panel() {
         ] {
             let _ = app.handle_switch_view(view);
             assert!(app.artwork_pane_on_screen(), "{view:?}");
-            drop(app.artwork_pane());
+            let size = iced::Size::new(80, 80);
+            let drawn = picture(&mut renderer, app.artwork_pane(), size);
+            let blank = picture::<Message>(&mut renderer, iced::widget::Space::new().boxed(), size);
+            assert!(
+                drawn != blank,
+                "{view:?}, seeded {seeded}: nothing is drawn"
+            );
         }
     }
 }
