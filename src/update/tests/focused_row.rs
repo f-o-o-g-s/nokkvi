@@ -89,6 +89,25 @@ fn the_star_key_stars_the_highlighted_artist() {
     );
 }
 
+/// The love key sends the state its toast names: a song that is not loved is
+/// starred on the server, a loved one unstarred.
+#[test]
+fn the_star_key_tells_the_server_the_new_state() {
+    for (loved, asked, not) in [(false, "star", "unstar"), (true, "unstar", "star")] {
+        let mut session = crate::test_session::Session::start();
+        let mut rows = songs();
+        rows[0].is_starred = loved;
+        session.app.current_view = View::Songs;
+        session.app.library.songs.set_from_vec(rows);
+        let key = Message::Hotkey(crate::app_message::HotkeyMessage::ToggleStar);
+        session.follow(key);
+        let sent = session.asked(asked);
+        assert_eq!(sent.len(), 1, "{asked}: {:?}", session.server.requests());
+        assert_eq!(sent[0].param("id").as_deref(), Some("s0"));
+        assert!(session.asked(not).is_empty(), "{not}");
+    }
+}
+
 #[test]
 fn the_rating_keys_rate_the_highlighted_song() {
     let mut app = test_app();

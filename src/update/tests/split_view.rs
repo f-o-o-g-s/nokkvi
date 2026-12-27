@@ -26,6 +26,35 @@ fn similar_song(id: &str, title: &str) -> Song {
         .expect("minimal Song JSON should deserialize")
 }
 
+/// The library browser opens on its Songs tab: the first time, whatever opens
+/// it asks for the songs.
+#[test]
+fn the_library_browser_loads_its_songs_when_it_opens() {
+    use crate::{
+        app_message::{Message, SplitViewMessage},
+        test_session::{loaded, ready},
+        views::PlaylistsMessage,
+    };
+    let edit = SplitViewMessage::EnterEditMode {
+        playlist_id: "p1".into(),
+        playlist_name: "P".into(),
+        playlist_comment: String::new(),
+        playlist_public: false,
+    };
+    for opens in [
+        Message::SplitView(SplitViewMessage::ToggleBrowsingPanel),
+        Message::SplitView(edit),
+        Message::Playlists(PlaylistsMessage::NewPlaylistInEditor),
+    ] {
+        let mut app = home_app();
+        app.current_view = View::Queue;
+        let sent = ready(app.update(opens.clone()));
+        let panel = app.browsing_panel.as_ref().expect("an open browser");
+        assert_eq!(panel.active_view, BrowsingView::Songs);
+        assert!(loaded(&sent).contains(&View::Songs), "{opens:?}: {sent:?}");
+    }
+}
+
 // ============================================================================
 // current_target_view() — the shared pane-aware resolver (I10/I11/I12)
 // ============================================================================
