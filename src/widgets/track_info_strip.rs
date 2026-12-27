@@ -831,6 +831,69 @@ mod tests {
         theme::set_strip_in_pane(was.3);
     }
 
+    const A_SONG: TrackInfoStripData<'static> = TrackInfoStripData {
+        title: "A Song",
+        artist: "An Artist",
+        album: "An Album",
+        format_suffix: "",
+        sample_rate: 0,
+        bit_perfect_status: BitPerfectStatus::Off,
+        bit_perfect_holder: None,
+        bitrate: 0,
+        radio_name: None,
+        radio_url: None,
+        icy_artist: None,
+        icy_title: None,
+    };
+
+    /// Each field of its own, or one line: every value stands behind its own
+    /// label.
+    #[tokio::test]
+    async fn the_strip_calls_each_field_by_its_name() {
+        use crate::{
+            test_helpers::{mount, software_renderer},
+            views::header_row::shown::texts,
+            widgets::marquee_text::titles,
+        };
+
+        let renderer = software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let was = (
+            theme::strip_merged_mode(),
+            theme::strip_show_labels(),
+            [
+                theme::strip_show_title(),
+                theme::strip_show_artist(),
+                theme::strip_show_album(),
+            ],
+        );
+        let show = |[title, artist, album]: [bool; 3]| {
+            theme::set_strip_show_title(title);
+            theme::set_strip_show_artist(artist);
+            theme::set_strip_show_album(album);
+        };
+        show([true; 3]);
+        theme::set_strip_show_labels(true);
+        let [columns, one_line] = [false, true].map(|merged| {
+            theme::set_strip_merged_mode(merged);
+            let labels = texts(track_info_strip(&A_SONG, Some(())), 900.0, 24.0, &renderer);
+            let labels: Vec<_> = labels.into_iter().map(|(label, _)| label).collect();
+            let mut strip = track_info_strip(&A_SONG, Some(()));
+            let values = titles(&mount(&renderer, &mut strip, iced::Size::new(900.0, 24.0)));
+            (labels, values)
+        });
+        theme::set_strip_merged_mode(was.0);
+        theme::set_strip_show_labels(was.1);
+        show(was.2);
+
+        assert_eq!(columns.0, ["title:", "artist:", "album:"]);
+        assert_eq!(columns.1, [A_SONG.title, A_SONG.artist, A_SONG.album]);
+        let line = one_line.1.concat();
+        let words = ["title: A Song", "artist: An Artist", "album: An Album"];
+        let places = words.map(|field| line.find(field));
+        assert!(places[0].is_some() && places.is_sorted(), "{line}");
+    }
+
     /// Each field of its own, or one line: a click on the song runs the
     /// Click Action.
     #[tokio::test]
@@ -839,23 +902,9 @@ mod tests {
         let _guard = theme::THEME_MODE_LOCK.lock();
         let was = (theme::strip_merged_mode(), theme::strip_show_title());
         theme::set_strip_show_title(true);
-        let data = TrackInfoStripData {
-            title: "A Song",
-            artist: "An Artist",
-            album: "An Album",
-            format_suffix: "",
-            sample_rate: 0,
-            bit_perfect_status: BitPerfectStatus::Off,
-            bit_perfect_holder: None,
-            bitrate: 0,
-            radio_name: None,
-            radio_url: None,
-            icy_artist: None,
-            icy_title: None,
-        };
         let clicked = [false, true].map(|merged| {
             theme::set_strip_merged_mode(merged);
-            let strip = track_info_strip(&data, Some("clicked"));
+            let strip = track_info_strip(&A_SONG, Some("clicked"));
             let mut hand = crate::test_helpers::Hand::new(&renderer, strip, (900.0, 24.0));
             hand.across(None).first().copied()
         });

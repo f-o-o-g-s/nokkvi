@@ -3633,6 +3633,26 @@ mod tests {
     /// A floating drag-preview ghost deliberately keeps the BOLD loud-fill look
     /// (not the quiet in-list border-only selection ring), so the dragged row
     /// shouts over whatever content it floats above.
+    /// The centre row wears the ring while nothing says otherwise: not beside
+    /// several ticked rows, nor while Ctrl or Shift is ticking them.
+    #[test]
+    fn the_centre_row_is_not_ringed_beside_ticked_rows() {
+        let is_ringed = |ticked: &[usize], modifiers| {
+            let mut sl = SlotListView::new();
+            sl.selected_indices.extend(ticked);
+            let config = SlotListConfig {
+                modifiers,
+                ..five_slot_config()
+            };
+            let row = RowChrome::new(&config, 80.0).context(&sl, &config, 2, |_| true);
+            row.is_center
+        };
+        assert!(is_ringed(&[], Modifiers::default()));
+        assert!(!is_ringed(&[0, 1], Modifiers::default()));
+        assert!(!is_ringed(&[], Modifiers::CTRL));
+        assert!(!is_ringed(&[], Modifiers::SHIFT));
+    }
+
     #[test]
     fn drag_preview_keeps_bold_fill() {
         // Reads the live accent more than once; the theme lock keeps a

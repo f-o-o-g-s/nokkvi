@@ -1769,6 +1769,48 @@ mod tests {
         assert_eq!(drawn_slot_height(0.0, 0.5), LINE_HEIGHT * 0.5);
     }
 
+    /// The line being sung wears the accent; the ones around it do not.
+    #[tokio::test]
+    async fn only_the_sung_line_wears_the_accent() {
+        use iced::advanced::renderer::Headless;
+
+        let mut renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let lines = ["above", "sung", "below"].map(|text| LrcLine {
+            time_ms: 0,
+            text: text.into(),
+            words: vec![],
+        });
+        let align = LyricsAlignment::Center;
+        let (paragraphs, slot_h) = shape_lines(&lines, 200.0, None, 1.0, 1, align);
+        let bounds = Rectangle::with_size(Size::new(200.0, 3.0 * slot_h));
+        renderer.reset(bounds);
+        draw_column(
+            &mut renderer,
+            &paragraphs,
+            bounds,
+            slot_h,
+            1.0,
+            1.0,
+            Some(1),
+            true,
+            Color::from_rgb(1.0, 0.0, 0.0),
+            Color::from_rgb(0.0, 0.0, 1.0),
+            1.0,
+            align,
+            falloff_steps(LyricsOtherLines::Normal),
+            None,
+        );
+        let size = Size::new(200, bounds.height as u32);
+        let shot = renderer.screenshot(size, 1.0, Color::BLACK);
+        let accented: Vec<bool> = shot
+            .chunks(4 * 200 * slot_h as usize)
+            .take(3)
+            .map(|line| line.chunks(4).any(|px| px[0] > 200 && px[2] < 50))
+            .collect();
+        assert_eq!(accented, [false, true, false]);
+    }
+
     #[test]
     fn doc_hash_distinguishes_lines() {
         let a = [LrcLine {

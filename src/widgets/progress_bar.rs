@@ -943,40 +943,39 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for ProgressBar<'_, 
         translation: Vector,
         _window: Size,
     ) -> Vec<iced::advanced::overlay::Element<'b, Message, Theme, iced::Renderer>> {
-        let state = tree.state.downcast_ref::<State>();
-        // The dragged time while dragging; the hovered time for the
-        // handle-less styles.
-        let shown = if state.is_dragging {
+        self.tooltip(tree.state.downcast_ref(), layout.bounds() + translation)
+            .map(|tooltip| iced::advanced::overlay::Element::new(Box::new(tooltip)))
+            .into_iter()
+            .collect()
+    }
+}
+
+impl<Message> ProgressBar<'_, Message> {
+    /// The time over the bar at `bounds` (window coordinates): the dragged one
+    /// while dragging, the hovered one for the handle-less styles.
+    fn tooltip(&self, state: &State, bounds: Rectangle) -> Option<TooltipOverlay> {
+        let fraction = if state.is_dragging {
             Some(state.drag_progress)
         } else if self.interactive && !self.style.has_grab_handle() {
             state.hover
         } else {
             None
-        };
-        let Some(fraction) = shown else {
-            return Vec::new();
-        };
+        }?;
 
-        let bounds = layout.bounds();
         let track = self.track(&state.caps, bounds);
         let center_x = if self.style.has_grab_handle() {
             track.x + fraction * (track.width - HANDLE_SIZE) + HANDLE_SIZE / 2.0
         } else {
             track.x + fraction * track.width
         };
-
-        vec![iced::advanced::overlay::Element::new(Box::new(
-            TooltipOverlay::new(
-                center_x + translation.x,
-                bounds.y + translation.y,
-                fraction,
-                self.duration,
-            ),
-        ))]
+        Some(TooltipOverlay::new(
+            center_x,
+            bounds.y,
+            fraction,
+            self.duration,
+        ))
     }
-}
 
-impl<Message> ProgressBar<'_, Message> {
     /// Classic: the 6 px track, its fill, and the 14 px handle.
     fn draw_classic(&self, renderer: &mut iced::Renderer, track: Rectangle, progress: f32) {
         use iced::advanced::Renderer;
@@ -1453,6 +1452,14 @@ impl TooltipOverlay {
             duration,
         }
     }
+
+    /// The time being seeked to, as `m:ss`.
+    fn time_text(&self) -> String {
+        let seek_time = self.drag_progress * self.duration;
+        let seek_minutes = (seek_time / 60.0) as u32;
+        let seek_seconds = (seek_time % 60.0) as u32;
+        format!("{seek_minutes}:{seek_seconds:02}")
+    }
 }
 
 impl<Message> iced::advanced::overlay::Overlay<Message, Theme, iced::Renderer> for TooltipOverlay {
@@ -1473,11 +1480,7 @@ impl<Message> iced::advanced::overlay::Overlay<Message, Theme, iced::Renderer> f
         let tooltip_x = bounds.x;
         let tooltip_y = bounds.y;
 
-        // Calculate the time being seeked to
-        let seek_time = self.drag_progress * self.duration;
-        let seek_minutes = (seek_time / 60.0) as u32;
-        let seek_seconds = (seek_time % 60.0) as u32;
-        let time_text = format!("{seek_minutes}:{seek_seconds:02}");
+        let time_text = self.time_text();
 
         use crate::theme;
         let tooltip_bg = theme::bg0_hard();
@@ -1630,6 +1633,41 @@ mod tests {
             width,
             height: 20.0,
         }
+    }
+
+    /// The pointer three quarters along a song of 3:20 reads 2:30, over the
+    /// place it points at. A bar with a handle shows a time while it is
+    /// dragged only.
+    #[tokio::test]
+    async fn the_tooltip_names_the_time_under_the_pointer() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let room = Size::new(400.0, 20.0);
+        let tooltip = |style| {
+            let mut bar = bar(200.0, style);
+            let mut tree = widget::Tree::new::<(), Theme, iced::Renderer>(&bar);
+            let limits = layout::Limits::new(Size::ZERO, room);
+            Widget::<(), Theme, iced::Renderer>::layout(&mut bar, &mut tree, &renderer, &limits);
+            let position = Point::new(300.0, 10.0);
+            let laid_out = Layout::new(tree.size);
+            crate::test_helpers::answer(|shell| {
+                bar.update(
+                    &mut tree,
+                    &Event::Mouse(mouse::Event::CursorMoved { position }),
+                    laid_out,
+                    mouse::Cursor::Available(position),
+                    &renderer,
+                    shell,
+                    &Rectangle::with_size(room),
+                );
+            });
+            bar.tooltip(tree.state.downcast_ref(), Rectangle::with_size(room))
+                .map(|tooltip| (tooltip.time_text(), tooltip.bounds.center_x()))
+        };
+        assert_eq!(
+            tooltip(SeekbarStyle::Line),
+            Some(("2:30".to_string(), 300.0))
+        );
+        assert_eq!(tooltip(SeekbarStyle::Classic), None);
     }
 
     /// The handle-less styles seek across the FULL width — the edges map to

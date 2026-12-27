@@ -1375,6 +1375,14 @@ mod tests {
         assert_eq!(state.select_all_state(0), SelectAllState::None);
     }
 
+    /// Rows ticked before a search that finds nothing are still ticked.
+    #[test]
+    fn select_all_is_not_ticked_over_an_empty_list() {
+        let mut state = SlotListPageState::default();
+        state.handle_selection_toggle(2, 10);
+        assert_eq!(state.select_all_state(0), SelectAllState::None);
+    }
+
     #[test]
     fn select_all_state_partial_is_some() {
         let mut state = SlotListPageState::default();

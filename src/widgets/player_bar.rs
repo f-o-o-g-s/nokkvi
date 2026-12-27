@@ -3072,6 +3072,37 @@ mod section_width_tests {
         assert_eq!(transport_section_width(), 128.0);
     }
 
+    /// The widths the fold sums count are the ones the buttons are drawn at.
+    #[tokio::test]
+    async fn the_buttons_are_drawn_as_wide_as_the_sums_count() {
+        use iced::{Element, Size};
+
+        use super::{
+            PlayerBarMessage, inline_mode_button, inline_modes, mode_descriptor_tests::sample_data,
+            player_control_button,
+        };
+        use crate::theme;
+
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let width = |button: Element<'_, PlayerBarMessage>| {
+            crate::test_helpers::laid_out(&renderer, button, Size::new(200.0, 72.0)).width
+        };
+        let play = player_control_button(
+            "assets/icons/play.svg",
+            PlayerBarMessage::Play,
+            theme::fg0(),
+            false,
+        );
+        assert_eq!(width(play), TRANSPORT_SIZE);
+        let mut data = sample_data();
+        data.sound_effects_enabled = true;
+        let modes: Vec<_> = inline_modes(&data)
+            .map(|mode| width(inline_mode_button(mode)))
+            .collect();
+        assert_eq!(modes, [mode_button_width(); 10]);
+    }
+
     #[test]
     fn mode_width_tracks_inline_count_and_kebab() {
         let mode_btn_w = mode_button_width();

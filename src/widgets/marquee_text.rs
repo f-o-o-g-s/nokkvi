@@ -136,6 +136,18 @@ pub(crate) fn loops_started(tree: &widget::Tree) -> Vec<Instant> {
         .collect()
 }
 
+/// The texts of the marquees under `tree`, in their order.
+#[cfg(test)]
+pub(crate) fn titles(tree: &widget::Tree) -> Vec<String> {
+    let own = (tree.tag == widget::tree::Tag::of::<State>()).then(|| {
+        let state = tree.state.downcast_ref::<State>();
+        state.constrained.content().to_string()
+    });
+    own.into_iter()
+        .chain(tree.children.iter().flat_map(titles))
+        .collect()
+}
+
 /// Simple FNV-1a hash for content change detection.
 fn hash_content(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
