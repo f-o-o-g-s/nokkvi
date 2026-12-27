@@ -1257,7 +1257,6 @@ look_switches! {
 /// neighbour's value goes unseen while the two agree.
 #[test]
 fn each_look_switch_loads_its_own_value() {
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let shipped = nokkvi_data::services::settings_tables::shipped_live_settings;
     let mut app = test_app();
     for on in [true, false] {
@@ -1272,7 +1271,6 @@ fn each_look_switch_loads_its_own_value() {
             }
         }
     }
-    let _ = app.handle_player_settings_loaded(shipped());
 }
 
 /// Both ways to change it write the file, or the next start is in the other

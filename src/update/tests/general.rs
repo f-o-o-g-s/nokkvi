@@ -575,10 +575,8 @@ fn picker_nav_key_passes_through_when_picker_open() {
 #[test]
 fn toggle_light_mode_flips_the_theme() {
     crate::test_helpers::ConfigFile::hold();
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    // Ensure a known baseline (atomic is global, so set it explicitly)
-    crate::theme::set_light_mode(false);
     let mut app = test_app();
+    crate::theme::set_light_mode(false);
 
     let _ = app.update(crate::app_message::Message::ToggleLightMode);
 
@@ -588,12 +586,6 @@ fn toggle_light_mode_flips_the_theme() {
         crate::theme::is_light_mode(),
         "ToggleLightMode should flip the in-memory theme atomic from false to true"
     );
-
-    // Toggle back so neither the global atomic nor the on-disk
-    // `settings.light_mode` key is left at true for later tests — the
-    // player-settings-loaded handler re-reads that file into the atomic at
-    // arbitrary points in the run.
-    let _ = app.update(crate::app_message::Message::ToggleLightMode);
 }
 
 #[test]
