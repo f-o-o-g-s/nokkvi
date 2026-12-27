@@ -374,6 +374,31 @@ mod tests {
         assert!(elsewhere.join().is_err(), "the write went through");
     }
 
+    /// What a test saves goes with it: a setting left in config.toml failed
+    /// whichever tests came after.
+    #[test]
+    fn a_test_leaves_config_toml_as_it_found_it() {
+        let another_test = std::thread::spawn(|| {
+            crate::test_helpers::ConfigFile::hold();
+            ConfigKey::app_scalar("left.behind".to_string())
+                .write(&SettingValue::Bool(true), None)
+                .expect("saved");
+            let path = nokkvi_data::utils::paths::get_config_path().expect("a path");
+            std::fs::read_to_string(path).expect("the file")
+        });
+        assert!(
+            another_test
+                .join()
+                .expect("saves")
+                .contains("behind = true")
+        );
+
+        crate::test_helpers::ConfigFile::hold();
+        let path = nokkvi_data::utils::paths::get_config_path().expect("a path");
+        let now = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(!now.contains("behind"), "{now}");
+    }
+
     /// Caller discipline guard — every config-write must funnel through the
     /// typed `ConfigKey` API (`ConfigKey::app_scalar(...).write(...)`,
     /// `ConfigKey::theme_scalar(...).write(...)`, or

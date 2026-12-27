@@ -63,15 +63,40 @@ pub(crate) fn test_db_path(prefix: &str) -> std::path::PathBuf {
 /// `config_writer` panics if it does not. A test that does not hold it runs
 /// on a first run's settings, not on what another one has in the file.
 ///
+/// The file goes back to what it was as the test ends, passed or failed: one
+/// that leaves the player's style changed failed five others, in whichever
+/// order put them after it.
+///
 /// Take `sse_slot_guard` before either: two tests that take the two in
 /// opposite orders wait forever.
-pub(crate) struct ConfigFile;
+pub(crate) struct ConfigFile {
+    path: std::path::PathBuf,
+    /// The file as this test found it; `None` where there was none.
+    found: Option<Vec<u8>>,
+    /// Let go once `drop` has put the file back.
+    _lock: parking_lot::MutexGuard<'static, ()>,
+}
 
 thread_local! {
     /// This test's hold on [`ConfigFile`], let go as its thread ends: after
     /// the runtime and the app, whose last saves it covers.
-    static CONFIG_FILE: std::cell::RefCell<Option<parking_lot::MutexGuard<'static, ()>>> =
+    static CONFIG_FILE: std::cell::RefCell<Option<ConfigFile>> =
         const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for ConfigFile {
+    fn drop(&mut self) {
+        let put_back = match &self.found {
+            Some(found) => std::fs::write(&self.path, found),
+            None => std::fs::remove_file(&self.path),
+        };
+        // Nothing to remove where the test wrote nothing.
+        if let Err(e) = put_back
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("config.toml not put back: {e}");
+        }
+    }
 }
 
 impl ConfigFile {
@@ -80,7 +105,15 @@ impl ConfigFile {
     pub(crate) fn hold() {
         static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         CONFIG_FILE.with_borrow_mut(|held| {
-            held.get_or_insert_with(|| LOCK.lock());
+            held.get_or_insert_with(|| {
+                let lock = LOCK.lock();
+                let path = nokkvi_data::utils::paths::get_config_path().expect("the test's dirs");
+                Self {
+                    found: std::fs::read(&path).ok(),
+                    path,
+                    _lock: lock,
+                }
+            });
         });
     }
 
