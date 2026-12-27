@@ -218,7 +218,31 @@ impl GenresPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::genres::GenresColumn;
+    use crate::{
+        test_helpers::{albums_indexed, genres_indexed},
+        views::genres::GenresColumn,
+    };
+
+    /// The heart on an album under an open genre loves or unloves the album; a
+    /// genre has none.
+    #[test]
+    fn a_click_on_an_albums_heart_under_a_genre_loves_or_unloves_it() {
+        let genres = genres_indexed(2);
+        let mut albums = albums_indexed(2);
+        albums[1].is_starred = true;
+        let ids: Vec<_> = albums.iter().map(|album| album.id.clone()).collect();
+        let mut page = GenresPage::default();
+        page.expansion
+            .set_children(genres[0].id.clone(), albums, &genres, &mut page.common);
+        // Rows: the genre, its two albums, the second genre.
+        let mut sent = |row| {
+            let heart = GenresMessage::ClickToggleStar(row);
+            format!("{:?}", page.update(heart, 2, &genres).1)
+        };
+        assert_eq!(sent(0), "None");
+        assert_eq!(sent(1), format!("ToggleStar({:?}, Album, true)", ids[0]));
+        assert_eq!(sent(2), format!("ToggleStar({:?}, Album, false)", ids[1]));
+    }
 
     #[test]
     fn toggle_column_visible_flips_thumbnail_and_emits_action() {

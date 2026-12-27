@@ -1133,6 +1133,18 @@ mod tests {
         );
     }
 
+    /// A biography of blanks opens no box, and the fetched one stands in.
+    #[test]
+    fn a_biography_of_blanks_is_none() {
+        let artist = row(Some(" \n\t"), None);
+        assert_eq!(pill_bio_and_link(&artist, None), (None, None));
+        let info = fetched(Some("fetched bio"), None);
+        assert_eq!(
+            pill_bio_and_link(&artist, Some(&info)),
+            (Some("fetched bio"), None)
+        );
+    }
+
     /// The link is handed to `xdg-open`, so only a web link is offered.
     #[test]
     fn only_a_web_link_is_offered() {

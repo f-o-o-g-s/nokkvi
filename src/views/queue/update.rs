@@ -656,6 +656,22 @@ mod tests {
         );
     }
 
+    /// In, out and in again: the first visit's dwell ends while the pointer is
+    /// back over the strip, and opens nothing before the second one's does.
+    #[test]
+    fn playlist_strip_coming_back_starts_a_new_dwell() {
+        let mut page = QueuePage::default();
+        let songs: Vec<QueueSongUIViewData> = Vec::new();
+        let _ = page.update(QueueMessage::PlaylistStripHoverEnter(IDENTITY), &songs);
+        let first = page.playlist_strip_hover_gen;
+        let _ = page.update(QueueMessage::PlaylistStripHoverExit(IDENTITY), &songs);
+        let _ = page.update(QueueMessage::PlaylistStripHoverEnter(IDENTITY), &songs);
+        let _ = page.update(QueueMessage::PlaylistStripHoverSettled(first), &songs);
+        assert!(!page.playlist_strip_expanded, "opened by the old dwell");
+        settle(&mut page, &songs);
+        assert!(page.playlist_strip_expanded, "its own dwell opens it");
+    }
+
     #[test]
     fn collapse_playlist_strip_drops_pending_timers() {
         let mut page = QueuePage::default();

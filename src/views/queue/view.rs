@@ -1558,6 +1558,18 @@ mod tests {
     }
 
     #[test]
+    fn the_playing_playlists_time_reads_in_hours_and_minutes() {
+        for (secs, reads) in [
+            (17_580.0, "4h 53m"),
+            (7_200.0, "2h 0m"),
+            (3_599.0, "1h 0m"),
+            (2_820.0, "47m"),
+        ] {
+            assert_eq!(super::format_strip_duration(secs), reads, "{secs} s");
+        }
+    }
+
+    #[test]
     fn whitespace_only_comment_collapses_to_meta_only() {
         // Whitespace-only comments are indistinguishable from empty to a reader,
         // so they collapse identically — the emptiness decision trims first.

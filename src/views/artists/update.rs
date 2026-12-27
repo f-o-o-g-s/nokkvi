@@ -357,7 +357,37 @@ impl ArtistsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::artists::ArtistsColumn;
+    use crate::{
+        test_helpers::{albums_indexed, artists_indexed},
+        views::artists::ArtistsColumn,
+    };
+
+    /// With an artist open, its own row's heart and stars are the artist's and
+    /// the rows under it are albums.
+    #[test]
+    fn a_click_on_a_heart_or_stars_says_whether_the_row_is_an_artist_or_an_album() {
+        let mut artists = artists_indexed(2);
+        artists[0].is_starred = true;
+        artists[0].rating = Some(4);
+        let mut albums = albums_indexed(2);
+        albums[1].is_starred = true;
+        albums[1].rating = Some(4);
+        let (artist, album) = (artists[0].id.clone(), albums[1].id.clone());
+        let mut page = ArtistsPage::default();
+        let rows = albums.into_iter().map(DiscographyRow::Album).collect();
+        page.expansion
+            .set_children(artist.clone(), rows, &artists, &mut page.common);
+        let mut sent = |message| format!("{:?}", page.update(message, 2, &artists).1);
+        let heart = ArtistsMessage::ClickToggleStar;
+        let stars = ArtistsMessage::ClickSetRating;
+        // Rows: the artist, its two albums, the second artist.
+        for (row, id, kind) in [(0, &artist, "Artist"), (2, &album, "Album")] {
+            let loved = format!("ToggleStar({id:?}, {kind}, false)");
+            assert_eq!(sent(heart(row)), loved);
+            let rated = format!("SetRating({id:?}, {kind}, 3)");
+            assert_eq!(sent(stars(row, 4)), rated);
+        }
+    }
 
     #[test]
     fn toggle_column_visible_flips_state_and_emits_action() {

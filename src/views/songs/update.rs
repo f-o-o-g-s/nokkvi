@@ -244,7 +244,7 @@ impl SongsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::songs::SongsColumn;
+    use crate::{test_helpers::songs_indexed, views::songs::SongsColumn};
 
     #[test]
     fn songs_toggle_column_visible_flips_state_and_emits_action() {
@@ -270,6 +270,23 @@ mod tests {
             action,
             SongsAction::ColumnVisibilityChanged(SongsColumn::Genre, true)
         ));
+    }
+
+    /// A row's heart loves or unloves its song, and the last star lit takes
+    /// one star off.
+    #[test]
+    fn a_click_on_a_rows_heart_or_stars_goes_from_what_the_song_has() {
+        let mut songs = songs_indexed(2);
+        songs[1].is_starred = true;
+        songs[1].rating = Some(4);
+        let id = songs[1].id.clone();
+        let mut page = SongsPage::default();
+        let mut sent = |message| format!("{:?}", page.update(message, &songs).1);
+        let heart = SongsMessage::ClickToggleStar;
+        let stars = SongsMessage::ClickSetRating;
+        assert_eq!(sent(heart(1)), format!("ToggleStar({id:?}, false)"));
+        assert_eq!(sent(stars(1, 4)), format!("SetRating({id:?}, 3)"));
+        assert_eq!(sent(stars(1, 5)), format!("SetRating({id:?}, 5)"));
     }
 
     #[test]

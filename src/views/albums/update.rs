@@ -239,7 +239,36 @@ impl AlbumsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::albums::AlbumsColumn;
+    use crate::{
+        test_helpers::{albums_indexed, songs_indexed},
+        views::albums::AlbumsColumn,
+    };
+
+    /// With an album open, its own row's heart and stars are the album's and
+    /// the rows under it are songs.
+    #[test]
+    fn a_click_on_a_heart_or_stars_says_whether_the_row_is_an_album_or_a_song() {
+        let mut albums = albums_indexed(2);
+        albums[0].is_starred = true;
+        albums[0].rating = Some(4);
+        let mut songs = songs_indexed(2);
+        songs[1].is_starred = true;
+        songs[1].rating = Some(4);
+        let (album, song) = (albums[0].id.clone(), songs[1].id.clone());
+        let mut page = AlbumsPage::default();
+        page.expansion
+            .set_children(album.clone(), songs, &albums, &mut page.common);
+        let mut sent = |message| format!("{:?}", page.update(message, 2, &albums).1);
+        let heart = AlbumsMessage::ClickToggleStar;
+        let stars = AlbumsMessage::ClickSetRating;
+        // Rows: the album, its two songs, the second album.
+        for (row, id, kind) in [(0, &album, "Album"), (2, &song, "Song")] {
+            let loved = format!("ToggleStar({id:?}, {kind}, false)");
+            assert_eq!(sent(heart(row)), loved);
+            let rated = format!("SetRating({id:?}, {kind}, 3)");
+            assert_eq!(sent(stars(row, 4)), rated);
+        }
+    }
 
     #[test]
     fn center_on_playing_translates_to_action() {
