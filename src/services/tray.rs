@@ -152,7 +152,7 @@ impl Tray for NokkviTray {
         Status::Active
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         self.emit(TrayEvent::Activate);
     }
 
@@ -160,7 +160,7 @@ impl Tray for NokkviTray {
         vec![
             StandardItem {
                 label: "Show / Hide".to_string(),
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::Activate)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::Activate)),
                 ..Default::default()
             }
             .into(),
@@ -171,19 +171,19 @@ impl Tray for NokkviTray {
                 } else {
                     "Play".to_string()
                 },
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::PlayPause)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::PlayPause)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: "Next".to_string(),
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::Next)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::Next)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: "Previous".to_string(),
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::Previous)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::Previous)),
                 ..Default::default()
             }
             .into(),
@@ -191,14 +191,14 @@ impl Tray for NokkviTray {
             CheckmarkItem {
                 label: "Private Mode".to_string(),
                 checked: self.private_mode,
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::TogglePrivateMode)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::TogglePrivateMode)),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
             StandardItem {
                 label: "Quit".to_string(),
-                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::Quit)),
+                activate: Box::new(|t: &mut Self, _xdg_token| t.emit(TrayEvent::Quit)),
                 ..Default::default()
             }
             .into(),

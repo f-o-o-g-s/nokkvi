@@ -504,7 +504,9 @@ fn newest_per_slot(pending: Vec<Content>) -> Vec<Content> {
 /// it, or gave no answer in time.
 fn connection_survives(error: &zbus::Error) -> bool {
     match error {
-        zbus::Error::MethodError(..) => true,
+        // zbus gives an answer with a standard D-Bus error name as `FDO`, one with
+        // the daemon's own name as `MethodError`.
+        zbus::Error::MethodError(..) | zbus::Error::FDO(_) => true,
         zbus::Error::InputOutput(e) => e.kind() == std::io::ErrorKind::TimedOut,
         _ => false,
     }
@@ -519,7 +521,7 @@ struct Bus {
 
 impl Bus {
     async fn connect() -> zbus::Result<Self> {
-        let connection = zbus::connection::Builder::session()?
+        let connection = zbus::connection::Builder::session()
             .method_timeout(BUS_TIMEOUT)
             .build()
             .await?;
@@ -872,10 +874,13 @@ mod tests {
     fn hints_are_a_dict_of_variants_with_the_specs_names() {
         use std::collections::HashMap;
 
-        use zbus::zvariant::{LE, OwnedValue, serialized::Context, to_bytes};
+        use zbus::{
+            OwnedVariant,
+            wire::{LE, serialized::Context, to_bytes},
+        };
 
-        let context = Context::new_dbus(LE, 0);
-        let read = |hints: &Hints<'_>| -> HashMap<String, OwnedValue> {
+        let context = Context::new(LE, 0);
+        let read = |hints: &Hints<'_>| -> HashMap<String, OwnedVariant> {
             let bytes = to_bytes(context, hints).unwrap();
             bytes.deserialize().unwrap().0
         };
@@ -1004,6 +1009,23 @@ mod tests {
         assert!(connection_survives(&io(ErrorKind::TimedOut)));
         assert!(!connection_survives(&io(ErrorKind::BrokenPipe)));
         assert!(!connection_survives(&zbus::Error::InvalidReply));
+
+        // The daemon's answer as it comes off the wire: zbus sorts an error
+        // with one of the standard names apart from one with its own.
+        let call = zbus::Message::method_call("/org/freedesktop/Notifications", "Notify")
+            .destination(DAEMON_NAME)
+            .build(&())
+            .unwrap();
+        for name in [
+            "org.freedesktop.DBus.Error.UnknownMethod",
+            "org.freedesktop.Notifications.Error.ExcessNotificationGeneration",
+        ] {
+            let answer = zbus::Message::error(&call.header(), name)
+                .build(&"no")
+                .unwrap();
+            let error = zbus::Error::from(answer);
+            assert!(connection_survives(&error), "{name}: {error:?}");
+        }
     }
 
     #[test]

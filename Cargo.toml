@@ -123,7 +123,11 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # Pinned to iced-rs/iced master @ a8231fd9 (2026-10-07), on the 0.15 widget API
 # (generic `impl Widget` content, layout kept in the widget tree, self-laid-out
 # overlays) and wgpu 30.
-iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", features = ["tokio", "image-without-codecs", "svg", "advanced", "canvas", "wgpu", "sipper", "fira-sans", "advanced-shaping"] }
+# iced's own defaults, minus `linux-theme-detection`: nokkvi draws its own
+# themes and never asks for the system's, and that feature's crate (`mundy`)
+# still needs zbus 5, which has RUSTSEC-2026-0724. When bumping iced, compare
+# this list with its `default` features.
+iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "wayland-dlopen", "wayland-decorations", "tokio", "image-without-codecs", "svg", "advanced", "canvas", "sipper", "fira-sans", "advanced-shaping"] }
 lru = "0.18"
 # Every default format except `avif` (the rav1e AVIF *encoder*; decoding AVIF is
 # the separate `avif-native`) and `exr` (OpenEXR HDR): nokkvi only decodes cover
@@ -144,13 +148,14 @@ tokio = { version = "1.53.3", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 futures = "0.3.32"
-mpris-server = "0.10"
-ksni = "0.3"
+mpris-server = "0.11"
+ksni = "0.4"
 # Desktop notifications via org.freedesktop.Notifications. zbus is already in
 # the dependency graph (pulled by mpris-server + ksni); this promotes it to a
 # direct dep so the notification service can hand-roll a Notify proxy. The
-# tokio transport matches iced's runtime (the subscription runs on it).
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+# tokio transport matches iced's runtime (the subscription runs on it). 6.9.0 is
+# the first release without RUSTSEC-2026-0724.
+zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy"] }
 notify = "8"
 parking_lot = "0.12.5"
 arc-swap = "1.7"

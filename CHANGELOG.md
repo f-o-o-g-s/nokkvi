@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Harbour and Get Info no longer say "0 months ago" for something 30 days old.
 - A short network pause can no longer leave a radio station garbled, with its song titles stuck.
 - Editing a radio station no longer erases its home page on the server.
+- A malformed message from another program can no longer cut off media keys, the tray icon and notifications until a restart (RUSTSEC-2026-0724).
 
 ### Removed
 
