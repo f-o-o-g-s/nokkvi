@@ -2,7 +2,8 @@ disallowed-methods = [
     { path = "crate::config_writer::update_config_value", reason = "Use ConfigKey::app_scalar(...).write(...) instead" },
     { path = "crate::config_writer::update_theme_value", reason = "Use ConfigKey::theme_scalar(...).write(...) instead" },
     { path = "crate::config_writer::update_theme_color_array_entry", reason = "Use ConfigKey::theme_array(...).write_color(...) instead" },
-    # A test build's clients reach this machine only (data/src/utils/http.rs).
+    # A test build's clients reach this machine only (data/src/utils/http.rs). Their `default()` is a trait's, which
+    # clippy can't refuse: `no_client_starts_from_its_default` there does.
     { path = "reqwest::Client::new", reason = "Use utils::http::client_builder() instead" },
     { path = "reqwest::Client::builder", reason = "Use utils::http::client_builder() instead" },
     { path = "reqwest::ClientBuilder::new", reason = "Use utils::http::client_builder() instead" },

@@ -6,7 +6,8 @@
 //! range reader) keep their own, tighter bounds on a bare [`client_builder`].
 //!
 //! Every client starts here, the tests' own too: `clippy.toml` refuses
-//! reqwest's constructors anywhere else. In a test build ([`TEST_DIRS`]) a
+//! reqwest's constructors anywhere else, and a test below looks for its
+//! `default()`, which clippy can't name. In a test build ([`TEST_DIRS`]) a
 //! client reaches this machine only, so a handler test that runs its work
 //! (`crate::test_session` in the UI crate) can't ask LRCLIB, Last.fm or a
 //! stranger's server for anything. A live test, run by hand, sets
@@ -134,6 +135,59 @@ mod tests {
         "http://nokkvi-test.invalid/",
         "https://nokkvi-test.invalid/",
     ];
+
+    /// The door `clippy.toml` can't shut: `default()` belongs to a trait, and
+    /// clippy finds only a type's own functions. A `Default` that is derived
+    /// or inferred names no client, so this can't see one.
+    #[test]
+    fn no_client_starts_from_its_default() {
+        let past_the_funnel = |statement: &str| {
+            let named = ["Client::default", "ClientBuilder::default"]
+                .iter()
+                .flat_map(|name| statement.match_indices(name))
+                .any(|(at, _)| !statement[..at].ends_with(|c: char| c.is_alphanumeric()));
+            let fallen_back = statement.contains("unwrap_or_default")
+                && ["client_builder()", "client_base()"]
+                    .iter()
+                    .any(|start| statement.contains(start));
+            named || fallen_back
+        };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut dirs = ["src", "data/src", "nokkvi-ipc/src"]
+            .map(|dir| root.join(dir))
+            .to_vec();
+        let (mut stray, mut starts) = (Vec::new(), 0);
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("a source dir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("data/src/utils/http.rs")
+                {
+                    let text = std::fs::read_to_string(&path).expect("a source file");
+                    let code: Vec<_> = text
+                        .lines()
+                        .filter(|line| !line.trim_start().starts_with("//"))
+                        .collect();
+                    for statement in code.join("\n").split(';') {
+                        starts += usize::from(statement.contains("client_base()"));
+                        if past_the_funnel(statement) {
+                            stray.push(format!("{}: {}", path.display(), statement.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            starts > 5,
+            "the scan found only {starts} clients: it reads too little"
+        );
+        assert!(
+            stray.is_empty(),
+            "start these from utils::http::client_builder(): {stray:#?}"
+        );
+    }
 
     /// The whole chain of causes, as one line.
     fn told(error: &reqwest::Error) -> String {
