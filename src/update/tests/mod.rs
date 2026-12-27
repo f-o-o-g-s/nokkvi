@@ -37,6 +37,7 @@ mod default_playlist_picker;
 mod discography;
 mod discord;
 mod docked_card;
+mod drawn;
 mod dynamic_accent;
 mod editor;
 mod editor_list;
