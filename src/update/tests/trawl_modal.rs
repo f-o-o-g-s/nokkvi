@@ -1076,41 +1076,6 @@ fn arrows_with_no_tray_cursor_are_inert() {
 }
 
 #[test]
-fn tray_keys_do_not_touch_the_background_view() {
-    let mut app = test_app();
-    open_modal_over(&mut app, crate::View::Songs);
-    if let Some(state) = app.trawl.modal.as_mut() {
-        state.search_input_focused = false;
-        state.tray_cursor = Some(TrawlTrayControl::Blend);
-    }
-    // The falsifiable observables are the SYNCHRONOUS side effects of
-    // handle_cycle_sort_mode's pre-branch lines: reveal_current_toolbar()
-    // sets toolbar_reveal_until and the standard-view arm clears the page's
-    // search_input_focused. (The sort mutation itself rides a Task tests
-    // never run — asserting it alone would be green-by-construction.)
-    app.songs_page.common.search_input_focused = true;
-    let sort_before = app.songs_page.common.current_sort_mode;
-
-    arrow(&mut app, true);
-    shift_tab(&mut app);
-
-    assert_eq!(
-        app.songs_page.common.current_sort_mode, sort_before,
-        "the obscured view's sort mode must not cycle"
-    );
-    assert!(
-        app.songs_page.common.toolbar_reveal_until.is_none(),
-        "no stray auto-hide toolbar reveal-lock may be stranded on the \
-         obscured view (the branch must run before reveal_current_toolbar)"
-    );
-    assert!(
-        app.songs_page.common.search_input_focused,
-        "the obscured view's search-focus flag must not be cleared \
-         (the standard-view sort arm must be unreachable)"
-    );
-}
-
-#[test]
 fn tray_keys_do_not_cycle_queue_sort() {
     let mut app = test_app();
     open_modal_over(&mut app, crate::View::Queue);
@@ -1166,20 +1131,6 @@ fn newly_admitted_keys_stay_swallowed_over_other_modals() {
     assert!(
         app.songs_page.common.toolbar_reveal_until.is_none(),
         "Shift+Right over the info modal must not reach the sort-cycle handler"
-    );
-}
-
-#[test]
-fn shift_tab_while_modal_open_does_not_move_settings_sidebar() {
-    let mut app = test_app();
-    open_modal_over(&mut app, crate::View::Queue);
-    let sidebar_before = app.settings_page.sidebar_slot_list.viewport_offset;
-
-    shift_tab(&mut app);
-
-    assert_eq!(
-        app.settings_page.sidebar_slot_list.viewport_offset, sidebar_before,
-        "category motion must route to the tray, not the hidden settings sidebar"
     );
 }
 

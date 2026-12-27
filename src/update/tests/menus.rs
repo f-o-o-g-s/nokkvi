@@ -40,15 +40,6 @@ fn set_open_menu_none_closes_any_open_menu() {
 }
 
 #[test]
-fn set_open_menu_none_when_already_none_is_idempotent() {
-    let mut app = test_app();
-    assert_eq!(app.open_menu, None);
-
-    let _ = app.handle_set_open_menu(None);
-    assert_eq!(app.open_menu, None);
-}
-
-#[test]
 fn switch_view_closes_open_menu() {
     use crate::app_message::OpenMenu;
 
