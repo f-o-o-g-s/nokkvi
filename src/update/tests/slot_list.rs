@@ -73,17 +73,20 @@ fn slot_list_down_preserves_settings_search_query() {
 // Loading State Recovery (Layer 1 — stuck Loading... bug fix)
 // ============================================================================
 
+/// A failed load doesn't leave the view on "Loading...". Artists has its own
+/// handler around the one they share.
 #[test]
 fn albums_loaded_error_clears_loading() {
     let mut app = test_app();
     app.library.albums.set_loading(true);
     assert!(app.library.albums.is_loading());
-
     let _ = app.handle_albums_loaded(Err("network error".to_string()), 0, false, None, None);
-    assert!(
-        !app.library.albums.is_loading(),
-        "loading flag should be cleared on error"
-    );
+    assert!(!app.library.albums.is_loading(), "albums");
+
+    app.library.artists.set_loading(true);
+    assert!(app.library.artists.is_loading());
+    let _ = app.handle_artists_loaded(Err("network error".to_string()), 0, false, None, None);
+    assert!(!app.library.artists.is_loading(), "artists");
 }
 
 // ============================================================================
