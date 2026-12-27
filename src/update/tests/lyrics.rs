@@ -3,6 +3,7 @@
 //! stale-load guard. `app_service` is `None` in `test_app`, so `shell_task`
 //! dispatches are inert — results are driven synthetically via
 //! `handle_lyrics_loader`, exactly as the async pipeline would deliver them.
+//! What is looked up at all is at the end, with a `Session`.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use nokkvi_data::types::{
 };
 
 use crate::{
-    app_message::{LyricsLoaderMessage, PlaybackStateUpdate},
+    app_message::{LyricsLoaderMessage, Message, PlaybackStateUpdate},
     test_helpers::*,
 };
 
@@ -1964,4 +1965,71 @@ fn lyrics_off_releases_the_pinned_backdrop() {
     let _ = app.lyrics_mode_changed();
 
     assert!(app.artwork.lyrics_blurred.is_none());
+}
+
+// ── What is looked up, and where ────────────────────────────────────────────
+
+/// Lyrics on, on the Queue, signed in to a server that has lyrics to give:
+/// songs s0, s1 and s2 with the one at `current` playing.
+fn looking_up(current: usize) -> crate::test_session::Session {
+    let mut session = crate::test_session::Session::start();
+    session.queue(3, current);
+    let app = &mut session.app;
+    app.current_view = crate::View::Queue;
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.settings.lyrics_fetch_online = false;
+    app.open_subsonic_extensions = Some(["songLyrics".to_string()].into());
+    app.scrobble.tracked_song_id = Some(format!("s{current}"));
+    app.playback.playing = true;
+    session
+}
+
+/// The songs the server was asked the lyrics of.
+fn looked_up(session: &crate::test_session::Session) -> Vec<String> {
+    let asked = session.asked("getLyricsBySongId");
+    asked.iter().filter_map(|asked| asked.param("id")).collect()
+}
+
+/// Nobody but the user's own server hears what they play unless Fetch Lyrics
+/// Online is on. Both lookups, the playing song's and the next one's, take
+/// their channels from these options, and `lyrics_source::resolve_from` asks
+/// LRCLIB only when they allow it (its own tests).
+#[test]
+fn lyrics_are_looked_up_online_only_with_the_setting_on() {
+    let mut app = test_app();
+    for online in [false, true] {
+        app.settings.lyrics_fetch_online = online;
+        assert_eq!(app.lyrics_resolve_opts().fetch_online, online);
+    }
+}
+
+/// A song nothing was prepared for: its lyrics are asked for once it has
+/// played for a moment.
+#[test]
+fn a_song_change_looks_its_lyrics_up() {
+    let mut session = looking_up(1);
+    session.app.scrobble.tracked_song_id = Some("s0".to_string());
+    let sent = session.run(|app| app.handle_playback_state_updated(update_for("s1", 0)));
+    assert_eq!(looked_up(&session), Vec::<String>::new(), "not at once");
+    let waited = sent
+        .into_iter()
+        .filter(|message| matches!(message, Message::LyricsLoader(_)));
+    for message in waited.collect::<Vec<_>>() {
+        session.send(message);
+    }
+    assert_eq!(looked_up(&session), ["s1"]);
+}
+
+/// The next row is the next song only in order: with Shuffle on nothing is
+/// asked for ahead of the change.
+#[test]
+fn the_next_songs_lyrics_are_looked_up_ahead_except_in_shuffle() {
+    let mut session = looking_up(0);
+    session.app.modes.random = true;
+    session.run(|app| app.lyrics_prefetch_next_task());
+    assert_eq!(looked_up(&session), Vec::<String>::new(), "in shuffle");
+
+    session.app.modes.random = false;
+    session.run(|app| app.lyrics_prefetch_next_task());
+    assert_eq!(looked_up(&session), ["s1"]);
 }

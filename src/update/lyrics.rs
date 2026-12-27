@@ -211,7 +211,7 @@ impl Nokkvi {
     }
 
     /// Gating options for the resolve chain, snapshotted at dispatch time.
-    fn lyrics_resolve_opts(&self) -> ResolveOpts {
+    pub(super) fn lyrics_resolve_opts(&self) -> ResolveOpts {
         ResolveOpts {
             songlyrics_ext: self.supports_song_lyrics(),
             // Whether the extensions probe has responded at all — before it
