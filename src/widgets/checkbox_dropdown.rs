@@ -2156,80 +2156,86 @@ mod tests {
         assert_eq!(origin(MenuEdge::Left, 120.0, 660.0, 200.0).1, 536.0);
     }
 
-    #[test]
-    fn checkbox_dropdown_compiles_with_typical_inputs() {
-        // Smoke test: the public API accepts the expected shape and produces
-        // a valid Element. Uses usize as the key type for compactness.
-        let items: Vec<(usize, &'static str, bool)> = vec![
-            (0, "Stars", true),
-            (1, "Album", false),
-            (2, "Duration", true),
-        ];
-        let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), false),
-            items,
-            |key: usize| format!("toggle-{key}"),
-            |bounds| match bounds {
-                Some(_) => "open".to_string(),
-                None => "close".to_string(),
-            },
-            false,
-            None,
-        )
-        .boxed();
+    /// Which of `names` have their box ticked in the menu of `dropdown`, as it
+    /// is drawn.
+    fn ticked<Key: Copy, Message: Clone>(
+        renderer: &mut iced::Renderer,
+        dropdown: &CheckboxDropdown<'_, Key, Message>,
+        names: &[&str],
+    ) -> Vec<bool> {
+        let menu = || {
+            let (items, header) = (&dropdown.items, dropdown.header.as_ref());
+            build_menu_element(
+                items,
+                header,
+                dropdown.menu_width,
+                &*dropdown.on_item_toggle,
+            )
+        };
+        let width = dropdown.menu_width;
+        let shown = crate::views::header_row::shown::texts(menu(), width, 200.0, renderer);
+        let size = Size::new(width as u32, 200);
+        let shot = crate::test_helpers::picture(renderer, menu(), size);
+        let fill = theme::accent_fill().into_rgba8();
+        let is_ticked = |name: &&str| {
+            let row = shown.iter().find(|(text, _)| text == name);
+            let (_, bounds) = row.expect("its row");
+            // The pixels before the name, along its middle.
+            let line = bounds.center_y() as usize * width as usize;
+            let before = &shot[4 * line..4 * (line + bounds.x as usize)];
+            before.chunks(4).any(|px| px[..3] == fill[..3])
+        };
+        names.iter().map(is_ticked).collect()
     }
 
-    #[test]
-    fn empty_items_still_produces_element() {
-        // Edge case: empty items vector is a valid input (overlay just won't
-        // render anything when opened).
-        let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), false),
-            Vec::<(usize, &'static str, bool)>::new(),
-            |key: usize| format!("toggle-{key}"),
-            |_| "noop".to_string(),
-            false,
-            None,
-        )
-        .boxed();
+    /// The columns menu: a tick at each column that shows, and a press on a
+    /// row switches that column with the menu left open.
+    #[tokio::test]
+    async fn a_columns_menu_ticks_and_switches_its_own_columns() {
+        let mut renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let columns = [("Stars", true), ("Album", false), ("Duration", true)];
+        let menu = || {
+            HeaderMenu::columns(
+                columns.map(|(name, on)| (name, name, on)).to_vec(),
+                str::to_string,
+                |trigger_bounds| OpenMenu::CheckboxDropdownPreview { trigger_bounds },
+                |menu| format!("{menu:?}"),
+                Some(Rectangle::with_size(Size::new(44.0, 50.0))),
+            )
+            .button(IconCell::full())
+        };
+        let names = columns.map(|(name, _)| name);
+        let shows = columns.map(|(_, on)| on);
+        assert_eq!(ticked(&mut renderer, &menu(), &names), shows);
+        let window = Size::new(300.0, 300.0);
+        let sent = crate::test_helpers::Hand::new(&renderer, menu(), window).down(None);
+        // On the button over it and below it, a press closes the menu.
+        assert_eq!(sent, ["None", "Stars", "Album", "Duration", "None"]);
     }
 
-    #[test]
-    fn a_header_menu_of_commands_compiles_with_typical_inputs() {
-        // Two close-on-click action rows with leading icon + label + consequence
-        // subtitle — the shape the Queue server-sync (push / pull) menu produces.
-        // The icon-path string literals here are also swept by the
-        // `all_svg_paths_in_source_are_registered` guard, so they double as a
-        // registration check for the sync glyphs.
-        let items: Vec<(String, &'static str, &'static str, &'static str)> = vec![
-            (
-                "push".to_string(),
-                "assets/icons/arrow-up-to-line.svg",
-                "Push to server",
-                "Replaces the queue saved on the server",
-            ),
-            (
-                "pull".to_string(),
-                "assets/icons/arrow-down-to-line.svg",
-                "Pull from server",
-                "Replaces your local queue",
-            ),
-        ];
-        let _el: Element<'_, String> = HeaderMenu::actions(
+    /// A menu of commands runs the one that is pressed and closes.
+    #[tokio::test]
+    async fn a_header_menu_of_commands_runs_the_one_pressed_and_closes() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let command = |name: &'static str, icon| (name.to_string(), icon, name, "What it does");
+        let menu = HeaderMenu::actions(
             "assets/icons/arrow-down-up.svg",
             "Server queue (push / pull)",
-            items,
+            vec![
+                command("Push", "assets/icons/arrow-up-to-line.svg"),
+                command("Pull", "assets/icons/arrow-down-to-line.svg"),
+            ],
             |trigger_bounds| OpenMenu::QueueSync { trigger_bounds },
             |menu| format!("{menu:?}"),
-            Some(iced::Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: 44.0,
-                height: 50.0,
-            }),
+            Some(Rectangle::with_size(Size::new(44.0, 50.0))),
         )
-        .button(IconCell::full())
-        .boxed();
+        .button(IconCell::full());
+        let window = Size::new(400.0, 300.0);
+        let sent = crate::test_helpers::Hand::new(&renderer, menu, window).down(None);
+        let sent = sent.join(" ");
+        assert!(sent.contains("Push None Pull None"), "{sent}");
     }
 
     /// The song counts end at the header's edge however long they are: the name
@@ -2275,29 +2281,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn library_selector_popover_compiles_with_zero_items() {
-        // Degenerate-but-valid input: empty popover (pre-login, cold cache).
-        // Must not panic during construction or conversion to Element; the
-        // overlay path short-circuits at `items.is_empty()` if it ever opens.
-        let items: Vec<(i32, String, String, bool)> = Vec::new();
-        let _el: Element<'_, TestMessage> = library_selector_popover(
-            items,
-            0, // active_count
-            0, // total_count
-            TestMessage::Toggle,
-            TestMessage::OpenChange,
-            false,
-            None,
-        )
-        .boxed();
-    }
-
     /// Every library with its song count, how many are on, and a tick at those.
     #[tokio::test]
     async fn the_library_menu_names_counts_and_ticks_the_libraries() {
         use crate::{
-            test_helpers::{Hand, picture, software_renderer},
+            test_helpers::{Hand, software_renderer},
             views::header_row::shown::texts,
         };
 
@@ -2331,23 +2319,9 @@ mod tests {
             .flat_map(|(_, name, songs, _)| [*name, *songs]);
         assert_eq!(said[2..], rows.collect::<Vec<_>>());
 
-        let shot = picture(
-            &mut renderer,
-            menu(),
-            Size::new(LIBRARY_SELECTOR_WIDTH as u32, 200),
-        );
-        let fill = theme::accent_fill().into_rgba8();
-        for (_, name, _, on) in libraries {
-            let (_, bounds) = shown
-                .iter()
-                .find(|(text, _)| text == name)
-                .expect("its row");
-            // The pixels before the name, along its middle.
-            let line = bounds.center_y() as usize * LIBRARY_SELECTOR_WIDTH as usize;
-            let before = &shot[4 * line..4 * (line + bounds.x as usize)];
-            let ticked = before.chunks(4).any(|px| px[..3] == fill[..3]);
-            assert_eq!(ticked, on, "whether {name} is ticked");
-        }
+        let names = libraries.map(|(_, name, ..)| name);
+        let on = libraries.map(|(.., on)| on);
+        assert_eq!(ticked(&mut renderer, &popover, &names), on);
         let sent = Hand::new(&renderer, menu(), size).down(None);
         let toggled = matches!(
             sent[..],

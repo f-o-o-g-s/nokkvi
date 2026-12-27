@@ -745,8 +745,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
 
 #[cfg(test)]
 mod tests {
-    use iced::Element;
-
     use super::*;
 
     /// Stand-in message type — the trigger never publishes on construction,
@@ -764,14 +762,6 @@ mod tests {
             iced::Size::new(32.0, 32.0),
             iced::Size::new(FILTERED_CHASSIS_WIDTH, 32.0),
         )
-    }
-
-    /// Side-nav chassis (uniform width, icon-tab height). The side-nav
-    /// keeps both states at one width — its filter trigger reads as a
-    /// peer of the surrounding tab cells, not as a top-nav-style label.
-    fn side_nav_sizes() -> (iced::Size, iced::Size) {
-        let chassis = iced::Size::new(FILTERED_CHASSIS_WIDTH, 36.0);
-        (chassis, chassis)
     }
 
     #[test]
@@ -795,41 +785,27 @@ mod tests {
         }
     }
 
+    /// The button counts the libraries only while some are off. None on says
+    /// all of them: an empty choice filters nothing.
     #[test]
-    fn five_libraries_zero_active_is_neutral() {
-        // Empty set means "all libraries on" (the empty-set-as-all
-        // rule). Render the neutral chassis, not a "filtered" badge.
-        let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(5, 0, false, n, f, dummy_callback());
+    fn the_button_counts_the_libraries_only_under_a_filter() {
+        let label = |active| RenderMode::of(active, 5).label();
+        let labels = [0, 1, 4, 5].map(label);
+        assert_eq!(labels, ["", "1/5", "4/5", ""]);
     }
 
-    #[test]
-    fn five_libraries_two_active_is_filtered() {
-        // Strict subset → filtered render: icon + "2/5" label + pip.
+    /// A press opens the picker under the button; one on the button of an open
+    /// picker closes it.
+    #[tokio::test]
+    async fn a_press_opens_the_picker_and_the_next_closes_it() {
+        let renderer = crate::test_helpers::software_renderer().await;
         let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(5, 2, false, n, f, dummy_callback());
-    }
-
-    #[test]
-    fn five_libraries_all_active_is_neutral() {
-        // active == total is semantically "no filter" — same render as
-        // active == 0.
-        let (n, f) = top_nav_sizes();
-        let _el: Element<'_, TestMessage> =
-            library_filter_trigger(5, 5, false, n, f, dummy_callback());
-    }
-
-    #[test]
-    fn open_state_constructs() {
-        // When the popover is open, the parent passes `is_open=true`.
-        // Both render paths must accept that state without panic.
-        let (n, f) = top_nav_sizes();
-        let _neutral: Element<'_, TestMessage> =
-            library_filter_trigger(5, 5, true, n, f, dummy_callback());
-        let _filtered: Element<'_, TestMessage> =
-            library_filter_trigger(5, 3, true, n, f, dummy_callback());
+        let press = |is_open| {
+            let trigger = library_filter_trigger(5, 5, is_open, n, f, |open, at| (open, at));
+            crate::test_helpers::Hand::new(&renderer, trigger, (32.0, 32.0)).click()
+        };
+        assert_eq!(press(false), [(true, Some(Rectangle::with_size(n)))]);
+        assert_eq!(press(true), [(false, None)]);
     }
 
     /// A library deleted on the server stays in the active set until the prune
@@ -845,17 +821,5 @@ mod tests {
         assert_eq!(RenderMode::of(7, 5).label(), "");
         assert_eq!(width(7), width(5));
         assert!(width(2) > width(5), "a filter shows its count");
-    }
-
-    #[test]
-    fn side_nav_chassis_constructs() {
-        // Side-nav uses a tab-width chassis (56 wide) at icon-tab
-        // height (36) in both render states — uniform with the
-        // adjacent nav tab cells.
-        let (n, f) = side_nav_sizes();
-        let _neutral: Element<'_, TestMessage> =
-            library_filter_trigger(5, 5, false, n, f, dummy_callback());
-        let _filtered: Element<'_, TestMessage> =
-            library_filter_trigger(5, 2, false, n, f, dummy_callback());
     }
 }

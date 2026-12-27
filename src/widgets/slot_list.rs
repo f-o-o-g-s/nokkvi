@@ -4051,13 +4051,8 @@ mod tests {
     }
 
     // ========================================================================
-    // primary_slot_button / highlight_only_slot_button — compile-time exercise
+    // The row buttons — what a click on a drawn row sends
     // ========================================================================
-    //
-    // The Element-returning helpers are exercised at runtime by every
-    // migrated view, but commits 1→3 are sequenced so commit 1 needs an
-    // in-module call site to keep dead_code analysis quiet. These tests do
-    // exactly that — construct an Element via each helper and drop it.
 
     fn dummy_row_context(is_center: bool, modifiers: Modifiers) -> SlotListRowContext {
         SlotListRowContext {
@@ -4075,112 +4070,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn primary_slot_button_builds_an_element() {
-        let ctx = dummy_row_context(false, Modifiers::default());
-        let _: Element<'_, ()> = primary_slot_button(
-            iced::widget::text("row"),
-            &ctx,
-            true, // stable_viewport
-            |_msg| (),
-        );
-    }
-
-    #[test]
-    fn highlight_only_slot_button_builds_an_element() {
-        let ctx = dummy_row_context(true, Modifiers::default());
-        let _: Element<'_, ()> =
-            highlight_only_slot_button(iced::widget::text("row"), &ctx, |_msg| ());
-    }
-
-    #[test]
-    fn child_slot_button_builds_an_element() {
-        // Reads the live accent more than once; the theme lock keeps a
-        // dynamic-accent test from swapping it in between.
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let ctx = dummy_row_context(false, Modifiers::default());
-        let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 1);
-        let row = iced::widget::Row::new().push(iced::widget::text("child row").boxed());
-        let _: Element<'_, ()> = child_slot_button(row, &ctx, style, true, |_msg| ());
-    }
-
-    // ========================================================================
-    // child_slot_button — precedence parity with primary_slot_click_message
-    // ========================================================================
-    //
-    // Regression guard against future divergence: the child-row helper must
-    // route through the same 4-arm ladder as the parent-row helper. The
-    // 7 char-tests above pin the ladder itself; these tests pin that
-    // child_slot_button reuses it (via primary_slot_button →
-    // primary_slot_click_message) for all 4 arms.
-
-    /// Helper: extract the same `SlotListPageMessage` `child_slot_button` would
-    /// dispatch on click. Since the element returned by `child_slot_button` is
-    /// opaque (Iced consumes `on_press` internally), we exercise the shared
-    /// path by replaying `primary_slot_click_message` with the same inputs and
-    /// trusting `child_slot_button → primary_slot_button → primary_slot_click_message`
-    /// — the only allowed routing per the helper's doc-comment.
-    fn child_click_routing(
-        item_index: usize,
-        is_center: bool,
-        modifiers: Modifiers,
-        stable_viewport: bool,
-    ) -> SlotListPageMessage {
-        // Mirror primary_slot_button: pass (ctx, stable_viewport) into
-        // primary_slot_click_message. If child_slot_button ever stops
-        // delegating, this test still passes — but the user-facing rows
-        // would break. Pair with #[test] below that constructs an element
-        // and verifies it builds at compile time.
-        primary_slot_click_message(item_index, is_center, modifiers, stable_viewport)
-    }
-
+    /// A list's row and a row an album opens into answer a click alike; a row
+    /// of Similar is only ever selected by one.
     #[tokio::test]
-    async fn a_click_on_the_highlighted_row_of_an_opened_album_plays_it() {
+    async fn a_click_on_a_row_does_what_its_kind_of_row_does() {
+        #[derive(Debug, Clone, Copy)]
+        enum Row {
+            Listed,
+            Child,
+            Similar,
+        }
+
         let renderer = software_renderer().await;
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let style = SlotListSlotStyle::for_slot(true, false, false, false, false, 1.0, 1);
-        let ctx = dummy_row_context(true, Modifiers::default());
-        let row = iced::widget::Row::new().push(iced::widget::text("a song").boxed());
-        let row = child_slot_button(row, &ctx, style, true, |message| message);
-        let sent = Hand::new(&renderer, row, (300.0, 40.0)).click_on("a song");
-        assert_eq!(format!("{sent:?}"), "[ActivateCenter(false)]");
-    }
+        let style = SlotListSlotStyle::for_slot(false, false, false, false, false, 1.0, 1);
+        let click = |row, is_center, modifiers, stable_viewport| {
+            let ctx = SlotListRowContext {
+                item_index: 5,
+                ..dummy_row_context(is_center, modifiers)
+            };
+            let content = iced::widget::row![iced::widget::text("a song")];
+            let button = match row {
+                Row::Listed => primary_slot_button(content, &ctx, stable_viewport, |m| m),
+                Row::Child => child_slot_button(content, &ctx, style, stable_viewport, |m| m),
+                Row::Similar => highlight_only_slot_button(content, &ctx, |m| m),
+            };
+            let sent = Hand::new(&renderer, button, (300.0, 40.0)).click_on("a song");
+            format!("{sent:?}")
+        };
+        let says = |message: SlotListPageMessage| format!("[{message:?}]");
+        let plain = Modifiers::default();
+        let selected = |modifiers| says(SlotListPageMessage::SetOffset(5, modifiers));
 
-    #[test]
-    fn child_click_center_no_mods_matches_primary() {
-        assert!(matches!(
-            child_click_routing(5, true, Modifiers::default(), true),
-            SlotListPageMessage::ActivateCenter(false)
-        ));
-    }
-
-    #[test]
-    fn child_click_non_center_stable_viewport_matches_primary() {
-        match child_click_routing(5, false, Modifiers::default(), true) {
-            SlotListPageMessage::SetOffset(idx, mods) => {
-                assert_eq!(idx, 5);
-                assert!(mods.is_empty());
-            }
-            other => panic!("expected SetOffset(5, empty), got {other:?}"),
+        for row in [Row::Listed, Row::Child] {
+            let plays = says(SlotListPageMessage::ActivateCenter(false));
+            assert_eq!(click(row, true, plain, true), plays, "{row:?}");
+            assert_eq!(click(row, false, plain, true), selected(plain), "{row:?}");
+            let plays = says(SlotListPageMessage::ClickPlay(5));
+            assert_eq!(click(row, false, plain, false), plays, "{row:?}");
+            let ctrl = Modifiers::CTRL;
+            assert_eq!(click(row, true, ctrl, true), selected(ctrl), "{row:?}");
         }
-    }
-
-    #[test]
-    fn child_click_non_center_legacy_matches_primary() {
-        assert!(matches!(
-            child_click_routing(5, false, Modifiers::default(), false),
-            SlotListPageMessage::ClickPlay(5)
-        ));
-    }
-
-    #[test]
-    fn child_click_ctrl_overrides_center_matches_primary() {
-        match child_click_routing(5, true, Modifiers::CTRL, true) {
-            SlotListPageMessage::SetOffset(idx, mods) => {
-                assert_eq!(idx, 5);
-                assert!(mods.control());
-            }
-            other => panic!("expected SetOffset with CTRL, got {other:?}"),
+        for is_center in [true, false] {
+            assert_eq!(click(Row::Similar, is_center, plain, true), selected(plain));
         }
     }
 
@@ -4271,19 +4203,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wrap_with_select_column_for_hidden_returns_inner_unchanged() {
-        // With show=false the helper must be a pass-through: the typed Message
-        // variant already makes a miscopied lambda a compile error, so this is
-        // belt-and-suspenders for the show-gate delegation to
-        // wrap_with_select_column's early return.
-        let ctx = dummy_row_context(false, Modifiers::default());
-        let _: Element<'_, ()> = wrap_with_select_column_for(
-            false, // show
-            &ctx,
-            |_msg| (),
-            iced::widget::text("row").boxed(),
-        );
+    /// Off (the default), a row is the row alone; on, its box stands before it
+    /// and ticks it.
+    #[tokio::test]
+    async fn a_row_has_a_check_box_only_with_the_column_on() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        for (show, sends) in [(false, "[]"), (true, "[SelectionToggle(0)]")] {
+            let ctx = dummy_row_context(false, Modifiers::default());
+            let song = iced::widget::text("a song").boxed();
+            let row = wrap_with_select_column_for(show, &ctx, |message| message, song);
+            let sent = Hand::new(&renderer, row, (300.0, 40.0)).across(None);
+            assert_eq!(format!("{sent:?}"), sends, "column on: {show}");
+        }
     }
 
     // ========================================================================

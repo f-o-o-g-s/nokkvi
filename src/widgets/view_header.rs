@@ -2013,28 +2013,63 @@ mod tests {
         assert_eq!(format_total_duration(3 * 86400 + 4 * 3600), "3d 4h");
     }
 
-    #[test]
-    fn header_icon_cell_produces_element() {
-        // Characterization test: the extracted helper compiles and produces a valid Element.
-        let _el: Element<'_, String> = header_icon_cell(
-            IconCell::full(),
-            "assets/icons/locate.svg",
-            "Center on Playing",
-            "test_press".to_string(),
-        );
+    /// A toolbar button sends its message, wears the hand, and says what it
+    /// does under a pointer that rests on it.
+    #[tokio::test]
+    async fn a_toolbar_icon_takes_a_press_and_names_itself() {
+        use iced::{
+            Point, Rectangle,
+            advanced::{Layout, Widget as _},
+            mouse,
+        };
+
+        use crate::{
+            test_helpers::{Hand, answer, mount, software_renderer},
+            views::header_row::shown::Texts,
+        };
+
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let cell = || {
+            let icon = "assets/icons/locate.svg";
+            header_icon_cell(IconCell::full(), icon, "Center on Playing", "center")
+        };
+        let room = iced::Size::new(200.0, 200.0);
+        assert_eq!(Hand::new(&renderer, cell(), room).click(), ["center"]);
+
+        let mut cell = cell();
+        let mut tree = mount(&renderer, &mut cell, room);
+        let laid_out = Layout::new(tree.size);
+        let window = Rectangle::with_size(room);
+        let position = laid_out.bounds().center();
+        let over = mouse::Cursor::Available(position);
+        let shown = cell.mouse_interaction(&tree, laid_out, over, &window, &renderer);
+        assert_eq!(shown, mouse::Interaction::Pointer);
+
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position });
+        answer(|shell| {
+            cell.update(&mut tree, &moved, laid_out, over, &renderer, shell, &window);
+        });
+        let from = Point::ORIGIN - Point::ORIGIN;
+        let mut tips = cell.overlay(&mut tree, laid_out, &renderer, &window, from, room);
+        let mut texts = Texts::default();
+        for tip in &mut tips {
+            tip.as_overlay_mut().operate(&renderer, &mut texts);
+        }
+        let said: Vec<_> = texts.0.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(said, ["Center on Playing"]);
     }
 
-    #[test]
-    fn wrap_header_cell_no_divider_returns_inner() {
-        // Trailing cell (count) must NOT add a right border.
-        let inner: Element<'_, String> = iced::widget::text("count").boxed();
-        let _ = wrap_header_cell(inner, false);
-    }
-
-    #[test]
-    fn wrap_header_cell_with_divider_wraps_in_row() {
-        let inner: Element<'_, String> = iced::widget::text("cell").boxed();
-        let _ = wrap_header_cell(inner, true);
+    /// A 1 px line after a cell, none after the last one.
+    #[tokio::test]
+    async fn a_divider_stands_after_every_toolbar_cell_but_the_last() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let width = |divided| {
+            let cell = iced::widget::Space::new().width(20.0).height(10.0).boxed();
+            let cell = wrap_header_cell::<()>(cell, divided);
+            crate::test_helpers::laid_out(&renderer, cell, iced::Size::new(100.0, 50.0)).width
+        };
+        assert_eq!([width(true), width(false)], [21.0, 20.0]);
     }
 
     /// A revealed header with a merged identity whose count cell is shown or
