@@ -9,20 +9,14 @@
 //! Module-level UPPER_SNAKE matches the longstanding flat-literal widget
 //! constant pattern (`TAB_BAR_HEIGHT`, `MAX_BARS`, `HEADER_HEIGHT`, etc.).
 
-/// Standard square icon-button footprint (px) used in view headers, the
-/// default-playlist chip, player-bar transports, the checkbox dropdown
-/// trigger, etc. Picked once to keep the visual chrome consistent.
-pub(crate) const ICON_BUTTON_SIZE: f32 = 40.0;
-
-/// Player-bar mode-toggle / kebab button footprint (px). Slightly larger
-/// than `ICON_BUTTON_SIZE` to give the kebab menu a recognizable visual
+/// Player-bar kebab and app-menu button footprint (px). Slightly larger than
+/// the bar's 40 px transport buttons to give the menu a recognizable visual
 /// anchor distinct from the other player-bar controls.
 pub(crate) const TOOLBAR_BUTTON_SIZE: f32 = 44.0;
 
 /// Modal header icon-button footprint (px), used by close/copy/save buttons
-/// in `about_modal`, `info_modal`, and `eq_modal`. Smaller than
-/// `ICON_BUTTON_SIZE` because modal header chrome runs tighter than the
-/// view-header chrome.
+/// in `about_modal`, `info_modal`, and `eq_modal`. Modal header chrome runs
+/// tighter than the view headers'.
 pub(crate) const MODAL_ICON_BUTTON_SIZE: f32 = 28.0;
 
 /// Small modal icon glyph size (px) — used for the "copy", "folder-open",
@@ -38,19 +32,6 @@ pub(crate) const MODAL_ICON_SIZE_LARGE: f32 = 16.0;
 // `const { ... }` rather than runtime assertions (clippy enforces this via
 // `assertions_on_constants = "deny"`).
 
-/// Toolbar buttons (e.g. the kebab) deliberately sit above the standard
-/// icon button in the visual hierarchy.
-const _: () = assert!(
-    TOOLBAR_BUTTON_SIZE > ICON_BUTTON_SIZE,
-    "TOOLBAR_BUTTON_SIZE must remain larger than ICON_BUTTON_SIZE",
-);
-
-/// Modal header chrome runs tighter than view-header chrome.
-const _: () = assert!(
-    MODAL_ICON_BUTTON_SIZE < ICON_BUTTON_SIZE,
-    "MODAL_ICON_BUTTON_SIZE must remain smaller than ICON_BUTTON_SIZE",
-);
-
 /// Small modal icon glyph must stay smaller than the dominant close-glyph.
 const _: () = assert!(
     MODAL_ICON_SIZE_SMALL < MODAL_ICON_SIZE_LARGE,
@@ -60,19 +41,6 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Pins `ICON_BUTTON_SIZE` to its historic 40 px so a refactor that nudges
-    /// the shared icon-button glyph size fails loudly. This is the inner glyph
-    /// button only — it does NOT feed the slot-count chrome math, and it is not
-    /// the view-header cell size (those cells are `ICON_CELL_WIDTH` 44 ×
-    /// `HEADER_HEIGHT` 50; see `view_header::header_icon_cell`).
-    #[test]
-    fn icon_button_size_pinned_to_historic_40px() {
-        assert_eq!(
-            ICON_BUTTON_SIZE, 40.0,
-            "ICON_BUTTON_SIZE pinned to the historic 40px glyph button",
-        );
-    }
 
     /// Modal icon glyphs come in two sizes — the small one is for secondary
     /// affordances (copy, folder-open), the large one for the dominant
