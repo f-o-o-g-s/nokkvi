@@ -551,10 +551,6 @@ fn a_lyrics_pane_is_frosted_only_while_no_pane_shows_the_cover() {
         show(&mut app, "row(50, main, col(50, now-playing, lyrics))"),
         None
     );
-    assert_eq!(
-        show(&mut app, "row(50, main, col(50, now-playing, lyrics))"),
-        None
-    );
     // The queue's own artwork panel is not a pane of the layout.
     assert_eq!(
         show(&mut app, "row(50, main, col(50, queue, lyrics))"),

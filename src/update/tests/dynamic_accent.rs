@@ -167,13 +167,16 @@ fn stopping_returns_to_the_theme_accent_after_a_hold() {
     assert_eq!(theme::dynamic_accent_seed(), None);
 }
 
+/// Checked past the hold a stop gets, which would hide the accent going.
 #[test]
 fn pausing_keeps_the_accent() {
     let _guard = THEME_MODE_LOCK.lock();
     let (mut app, _id) = shown_app();
     app.playback.playing = false;
     app.playback.paused = true;
-    tick(&mut app);
+    for _ in 0..=ACCENT_HOLD_TICKS + 1 {
+        tick(&mut app);
+    }
     assert!(app.dynamic_accent.applied);
 
     theme::set_dynamic_accent(None);

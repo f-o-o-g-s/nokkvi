@@ -152,13 +152,11 @@ fn harbour_is_start_view_eligible_and_round_trips() {
     assert_eq!(View::from_start_view_name("Harbour"), Some(View::Harbour));
 }
 
+/// The keys that steer a list, and Refresh, act on the page these answer.
 #[test]
-fn harbour_is_now_a_view_page() {
-    // Harbour is a proper slot-list `ViewPage` now — the explicit page lookups
-    // resolve to its page (previously they returned `None`).
-    let app = test_app();
+fn harbour_has_a_view_page() {
+    let mut app = test_app();
     assert!(app.view_page(View::Harbour).is_some());
-    let mut app = app;
     assert!(app.view_page_mut(View::Harbour).is_some());
 }
 
@@ -1961,6 +1959,7 @@ fn search_warm_album_ids_covers_albums_and_songs_only() {
     song_no_album.album_id = None;
 
     let results = LibrarySearchResults {
+        albums: vec![search_album("al1", "Album", "Artist")],
         // Songs contribute their album_id; one without an album_id is skipped.
         songs: vec![
             make_recent_song("s1", "Track", "Artist", "song_al"),
@@ -1979,8 +1978,8 @@ fn search_warm_album_ids_covers_albums_and_songs_only() {
     let ids = search_warm_album_ids(&results, TrackArtwork::AlbumCover);
     assert_eq!(
         ids,
-        vec!["song_al".to_string()],
-        "only song rows with an album_id contribute a cover to warm; artists/genres/playlists do not"
+        ["al1", "song_al"],
+        "an album's own cover and a song's album cover; genres and playlists have none"
     );
 }
 

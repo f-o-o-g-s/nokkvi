@@ -1,9 +1,9 @@
 //! Radio-station artwork handler tests — assert observable `ArtworkState`
-//! mutations (no `app_service` side effects).
+//! mutations, and what a [`Session`] asks the server for and keeps on disk.
 
 use iced::widget::image;
 
-use crate::{app_message::MiniArt, state, test_helpers::test_app};
+use crate::{app_message::MiniArt, state, test_helpers::test_app, test_session::Session};
 
 fn handle(bytes: &[u8]) -> image::Handle {
     image::Handle::from_bytes(bytes.to_vec())
@@ -38,10 +38,14 @@ fn radio_art_loaded_stores_mini_handle() {
     assert!(app.artwork.radio_art.contains(&"s1".to_string()));
 }
 
+/// A logo that didn't come can be asked for again: its claim goes with the
+/// answer, and nothing is stored.
 #[test]
-fn radio_art_loaded_missing_stores_nothing() {
+fn a_station_logo_that_is_missing_can_be_asked_for_again() {
     let mut app = test_app();
+    app.artwork.radio_art_pending.claim("s1".into(), ());
     let _ = app.handle_radio_art_loaded("s1".into(), MiniArt::Missing);
+    assert!(!app.artwork.radio_art_pending.holds("s1", &()));
     assert!(!app.artwork.radio_art.contains(&"s1".to_string()));
 }
 
@@ -133,15 +137,46 @@ fn icy_art_none_bytes_is_a_noop() {
     assert!(!app.artwork.radio_large_art.contains(&"s1".to_string()));
 }
 
+/// `app` signed in: signed out, no stream picture is ever fetched, whatever
+/// the station or the link.
+fn signed_in(app: crate::Nokkvi) -> Session {
+    let mut session = Session::start();
+    session.app.library.radio_stations = app.library.radio_stations;
+    session.app.active_playback = app.active_playback;
+    session
+}
+
+/// Whether the stream picture at `url` is fetched.
+fn captures(session: &mut Session, url: &str) -> bool {
+    let task = session
+        .app
+        .maybe_capture_radio_icy_art(Some(url.to_owned()));
+    let recorded = session
+        .app
+        .artwork
+        .radio_icy_captured
+        .values()
+        .any(|captured| captured == url);
+    assert_eq!(
+        task.is_some(),
+        recorded,
+        "{url}: recorded when it is fetched"
+    );
+    recorded
+}
+
+/// A station with a logo of its own keeps it: its stream's picture is not
+/// fetched.
 #[test]
 fn icy_capture_skips_logo_stations() {
-    // A logo station never triggers an external ICY fetch.
-    let mut app = radio_app_with_cover(Some("ra-s1_18f0"));
-    assert!(
-        app.maybe_capture_radio_icy_art(Some("http://cdn/cover.jpg".into()))
-            .is_none()
-    );
-    assert!(app.artwork.radio_icy_captured.is_empty());
+    for (logo, fetched) in [(Some("ra-s1_18f0"), false), (None, true)] {
+        let mut session = signed_in(radio_app_with_cover(logo));
+        assert_eq!(
+            captures(&mut session, "http://cdn/cover.jpg"),
+            fetched,
+            "{logo:?}"
+        );
+    }
 }
 
 #[test]
@@ -163,31 +198,19 @@ fn icy_capture_without_session_is_not_recorded() {
 
 #[test]
 fn icy_capture_rejects_non_http_and_empty_urls() {
-    let mut app = radio_app_with_cover(None);
-    assert!(app.maybe_capture_radio_icy_art(None).is_none());
-    assert!(
-        app.maybe_capture_radio_icy_art(Some(String::new()))
-            .is_none()
-    );
-    assert!(
-        app.maybe_capture_radio_icy_art(Some("ftp://x/y".into()))
-            .is_none()
-    );
-    assert!(
-        app.artwork.radio_icy_captured.is_empty(),
-        "rejected urls must not be recorded"
-    );
+    let mut session = signed_in(radio_app_with_cover(None));
+    assert!(session.app.maybe_capture_radio_icy_art(None).is_none());
+    for url in ["", "ftp://x/y", "file:///etc/hostname"] {
+        assert!(!captures(&mut session, url), "{url:?}");
+    }
+    assert!(captures(&mut session, "HTTPS://cdn/cover.jpg"));
 }
 
+/// The queue plays: there is no station to give the picture to.
 #[test]
 fn icy_capture_ignored_when_not_playing_radio() {
-    // Queue playback (default) has no active station to attribute art to.
-    let mut app = test_app();
-    assert!(
-        app.maybe_capture_radio_icy_art(Some("http://cdn/cover.jpg".into()))
-            .is_none()
-    );
-    assert!(app.artwork.radio_icy_captured.is_empty());
+    let mut session = Session::start();
+    assert!(!captures(&mut session, "http://cdn/cover.jpg"));
 }
 
 #[test]

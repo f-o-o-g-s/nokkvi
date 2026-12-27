@@ -315,7 +315,7 @@ fn a_landing_from_an_ended_session_fetches_nothing() {
     app.artwork.panel_gate.sent(PanelArt::Album(first.clone()));
     album_step(&mut app);
 
-    app.artwork = crate::state::ArtworkState::default();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     land(&mut app, &first);
 
     assert_eq!(loading(&app), None);

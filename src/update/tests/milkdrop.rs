@@ -1044,11 +1044,7 @@ fn a_themed_preset_reloads_when_the_palette_changes() {
     let name = app.milkdrop.current.clone();
     let generation = app.milkdrop.generation;
 
-    // The theme's colours changed since the preset was built.
-    let mut before = crate::widgets::visualizer::milkdrop::palette::PresetPalette::from_theme();
-    before.bg = [before.bg[0] + 0.1, before.bg[1], before.bg[2]];
-    app.milkdrop.palette_used = Some(before);
-    app.milkdrop.palette_check_pending = true;
+    theme_colours_changed(&mut app);
     tick(&mut app);
 
     assert!(
@@ -1062,18 +1058,26 @@ fn a_themed_preset_reloads_when_the_palette_changes() {
     );
 }
 
+/// The preset on screen was built in other colours than the theme's now.
+fn theme_colours_changed(app: &mut Nokkvi) {
+    let mut before = crate::widgets::visualizer::milkdrop::palette::PresetPalette::from_theme();
+    before.bg = [before.bg[0] + 0.1, before.bg[1], before.bg[2]];
+    app.milkdrop.palette_used = Some(before);
+    app.milkdrop.palette_check_pending = true;
+}
+
 #[test]
 fn an_unthemed_preset_ignores_palette_changes() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = md_app();
     on_screen(&mut app);
-    app.milkdrop.current_themed = false;
-    let generation = app.milkdrop.generation;
-    let was_light = crate::theme::is_light_mode();
-    crate::theme::set_light_mode(!was_light);
-    tick(&mut app);
-    crate::theme::set_light_mode(was_light);
-    assert_eq!(app.milkdrop.generation, generation);
+    for themed in [false, true] {
+        app.milkdrop.current_themed = themed;
+        let generation = app.milkdrop.generation;
+        theme_colours_changed(&mut app);
+        tick(&mut app);
+        assert_eq!(app.milkdrop.generation > generation, themed);
+    }
 }
 
 #[test]
@@ -1266,12 +1270,12 @@ fn a_recolour_is_not_a_new_preset() {
     let armed = app.milkdrop.next_switch_at;
     tick(&mut app);
     let toasts = app.toast.toasts.len();
+    let first = app.milkdrop.generation;
 
-    let was_light = crate::theme::is_light_mode();
-    crate::theme::set_light_mode(!was_light);
+    theme_colours_changed(&mut app);
     tick(&mut app);
-    crate::theme::set_light_mode(was_light);
     let generation = app.milkdrop.generation;
+    assert!(generation > first, "precondition: it recolours");
     // Next while the recolour builds still records the preset on screen.
     let shown = app.milkdrop.on_screen.clone();
     built(&mut app, generation, Ok(()));

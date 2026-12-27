@@ -150,8 +150,7 @@ fn reflection_below_cover_gates_the_over_cover_spill() {
     use nokkvi_data::types::player_settings::VisualizationMode as Setting;
 
     let mut app = app_with_visualizer();
-    // The test app reads the developer's config.debug.toml; start from the
-    // shipped defaults (Bars / Lines over the cover) instead.
+    // The shipped defaults: Bars / Lines over the cover.
     *app.visualizer_config.write() = crate::visualizer_config::VisualizerConfig::default();
     let spill_floor = |app: &crate::Nokkvi| {
         let (viz, _boat) = app.over_cover_overlays();

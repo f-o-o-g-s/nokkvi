@@ -1426,9 +1426,8 @@ fn the_cursor_stays_on_a_row_that_moved() {
     app.settings_page.search_query = "horizontal volume".to_string();
     app.settings_page.config_dirty = true;
     app.refresh_settings_entries_if_dirty();
-    if at(&app, controls).is_none() {
-        assert_eq!(app.settings_page.toggle_cursor, None);
-    }
+    assert_eq!(at(&app, controls), None, "the search leaves it out");
+    assert_eq!(app.settings_page.toggle_cursor, None);
     theme::set_mini_player_show_volume(shown);
 }
 
