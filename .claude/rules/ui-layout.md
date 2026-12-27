@@ -2,7 +2,6 @@
 paths:
   - "src/layout_view.rs"
   - "src/update/layout.rs"
-  - "src/update/pane_settings.rs"
   - "src/state/layout.rs"
   - "src/update/tests/layout.rs"
   - "src/widgets/press_first.rs"

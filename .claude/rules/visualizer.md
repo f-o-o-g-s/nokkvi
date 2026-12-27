@@ -49,4 +49,4 @@ Smoothing filters are mutually exclusive (`waves_filter` / `monstercat_filter`, 
 
 - Hot reload: watcher → `SettingsConfigReloaded` → `reload_from_toml` → `PlayerSettingsLoaded` → shared config apply.
 - `is_dirty()` / `clear_dirty()` gate redraws, so the GPU idles when paused. `apply_config()` sets `pending_engine_reinit` for the FFT thread to pick up.
-- The FFT tick takes its locks with `try_lock()` and skips on contention (CLAUDE.md). With less than a chunk buffered for `IDLE_AFTER_EMPTY_TICKS` it stops ticking and polls every `IDLE_POLL`, so a paused app costs no 60 Hz worker.
+- The FFT tick takes its locks with `try_lock()` only and skips on contention; only the main render thread may use `lock()`. With less than a chunk buffered for `IDLE_AFTER_EMPTY_TICKS` it stops ticking and polls every `IDLE_POLL`, so a paused app costs no 60 Hz worker.

@@ -1,7 +1,7 @@
 ---
 paths:
   - "src/views/{queue,playlist_editor}/**"
-  - "src/update/{queue,progressive_queue,editor,rules_editor,nsp_import,cross_pane_drag,harbour,ipc}.rs"
+  - "src/update/{queue,progressive_queue,editor,rules_editor,nsp_import,cross_pane_drag,harbour}.rs"
   - "src/update/hotkeys/{mod,queue}.rs"
   - "src/state/{playlist_editor,rules_session,autoplay}.rs"
   - "src/update/tests/{queue,editor,editor_list,rules_editor,autoplay}.rs"
