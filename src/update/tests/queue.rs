@@ -552,7 +552,7 @@ fn sort_queue_by_rating() {
 /// just played jumped to the bottom of the block. Each field takes two
 /// values over two interleaved groups; under Title they also differ in case
 /// only, which ties too, and under any other field they run against the queue
-/// order, so a tie settled by title shows.
+/// order, as do the genres, so a tie settled by either shows.
 #[test]
 fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
     use nokkvi_data::types::queue_sort_mode::QueueSortMode;
@@ -577,7 +577,11 @@ fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
                     if first_group { "One" } else { "Two" },
                     i as i32 + 1,
                     if first_group { 200 } else { 100 },
-                    if first_group { "Rock" } else { "Jazz" },
+                    match mode {
+                        QueueSortMode::Genre if first_group => "Rock",
+                        QueueSortMode::Genre => "Jazz",
+                        _ => title,
+                    },
                 );
                 song.rating = (!first_group).then_some(3);
                 song.play_count = (!first_group).then_some(5);
