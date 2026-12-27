@@ -8,7 +8,8 @@ use crate::{
     app_message::{Message, PlaylistMutation},
     state::DuplicatePolicy,
     widgets::text_input_dialog::{
-        PlaylistOption, TextInputDialogAction, TextInputDialogMessage, add_conflict_counts,
+        DIALOG_INPUT_ID, PlaylistOption, TextInputDialogAction, TextInputDialogMessage,
+        add_conflict_counts,
     },
 };
 
@@ -88,6 +89,24 @@ impl Nokkvi {
         }
     }
 
+    /// Hand the keyboard to a dialog that has just opened: to its first field,
+    /// or for a confirmation to nothing. A search being typed in behind it
+    /// went on taking the keys, and a new name landed there. `None` when no
+    /// dialog opened. Runs after every message, so no opener has to ask.
+    pub(super) fn focus_opened_dialog(&mut self) -> Option<Task<Message>> {
+        let dialog = &mut self.text_input_dialog;
+        if !std::mem::take(&mut dialog.just_opened) {
+            return None;
+        }
+        let focus = if dialog.confirmation_only {
+            super::components::unfocus_all()
+        } else {
+            crate::widgets::focus_text_input(DIALOG_INPUT_ID)
+        };
+        // The searches' own flags follow, as after a click.
+        Some(focus.chain(crate::widgets::focused_widget_id().map(Message::SearchFocusSettled)))
+    }
+
     /// Handle playlist option selection (switch between create/overwrite/append mode).
     fn handle_playlist_selected(&mut self, option: PlaylistOption) -> Task<Message> {
         // Switch between create/overwrite mode based on selection
@@ -134,28 +153,15 @@ impl Nokkvi {
                     self.toast_warn("Name cannot be empty");
                     return Task::none();
                 }
-                // Look up the playlist's current visibility so rename round-trips
-                // it unchanged. Falling back to `true` matches the default-public
-                // policy when the cache hasn't loaded yet.
-                //
-                // Rename deliberately RE-SENDS `public` (the 403-probe behavior):
-                // the rename path has no public-dirty concept, so always sending
-                // the current visibility surfaces a non-owner edit as a 403 rather
-                // than silently succeeding. The editor save path (N21) drops this
-                // probe and sends `public` only when the user changed it.
-                let current_public = self
-                    .library
-                    .playlists
-                    .iter()
-                    .find(|p| p.id == playlist_id)
-                    .is_none_or(|p| p.public);
                 self.text_input_dialog.close();
                 let name = value.clone();
                 self.shell_action_task(
                     move |shell| async move {
                         let service = shell.playlists_api().await?;
+                        // The visibility stays the server's: the row can be
+                        // out of the loaded list (a search), or out of date.
                         service
-                            .update_playlist(&playlist_id, Some(&name), None, Some(current_public))
+                            .update_playlist(&playlist_id, Some(&name), None, None)
                             .await
                     },
                     Message::PlaylistMutated(PlaylistMutation::Renamed(value)),

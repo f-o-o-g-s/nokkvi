@@ -1,5 +1,5 @@
 //! `text_field`: iced's `text_input` that keeps its font when the app
-//! replaces its text, and its keyboard to itself.
+//! replaces its text and its keyboard to itself, and submits once per Enter.
 //!
 //! The keyboard: iced hands a widget the state of whatever widget of its type
 //! stood in its place, whatever their ids say. A view switch puts one search
@@ -43,6 +43,7 @@ use iced::{
             tree,
         },
     },
+    keyboard,
     widget::{TextInput, text_input},
 };
 
@@ -244,6 +245,17 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // The repeats of a held Enter submit nothing, as `acts_once_per_press`
+        // has it for the hotkeys: the Enter that opened a dialog went on to
+        // submit it.
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            repeat: true,
+            ..
+        }) = event
+        {
+            return;
+        }
         if let Some(input) = self.input.as_mut() {
             Widget::<Message, Theme, Renderer>::update(
                 input,

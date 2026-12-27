@@ -3340,8 +3340,7 @@ impl Nokkvi {
                     "A name for this layout",
                     crate::widgets::text_input_dialog::TextInputDialogAction::SaveLayout,
                 );
-                // Straight into the name: the chip was the click.
-                crate::widgets::focus_text_input(crate::widgets::text_input_dialog::DIALOG_INPUT_ID)
+                Task::none()
             }
             LayoutMessage::SaveNamed(name) => {
                 let _stored = self.save_layout_as(&name);

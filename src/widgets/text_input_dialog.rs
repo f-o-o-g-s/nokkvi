@@ -118,6 +118,9 @@ impl std::fmt::Display for PlaylistOption {
 #[derive(Debug, Clone)]
 pub struct TextInputDialogState {
     pub visible: bool,
+    /// Opened, and the keyboard not handed over yet
+    /// (`Nokkvi::focus_opened_dialog`).
+    pub just_opened: bool,
     pub title: String,
     pub value: String,
     pub placeholder: String,
@@ -157,6 +160,7 @@ impl Default for TextInputDialogState {
     fn default() -> Self {
         Self {
             visible: false,
+            just_opened: false,
             title: String::new(),
             value: String::new(),
             placeholder: String::new(),
@@ -182,6 +186,7 @@ impl TextInputDialogState {
     /// so each opener only needs to set the fields unique to its mode.
     fn reset_fields(&mut self) {
         self.visible = true;
+        self.just_opened = true;
         self.title.clear();
         self.value.clear();
         self.placeholder.clear();
@@ -421,6 +426,7 @@ impl TextInputDialogState {
     pub fn close(&mut self) {
         self.reset_fields();
         self.visible = false;
+        self.just_opened = false;
     }
 
     /// The playlist picker names an existing playlist (overwrite / append).
@@ -709,6 +715,20 @@ pub(crate) fn text_input_dialog_overlay<'a>(
             content = content.push(skip_check.boxed());
         }
     } else if !is_overwrite {
+        // An empty token forgets the saved one, which a second tap of the Enter
+        // that opened the dialog must not do: that takes the button. Enter
+        // leaves the field empty then; one with nothing to send types a line
+        // break.
+        let empty_token = state.value.trim().is_empty()
+            && matches!(
+                state.action,
+                Some(TextInputDialogAction::WriteListenBrainzToken)
+            );
+        let on_enter = if empty_token {
+            TextInputDialogMessage::ValueChanged(String::new())
+        } else {
+            TextInputDialogMessage::Submit
+        };
         // Text input — shown when creating a new playlist (not overwriting) or for non-playlist flows
         let input = text_field(
             &state.placeholder,
@@ -718,7 +738,7 @@ pub(crate) fn text_input_dialog_overlay<'a>(
                 input
                     .id(DIALOG_INPUT_ID)
                     .on_input(TextInputDialogMessage::ValueChanged)
-                    .on_submit(TextInputDialogMessage::Submit)
+                    .on_submit(on_enter)
                     .secure(state.secure)
                     .padding(8)
                     .size(14)
@@ -1042,6 +1062,51 @@ mod tests {
             let sent = hand.click_on(says);
             assert_eq!(format!("{sent:?}"), sends, "{says}");
         }
+    }
+
+    /// Enter in the field submits. The repeats of the held Enter that opened
+    /// the dialog do not, nor does Enter on an empty token, which would forget
+    /// the saved one.
+    #[tokio::test]
+    async fn enter_submits_only_what_was_meant() {
+        use TextInputDialogAction as A;
+        use iced::{
+            Rectangle, Size,
+            advanced::{Layout, Widget as _, widget::operation as operations},
+            keyboard::{self, key},
+        };
+        let renderer = crate::test_helpers::software_renderer().await;
+        let sent = |action: A, value: &str, repeat: bool| {
+            let state = opened(|s| s.open("Title", value, "", action));
+            let mut dialog = text_input_dialog_overlay(&state).expect("an open dialog");
+            let size = Size::new(800.0, 600.0);
+            let bounds = Rectangle::with_size(size);
+            let mut tree = crate::test_helpers::mount(&renderer, &mut dialog, size);
+            let laid_out = Layout::new(tree.size);
+            let mut focus = operations::focusable::focus::<()>(DIALOG_INPUT_ID.into());
+            dialog.operate(&mut tree, laid_out, &bounds, &renderer, &mut focus);
+            let enter = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key::Named::Enter),
+                modified_key: keyboard::Key::Named(key::Named::Enter),
+                physical_key: key::Physical::Code(key::Code::Enter),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::default(),
+                text: Some("\r".into()),
+                repeat,
+            });
+            let away = iced::mouse::Cursor::Unavailable;
+            let pressed = crate::test_helpers::answer(|shell| {
+                dialog.update(&mut tree, &enter, laid_out, away, &renderer, shell, &bounds);
+            });
+            format!("{:?}", pressed.sent)
+        };
+        let path = || A::WriteGeneralSetting { key: String::new() };
+        assert_eq!(sent(path(), "/music", false), "[Submit]");
+        assert_eq!(sent(path(), "", false), "[Submit]", "empty clears a path");
+        assert_eq!(sent(path(), "/music", true), "[]", "a held Enter");
+        assert_eq!(sent(A::WriteListenBrainzToken, "abc", false), "[Submit]");
+        let cleared = r#"[ValueChanged("")]"#;
+        assert_eq!(sent(A::WriteListenBrainzToken, " ", false), cleared);
     }
 
     /// Every input dialog: its label, and never the destructive red.

@@ -87,7 +87,7 @@ use nokkvi_data::{
 use crate::{
     Nokkvi, View,
     app_message::Message,
-    test_helpers::{ConfigFile, home_app, test_db_path},
+    test_helpers::{ConfigFile, home_app, mount, software_renderer, test_db_path},
 };
 
 /// How long a [`Session`] waits for something before the test fails. Nothing
@@ -128,6 +128,57 @@ pub(crate) fn asked_of_the_window(task: Task<Message>) -> Vec<WindowAsk> {
             _ => None,
         })
         .collect()
+}
+
+/// Run the focus moves and questions of `task` on the window as `app` draws it
+/// now, `held` holding the keyboard, as iced does after an update. Returns the
+/// widget that holds the keyboard then and the messages the answers sent.
+pub(crate) async fn keyboard_after(
+    app: &Nokkvi,
+    held: Option<&'static str>,
+    task: Task<Message>,
+) -> (Option<iced::widget::Id>, Vec<Message>) {
+    use iced::advanced::{
+        Layout, Widget as _,
+        widget::operation::{Operation, Outcome, focusable},
+    };
+
+    let renderer = software_renderer().await;
+    let size = iced::Size::new(app.window.width, app.window.height);
+    let mut view = app.view(iced::window::Id::unique());
+    let mut tree = mount(&renderer, &mut view, size);
+    let mut operate = |operation: &mut dyn Operation| {
+        let bounds = iced::Rectangle::with_size(size);
+        let laid_out = Layout::new(tree.size);
+        view.operate(&mut tree, laid_out, &bounds, &renderer, operation);
+    };
+    if let Some(id) = held {
+        operate(&mut focusable::focus::<()>(id.into()));
+    }
+    let mut messages = Vec::new();
+    if let Some(mut stream) = into_stream(task) {
+        while let Ok(Some(action)) =
+            tokio::time::timeout(Duration::from_millis(200), stream.next()).await
+        {
+            match action {
+                Action::Output(message) => messages.push(bare(message)),
+                Action::Widget(mut operation) => loop {
+                    operate(operation.as_mut());
+                    match operation.finish() {
+                        Outcome::Chain(next) => operation = next,
+                        Outcome::None | Outcome::Some(()) => break,
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    let mut find = focusable::find_focused();
+    operate(&mut iced::advanced::widget::operation::black_box(&mut find));
+    match find.finish() {
+        Outcome::Some(id) => (Some(id), messages),
+        Outcome::None | Outcome::Chain(_) => (None, messages),
+    }
 }
 
 /// Everything `task` hands to iced without waiting for anything.

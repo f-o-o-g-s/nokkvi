@@ -216,6 +216,9 @@ impl Nokkvi {
             self.settle_open_menu();
             self.resync_slot_counts();
         }
+        if let Some(focus) = self.focus_opened_dialog() {
+            task = Task::batch([task, focus]);
+        }
         let mut shown = self.lists_show_more();
         shown.extend(self.lists_load());
         if !shown.is_empty() {

@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Create Playlist from All Found, on the Similar and Top Songs tabs, no longer adds to the default playlist when Quick Add is on.
+- Renaming a private playlist can no longer make it public.
+- Dialogs that ask for a name take the keyboard when they open, so typing no longer goes to the search behind them.
 - A default playlist that was renamed no longer keeps its old name in Nokkvi once your playlists load.
 - Enter on an empty playlist or station name no longer breaks the dialog, which in Add to Playlist could overwrite a playlist with the queue.
 - Harbour and Get Info no longer say "0 months ago" for something 30 days old.

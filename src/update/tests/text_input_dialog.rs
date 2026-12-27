@@ -8,9 +8,9 @@ use nokkvi_data::{
 
 use crate::{
     Message, Nokkvi,
-    test_helpers::test_app,
-    test_session::Session,
-    views::RadiosMessage,
+    test_helpers::{home_app, make_playlist, settle, test_app},
+    test_session::{Session, keyboard_after},
+    views::{PlaylistsMessage, RadiosMessage, playlists::PlaylistContextEntry},
     widgets::text_input_dialog::{
         PlaylistOption, TextInputDialogAction as A, TextInputDialogMessage as D,
     },
@@ -230,4 +230,100 @@ fn a_renamed_station_keeps_its_home_page_on_the_server() {
     assert_eq!(sent[0].form("name").as_deref(), Some("New name"));
     assert_eq!(sent[0].form("streamUrl"), Some(station().stream_url));
     assert_eq!(sent[0].form("homepageUrl"), station().home_page_url);
+}
+
+/// A rename keeps the visibility the playlist has on the server, whether the
+/// Playlists search hides its row (the rename took that for public) or the row
+/// is out of date.
+#[test]
+fn a_rename_leaves_the_visibility_to_the_server() {
+    for (on_the_server, in_the_list) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut session = Session::answering(move |request| {
+            (request.path == "/api/playlist/pl1").then(|| {
+                format!(
+                    r#"{{"id":"pl1","name":"Diary","comment":"mine","public":{on_the_server}}}"#
+                )
+            })
+        });
+        let app = &mut session.app;
+        let action = A::RenamePlaylist("pl1".to_string());
+        app.text_input_dialog
+            .open("Rename Playlist", "Diary", "", action);
+        if in_the_list {
+            // Out of date: it says the other thing.
+            let mut row = make_playlist("pl1", "Diary");
+            row.public = !on_the_server;
+            app.library.playlists.append_page(vec![row], 1);
+        }
+        session.send(Message::TextInputDialog(D::ValueChanged("Notes".into())));
+        session.send(Message::TextInputDialog(D::Submit));
+
+        let sent = session.server.requests().into_iter();
+        let mut sent = sent.filter(|r| r.is("PUT", "/api/playlist/pl1"));
+        let sent = sent.next().expect("a rename");
+        assert_eq!(
+            sent.json(),
+            serde_json::json!({"name": "Notes", "comment": "mine", "public": on_the_server})
+        );
+    }
+}
+
+/// A dialog opened while a search is being typed in takes the keyboard: the
+/// new name went into the search behind it.
+#[tokio::test]
+async fn a_dialog_takes_the_keyboard_from_the_search_behind_it() {
+    use crate::widgets::text_input_dialog::DIALOG_INPUT_ID;
+
+    let row = |entry| Message::Playlists(PlaylistsMessage::PlaylistContextAction(0, entry));
+    let add = Message::PlaylistsFetchedForAddToPlaylist {
+        playlists: vec![("pl1".to_owned(), "Diary".to_owned(), false)],
+        song_ids: vec!["s1".to_owned()],
+        quick_add: None,
+    };
+    let station = Message::Radios(RadiosMessage::EditStationDialog(station()));
+    let cases = [
+        (row(PlaylistContextEntry::Rename), Some(DIALOG_INPUT_ID)),
+        (add, Some(DIALOG_INPUT_ID)),
+        (station, Some(DIALOG_INPUT_ID)),
+        (
+            Message::Layout(crate::app_message::LayoutMessage::SaveAs),
+            Some(DIALOG_INPUT_ID),
+        ),
+        // Nothing to type into: the search still lets go of it.
+        (row(PlaylistContextEntry::Delete), None),
+    ];
+    for (open, expected) in cases {
+        let name = format!("{open:?}");
+        let mut app = home_app();
+        app.window.width = 1200.0;
+        app.window.height = 800.0;
+        app.current_view = crate::View::Playlists;
+        let rows = vec![make_playlist("pl1", "Diary")];
+        app.library.playlists.append_page(rows, 1);
+        app.playlists_page.common.search_input_focused = true;
+        settle(&mut app);
+        let search = app.view_page(crate::View::Playlists).unwrap();
+        let search = search.search_input_id();
+        assert_eq!(
+            keyboard_after(&app, Some(search), iced::Task::none())
+                .await
+                .0,
+            Some(search.into())
+        );
+
+        let task = app.update(open);
+        assert!(app.text_input_dialog.visible, "{name}");
+        let (holder, answers) = keyboard_after(&app, Some(search), task).await;
+        assert_eq!(holder, expected.map(Into::into), "{name}");
+        for answer in answers {
+            let _ = app.update(answer);
+        }
+        assert!(!app.playlists_page.common.search_input_focused, "{name}");
+
+        // Once, on opening: typing leaves the keyboard where it is.
+        let typed = app.update(Message::TextInputDialog(D::ValueChanged("N".into())));
+        let (holder, _) = keyboard_after(&app, Some(search), typed).await;
+        assert_eq!(holder, Some(search.into()), "{name}");
+    }
 }
