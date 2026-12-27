@@ -202,10 +202,10 @@ fn a_list_in_the_browsing_panel_is_as_tall_as_its_pane() {
     assert!((viewport::<SongsTarget>(&app).height() - room).abs() < 0.5);
 }
 
-/// Nothing shows as a list until its own setting says so: only the Queue has
-/// one.
+/// A view shows as a list only while its own setting says so: with none on,
+/// every one is in slots. (A new install starts with them all on.)
 #[test]
-fn every_library_view_ships_as_slots() {
+fn every_view_is_in_slots_with_no_list_setting_on() {
     let mut app = app_of_lists(View::Songs);
     list::<AlbumsTarget>(&mut app, None);
     list::<ArtistsTarget>(&mut app, None);

@@ -536,6 +536,8 @@ fn a_player_bar_between_the_two_keeps_two_strips() {
     for spec in [
         "over(main, player-bar)",
         "over(row(50, main, queue), player-bar)",
+        // Two lists under the bar, one above the other.
+        "over(col(60, main, queue), player-bar)",
         "row(40, artwork, over(over(main, nav), player-bar))",
     ] {
         let app = line_app(View::Albums, spec);
