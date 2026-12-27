@@ -942,34 +942,16 @@ mod tests {
 
     /// Minimal stand-in for a per-view message enum carrying a SlotList variant.
     #[derive(Debug)]
-    enum DummyAMessage {
-        SlotList(SlotListPageMessage),
-    }
-
-    #[derive(Debug)]
-    enum DummyBMessage {
+    enum DummyMessage {
         SlotList(SlotListPageMessage),
     }
 
     #[test]
-    fn scroll_seek_msg_composes_for_view_a() {
-        let f = scroll_seek_msg(100, DummyAMessage::SlotList);
-        // f(0.5) should produce offset 50 — verifies the f32 → usize math.
-        let msg = f(0.5);
-        let DummyAMessage::SlotList(inner) = msg;
-        match inner {
-            SlotListPageMessage::ScrollSeek(offset) => assert_eq!(offset, 50),
-            other => panic!("expected ScrollSeek(50), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn scroll_seek_msg_composes_for_view_b() {
-        // Same helper, different outer constructor — verifies the closure
-        // factory is generic over the routing layer (not hard-coded to one view).
-        let f = scroll_seek_msg(200, DummyBMessage::SlotList);
+    fn scroll_seek_msg_lands_where_the_handle_is_dropped() {
+        // Off the middle, where a bar drawn upside down would land the same.
+        let f = scroll_seek_msg(200, DummyMessage::SlotList);
         let msg = f(0.25);
-        let DummyBMessage::SlotList(inner) = msg;
+        let DummyMessage::SlotList(inner) = msg;
         match inner {
             SlotListPageMessage::ScrollSeek(offset) => assert_eq!(offset, 50),
             other => panic!("expected ScrollSeek(50), got {other:?}"),
@@ -978,9 +960,9 @@ mod tests {
 
     #[test]
     fn scroll_seek_msg_zero_fraction_yields_zero_offset() {
-        let f = scroll_seek_msg(500, DummyAMessage::SlotList);
+        let f = scroll_seek_msg(500, DummyMessage::SlotList);
         let msg = f(0.0);
-        let DummyAMessage::SlotList(inner) = msg;
+        let DummyMessage::SlotList(inner) = msg;
         match inner {
             SlotListPageMessage::ScrollSeek(offset) => assert_eq!(offset, 0),
             other => panic!("expected ScrollSeek(0), got {other:?}"),

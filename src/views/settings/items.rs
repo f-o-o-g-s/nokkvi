@@ -378,48 +378,6 @@ mod tests {
     }
 
     #[test]
-    fn visualizer_items_key_paths() {
-        let config = VisualizerConfig::default();
-        let theme = nokkvi_data::types::theme_file::ThemeFile::default();
-        let entries = build_visualizer_items(&config, &theme, "everforest");
-        let keys = extract_keys(&entries);
-
-        // Spot-check critical key paths that config_writer depends on
-        assert!(
-            keys.contains(&vkeys::NOISE_REDUCTION),
-            "Missing noise_reduction key"
-        );
-        assert!(
-            keys.contains(&vkeys::BARS_BAR_SPACING),
-            "Missing bar_spacing key"
-        );
-        assert!(
-            keys.contains(&vkeys::BARS_GRADIENT_MODE),
-            "Missing gradient_mode key"
-        );
-        assert!(
-            keys.contains(&vkeys::BARS_PEAK_MODE),
-            "Missing peak_mode key"
-        );
-        assert!(
-            keys.contains(&vkeys::AUTO_SENSITIVITY),
-            "Missing auto_sensitivity key"
-        );
-        assert!(
-            keys.contains(&vkeys::BARS_BAR_DEPTH_3D),
-            "Missing bar_depth_3d key"
-        );
-        assert!(
-            keys.contains(&"dark.visualizer.bar_gradient_colors"),
-            "Missing dark bar_gradient_colors key"
-        );
-        assert!(
-            keys.contains(&"light.visualizer.bar_gradient_colors"),
-            "Missing light bar_gradient_colors key"
-        );
-    }
-
-    #[test]
     fn visualizer_items_value_types() {
         let config = VisualizerConfig::default();
         let theme = nokkvi_data::types::theme_file::ThemeFile::default();

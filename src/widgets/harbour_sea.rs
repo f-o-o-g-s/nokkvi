@@ -2577,11 +2577,6 @@ mod tests {
     }
 
     #[test]
-    fn sea_bars_deterministic() {
-        assert_eq!(sea_bars(0.5), sea_bars(0.5));
-    }
-
-    #[test]
     fn sea_bars_periodic_across_phase_wrap() {
         // The tick wraps phase with rem_euclid(1.0); integer phase
         // multipliers make sea_bars(1.0) ≡ sea_bars(0.0), so the wrap

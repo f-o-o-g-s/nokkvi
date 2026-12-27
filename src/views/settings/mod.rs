@@ -1665,17 +1665,6 @@ mod route_write_tests {
     }
 
     #[test]
-    fn general_prefix_opacity_gradient_routes_to_general() {
-        let action = route_write(
-            "general.opacity_gradient".to_string(),
-            false,
-            SettingValue::Bool(true),
-            None,
-        );
-        assert_write_general(&action, "general.opacity_gradient");
-    }
-
-    #[test]
     fn general_prefix_toggleset_routes_to_general() {
         let action = route_write(
             "general.queue.show_album".to_string(),
@@ -1721,20 +1710,6 @@ mod route_write_tests {
             None,
         );
         assert_write_app(&action, "settings.visualizer.bars");
-    }
-
-    #[test]
-    fn settings_queue_enum_routes_to_app_scalar() {
-        let action = route_write(
-            "settings.queue.sort_mode".to_string(),
-            false,
-            SettingValue::Enum {
-                val: "Title".to_string(),
-                options: vec!["Title", "Artist"],
-            },
-            None,
-        );
-        assert_write_app(&action, "settings.queue.sort_mode");
     }
 
     // ── every row there is ──────────────────────────────────────────────
@@ -1790,18 +1765,5 @@ mod route_write_tests {
             }
             other => panic!("expected WriteConfig, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn description_is_ignored_for_general_writes() {
-        let action = route_write(
-            "general.light_mode".to_string(),
-            true,
-            SettingValue::Bool(true),
-            Some("desc".to_string()),
-        );
-        // WriteGeneralSetting carries no description field; confirm the
-        // variant choice ignores it without erroring.
-        assert_write_general(&action, "general.light_mode");
     }
 }

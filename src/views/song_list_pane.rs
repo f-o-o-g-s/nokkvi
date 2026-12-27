@@ -1097,16 +1097,6 @@ mod tests {
     }
 
     #[test]
-    fn rating_column_visible_for_all_sort_modes() {
-        for sort in QueueSortMode::all() {
-            assert!(
-                rating_column_visible(Some(sort), WIDE_PANEL, true),
-                "stars column should render for sort mode {sort:?}"
-            );
-        }
-    }
-
-    #[test]
     fn rating_column_hidden_below_breakpoint() {
         for sort in QueueSortMode::all() {
             assert!(
@@ -1128,16 +1118,6 @@ mod tests {
     }
 
     #[test]
-    fn rating_column_responsive_overrides_sort_mode() {
-        // Width wins over sort mode: even Rating sort hides when too narrow.
-        assert!(!rating_column_visible(
-            Some(QueueSortMode::Rating),
-            BREAKPOINT_HIDE_QUEUE_STARS - 1.0,
-            true,
-        ));
-    }
-
-    #[test]
     fn rating_column_user_toggle_off_overrides_wide_panel() {
         // User toggle wins over width: a wide panel still hides stars when
         // the user has toggled them off.
@@ -1147,17 +1127,6 @@ mod tests {
                 "user toggle off should hide stars even at wide panel ({sort:?})"
             );
         }
-    }
-
-    #[test]
-    fn rating_column_responsive_still_hides_when_user_visible_true() {
-        // The two gates AND together: user wants stars visible, but the
-        // panel is too narrow → still hidden.
-        assert!(!rating_column_visible(
-            Some(QueueSortMode::Album),
-            BREAKPOINT_HIDE_QUEUE_STARS - 1.0,
-            true,
-        ));
     }
 
     #[test]

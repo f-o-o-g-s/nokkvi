@@ -1378,40 +1378,6 @@ fn step_anchor_y_dynamics_continue_to_bob() {
 }
 
 #[test]
-fn step_anchor_does_not_fire_in_margin() {
-    // Mirror of the tack-suppression-in-margin rule: an anchor event
-    // mid-margin would have the boat hovering off-screen, which
-    // wastes the doodad. Hold the timer until the boat is back in
-    // the visible area.
-    let bars = vec![0.5; 16];
-    let mut state = BoatState {
-        // In the right margin (off-screen).
-        x_ratio: 1.05,
-        x_wrap_margin: 0.10,
-        facing: 1.0,
-        rng_state: 0x12345,
-        secs_until_next_tack: 1e6,
-        // Pre-arm: would fire next tick if margin gating didn't hold.
-        secs_until_next_anchor: 0.001,
-        ..Default::default()
-    };
-
-    step(
-        &mut state,
-        Duration::from_millis(16),
-        &bars,
-        false,
-        MusicSignals::default(),
-    );
-    assert_eq!(
-        state.anchor_remaining_secs, 0.0,
-        "anchor must NOT fire while the boat is in the off-screen \
-         wrap margin (got anchor_remaining_secs = {})",
-        state.anchor_remaining_secs
-    );
-}
-
-#[test]
 fn step_anchor_lift_preserves_facing() {
     // After the anchor lifts, the boat should resume sailing in the
     // direction it was facing when it dropped — no random re-roll.
@@ -2386,29 +2352,32 @@ fn step_anchor_does_not_fire_outside_safe_zone() {
     // with the anchor countdown pre-armed. Anchor must NOT fire —
     // letting it would risk the boat drifting / wrapping during
     // the anchor and producing a rope rendering across the screen.
+    // At x = 1.05 it is in the wrap margin, out of sight.
     let bars = vec![0.5; 16];
-    let mut state = BoatState {
-        x_ratio: 0.9,
-        x_velocity: 0.05,
-        facing: 1.0,
-        rng_state: 0x12345,
-        secs_until_next_tack: 1e6,
-        secs_until_next_anchor: 0.001,
-        ..Default::default()
-    };
-    step(
-        &mut state,
-        Duration::from_millis(16),
-        &bars,
-        false,
-        music_on(),
-    );
-    assert_eq!(
-        state.anchor_remaining_secs, 0.0,
-        "anchor must NOT fire while the boat is outside the safe \
-         zone (got anchor_remaining_secs = {})",
-        state.anchor_remaining_secs
-    );
+    for x_ratio in [0.9, 1.05] {
+        let mut state = BoatState {
+            x_ratio,
+            x_wrap_margin: 0.10,
+            x_velocity: 0.05,
+            facing: 1.0,
+            rng_state: 0x12345,
+            secs_until_next_tack: 1e6,
+            secs_until_next_anchor: 0.001,
+            ..Default::default()
+        };
+        step(
+            &mut state,
+            Duration::from_millis(16),
+            &bars,
+            false,
+            music_on(),
+        );
+        assert_eq!(
+            state.anchor_remaining_secs, 0.0,
+            "anchor must NOT fire while the boat is outside the safe \
+             zone, at x = {x_ratio}"
+        );
+    }
 }
 
 #[test]

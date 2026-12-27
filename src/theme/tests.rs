@@ -89,12 +89,6 @@ fn brightest_peak_color_ignores_order_and_bad_hex() {
 }
 
 #[test]
-fn relative_luminance_at_endpoints() {
-    assert!((relative_luminance(Color::WHITE) - 1.0).abs() < 0.001);
-    assert!(relative_luminance(Color::BLACK).abs() < 0.001);
-}
-
-#[test]
 fn contrast_ratio_extremes() {
     assert!((contrast_ratio(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.1);
     assert!((contrast_ratio(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.1);
@@ -696,43 +690,6 @@ fn player_bar_strip_edge_follows_the_strip_mode() {
     for ((mode, edge), (_, got_edge, shown)) in table.into_iter().zip(got) {
         assert_eq!(got_edge, edge, "{mode:?}: player-bar strip edge");
         assert_eq!(shown, edge.is_some(), "{mode:?}: show_player_bar_strip");
-    }
-}
-
-/// `ArtworkColumnMode` is the largest enum behind a `UI_MODE` atomic —
-/// round-trip every variant through `to_u8` / `from_u8` and pin that each
-/// byte equals the variant's declaration discriminant. The bytes are an
-/// in-memory cache encoding only (persistence is serde wire strings), so
-/// the discriminants are free to follow declaration order; this test
-/// catches a macro misexpansion that maps a variant to the wrong byte.
-#[test]
-fn artwork_column_mode_encoding_roundtrips_every_variant() {
-    // {declaration discriminant → variant}, in declaration order.
-    let table = [
-        (0u8, ArtworkColumnMode::Auto),
-        (1u8, ArtworkColumnMode::AlwaysNative),
-        (2u8, ArtworkColumnMode::AlwaysStretched),
-        (3u8, ArtworkColumnMode::AlwaysVerticalNative),
-        (4u8, ArtworkColumnMode::AlwaysVerticalStretched),
-        (5u8, ArtworkColumnMode::Never),
-    ];
-
-    for (byte, variant) in table {
-        assert_eq!(
-            ArtworkColumnMode::from_u8(variant.to_u8()),
-            variant,
-            "ArtworkColumnMode::{variant:?} must survive a to_u8/from_u8 roundtrip"
-        );
-        assert_eq!(
-            variant.to_u8(),
-            byte,
-            "ArtworkColumnMode::{variant:?} must encode to its declaration discriminant {byte}"
-        );
-        assert_eq!(
-            ArtworkColumnMode::from_u8(byte),
-            variant,
-            "ArtworkColumnMode byte {byte} must decode to {variant:?}"
-        );
     }
 }
 

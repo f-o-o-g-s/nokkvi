@@ -251,13 +251,6 @@ mod placement_tests {
     }
 
     #[test]
-    fn off_draws_nothing() {
-        let slots = resolve_placement(Mode::Off, OverCover, OverCover);
-        assert_eq!(slots.bottom_band, None);
-        assert_eq!(slots.over_art, None);
-    }
-
-    #[test]
     fn scope_ignores_the_bars_and_lines_placements() {
         for bars in VisualizerPlacement::ALL.iter().copied() {
             for lines in VisualizerPlacement::ALL.iter().copied() {

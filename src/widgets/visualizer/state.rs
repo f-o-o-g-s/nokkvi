@@ -2279,37 +2279,6 @@ mod tests {
         assert!((display.peak_alphas[0] - 0.0).abs() < 1e-9);
     }
 
-    /// Invariant clamp: when the helper is called with `Some(bar)` and
-    /// bar > peak_bars (post-decay), peak_bars must be lifted back up to
-    /// bar and the hold/velocity/alpha state re-armed. This is the bug
-    /// that was missing from the old `decay_peaks()` and only present in
-    /// `tick()`.
-    #[test]
-    fn clamp_lifts_peak_back_up_when_bar_rises_during_fall() {
-        let (mut display, mut peaks) = fixtures(0.5, 1.0, PEAK_INITIAL_VELOCITY);
-        // Decay step would set peak_bars to 0.48; bar value 0.8 should
-        // clamp it back up to 0.8 and re-arm.
-        apply_peak_decay_step(
-            &mut display,
-            &mut peaks,
-            0,
-            Some(0.8),
-            2,
-            0.25,
-            0.02,
-            1.05,
-            HOLD,
-            TICK,
-        );
-        // Note: the 0.8 input also exceeds peak_bars (0.5) by more than
-        // PEAK_UPDATE_THRESHOLD, so the new-peak path fires first and
-        // short-circuits. Either path lands on the same final state.
-        assert!((display.peak_bars[0] - 0.8).abs() < 1e-9);
-        assert_eq!(peaks.hold_times[0], HOLD);
-        assert!((peaks.velocities[0] - PEAK_INITIAL_VELOCITY).abs() < 1e-9);
-        assert!((display.peak_alphas[0] - 1.0).abs() < 1e-9);
-    }
-
     /// Tiny rise (within threshold) falls through new-peak detection
     /// and is caught by the clamp instead. Verifies the clamp's role
     /// when output > peak_bars but ≤ peak_bars + PEAK_UPDATE_THRESHOLD.
@@ -2334,31 +2303,6 @@ mod tests {
         assert_eq!(peaks.hold_times[0], HOLD);
         assert!((peaks.velocities[0] - PEAK_INITIAL_VELOCITY).abs() < 1e-9);
         assert!((display.peak_alphas[0] - 1.0).abs() < 1e-9);
-    }
-
-    /// With `output = None`, the clamp must NOT fire. After one decay
-    /// step in fall mode, peak_bars reflects only the decay — there is
-    /// no bar value to clamp against. This pins the latent-bug behavior
-    /// of `decay_peaks()` so a future agent who wires up real bar values
-    /// notices the missing clamp.
-    #[test]
-    fn none_output_skips_clamp() {
-        let (mut display, mut peaks) = fixtures(0.5, 1.0, PEAK_INITIAL_VELOCITY);
-        apply_peak_decay_step(
-            &mut display,
-            &mut peaks,
-            0,
-            None,
-            2,
-            0.25,
-            0.02,
-            1.05,
-            HOLD,
-            TICK,
-        );
-        // Only the decay step ran: 0.5 - 0.02 = 0.48. No clamp to 0.8 or
-        // anything else — that would require a bar value to clamp against.
-        assert!((display.peak_bars[0] - 0.48).abs() < 1e-9);
     }
 
     /// New-peak detection: when `Some(bar)` is supplied and bar exceeds

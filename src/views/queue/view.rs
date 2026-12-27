@@ -1545,19 +1545,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_comment_collapses_to_meta_only() {
-        // A description-less playlist drops the reserved comment line entirely:
-        // no display string, and the block shrinks to the meta row alone so the
-        // hover detail block shows no dead space above the stats.
-        let (display, height) = playlist_strip_detail("", 555.0);
-        assert_eq!(display, "");
-        assert!(
-            (height - META_ONLY_H).abs() < f32::EPSILON,
-            "empty comment collapses to the meta row alone, got {height}"
-        );
-    }
-
-    #[test]
     fn the_playing_playlists_time_reads_in_hours_and_minutes() {
         for (secs, reads) in [
             (17_580.0, "4h 53m"),
@@ -1570,15 +1557,18 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_only_comment_collapses_to_meta_only() {
-        // Whitespace-only comments are indistinguishable from empty to a reader,
-        // so they collapse identically — the emptiness decision trims first.
-        let (display, height) = playlist_strip_detail("   \n\t ", 555.0);
-        assert_eq!(display, "");
-        assert!(
-            (height - META_ONLY_H).abs() < f32::EPSILON,
-            "whitespace-only comment collapses to the meta row alone, got {height}"
-        );
+    fn an_empty_or_whitespace_only_comment_collapses_to_meta_only() {
+        // A playlist without a description drops the comment line and its gap,
+        // so the hover block shows no dead space above the stats. Blanks read
+        // the same as nothing.
+        for comment in ["", "   \n\t "] {
+            let (display, height) = playlist_strip_detail(comment, 555.0);
+            assert_eq!(display, "");
+            assert!(
+                (height - META_ONLY_H).abs() < f32::EPSILON,
+                "{comment:?} collapses to the meta row alone, got {height}"
+            );
+        }
     }
 
     #[test]

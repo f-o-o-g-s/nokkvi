@@ -2459,14 +2459,6 @@ mod second_launch_tests {
     }
 
     #[test]
-    fn a_bare_launch_that_loses_the_lock_never_boots() {
-        // The double-click: the winner is still booting, its socket not yet
-        // bound. Booting here is what opened two windows.
-        let (action, _, _) = decide(&["nokkvi"], LaunchLock::Lost, None);
-        assert_ne!(action, SecondLaunch::Boot);
-    }
-
-    #[test]
     fn a_bare_launch_that_loses_the_lock_waits_for_the_socket_then_forwards_show() {
         assert_eq!(
             decide(&["nokkvi"], LaunchLock::Lost, Some(4)),
@@ -2475,6 +2467,8 @@ mod second_launch_tests {
         );
     }
 
+    /// The double click: the first launch is still booting, its socket not yet
+    /// bound. Booting here is what opened two windows.
     #[test]
     fn a_bare_launch_that_loses_the_lock_refuses_once_the_wait_runs_out() {
         let polls = u32::try_from(SOCKET_WAIT_POLLS).expect("small");
