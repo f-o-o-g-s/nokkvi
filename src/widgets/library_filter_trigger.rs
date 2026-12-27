@@ -795,17 +795,20 @@ mod tests {
     }
 
     /// A press opens the picker under the button; one on the button of an open
-    /// picker closes it.
+    /// picker closes it, with every library on and with some of them off.
     #[tokio::test]
     async fn a_press_opens_the_picker_and_the_next_closes_it() {
         let renderer = crate::test_helpers::software_renderer().await;
         let (n, f) = top_nav_sizes();
-        let press = |is_open| {
-            let trigger = library_filter_trigger(5, 5, is_open, n, f, |open, at| (open, at));
-            crate::test_helpers::Hand::new(&renderer, trigger, (32.0, 32.0)).click()
-        };
-        assert_eq!(press(false), [(true, Some(Rectangle::with_size(n)))]);
-        assert_eq!(press(true), [(false, None)]);
+        for (active, size) in [(5, n), (3, f)] {
+            let press = |is_open| {
+                let trigger =
+                    library_filter_trigger(5, active, is_open, n, f, |open, at| (open, at));
+                crate::test_helpers::Hand::new(&renderer, trigger, size).click()
+            };
+            assert_eq!(press(false), [(true, Some(Rectangle::with_size(size)))]);
+            assert_eq!(press(true), [(false, None)]);
+        }
     }
 
     /// A library deleted on the server stays in the active set until the prune

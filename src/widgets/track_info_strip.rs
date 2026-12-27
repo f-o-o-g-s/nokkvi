@@ -1041,6 +1041,14 @@ mod tests {
         assert_eq!(s, "title: T  ·  album: L");
 
         let s = MergedStripFields {
+            show_artist: false,
+            show_album: false,
+            ..fields("T", "_", "_")
+        }
+        .merged();
+        assert_eq!(s, "title: T");
+
+        let s = MergedStripFields {
             show_title: false,
             show_album: false,
             ..fields("_", "A", "_")
