@@ -267,26 +267,47 @@ mod tests {
         assert_eq!(scale_alpha(c, 1.0), c);
     }
 
-    #[test]
-    fn pill_option_construction_compiles() {
-        let opt = PillOption {
-            display: "On".to_string(),
-            key: "On".to_string(),
-            on: true,
+    fn chips(variant: PillVariant) -> Element<'static, String> {
+        let options = [("Title", "title"), ("Album", "album"), ("Year", "year")];
+        let options = options.map(|(display, key)| PillOption {
+            display: display.to_string(),
+            key: key.to_string(),
+            on: key == "title",
+        });
+        let params = PillRowParams {
+            font_size: 11.0,
+            opacity: 1.0,
         };
-        assert_eq!(opt.display, "On");
-        assert!(opt.on);
+        pill_segmented_button(&options, variant, params, |key| key)
     }
 
-    #[test]
-    fn pill_variant_single_has_no_cursor() {
-        // PillVariant::Single is uninhabited cursor-wise — the impl ignores
-        // cursor_index entirely. This is a structural guard so a future
-        // refactor doesn't sneak a cursor field into the single-select case
-        // without also handling its precedence vs `on`.
-        match PillVariant::Single {
-            PillVariant::Single => {}
-            PillVariant::Multi { .. } => panic!("Single variant should not match Multi"),
-        }
+    #[tokio::test]
+    async fn a_press_on_a_chip_sends_that_chips_key() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let sent = crate::test_helpers::Hand::new(
+            &renderer,
+            chips(PillVariant::Single),
+            iced::Size::new(300.0, 40.0),
+        )
+        .across(None);
+        assert_eq!(sent, ["title", "album", "year"]);
+    }
+
+    /// The chip the keys are on is marked, which only a group with several on
+    /// has.
+    #[tokio::test]
+    async fn the_chip_under_the_keys_is_marked() {
+        let mut renderer = crate::test_helpers::software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let mut drawn = |variant| {
+            let size = iced::Size::new(300, 40);
+            crate::test_helpers::picture(&mut renderer, chips(variant), size)
+        };
+        let at = |cursor_index| PillVariant::Multi { cursor_index };
+        let unmarked = drawn(PillVariant::Single);
+        assert!(drawn(at(None)) == unmarked);
+        let (second, third) = (drawn(at(Some(1))), drawn(at(Some(2))));
+        assert!(second != unmarked && third != unmarked && second != third);
     }
 }

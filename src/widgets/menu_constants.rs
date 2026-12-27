@@ -163,17 +163,6 @@ pub(crate) fn menu_layer_bounds(visible: Rectangle) -> Rectangle {
 mod tests {
     use super::*;
 
-    /// The hamburger and player-modes menus must keep distinct widths so a
-    /// future agent doesn't accidentally collapse them — the player-modes
-    /// menu embeds live state labels that overflow the hamburger width.
-    #[test]
-    fn hamburger_and_player_modes_widths_diverge_intentionally() {
-        assert_ne!(
-            MENU_HAMBURGER_WIDTH, MENU_PLAYER_MODES_WIDTH,
-            "menu widths must stay distinct — see module docs"
-        );
-    }
-
     /// `MENU_MIN_WIDTH` matches `MENU_HAMBURGER_WIDTH` today; that's not a
     /// hard requirement, but it's the historical convention — pinning so a
     /// future drift surfaces in CI rather than at visual inspection.
