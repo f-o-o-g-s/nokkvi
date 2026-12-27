@@ -1088,13 +1088,36 @@ fn text_inputs_take_focus_with_the_caret_at_the_end() {
 /// `enter_new_playback_context`, the attempt bookkeeping and the radio
 /// hand-back on failure) lives in `queue_play_task` / `queue_play_task_with`
 /// alone. Fifteen handlers once copied the first two lines and lost the rest;
-/// the next copy would drift again.
+/// the next copy would drift again. So would a handler that asks the backend
+/// for a play itself and runs no prologue: the app stays in radio mode.
 #[test]
 fn the_play_prologue_is_not_copied() {
+    /// The `AppService::play_*` calls that keep the queue.
+    const KEEP_THE_QUEUE: [&str; 3] = ["pause", "entry_from_queue", "next_in_queue"];
+    /// What runs backend work from a handler, the play builders first.
+    const RUNNERS: [&str; 6] = [
+        ".queue_play_task",
+        ".queue_append_play_task(",
+        ".shell_task(",
+        ".shell_action_task(",
+        ".shell_spawn(",
+        ".shell_stream(",
+    ];
+    // Whether line `i` asks the backend for a play that replaces the queue.
+    let replaces_queue = |lines: &[&str], i: usize| {
+        let Some((before, call)) = lines[i].split_once(".play_") else {
+            return false;
+        };
+        let on_the_backend = before.ends_with("shell")
+            || (before.trim().is_empty() && i > 0 && lines[i - 1].trim_end().ends_with("shell"));
+        let name = call.split('(').next().unwrap_or(call);
+        on_the_backend && !KEEP_THE_QUEUE.contains(&name)
+    };
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let home = src.join("update").join("components").join("mod.rs");
     let tests = src.join("update").join("tests");
     let mut stray = Vec::new();
+    let mut plays = 0;
     let mut dirs = vec![src.clone()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
@@ -1115,13 +1138,25 @@ fn the_play_prologue_is_not_copied() {
             let text = std::fs::read_to_string(&path).unwrap();
             // Clear Queue cancels the progressive load without playing.
             let clears_queue = path.ends_with("hotkeys/queue.rs");
-            for (i, line) in text.lines().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
-                let copied = line.contains(".enter_new_playback_context()")
-                    || (!clears_queue && line.contains(".cancel_progressive_queue_load()"));
-                if copied {
+                let copied = line.contains("enter_new_playback_context(")
+                    || line.contains("library.progressive_queue_generation.bump(")
+                    || (!clears_queue && line.contains("cancel_progressive_queue_load("));
+                let mut skipped = false;
+                if replaces_queue(&lines, i) {
+                    plays += 1;
+                    // What runs it: the nearest one above.
+                    let runner = lines[..=i]
+                        .iter()
+                        .rev()
+                        .find_map(|line| RUNNERS.iter().position(|runner| line.contains(runner)));
+                    skipped = runner.is_none_or(|runner| runner > 1);
+                }
+                if copied || skipped {
                     stray.push(format!(
                         "{}:{}",
                         path.strip_prefix(&src).unwrap().display(),
@@ -1131,8 +1166,9 @@ fn the_play_prologue_is_not_copied() {
             }
         }
     }
+    assert!(plays > 10, "the scan sees the plays: {plays}");
     assert!(
         stray.is_empty(),
-        "the play prologue is copied outside queue_play_task: {stray:?}"
+        "a play outside queue_play_task, or its prologue copied: {stray:?}"
     );
 }
