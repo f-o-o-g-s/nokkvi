@@ -31,9 +31,8 @@ const DRAG_EDGE_ZONE_PX: f32 = 48.0;
 /// Which vertical edge band (if any) the drag cursor currently occupies. Emitted
 /// on the [`DragEvent::Dragged`] channel so the app can drive tick-based edge
 /// auto-scroll during a within-list drag. `None` when the cursor is centred.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeZone {
-    #[default]
     None,
     Top,
     Bottom,
@@ -793,10 +792,5 @@ mod tests {
             EdgeZone::from_cursor(520.0, TOP, HEIGHT, EDGE),
             EdgeZone::Bottom
         );
-    }
-
-    #[test]
-    fn edge_zone_default_is_none() {
-        assert_eq!(EdgeZone::default(), EdgeZone::None);
     }
 }
