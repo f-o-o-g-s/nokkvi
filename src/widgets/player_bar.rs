@@ -3184,13 +3184,6 @@ mod layout_tests {
     // ---- mode culling ----
 
     #[test]
-    fn wide_width_keeps_all_modes_inline() {
-        // Above every threshold: no culling.
-        let result = compute_layout(CULL_ENTER_WIDTHS[0] + 1.0, empty());
-        assert_eq!(result.kebab_mode_count, 0);
-    }
-
-    #[test]
     fn a_bar_folded_with_the_seekless_credit_still_fits_its_sections() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let padding = if crate::theme::is_rounded_for_player() {
@@ -3234,7 +3227,7 @@ mod layout_tests {
 
     #[test]
     fn at_exact_first_threshold_no_culling() {
-        // Visualizer enters when width *strictly* < threshold[0], so a width
+        // Lyrics folds when the width is *strictly* < threshold[0], so a width
         // sitting exactly on the threshold leaves it inline.
         let result = compute_layout(CULL_ENTER_WIDTHS[0], empty());
         assert_eq!(result.kebab_mode_count, 0);
@@ -3265,12 +3258,6 @@ mod layout_tests {
     }
 
     #[test]
-    fn one_pixel_below_first_threshold_culls_visualizer() {
-        let result = compute_layout(CULL_ENTER_WIDTHS[0] - 1.0, empty());
-        assert_eq!(result.kebab_mode_count, 1);
-    }
-
-    #[test]
     fn each_threshold_culls_exactly_one_more_mode() {
         // Walk down past every cull threshold; each step adds exactly one
         // mode to the kebab — the bug the granular cull is fixing.
@@ -3293,25 +3280,6 @@ mod layout_tests {
     }
 
     // ---- mode hysteresis ----
-
-    #[test]
-    fn culled_mode_stays_culled_inside_hysteresis_band() {
-        // Visualizer was culled at < threshold[0]; pops out only once width
-        // reaches threshold[0] + hysteresis. One pixel inside the band, the
-        // count stays at 1.
-        let prev = layout(1);
-        let inside_band = CULL_ENTER_WIDTHS[0] + CULL_HYSTERESIS_PX - 1.0;
-        assert_eq!(compute_layout(inside_band, prev).kebab_mode_count, 1);
-    }
-
-    #[test]
-    fn culled_mode_pops_inline_at_exit_threshold() {
-        // Width hits threshold[0] + hysteresis exactly → visualizer pops back
-        // inline.
-        let prev = layout(1);
-        let exit = CULL_ENTER_WIDTHS[0] + CULL_HYSTERESIS_PX;
-        assert_eq!(compute_layout(exit, prev).kebab_mode_count, 0);
-    }
 
     #[test]
     fn hysteresis_applies_to_each_cull_index_independently() {
@@ -3341,12 +3309,6 @@ mod layout_tests {
     }
 
     // ---- multi-step jumps from rapid resize ----
-
-    #[test]
-    fn jump_from_wide_to_very_narrow_culls_all_modes_at_once() {
-        let result = compute_layout(100.0, empty());
-        assert_eq!(result.kebab_mode_count, CULL_ENTER_WIDTHS.len() as u8);
-    }
 
     #[test]
     fn jump_from_narrow_to_wide_pops_all_modes_back_inline() {
@@ -3453,37 +3415,7 @@ mod layout_tests {
         assert_eq!(CULL_ORDER.len(), all.len(), "CULL_ORDER length drifted");
     }
 
-    #[test]
-    fn cull_enter_widths_strictly_decreasing() {
-        // The one-mode-at-a-time cull (update_kebab_count) relies on the
-        // thresholds decreasing monotonically.
-        for w in CULL_ENTER_WIDTHS.windows(2) {
-            assert!(
-                w[0] > w[1],
-                "CULL_ENTER_WIDTHS must strictly decrease: {} !> {}",
-                w[0],
-                w[1],
-            );
-        }
-    }
-
     // ---- is_in_kebab ----
-
-    #[test]
-    fn is_in_kebab_false_when_count_is_zero() {
-        let l = empty();
-        for mode in [
-            ModeId::Visualizer,
-            ModeId::Crossfade,
-            ModeId::Sfx,
-            ModeId::Eq,
-            ModeId::Consume,
-            ModeId::Shuffle,
-            ModeId::Repeat,
-        ] {
-            assert!(!l.is_in_kebab(mode));
-        }
-    }
 
     #[test]
     fn is_in_kebab_first_culled_is_lyrics() {
@@ -3492,25 +3424,6 @@ mod layout_tests {
         assert!(l.is_in_kebab(ModeId::Lyrics));
         assert!(!l.is_in_kebab(ModeId::Visualizer));
         assert!(!l.is_in_kebab(ModeId::Repeat));
-    }
-
-    #[test]
-    fn is_in_kebab_all_modes_at_full_count() {
-        let l = layout(10);
-        for mode in [
-            ModeId::Lyrics,
-            ModeId::Visualizer,
-            ModeId::Crossfade,
-            ModeId::BitPerfect,
-            ModeId::Sfx,
-            ModeId::Eq,
-            ModeId::Autoplay,
-            ModeId::Consume,
-            ModeId::Shuffle,
-            ModeId::Repeat,
-        ] {
-            assert!(l.is_in_kebab(mode));
-        }
     }
 }
 

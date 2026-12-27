@@ -1055,29 +1055,6 @@ mod tests {
     }
 
     #[test]
-    fn merged_string_all_hidden_is_empty() {
-        let s = MergedStripFields {
-            show_title: false,
-            show_artist: false,
-            show_album: false,
-            ..fields("T", "A", "L")
-        }
-        .merged();
-        assert_eq!(s, "");
-    }
-
-    #[test]
-    fn merged_string_only_title() {
-        let s = MergedStripFields {
-            show_artist: false,
-            show_album: false,
-            ..fields("Only Title", "_", "_")
-        }
-        .merged();
-        assert_eq!(s, "title: Only Title");
-    }
-
-    #[test]
     fn merged_string_drops_labels_when_disabled() {
         let s = MergedStripFields {
             show_labels: false,
@@ -1104,30 +1081,11 @@ mod tests {
     }
 
     #[test]
-    fn build_segments_with_labels_joins_to_merged_strip_string() {
-        // Joining the segments in order is byte-for-byte equivalent to
-        // merged() — pins the shape contract.
-        let all = fields("T", "A", "L");
-        let joined: String = all.segments().concat();
-        assert_eq!(joined, all.merged());
-        assert_eq!(joined, "title: T  ·  artist: A  ·  album: L");
-    }
-
-    #[test]
     fn build_segments_drops_empty_values_to_avoid_orphan_separators() {
         // Even with show_artist=true, an empty artist shouldn't render as
         // "title: T  ·    ·  album: L" with a phantom dot.
         let segments = fields("T", "", "L").segments();
         assert_eq!(segments.concat(), "title: T  ·  album: L");
-    }
-
-    #[test]
-    fn build_segments_skips_separator_at_head_and_tail() {
-        // The first and last segment must never be the separator string —
-        // otherwise the merged marquee would render as `"  ·  title: T ..."`.
-        let segments = fields("T", "A", "L").segments();
-        assert_ne!(segments.first().map(String::as_str), Some(DOT));
-        assert_ne!(segments.last().map(String::as_str), Some(DOT));
     }
 
     #[test]

@@ -264,14 +264,7 @@ mod tests {
         assert_eq!(scaled.g, 0.5);
         assert_eq!(scaled.b, 0.75);
         assert_eq!(scaled.a, 0.4);
-    }
-
-    #[test]
-    fn scale_alpha_identity_for_factor_one() {
-        let c = Color::from_rgba(0.1, 0.2, 0.3, 0.6);
-        let scaled = scale_alpha(c, 1.0);
-        assert_eq!(scaled.r, c.r);
-        assert_eq!(scaled.a, c.a);
+        assert_eq!(scale_alpha(c, 1.0), c);
     }
 
     #[test]

@@ -177,17 +177,22 @@ mod tests {
         assert_eq!(published(&mut bus), vec![Close]);
     }
 
+    /// A press inside the menu, and the pointer moving anywhere.
     #[test]
     fn inside_press_is_not_handled() {
-        let mut bus = Bus::new();
-        let mut shell = test_shell(&mut bus);
-        let event = left_press();
+        let moved = Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::ORIGIN,
+        });
+        for event in [left_press(), moved] {
+            let mut bus = Bus::new();
+            let mut shell = test_shell(&mut bus);
 
-        let handled = handle_dismiss(&event, &mut shell, || false, || Close);
+            let handled = handle_dismiss(&event, &mut shell, || false, || Close);
 
-        assert!(!handled);
-        assert!(!shell.is_event_captured());
-        assert!(bus.is_empty());
+            assert!(!handled, "{event:?}");
+            assert!(!shell.is_event_captured(), "{event:?}");
+            assert!(bus.is_empty(), "{event:?}");
+        }
     }
 
     #[test]
@@ -203,20 +208,5 @@ mod tests {
         assert!(!take_escape(), "once");
         assert!(shell.is_event_captured());
         assert_eq!(published(&mut bus), vec![Close]);
-    }
-
-    #[test]
-    fn unrelated_event_with_false_predicate_is_ignored() {
-        let mut bus = Bus::new();
-        let mut shell = test_shell(&mut bus);
-        let event = Event::Mouse(mouse::Event::CursorMoved {
-            position: Point::ORIGIN,
-        });
-
-        let handled = handle_dismiss(&event, &mut shell, || false, || Close);
-
-        assert!(!handled);
-        assert!(!shell.is_event_captured());
-        assert!(bus.is_empty());
     }
 }

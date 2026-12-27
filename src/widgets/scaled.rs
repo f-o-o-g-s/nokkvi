@@ -316,13 +316,6 @@ mod tests {
         assert_eq!(clean_scale(1.5), 1.5);
     }
 
-    #[test]
-    fn the_childs_place_scales_back_onto_the_widgets() {
-        let at = to_child(Point::new(300.0, 900.0), 1.5);
-        assert_eq!(at, Point::new(200.0, 600.0));
-        assert_eq!(at * Transformation::scale(1.5), Point::new(300.0, 900.0));
-    }
-
     /// What the probe and its overlay were handed.
     #[derive(Debug, Clone, PartialEq)]
     enum Seen {

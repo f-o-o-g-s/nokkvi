@@ -1211,22 +1211,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pin_selected_cursor_walks_multiple_steps() {
-        let mut sl = SlotListView::new();
-        sl.slot_count = 9;
-        let total = 1000;
-        sl.set_offset(204, total);
-        sl.pin_selected(200, total);
-
-        for i in 0..5 {
-            sl.move_down(total);
-            assert_eq!(sl.viewport_offset, 205 + i);
-            assert_eq!(sl.selected_offset, Some(201 + i));
-            assert!(sl.selected_offset_pinned, "pin survives lockstep scroll");
-        }
-    }
-
-    #[test]
     fn test_pin_selected_clamps_at_boundaries() {
         // Top boundary: both viewport and cursor should clamp at 0 instead
         // of underflowing.

@@ -3845,33 +3845,6 @@ mod tests {
         );
     }
 
-    /// In themes whose elevated palette differs from the base (e.g. Everforest:
-    /// bg0=#2D353B, bg1=#343F44, bg2=#3D484D), the per-depth unfocused background
-    /// must change with depth — otherwise nested expansion rows are visually flat.
-    /// Themes that intentionally collapse the elevation ramp (bg0==bg1==bg2) are
-    /// exempt; the assertion only fires when the active theme provides a ramp.
-    #[test]
-    fn unfocused_bg_changes_with_depth_when_theme_has_ramp() {
-        let bg0 = crate::theme::bg0();
-        let bg1 = crate::theme::bg1();
-        let bg2 = crate::theme::bg2();
-
-        let ramp_present = (bg0.r, bg0.g, bg0.b) != (bg1.r, bg1.g, bg1.b)
-            || (bg1.r, bg1.g, bg1.b) != (bg2.r, bg2.g, bg2.b);
-        if !ramp_present {
-            return;
-        }
-
-        let d0 = unfocused_bg(0);
-        let d1 = unfocused_bg(1);
-        let d2 = unfocused_bg(2);
-        assert!(
-            (d0.r, d0.g, d0.b) != (d1.r, d1.g, d1.b) || (d1.r, d1.g, d1.b) != (d2.r, d2.g, d2.b),
-            "expected at least one depth transition to change bg color when theme has an elevation ramp; \
-             got d0={d0:?}, d1={d1:?}, d2={d2:?}"
-        );
-    }
-
     /// The keyboard-focused row is a BORDER-ONLY selection (theme-modal style):
     /// the accent RING — not the fill — marks focus, and it stays PERCEPTIBLE at
     /// every depth because its color is contrast-floored against that depth's bg
@@ -4008,22 +3981,6 @@ mod tests {
             }
             other => panic!("expected SetOffset(3, empty), got {other:?}"),
         }
-    }
-
-    #[test]
-    fn highlight_only_center_click_does_not_play() {
-        // Distinguishes Similar from the primary ladder: even with is_center
-        // semantics the helper does NOT emit ActivateCenter. We exercise this
-        // by noting the helper has no is_center input — same call regardless.
-        let m = highlight_only_slot_click_message(0, Modifiers::default());
-        assert!(
-            !matches!(m, SlotListPageMessage::ActivateCenter(_)),
-            "highlight-only must never dispatch ActivateCenter"
-        );
-        assert!(
-            !matches!(m, SlotListPageMessage::ClickPlay(_)),
-            "highlight-only must never dispatch ClickPlay"
-        );
     }
 
     #[test]

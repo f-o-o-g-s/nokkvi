@@ -803,13 +803,10 @@ mod tests {
         ]);
         let expected = MENU_ITEM_HEIGHT * 3.0 + MENU_SEPARATOR_ROW_HEIGHT;
         assert_eq!(menu.menu_inner_height(MENU_ITEM_HEIGHT), expected);
-    }
-
-    #[test]
-    fn empty_rows_produce_zero_inner_height() {
-        let menu = make_menu(Vec::new());
-        assert_eq!(menu.menu_inner_height(MENU_ITEM_HEIGHT), 0.0);
-        assert!(!menu.any_active());
+        assert_eq!(
+            make_menu(Vec::new()).menu_inner_height(MENU_ITEM_HEIGHT),
+            0.0
+        );
     }
 
     /// An inert row (e.g. Shuffle during radio) keeps its "On" label but

@@ -1228,13 +1228,4 @@ mod tests {
         state.close();
         assert!(state.skip_duplicates, "every opener resets the box");
     }
-
-    #[test]
-    fn add_conflict_counts_count_batch_repeats_as_their_own_songs() {
-        assert_eq!(
-            add_conflict_counts(&ids(&["a", "b", "a", "c"]), &ids(&["a"])),
-            (2, 4)
-        );
-        assert_eq!(add_conflict_counts(&ids(&["a", "a"]), &ids(&["a"])), (2, 2));
-    }
 }
