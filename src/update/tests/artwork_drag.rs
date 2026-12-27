@@ -22,7 +22,7 @@ use crate::{
 /// The lock every test family that writes the theme atomics holds, with the
 /// stacked cover's share put back when it is let go.
 struct ShareGuard {
-    _lock: parking_lot::MutexGuard<'static, ()>,
+    _lock: crate::theme::ThemeModeGuard,
     saved: f32,
 }
 

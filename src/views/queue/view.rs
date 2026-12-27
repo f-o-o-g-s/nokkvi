@@ -1516,7 +1516,7 @@ mod tests {
     /// The band-width test mutates the artwork-column-mode
     /// atomics that `resolve_artwork_layout` reads. Take the crate-wide theme
     /// lock so they serialize against every other atomic-mutating test family.
-    fn with_auto_artwork_mode() -> parking_lot::MutexGuard<'static, ()> {
+    fn with_auto_artwork_mode() -> crate::theme::ThemeModeGuard {
         use nokkvi_data::types::player_settings::ArtworkColumnMode;
         let guard = crate::theme::THEME_MODE_LOCK.lock();
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);

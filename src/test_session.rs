@@ -43,7 +43,7 @@
 //!
 //! The tests at the end of this file use each part once.
 //!
-//! # Four things to know
+//! # Five things to know
 //!
 //! - **See it fail once.** Break the line the test is for and run it. A check
 //!   that was already true before the handler ran passes on a handler that
@@ -53,6 +53,10 @@
 //! - The root `update` adds follow-up work of its own (a cover for the row the
 //!   cursor is on), so with a [`Session`] ask whether a message is among the
 //!   answers, not whether it is the only one.
+//! - Its settings go to a file of its own. A handler that writes the
+//!   config.toml every test shares all the same (light mode, a theme picked, a
+//!   sign-in or a resume, which start a backend anew) needs
+//!   `ConfigFile::hold()` ahead of the session, and fails without it.
 //! - Out of reach: sound (the server sends no music, so no test opens a sound
 //!   device), focus, clipboard and window actions (left out of the answers),
 //!   any host but this machine (`utils::http`), and which button sends which

@@ -53,8 +53,16 @@ fn theme_accessor_microbench_fg0_x10000() {
     );
 }
 
-// `THEME_MODE_LOCK` is now defined at module scope so other test modules
-// in the crate can share the same guard.
+/// The lock is each test's own and can be taken again: no test waits for
+/// another one's look, and a helper that takes it cannot hang a test that
+/// holds it.
+#[test]
+fn no_test_waits_for_the_theme_lock() {
+    let _held = THEME_MODE_LOCK.lock();
+    assert!(THEME_MODE_LOCK.try_lock().is_some(), "by a helper it calls");
+    let beside = std::thread::spawn(|| THEME_MODE_LOCK.try_lock().is_some());
+    assert!(beside.join().expect("the other test"), "by another test");
+}
 
 // ------------------------------------------------------------------------
 // Contrast helpers — luminance/contrast math + the light-mode darkening

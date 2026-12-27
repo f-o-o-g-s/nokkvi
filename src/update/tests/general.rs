@@ -1432,7 +1432,7 @@ mod slot_count_resync {
     // Crate-wide theme lock — a stray `set_artwork_column_mode` in a
     // sibling test must not race against our reads here, so serialize with
     // every other family that mutates the theme atomics.
-    fn lock_atomics() -> parking_lot::MutexGuard<'static, ()> {
+    fn lock_atomics() -> crate::theme::ThemeModeGuard {
         crate::theme::THEME_MODE_LOCK.lock()
     }
 

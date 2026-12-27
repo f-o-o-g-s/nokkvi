@@ -20,7 +20,7 @@ const VOICE: u32 = 582;
 /// other tests read.
 struct NavLayoutGuard {
     prior: nokkvi_data::types::player_settings::NavLayout,
-    _lock: parking_lot::MutexGuard<'static, ()>,
+    _lock: crate::theme::ThemeModeGuard,
 }
 
 impl NavLayoutGuard {

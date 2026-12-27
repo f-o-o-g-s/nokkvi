@@ -67,8 +67,13 @@ pub(crate) fn test_db_path(prefix: &str) -> std::path::PathBuf {
 /// that leaves the player's style changed failed five others, in whichever
 /// order put them after it.
 ///
-/// Take `sse_slot_guard` before either (it fails a test that does not): two
-/// tests that take the two in opposite orders wait for each other forever.
+/// # The order of the locks
+///
+/// Two tests that take two locks in opposite orders wait for each other
+/// forever, and a run that hangs names no test. So: **first the SSE slot**
+/// (`sse_slot_guard`, which fails a test that holds this file already), **then
+/// this file** (`hold`, `test_app_with_shell` or a `Session`).
+/// `THEME_MODE_LOCK` goes anywhere: it is each test's own.
 pub(crate) struct ConfigFile {
     path: std::path::PathBuf,
     /// The file as this test found it; `None` where there was none.
@@ -1013,7 +1018,7 @@ pub(crate) fn mount<M>(
 /// `THEME_MODE_LOCK` for the guard's life, [`FullToolbar::under_held_lock`] is
 /// for a test that already holds it.
 pub(crate) struct FullToolbar {
-    _lock: Option<parking_lot::MutexGuard<'static, ()>>,
+    _lock: Option<crate::theme::ThemeModeGuard>,
 }
 
 impl FullToolbar {
@@ -1070,7 +1075,7 @@ pub(crate) struct Ui {
     id: window::Id,
     /// `THEME_MODE_LOCK`, which the bars' and rows' sizes are under. `None`
     /// where the test holds it itself.
-    _sizes: Option<parking_lot::MutexGuard<'static, ()>>,
+    _sizes: Option<crate::theme::ThemeModeGuard>,
 }
 
 impl Ui {
@@ -1090,7 +1095,7 @@ impl Ui {
         mut app: Nokkvi,
         slot_list: fn(&Nokkvi) -> &SlotListView,
         renderer: iced::Renderer,
-        sizes: Option<parking_lot::MutexGuard<'static, ()>>,
+        sizes: Option<crate::theme::ThemeModeGuard>,
     ) -> Self {
         // The bars take their form as the app settles, which moves the list.
         settle(&mut app);

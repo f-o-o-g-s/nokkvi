@@ -302,7 +302,7 @@ fn a_window_too_small_for_the_panes_shows_the_focused_view_alone() {
 // ============================================================================
 
 /// The theme lock, with the artwork column on Auto at its shipped sizes.
-fn auto_artwork_column() -> parking_lot::MutexGuard<'static, ()> {
+fn auto_artwork_column() -> crate::theme::ThemeModeGuard {
     use nokkvi_data::types::player_settings::ArtworkColumnMode;
 
     let guard = crate::theme::THEME_MODE_LOCK.lock();

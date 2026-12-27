@@ -491,9 +491,18 @@ per_thread! {
     /// column, ...) and the handler paths that persist them.
     ///
     /// One per thread, like the state it stands for, so it keeps no test
-    /// waiting: the look another test sets is never this one's. It was one lock
-    /// for the whole process while the flags were, and the tests spent
-    /// three quarters of their time queueing for it. The one thing they still
-    /// share is config.toml on disk (`test_helpers::ConfigFile`).
-    pub(crate) static THEME_MODE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    /// waiting: the look another test sets is never this one's, and a settings
+    /// load needs no lock to leave the others alone. It was one lock for the
+    /// whole process while the flags were, and the tests spent three quarters of
+    /// their time queueing for it. Re-entrant, so a test that holds it can call
+    /// a helper that takes it.
+    ///
+    /// It has no place in the order the locks are taken in
+    /// (`test_helpers::ConfigFile`): no two tests can wait for it.
+    pub(crate) static THEME_MODE_LOCK: parking_lot::ReentrantMutex<()> =
+        parking_lot::const_reentrant_mutex(());
 }
+
+/// What [`THEME_MODE_LOCK`] hands out.
+#[cfg(test)]
+pub(crate) type ThemeModeGuard = parking_lot::ReentrantMutexGuard<'static, ()>;

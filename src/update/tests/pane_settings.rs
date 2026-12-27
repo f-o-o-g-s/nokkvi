@@ -30,7 +30,7 @@ use crate::{
 /// put back after it. Holds `THEME_MODE_LOCK`: the whole test binary reads
 /// them.
 struct ThemeGuard {
-    _lock: parking_lot::MutexGuard<'static, ()>,
+    _lock: crate::theme::ThemeModeGuard,
     cover_fit: CoverPaneFit,
     cover: ArtworkCover,
     extend_edges: bool,

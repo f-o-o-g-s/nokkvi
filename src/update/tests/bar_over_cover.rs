@@ -32,7 +32,7 @@ fn bar_lifted() -> bool {
 /// The strip mode and the bar style a test may change are put back on drop.
 pub(super) struct BarGuard {
     #[expect(dead_code, reason = "held for the lock")]
-    lock: parking_lot::MutexGuard<'static, ()>,
+    lock: crate::theme::ThemeModeGuard,
     strip_mode: nokkvi_data::types::player_settings::TrackInfoDisplay,
     bar_style: nokkvi_data::types::player_settings::PlayerBarStyle,
     cover_fit: nokkvi_data::types::player_settings::CoverPaneFit,

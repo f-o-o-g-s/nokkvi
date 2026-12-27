@@ -1623,7 +1623,7 @@ mod tests {
     /// start of each test so they serialize against every other test family
     /// that touches the same atomics (`theme::tests`, the settings handler
     /// tests, the slot-count resync tests).
-    fn lock_atomics() -> parking_lot::MutexGuard<'static, ()> {
+    fn lock_atomics() -> crate::theme::ThemeModeGuard {
         crate::theme::THEME_MODE_LOCK.lock()
     }
 
