@@ -27,10 +27,10 @@ pub(crate) const LIGHT_TURN: Duration = Duration::from_millis(800);
 const LIGHT_COAST: f32 = 0.4;
 
 /// Why an open split has no words to show right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SplitHold {
-    /// The next song's lyrics are still being looked up.
-    Looking,
+    /// This song's lyrics are still being looked up. Each song's own wait.
+    Looking(String),
     /// Nothing plays: a skip can pass through a stopped moment.
     Stopped,
 }
@@ -135,10 +135,15 @@ impl TheaterSplit {
         }
     }
 
-    /// How far the song's words have come in where the last song's stood.
-    pub(crate) fn sheet_arrival(&self, now: Instant) -> f32 {
-        self.sheet.as_ref().map_or(1.0, |(_, since)| {
-            smooth(share(now.saturating_duration_since(*since), SHEET_IN))
+    /// How far `song`'s words have come in where the last song's stood. They
+    /// can land between two steps, which is before they have set out.
+    pub(crate) fn sheet_arrival(&self, song: Option<&str>, now: Instant) -> f32 {
+        self.sheet.as_ref().map_or(1.0, |(shown, since)| {
+            if Some(shown.as_str()) == song {
+                smooth(share(now.saturating_duration_since(*since), SHEET_IN))
+            } else {
+                0.0
+            }
         })
     }
 
@@ -174,6 +179,12 @@ impl TheaterSplit {
         self.sheet = Some((song.to_owned(), since));
     }
 
+    /// The time to draw it at: its last step's, so everything drawn in one
+    /// frame, and the check for another frame, agree on where it is.
+    pub(crate) fn drawn_at(&self) -> Instant {
+        self.stepped.unwrap_or_else(Instant::now)
+    }
+
     /// Whether anything of it is on screen.
     pub(crate) fn shows(&self, now: Instant) -> bool {
         self.open || self.progress(now) > 0.0
@@ -206,7 +217,17 @@ impl TheaterSplit {
         self.words_from = self.from;
         self.since = now.checked_sub(SPLIT_DURATION).unwrap_or(now);
         self.hold = None;
+        self.forget_look();
+    }
+
+    /// Nothing of it is on screen: the next split starts with its own song's
+    /// words and its own cover's colors, turning from no other's.
+    pub(crate) fn forget_look(&mut self) {
+        self.colors = None;
+        self.source = None;
         self.stepped = None;
+        self.sheet = None;
+        self.sung_ink = None;
     }
 
     /// Run the light's clock on to `now`: up to its pace while the music is

@@ -252,13 +252,10 @@ impl Nokkvi {
         self.shell_task(
             move |shell| async move {
                 let qm_arc = shell.queue().queue_manager();
-                let song = {
-                    let qm = qm_arc.lock().await;
-                    qm.get_current_song()
-                };
-                // The queue has moved on meanwhile: that song has a lookup of
-                // its own, and this one never ran, so it found nothing out.
-                let song = song.filter(|song| song.id == sid)?;
+                // The queue may have moved on, and come back before the UI
+                // hears of it: this is still the song it asked about. One that
+                // left the queue is never looked up, and says nothing.
+                let song = qm_arc.lock().await.get_song(&sid).cloned()?;
                 Some(shell.resolve_lyrics(&song, index, opts).await)
             },
             move |answer| match answer {

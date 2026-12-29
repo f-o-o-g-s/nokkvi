@@ -1922,13 +1922,18 @@ fn looking_up(current: usize) -> crate::test_session::Session {
     session
 }
 
-/// A lookup that finds the queue already on another song never ran: it says
-/// nothing, where "none found" would take the lyrics off the screen (and send
-/// Theater Mode's cover back) for a song nobody looked up.
+/// A lookup is for the song it was asked for, also when the queue has moved on
+/// meanwhile: it may be back on that song before the UI hears of either move,
+/// and "none found" would stand for a song nobody looked up. One that is gone
+/// from the queue is not looked up, and says nothing.
 #[test]
-fn a_lookup_for_a_song_the_queue_has_left_answers_nothing() {
+fn a_lookup_is_for_the_song_it_was_asked_for() {
     let mut session = looking_up(0);
-    let sent = session.run(|app| app.dispatch_lyrics_resolve("s1".to_owned()));
+    session.run(|app| app.dispatch_lyrics_resolve("s1".to_owned()));
+    assert_eq!(looked_up(&session), ["s1"]);
+
+    let mut session = looking_up(0);
+    let sent = session.run(|app| app.dispatch_lyrics_resolve("gone".to_owned()));
     assert!(looked_up(&session).is_empty());
     assert!(
         !sent

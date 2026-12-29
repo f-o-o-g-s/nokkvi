@@ -1777,25 +1777,35 @@ impl Nokkvi {
             },
         );
 
-        self.bottom_band_layers(
-            Stack::new()
-                .push(panel.boxed())
-                .push(self.theater_stage(now)),
-        )
-        .push(chrome)
-        .boxed()
+        self.bottom_band_layers(Stack::new().push(panel.boxed()).push(self.theater_layer()))
+            .push(chrome)
+            .boxed()
     }
 
-    /// Theater Mode's split over its panel (ui-theater.md "The split"): the
+    /// Whether the split draws a visualizer, on its cover or behind it. The
+    /// panel under it draws none then, but its menu is the whole window's.
+    pub(crate) fn split_plays_visualizer(&self) -> bool {
+        self.theater_split_drawn()
+            && self
+                .over_cover_overlays_for(crate::update::layout::OverCoverHost::NowPlaying)
+                .0
+                .is_some()
+    }
+
+    /// [`Self::theater_stage`] as a layer of [`Self::theater_view`].
+    pub(crate) fn theater_layer(&self) -> Element<'_, Message> {
+        crate::widgets::overflow_pin::OverflowPin::new(self.theater_stage()).boxed()
+    }
+
+    /// Theater Mode's split over its panel (ui-theater-split.md): the
     /// moving light over the whole window, the cover on its way to the left
     /// and the words on the right. An empty layer while the window is not
     /// split. No part of it takes the pointer but a plain sheet's wheel, so
     /// the panel under it keeps its menu and the hiding cursor.
     ///
     /// The panel under it draws neither the lyrics nor the visualizer then
-    /// ([`Self::playing_panel`]), and is not drawn at all once the light
-    /// covers it.
-    fn theater_stage(&self, now: std::time::Instant) -> Element<'_, Message> {
+    /// ([`Self::playing_panel`]).
+    fn theater_stage(&self) -> Element<'_, Message> {
         use nokkvi_data::types::player_settings::CoverPaneFit;
 
         use crate::{
@@ -1810,6 +1820,7 @@ impl Nokkvi {
             },
         };
         let split = &self.theater.split;
+        let now = split.drawn_at();
         let (Some(places), true) = (self.theater_split_places(), split.shows(now)) else {
             return iced::widget::Space::new().boxed();
         };
@@ -1828,20 +1839,23 @@ impl Nokkvi {
             _ => (None, None, None),
         };
         let behind_milkdrop = milkdrop.is_some();
+        let ink = self.split_ink(behind_milkdrop);
 
         // The background.
         let mut stage = Stack::new().width(Length::Fill).height(Length::Fill);
-        stage = stage.push(match (split.colors_at(now), milkdrop) {
+        let ground = match (split.colors_at(now), milkdrop) {
             (_, Some(milkdrop)) => iced::widget::stack![
-                container(iced::widget::Space::new())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(|_theme| container::Style {
-                        background: Some(theme::bg0_hard().into()),
-                        ..Default::default()
-                    }),
-                visualizer_layer(&milkdrop, width, height),
-                words_clearing(places.words, width),
+                OverflowPin::new(
+                    container(iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_theme| container::Style {
+                            background: Some(ink.halo.into()),
+                            ..Default::default()
+                        })
+                ),
+                OverflowPin::new(visualizer_layer(&milkdrop, width, height)),
+                OverflowPin::new(words_clearing(places.words, width, ink.halo)),
             ]
             .boxed(),
             (Some(colors), None) => theater_light(TheaterLight {
@@ -1861,14 +1875,16 @@ impl Nokkvi {
                 day: Self::light_is_day(),
             }),
             (None, None) => iced::widget::Space::new().boxed(),
-        });
+        };
+        // Pinned like the two above it: a `Stack` places none of its layers.
+        stage = stage.push(OverflowPin::new(ground).boxed());
 
         // The words, under the cover: it crosses them clean on its way.
         let sheet = crate::widgets::lyrics_viewport::LyricsPanelData {
-            accent: split.sung_ink,
+            ink: Some(ink),
             fit: SheetFit::Column,
             opacity: split.words(now),
-            arrival: split.sheet_arrival(now),
+            arrival: split.sheet_arrival(self.split_sheet_song(), now),
             empty_message: None,
             ..self.lyrics_sheet_data()
         };
@@ -1913,7 +1929,7 @@ impl Nokkvi {
                 at.size(),
                 opacity,
                 progress,
-                Self::light_is_day(),
+                Self::light_is_day() && !behind_milkdrop,
                 on_cover.as_ref(),
                 boat,
             ))
@@ -2062,12 +2078,11 @@ impl Nokkvi {
             ArtworkPlaceholder::Blank
         };
         let shape = self.playing_panel_shape(surface);
+        let split = self.theater_split_drawn();
         let (over_art, boat) = match surface {
             // The split draws them ([`Self::theater_stage`]): their one
             // renderer draws in one place a frame.
-            PlayingSurface::Theater if self.theater_split_shows(std::time::Instant::now()) => {
-                (None, None)
-            }
+            PlayingSurface::Theater if split => (None, None),
             PlayingSurface::Theater | PlayingSurface::NowPlaying => {
                 self.over_cover_overlays_for(OverCoverHost::NowPlaying)
             }
@@ -2117,6 +2132,10 @@ impl Nokkvi {
         draws_visualizer: bool,
     ) -> Vec<PanelMenuEntry<Message>> {
         use crate::widgets::context_menu::PanelMenuEntry;
+        // Theater Mode's menu is the whole window's: what the split over its
+        // panel draws counts too.
+        let draws_visualizer = draws_visualizer
+            || (surface == PlayingSurface::Theater && self.split_plays_visualizer());
         let mut panel_group = vec![match surface {
             PlayingSurface::Theater => PanelMenuEntry::exit_theater(Message::Theater(
                 crate::app_message::TheaterMessage::Exit,
@@ -2311,7 +2330,7 @@ impl Nokkvi {
         }
         // Across a split window's bottom it would cross the words: it plays on
         // the cover.
-        if self.theater_split_shows(std::time::Instant::now())
+        if self.theater_split_drawn()
             && let Some(mode) = slots.bottom_band.take()
         {
             slots.over_art = Some(mode);
@@ -3641,7 +3660,7 @@ impl Nokkvi {
             align: self.settings.lyrics_alignment,
             text_size: self.settings.lyrics_text_size,
             other_lines: self.settings.lyrics_other_lines,
-            accent: None,
+            ink: None,
             fit: crate::widgets::lyrics_viewport::SheetFit::Panel,
             opacity: 1.0,
             arrival: 1.0,

@@ -309,6 +309,8 @@ impl Nokkvi {
             from: 0.0,
         };
 
+        // The light opens in the cover's colors where they are known already.
+        let cover_colors = self.dynamic_accent_tick();
         self.snap_theater_split(now);
 
         self.open_menu = None;
@@ -340,6 +342,7 @@ impl Nokkvi {
         // the playing track's cover and lyrics may never have been fetched.
         Task::batch([
             window_mode,
+            cover_colors,
             self.theater_large_art_task().unwrap_or_else(Task::none),
             self.lyrics_kick_if_unresolved(),
         ])

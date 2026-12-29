@@ -643,13 +643,12 @@ pub(crate) fn lyrics_accent() -> Color {
     })
 }
 
-/// `ink` moved away from the background, its hue and as much of its color as
+/// `ink` moved away from `ground`, its hue and as much of its color as
 /// sRGB holds kept, until it stands out there like a headline (10:1): the sung
 /// line beside the cover in Theater Mode, over a light of the same colors.
-pub(crate) fn ink_that_stands_out(ink: Color) -> Color {
+pub(crate) fn ink_that_stands_out(ink: Color, ground: Color) -> Color {
     const FLOOR: f32 = 10.0;
     const STEP: f32 = 0.02;
-    let ground = bg0_hard();
     let seed = super::AccentSeed::from_color(ink);
     let step = if legible_text_on(ground) == Color::WHITE {
         STEP

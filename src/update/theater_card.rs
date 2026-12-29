@@ -166,7 +166,7 @@ impl Nokkvi {
             return None;
         }
         let window = Size::new(self.window.width, self.window.height);
-        let now = Instant::now();
+        let now = self.theater.split.drawn_at();
         let split = self
             .theater_split_places()
             .filter(|_| self.theater.split.shows(now))

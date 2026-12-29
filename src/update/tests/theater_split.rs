@@ -23,7 +23,10 @@ use crate::{
         theater::tick,
         theater_split::{LOOKUP_HOLD, STOPPED_HOLD, light_colors, split_places},
     },
-    widgets::cover_card::{CardRoom, card_size_in},
+    widgets::{
+        cover_card::{CardRoom, card_size_in},
+        lyrics_viewport::SheetInk,
+    },
 };
 
 /// Long past any move.
@@ -185,6 +188,25 @@ fn a_skip_through_stopped_keeps_the_split() {
     assert!(!open(&app), "stopped for good");
 }
 
+/// The wait is each song's own: skipping on in the middle of one lookup leaves
+/// the next song's its full time.
+#[test]
+fn every_song_gets_its_own_wait() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let now = Instant::now();
+    plays(&mut app, "second", None);
+    tick(&mut app, now);
+    let later = now + LOOKUP_HOLD - Duration::from_secs(1);
+    tick(&mut app, later);
+    plays(&mut app, "third", None);
+    tick(&mut app, later);
+    tick(&mut app, now + LOOKUP_HOLD + Duration::from_secs(1));
+    assert!(open(&app));
+    tick(&mut app, later + LOOKUP_HOLD);
+    assert!(!open(&app));
+}
+
 /// Toggle Lyrics in Auto closes a split, one that waits for the next song's
 /// words too, and brings it back.
 #[test]
@@ -251,7 +273,11 @@ fn a_song_change_swaps_the_words_gently() {
         app.settings.crossfade_enabled = crossfade;
         app.settings.crossfade_duration_secs = 12;
         let now = Instant::now();
-        assert_eq!(app.theater.split.sheet_arrival(now), 1.0, "the first");
+        assert_eq!(
+            app.theater.split.sheet_arrival(Some("first"), now),
+            1.0,
+            "the first"
+        );
         let _ = app.handle_playback_state_updated(super::lyrics::update_for("second", 0));
         let old = app
             .lyrics
@@ -262,10 +288,14 @@ fn a_song_change_swaps_the_words_gently() {
         tick(&mut app, now);
         assert!(open(&app));
         plays(&mut app, "second", Some(words()));
+        // They can land between two steps: no frame of them at full strength.
+        let arrived =
+            |app: &Nokkvi, at| app.theater.split.sheet_arrival(app.split_sheet_song(), at);
+        assert_eq!(arrived(&app, now), 0.0, "before the step");
         tick(&mut app, now);
-        assert_eq!(app.theater.split.sheet_arrival(now), 0.0);
+        assert_eq!(arrived(&app, now), 0.0);
         assert!(app.theater_split_in_motion(now));
-        assert_eq!(app.theater.split.sheet_arrival(now + REST), 1.0);
+        assert_eq!(arrived(&app, now + REST), 1.0);
         assert_eq!(
             app.theater.split.words(now),
             1.0,
@@ -283,7 +313,7 @@ fn the_sung_line_stands_out() {
         Color::from_rgb(0.1, 0.1, 0.5),
         Color::from_rgb(0.5, 0.5, 0.5),
     ] {
-        let out = theme::ink_that_stands_out(ink);
+        let out = theme::ink_that_stands_out(ink, theme::bg0_hard());
         let light = |c: Color| c.relative_luminance() + 0.05;
         let (a, b) = (light(out), light(ground));
         assert!(a.max(b) / a.min(b) >= 9.5, "{ink:?} gave {out:?}");
@@ -440,20 +470,15 @@ fn a_paused_split_wants_no_frames_and_its_light_stands_still() {
     assert!(app.theater_split_in_motion(now));
 }
 
-/// The light wears the cover's colors with both cover-color switches off, and
-/// the theme keeps its own.
-#[test]
-fn the_split_keeps_a_palette_with_both_cover_switches_off() {
-    let _guard = BarGuard::take();
-    let palette = || {
-        Some(CoverPalette::single(AccentSeed::from_color(
-            Color::from_rgb(0.9, 0.1, 0.1),
-        )))
-    };
-    let mut app = tv();
+fn red() -> CoverPalette {
+    CoverPalette::single(AccentSeed::from_color(Color::from_rgb(0.9, 0.1, 0.1)))
+}
+
+/// "first"'s cover is on hand and its colors were read before; both
+/// cover-color switches are off.
+fn known_cover(app: &mut Nokkvi) {
     app.settings.dynamic_accent = false;
     app.settings.dynamic_visualizer = false;
-    let theme_ink = theme::accent();
     // The playing song's cover, read before.
     app.library.queue_songs = vec![make_queue_song("first", "T", "A", "Al")].into();
     let cover = iced::widget::image::Handle::from_bytes(vec![1, 2, 3]);
@@ -461,14 +486,43 @@ fn the_split_keeps_a_palette_with_both_cover_switches_off() {
     app.artwork.album_art.put("album_first".to_string(), cover);
     app.dynamic_accent
         .seeds
-        .put("album_first".to_string(), (id, palette()));
+        .put("album_first".to_string(), (id, Some(red())));
+}
+
+/// The light wears the cover's colors with both cover-color switches off, and
+/// the theme keeps its own.
+#[test]
+fn the_split_keeps_a_palette_with_both_cover_switches_off() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let theme_ink = theme::accent();
+    known_cover(&mut app);
     let _ = app.dynamic_accent_tick();
-    assert_eq!(app.dynamic_accent.shown_palette, palette(), "kept");
+    assert_eq!(app.dynamic_accent.shown_palette, Some(red()), "kept");
     assert_eq!(theme::accent(), theme_ink);
     app.settings.theater_lyrics = TheaterLyrics::OnCover;
     app.theater.split.snap(false, Instant::now());
     let _ = app.dynamic_accent_tick();
     assert_eq!(app.dynamic_accent.shown_palette, None, "let go with it");
+}
+
+/// Entering Theater Mode, the light opens in the cover's colors where they were
+/// read before: it doesn't open in the theme's and turn.
+#[test]
+fn the_light_opens_in_the_covers_colors() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let _ = app.exit_theater();
+    known_cover(&mut app);
+    let _ = app.dynamic_accent_tick();
+    assert_eq!(
+        app.dynamic_accent.shown_palette, None,
+        "outside, the theme's"
+    );
+    let _ = app.enter_theater();
+    let split = &app.theater.split;
+    assert_eq!(split.source.as_ref().unwrap().palette, Some(red()));
+    assert!(!split.light_turning(split.drawn_at()));
 }
 
 /// Dark and pale enough to read on, whatever the cover; a black-and-white one
@@ -526,4 +580,196 @@ fn theaters_menu_lists_where_the_lyrics_go() {
     assert!(whole.contains("TheaterLyrics") && whole.contains("TheaterCoverFit"));
     app.settings.lyrics_mode = LyricsMode::Off;
     assert!(!menu(&app).contains("TheaterLyrics"), "no words to place");
+}
+
+/// The panel under the split draws no visualizer, but its menu is the whole
+/// window's: it keeps MilkDrop's rows.
+#[test]
+fn milkdrops_rows_stay_on_the_split_windows_menu() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    app.visualizer = Some(crate::widgets::visualizer::Visualizer::new(
+        192,
+        app.visualizer_config.clone(),
+        app.milkdrop.shared.clone(),
+    ));
+    app.settings.visualization_mode = VisualizationMode::Milkdrop;
+    assert!(app.split_plays_visualizer());
+    let menu = app.playing_panel_menu(PlayingSurface::Theater, false);
+    assert!(
+        menu.iter()
+            .any(|entry| matches!(entry.message, Message::Milkdrop(_)))
+    );
+    app.settings.visualization_mode = VisualizationMode::Off;
+    assert!(!app.split_plays_visualizer());
+}
+
+/// The last frame of a move draws it done, however the clock falls between a
+/// step and the check for another: paused, no later frame would.
+#[test]
+fn a_move_is_drawn_to_its_end() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    app.playback.paused = true;
+    let now = Instant::now();
+    app.theater.split.snap(false, now);
+    app.theater.split.steer(true, now);
+    let nearly = now + SPLIT_DURATION - Duration::from_millis(5);
+    tick(&mut app, nearly);
+    let after = now + REST;
+    assert!(
+        app.theater_split_in_motion(after),
+        "the end is not drawn yet"
+    );
+    tick(&mut app, after);
+    let split = &app.theater.split;
+    assert_eq!(split.progress(split.drawn_at()), 1.0);
+}
+
+/// The window's frames follow the split: none at rest and paused, and one as
+/// soon as something is due, though nothing plays to bring it.
+#[test]
+fn the_window_gets_the_splits_frames() {
+    let _guard = BarGuard::take();
+    let rested = |spoil: fn(&mut Nokkvi)| {
+        let mut app = tv();
+        app.settings.theater_controls =
+            nokkvi_data::types::player_settings::TheaterControls::AlwaysHidden;
+        app.playback.paused = true;
+        // `frames_wanted` reads the real clock: the steps end before it.
+        let start = Instant::now()
+            .checked_sub(Duration::from_secs(3))
+            .expect("the machine is up longer than that");
+        app.snap_theater_split(start);
+        for step in 0..90 {
+            let at = start + Duration::from_millis(16 * step);
+            let _ = crate::update::frame::handle_frame_tick(&mut app, at);
+        }
+        app.theater.chrome = crate::state::ChromeMotion::Hidden {
+            since: start.checked_sub(REST).unwrap_or(start),
+            from: 1.0,
+        };
+        assert!(
+            !app.theater_split_in_motion(Instant::now()),
+            "the split rests"
+        );
+        assert!(!app.frames_wanted(), "at rest");
+        spoil(&mut app);
+        app.frames_wanted()
+    };
+    assert!(!rested(|_| ()));
+    assert!(
+        rested(|app| app.settings.theater_lyrics = TheaterLyrics::OnCover),
+        "a move back is due"
+    );
+    assert!(rested(|app| plays(app, "second", None)), "a wait begins");
+    // Landed between two steps, the new words are not drawn yet.
+    let _ = rested(|app| {
+        plays(app, "second", Some(words()));
+        assert!(app.theater_split_in_motion(Instant::now()), "words land");
+    });
+    assert!(
+        rested(|app| (app.playback.playing, app.playback.paused) = (false, false)),
+        "a stop's wait begins"
+    );
+}
+
+/// A wait that ran out closes the split though nothing plays any more: the
+/// check for a frame has to see it is due.
+#[test]
+fn a_wait_that_ran_out_is_due_a_frame() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let mut now = Instant::now();
+    app.playback.playing = false;
+    for _ in 0..60 {
+        now += Duration::from_millis(16);
+        tick(&mut app, now);
+    }
+    assert!(!app.theater_split_in_motion(now), "waiting, at rest");
+    assert!(app.theater_split_in_motion(now + STOPPED_HOLD));
+}
+
+/// Every layer of the split starts at the window's corner, whatever stood in
+/// its place before. A `Stack` places none of its layers, so one that took over
+/// a node of the player's column stayed where the player had been, and the
+/// cover under it showed (MilkDrop on, entering Theater Mode).
+#[tokio::test]
+async fn no_layer_keeps_the_place_of_what_stood_there_before() {
+    use iced::{
+        Vector,
+        advanced::{Widget, layout::Limits, widget::Tree},
+    };
+
+    fn misplace(tree: &mut Tree) {
+        tree.translation = Vector::new(0.0, 700.0);
+        tree.children.iter_mut().for_each(misplace);
+    }
+    /// The layers as large as the window that are not at its corner.
+    fn astray(tree: &Tree, window: Size, at: Vector) -> usize {
+        let at = at + tree.translation;
+        let here = usize::from(tree.size == window && at != Vector::ZERO);
+        here + tree
+            .children
+            .iter()
+            .map(|child| astray(child, window, at))
+            .sum::<usize>()
+    }
+
+    let _guard = BarGuard::take();
+    let renderer = software_renderer().await;
+    let mut app = tv();
+    app.visualizer = Some(crate::widgets::visualizer::Visualizer::new(
+        192,
+        app.visualizer_config.clone(),
+        app.milkdrop.shared.clone(),
+    ));
+    let window = Size::new(1920.0, 1080.0);
+    for mode in [VisualizationMode::Off, VisualizationMode::Milkdrop] {
+        app.settings.visualization_mode = mode;
+        let mut layer = app.theater_layer();
+        let mut tree = Tree::new(&layer);
+        tree.diff(&mut layer);
+        misplace(&mut tree);
+        layer.layout(&mut tree, &renderer, &Limits::new(Size::ZERO, window));
+        assert_eq!(astray(&tree, window, Vector::ZERO), 0, "{mode:?}");
+    }
+}
+
+/// Coming back to Theater Mode on another song, the window opens on it at rest:
+/// its words don't come in, and the light turns from no earlier cover's colors.
+#[test]
+fn coming_back_on_another_song_opens_at_rest() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    let now = Instant::now();
+    tick(&mut app, now);
+    let _ = app.exit_theater();
+    plays(&mut app, "second", Some(words()));
+    let _ = app.enter_theater();
+    let split = &app.theater.split;
+    let at = split.drawn_at();
+    assert_eq!(split.sheet_arrival(app.split_sheet_song(), at), 1.0);
+    assert!(!split.turning(at) && !split.light_turning(at));
+}
+
+/// Over MilkDrop the words are pale on dark under a light theme too: its
+/// presets are dark, and a pale clearing stood on them like a board.
+#[test]
+fn words_over_milkdrop_are_pale_on_dark() {
+    let _guard = BarGuard::take();
+    let was_light = theme::is_light_mode();
+    let app = tv();
+    let pale = |ink: SheetInk| {
+        let light = |c: Color| c.r + c.g + c.b;
+        light(ink.text) > light(ink.halo) && light(ink.sung) > light(ink.halo)
+    };
+    for light in [false, true] {
+        theme::set_light_mode(light);
+        assert!(pale(app.split_ink(true)), "light theme {light}");
+        assert_eq!(pale(app.split_ink(false)), !light, "on the split's light");
+        let ink = app.split_ink(true);
+        assert!(theme::contrast_ratio(ink.sung, ink.halo) > 7.0);
+    }
+    theme::set_light_mode(was_light);
 }

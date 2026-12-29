@@ -50,9 +50,9 @@ impl Nokkvi {
         self.theme_edit_tick();
         let follow = self.cover_follow();
         // Theater Mode's split takes its light from the cover whatever the two
-        // settings say; with both off the theme keeps its own colors
+        // settings say, so a window that can split has it read ahead; with both off the theme keeps its own colors
         // (`theme::set_cover_colors`).
-        if !follow.any() && !self.theater_split_shows(std::time::Instant::now()) {
+        if !follow.any() && self.theater_split_places().is_none() {
             self.dynamic_accent_release();
             return Task::none();
         }

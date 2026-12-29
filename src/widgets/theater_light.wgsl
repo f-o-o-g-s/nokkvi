@@ -1,5 +1,5 @@
 // Theater Mode's moving light: the background behind the cover and the words
-// while a song's lyrics show beside the cover (ui-theater.md "The split").
+// while a song's lyrics show beside the cover (ui-theater-split.md).
 // Slow fields of the playing cover's colours, crossed by the thin threads of
 // light Harbour's sea floor has (`caustic_at` in `harbour_light.wgsl`): two
 // drifting noises, bright along the line where they meet. They dim behind the

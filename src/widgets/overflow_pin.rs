@@ -89,6 +89,11 @@ where
         tree.children[0].translation = Vector::new(self.position.x, self.position.y);
 
         tree.size = limits.resolve(Length::Fill, Length::Fill, tree.children[0].size);
+        // A `Stack` places none of its layers, and a layer that takes over the
+        // tree node of a widget some row or column had placed would stay there
+        // (gotchas/view-tree.md). A parent that places its children does so
+        // after this.
+        tree.translation = Vector::ZERO;
     }
 
     fn operate(

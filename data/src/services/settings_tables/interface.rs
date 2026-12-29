@@ -886,7 +886,7 @@ define_settings! {
                     "Where Theater Mode puts a song's lyrics · Beside the Cover moves the cover \
                      to the left and the words to the right, over a slow light in the cover's \
                      colors · On the Cover keeps the cover on the whole screen with the words \
-                     on it · also in Theater Mode's right-click menu",
+                     on it, as a window too narrow for the two always does",
                 ),
                 options: TheaterLyrics::LABELS,
                 read_field: |d| d.theater_lyrics.as_ref(),

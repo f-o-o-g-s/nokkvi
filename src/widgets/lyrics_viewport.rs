@@ -68,6 +68,8 @@ const CLEARING_ALPHA: f32 = 0.45;
 /// How far from the window's top and bottom edge a column's lines fade out, as
 /// a share of its height.
 const EDGE_FADE: f32 = 0.12;
+/// How far a glyph's halo goes past it.
+const HALO_REACH: f32 = 3.0;
 /// Halvings of the width a wrapped line is balanced in: to a hundredth of it.
 const BALANCE_STEPS: usize = 6;
 /// Max wrapped rows a slot reserves at 100% text; longer lines clip (honest
@@ -313,8 +315,8 @@ pub(crate) struct LyricsPanelData<'a> {
     pub text_size: f32,
     /// How far the lines around the current one fade (Lyrics: Other Lines).
     pub other_lines: LyricsOtherLines,
-    /// The current line's ink; `None` for the theme's (`lyrics_accent`).
-    pub accent: Option<Color>,
+    /// What it is written in; `None` for the theme's own.
+    pub ink: Option<SheetInk>,
     /// What the sheet is fitted to.
     pub fit: SheetFit,
     /// The whole sheet's opacity, as it comes and goes with Theater Mode's
@@ -323,6 +325,30 @@ pub(crate) struct LyricsPanelData<'a> {
     /// How far the current sheet's own lines have come in, 0 to 1, whatever a
     /// dissolving one does under them.
     pub arrival: f32,
+}
+
+/// The colors a sheet is written in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SheetInk {
+    /// Every line but the current one.
+    pub text: Color,
+    /// The rim round each letter: the ground the sheet lies on.
+    pub halo: Color,
+    /// The current line, or its sung words.
+    pub sung: Color,
+}
+
+impl SheetInk {
+    /// The theme's. The sung line is contrast-assured against the halo (the
+    /// raw `accent_bright` is under-floor on some light themes) and apart from
+    /// the text by hue: a grey cover accent leaves the theme's here.
+    pub(crate) fn of_theme() -> Self {
+        Self {
+            text: theme::fg0(),
+            halo: theme::bg0_hard(),
+            sung: theme::lyrics_accent(),
+        }
+    }
 }
 
 /// What a sheet's text grows with.
@@ -357,7 +383,8 @@ impl LyricsPanelData<'_> {
     fn h_pad(&self, text_scale: f32) -> f32 {
         match self.fit {
             SheetFit::Panel => H_PAD * text_scale,
-            SheetFit::Column => 0.0,
+            // The halo's reach, which the column's edge would else cut off.
+            SheetFit::Column => HALO_REACH * text_scale,
         }
     }
 }
@@ -858,7 +885,12 @@ fn shape_lines(
                 ..text
             });
         }
-        rows_of.push(rows.min(row_cap));
+        // The cap keeps one long line from spreading all the others; in a
+        // column it spreads only itself.
+        rows_of.push(match fit {
+            SheetFit::Panel => rows.min(row_cap),
+            SheetFit::Column => rows,
+        });
         paragraphs.push(paragraph);
     }
     let heights = match fit {
@@ -891,8 +923,8 @@ fn shape_lines(
 /// keeps the rim tracking just under its text at every falloff step — far
 /// lines keep a faint (correctly subordinate) halo, and the dissolving sheet's
 /// halos decay slightly AHEAD of their text (no dark ghost plates). The halo
-/// stays `bg0_hard` regardless of the main fill's accent lerp: that is the
-/// surface `accent_bright` is theme-tuned against, in every theme, both modes.
+/// keeps its color regardless of the main fill's accent lerp: that is the
+/// surface the sung line's ink is measured against ([`SheetInk`]).
 fn fill_haloed_paragraph(
     renderer: &mut iced::Renderer,
     paragraph: &<iced::Renderer as TextRenderer>::Paragraph,
@@ -900,9 +932,9 @@ fn fill_haloed_paragraph(
     color: Color,
     clip: Rectangle,
     text_scale: f32,
+    halo: Color,
 ) {
     let weight = color.a * color.a.sqrt();
-    let halo = theme::bg0_hard();
     let a_inner = HALO_INNER_ALPHA * weight;
     if a_inner >= HALO_MIN_FILL_ALPHA {
         for (dx, dy) in HALO_INNER_OFFSETS {
@@ -968,8 +1000,7 @@ fn draw_column(
     alpha_factor: f32,
     active_index: Option<usize>,
     synced: bool,
-    accent: Color,
-    base: Color,
+    ink: SheetInk,
     text_scale: f32,
     align: LyricsAlignment,
     h_pad: f32,
@@ -977,6 +1008,11 @@ fn draw_column(
     steps: FalloffSteps,
     words: Option<&WordHighlightFrame<'_>>,
 ) {
+    let SheetInk {
+        text: base,
+        halo,
+        sung: accent,
+    } = ink;
     let center_y = bounds.y + bounds.height / 2.0;
     let middle = slots.middle_at(center_pos);
     let placed = slots.heights.iter().zip(&slots.middles);
@@ -1036,7 +1072,15 @@ fn draw_column(
             slot_top + SLOT_PAD * text_scale,
         );
         renderer.with_translation(Vector::new(0.0, 0.0), |renderer| {
-            fill_haloed_paragraph(renderer, paragraph.raw(), pos, color, visible, text_scale);
+            fill_haloed_paragraph(
+                renderer,
+                paragraph.raw(),
+                pos,
+                color,
+                visible,
+                text_scale,
+                halo,
+            );
             // The sung words: the same paragraph again in accent, clipped to
             // each fill's rectangle (the text pipeline trims glyphs to the
             // clip per pixel, so a sweep front cuts cleanly through a glyph).
@@ -1311,12 +1355,15 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                     line_x(bounds, h_pad, size.width, self.data.align),
                     bounds.y + (bounds.height - size.height) / 2.0,
                 );
+                let ink = self.data.ink.unwrap_or_else(SheetInk::of_theme);
                 let color = Color {
                     a: 0.45,
-                    ..theme::fg0()
+                    ..ink.text
                 };
                 renderer.with_layer(bounds, |renderer| {
-                    fill_haloed_paragraph(renderer, paragraph, pos, color, bounds, text_scale);
+                    fill_haloed_paragraph(
+                        renderer, paragraph, pos, color, bounds, text_scale, ink.halo,
+                    );
                 });
             }
             return;
@@ -1336,11 +1383,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
             0.0
         };
 
-        // Contrast-assured against the glyph halo's `bg0_hard` surface — the
-        // raw `accent_bright` is under-floor on some light themes — and apart
-        // from `base` by hue: a grey cover accent leaves the theme's here.
-        let accent = self.data.accent.unwrap_or_else(theme::lyrics_accent);
-        let base = theme::fg0();
+        let ink = self.data.ink.unwrap_or_else(SheetInk::of_theme);
         // Cross-blend: while the previous sheet dissolves out, the incoming
         // one fades in against it (crossfade-coupled transition).
         let opacity = self.data.opacity.clamp(0.0, 1.0);
@@ -1380,8 +1423,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                     (1.0 - dissolve.progress) * opacity,
                     None,
                     dissolve.synced,
-                    accent,
-                    base,
+                    ink,
                     text_scale,
                     self.data.align,
                     h_pad,
@@ -1401,8 +1443,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                 // (`LrcDocument::active_line_at` names no line of it).
                 self.data.active_index,
                 self.data.synced,
-                accent,
-                base,
+                ink,
                 text_scale,
                 self.data.align,
                 h_pad,
@@ -1492,26 +1533,25 @@ pub(crate) fn lyrics_scrim<'a, Message: 'a>(width: f32, height: f32) -> Element<
         .boxed()
 }
 
-/// A soft dark clearing behind the words' column (`words`, in a window `width`
+/// A soft clearing in `ground` behind the words' column (`words`, in a window `width`
 /// wide), over a MilkDrop preset that fills the window behind them: the far
 /// lines sink into a bright one. Nothing over the cover's side.
 pub(crate) fn words_clearing<'a, Message: 'a>(
     words: Rectangle,
     width: f32,
+    ground: Color,
 ) -> Element<'a, Message> {
     use iced::widget::container;
 
     let at = |x: f32| (x / width.max(1.0)).clamp(0.0, 1.0);
-    let clear = |a: f32| Color {
-        a,
-        ..theme::bg0_hard()
-    };
+    let clear = |a: f32| Color { a, ..ground };
+    let dim = CLEARING_ALPHA;
     let (left, right) = (words.x, words.x + words.width);
     let gradient = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
         .add_stop(at(left - words.width * 0.12), clear(0.0))
-        .add_stop(at(left + words.width * 0.18), clear(CLEARING_ALPHA))
-        .add_stop(at(right - words.width * 0.12), clear(CLEARING_ALPHA))
-        .add_stop(1.0, clear(CLEARING_ALPHA * 0.3));
+        .add_stop(at(left + words.width * 0.18), clear(dim))
+        .add_stop(at(right - words.width * 0.12), clear(dim))
+        .add_stop(1.0, clear(dim * 0.3));
     container(iced::widget::Space::new())
         .width(Length::Fill)
         .height(Length::Fill)
@@ -2008,8 +2048,11 @@ mod tests {
             1.0,
             Some(1),
             true,
-            Color::from_rgb(1.0, 0.0, 0.0),
-            Color::from_rgb(0.0, 0.0, 1.0),
+            SheetInk {
+                text: Color::from_rgb(0.0, 0.0, 1.0),
+                halo: theme::bg0_hard(),
+                sung: Color::from_rgb(1.0, 0.0, 0.0),
+            },
             1.0,
             align,
             0.0,
@@ -2087,6 +2130,33 @@ mod tests {
             column < whole * 0.65,
             "two of a length: {column} of {whole}"
         );
+    }
+
+    /// The row cap is for a cover, where one long line spreads all the others;
+    /// in a column it would only cut that line's own last rows off.
+    #[test]
+    fn a_very_long_line_keeps_all_its_rows_in_a_column() {
+        let line = LrcLine {
+            time_ms: 0,
+            text: "a line that goes on and on ".repeat(12),
+            words: vec![],
+        };
+        let height = |fit| {
+            let center = LyricsAlignment::Center;
+            shape_lines(
+                std::slice::from_ref(&line),
+                250.0,
+                None,
+                1.0,
+                3,
+                center,
+                fit,
+            )
+            .1
+            .heights[0]
+        };
+        assert_eq!(height(SheetFit::Panel), slot_height(3, 1.0));
+        assert!(height(SheetFit::Column) > slot_height(6, 1.0));
     }
 
     #[test]

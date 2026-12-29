@@ -11,7 +11,7 @@ use crate::{
     Nokkvi,
     state::{LightSource, SplitHold},
     theme::{self, AccentSeed, CoverPalette},
-    widgets::theater_light::LightColors,
+    widgets::{lyrics_viewport::SheetInk, theater_light::LightColors},
 };
 
 /// How long an open split waits for the next song's lookup. A lookup can take
@@ -177,6 +177,23 @@ impl Nokkvi {
         !crate::widgets::cover_frost::ink_is_light(theme::fg0())
     }
 
+    /// What the split's words are written in. MilkDrop's presets are dark ones,
+    /// so over it a light theme's words turn round too: pale, on dark.
+    pub(crate) fn split_ink(&self, over_milkdrop: bool) -> SheetInk {
+        let own = SheetInk::of_theme();
+        if over_milkdrop && Self::light_is_day() {
+            return SheetInk {
+                text: own.halo,
+                halo: own.text,
+                sung: theme::ink_that_stands_out(own.sung, own.text),
+            };
+        }
+        SheetInk {
+            sung: self.theater.split.sung_ink.unwrap_or(own.sung),
+            ..own
+        }
+    }
+
     /// Where the cover and the words go when this window splits; `None` where
     /// it never does: outside Theater Mode, with the lyrics kept on the cover
     /// (Theater Lyrics), with the cover hidden (Cover Art), for a station, or
@@ -223,7 +240,9 @@ impl Nokkvi {
             return Some(SplitHold::Stopped);
         }
         (self.sheet_state() == Some(SheetState::Looking) && !self.lyrics_hidden_for_this_song())
-            .then_some(SplitHold::Looking)
+            .then(|| self.queue_song_id().map(str::to_owned))
+            .flatten()
+            .map(SplitHold::Looking)
     }
 
     /// Whether the window should be split at `now`: the playing song's words
@@ -235,7 +254,7 @@ impl Nokkvi {
         match self.split_hold() {
             Some(why) => {
                 let most = match why {
-                    SplitHold::Looking => LOOKUP_HOLD,
+                    SplitHold::Looking(_) => LOOKUP_HOLD,
                     SplitHold::Stopped => STOPPED_HOLD,
                 };
                 self.theater.split.open
@@ -244,7 +263,8 @@ impl Nokkvi {
                         .theater
                         .split
                         .hold
-                        .is_none_or(|(_, since)| now.saturating_duration_since(since) < most)
+                        .as_ref()
+                        .is_none_or(|(_, since)| now.saturating_duration_since(*since) < most)
             }
             None => self.sheet_state() == Some(SheetState::Words) && self.lyrics_layer_wanted(),
         }
@@ -255,20 +275,37 @@ impl Nokkvi {
         self.theater_split_places().is_some() && self.theater.split.shows(now)
     }
 
+    /// The song whose words the split has; `None` while it has none.
+    pub(crate) fn split_sheet_song(&self) -> Option<&str> {
+        (!self.lyrics.doc.lines.is_empty())
+            .then_some(self.lyrics.matched_song_id.as_deref())
+            .flatten()
+    }
+
+    /// Whether the frame on screen has any of the split in it. Everything that
+    /// draws, or draws elsewhere because of it, asks this one.
+    pub(crate) fn theater_split_drawn(&self) -> bool {
+        self.theater_split_shows(self.theater.split.drawn_at())
+    }
+
     /// Whether the split needs the next frame: it moves or is due to turn, its
     /// light turns into another cover's, a wait has just begun, or the light
     /// drifts with the music.
     pub(crate) fn theater_split_in_motion(&self, now: Instant) -> bool {
         let split = &self.theater.split;
-        if split.turning(now) || self.theater_split_target(now) != split.open {
+        // By the frame on screen: one that still moves is not the last.
+        let drawn = split.stepped.unwrap_or(now);
+        if split.turning(drawn) || self.theater_split_target(now) != split.open {
             return true;
         }
         self.theater_split_shows(now)
             && (self.transport_running()
                 || split.light_pace > 0.0
-                || split.light_turning(now)
+                || split.light_turning(drawn)
                 || !self.theater_light_current()
-                || self.split_hold() != split.hold.map(|(why, _)| why))
+                || split.sheet_arrival(self.split_sheet_song(), drawn) < 1.0
+                    && self.split_sheet_song().is_some()
+                || self.split_hold().as_ref() != split.hold.as_ref().map(|(why, _)| why))
     }
 
     /// The step of the split (from `theater::tick`): turn it toward its
@@ -277,7 +314,7 @@ impl Nokkvi {
     pub(crate) fn step_theater_split(&mut self, now: Instant) {
         let hold = self.split_hold();
         let split = &mut self.theater.split;
-        if hold != split.hold.map(|(why, _)| why) {
+        if hold.as_ref() != split.hold.as_ref().map(|(why, _)| why) {
             split.hold = hold.map(|why| (why, now));
         }
         let target = self.theater_split_target(now);
@@ -285,25 +322,17 @@ impl Nokkvi {
         let shows = self.theater_split_shows(now);
         let running = self.transport_running();
         if !shows {
-            // The next split starts in its own cover's colors.
-            let split = &mut self.theater.split;
-            split.colors = None;
-            split.source = None;
-            split.stepped = None;
-            split.sheet = None;
-            split.sung_ink = None;
+            self.theater.split.forget_look();
             return;
         }
         let new = (!self.theater_light_current()).then(|| self.theater_light_source());
-        let sheet = (!self.lyrics.doc.lines.is_empty())
-            .then(|| self.lyrics.matched_song_id.clone())
-            .flatten();
+        let sheet = self.split_sheet_song().map(str::to_owned);
         let split = &mut self.theater.split;
         split.show_sheet(sheet.as_deref(), now);
         if let Some(source) = new {
             let colors = light_colors(source.palette.as_ref(), source.ink, source.day);
             split.turn_light(colors, now);
-            split.sung_ink = Some(theme::ink_that_stands_out(source.ink));
+            split.sung_ink = Some(theme::ink_that_stands_out(source.ink, theme::bg0_hard()));
             split.source = Some(source);
         }
         split.drift(running, now);

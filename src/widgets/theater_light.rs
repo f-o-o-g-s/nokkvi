@@ -1,5 +1,5 @@
 //! Theater Mode's moving light: the background behind the cover and the words
-//! while a song's lyrics show beside the cover (ui-theater.md "The split").
+//! while a song's lyrics show beside the cover (ui-theater-split.md).
 //!
 //! Slow fields of the playing cover's colours crossed by thin threads of
 //! light, the ones on Harbour's sea floor (`harbour_light.wgsl`'s
