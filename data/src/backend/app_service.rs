@@ -214,6 +214,13 @@ impl AppService {
             .stream_quality();
         let queue_service =
             QueueService::new(auth_gateway.clone(), storage.clone(), stream_quality)?;
+        // Here rather than at the claim: a sign-in that then fails has saved
+        // the empty queue, and the next one finds nothing wrong with it.
+        if queue_service.started_unreadable().await
+            && let Err(e) = settings_service.set_active_playlist(None).await
+        {
+            warn!(" [QUEUE] Couldn't clear the unreadable queue's playlist: {e:#}");
+        }
 
         // Restore the persisted multi-library selection (re-read after a
         // session claim moves another owner's in). The pruning step
@@ -444,6 +451,12 @@ impl AppService {
                 writes_held.reload_from_storage().await;
                 drop(writes_held);
                 self.playback.resync_navigator_with_queue().await;
+                // A parked queue that can't be read starts empty.
+                let playlist = if self.queue_service.started_unreadable().await {
+                    None
+                } else {
+                    playlist
+                };
                 self.settings_service.set_active_playlist(playlist).await?;
                 info!(
                     " [QUEUE] {} for {}",
@@ -3244,6 +3257,72 @@ mod tests {
 
         drop(app);
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A queue that can't be read starts empty, so nothing plays from its
+    /// playlist: the "Playing From" header went on naming it. Read at the
+    /// launch, and by a sign-in that brings a parked queue back.
+    #[tokio::test]
+    async fn an_unreadable_queue_takes_its_playlist_with_it() {
+        use crate::types::active_playlist::ActivePlaylistRecord;
+
+        let playlist = async |app: &AppService| {
+            let settings = app.settings().get_player_settings().await;
+            settings.active_playlist().map(|record| record.id)
+        };
+        // Bytes no build can decode, as a newer nokkvi's read to an older one.
+        let break_the_queue = |app: &AppService| {
+            app.storage()
+                .save_binary_batch(&[(crate::services::storage_keys::QUEUE_SONGS, &[0xFFu8; 4])])
+                .expect("break the song list");
+        };
+        let local = "http://127.0.0.1:9/local";
+        let other = "http://127.0.0.1:9/other";
+        for parked in [false, true] {
+            let (app, db_path) = test_app().await;
+            resume_as(&app, local, "foogs").await;
+            app.claim_queue_for_session().await.expect("stamp local");
+            let song = crate::types::song::Song::test_default("l1", "l1");
+            drop(app.queue().set_queue(vec![song], Some(0)).await);
+            app.queue().flush().await;
+            let record = ActivePlaylistRecord {
+                id: "pl1".to_owned(),
+                name: "Diary".to_owned(),
+                ..Default::default()
+            };
+            let saved = app.settings().set_active_playlist(Some(record)).await;
+            saved.expect("save the playlist");
+
+            if parked {
+                break_the_queue(&app);
+                resume_as(&app, other, "demo").await;
+                app.claim_queue_for_session().await.expect("claim other");
+                resume_as(&app, local, "foogs").await;
+                app.claim_queue_for_session().await.expect("claim local");
+                assert!(live_queue_ids(&app).await.is_empty(), "nothing to read");
+                assert_eq!(playlist(&app).await, None, "parked");
+            } else {
+                let root = app.storage().session_view();
+                drop(app);
+                // A queue that reads keeps its playlist.
+                let app = AppService::new_with_storage(root.session_view()).await;
+                let app = app.expect("app service");
+                assert_eq!(live_queue_ids(&app).await, ["l1"]);
+                assert_eq!(playlist(&app).await.as_deref(), Some("pl1"));
+
+                break_the_queue(&app);
+                drop(app);
+                // A sign-in that fails (a wrong password) builds a backend
+                // too, and the next one reads the empty queue it saved.
+                for attempt in ["first", "second"] {
+                    let app = AppService::new_with_storage(root.session_view()).await;
+                    let app = app.expect("app service");
+                    assert!(live_queue_ids(&app).await.is_empty(), "{attempt}");
+                    assert_eq!(playlist(&app).await, None, "{attempt}");
+                }
+            }
+            let _ = std::fs::remove_file(&db_path);
+        }
     }
 
     /// Fresh storage means no persisted selection — the active set

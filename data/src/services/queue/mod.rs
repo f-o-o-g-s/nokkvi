@@ -91,6 +91,8 @@ pub struct QueueManager {
     /// The row that was playing when the queue last ran out
     /// ([`Self::run_out`]).
     ended_row: Option<u64>,
+    /// See [`Self::started_unreadable`].
+    started_unreadable: bool,
     /// What the queue holds that storage doesn't yet, for the writer
     /// ([`saver`]).
     pub(crate) unsaved: Unsaved,
@@ -257,9 +259,24 @@ enum PlayOrderAfter {
     Reshuffled,
 }
 
+/// What [`QueueManager::load_persisted`] found.
+struct LoadedQueue {
+    queue: Queue,
+    pool: SongPool,
+    /// Whether the repair changed anything worth saving.
+    dirty: bool,
+    /// Whether the saved queue couldn't be read, and this one is empty.
+    unreadable: bool,
+}
+
 impl QueueManager {
     pub fn new(storage: StateStorage) -> Result<Self> {
-        let (queue, pool, dirty) = Self::load_persisted(&storage);
+        let LoadedQueue {
+            queue,
+            pool,
+            dirty,
+            unreadable,
+        } = Self::load_persisted(&storage);
         let next_entry_id = queue.rows.len() as u64;
 
         let mgr = Self {
@@ -271,6 +288,7 @@ impl QueueManager {
             next_entry_id,
             autoplay_entries: HashSet::new(),
             ended_row: None,
+            started_unreadable: unreadable,
             unsaved: Unsaved::Nothing,
             save_wake: std::sync::Arc::default(),
         };
@@ -289,13 +307,19 @@ impl QueueManager {
     /// (a login claimed another session's queue, see [`slots`]). The playback
     /// history goes with it: it named the previous session's songs.
     pub fn reload(&mut self) {
-        let (queue, pool, dirty) = Self::load_persisted(&self.storage);
+        let LoadedQueue {
+            queue,
+            pool,
+            dirty,
+            unreadable,
+        } = Self::load_persisted(&self.storage);
         self.next_entry_id = queue.rows.len() as u64;
         self.queue = queue;
         self.pool = pool;
         self.playback_history.clear();
         self.autoplay_entries.clear();
         self.ended_row = None;
+        self.started_unreadable = unreadable;
         // What was unsaved belonged to the queue the claim replaced (the
         // claim flushed it first).
         self.unsaved = Unsaved::Nothing;
@@ -305,8 +329,8 @@ impl QueueManager {
     }
 
     /// The persisted queue and pool, reconciled, with `entry_id`s seeded
-    /// `0..len`, plus whether the repair changed anything worth saving.
-    fn load_persisted(storage: &StateStorage) -> (Queue, SongPool, bool) {
+    /// `0..len`.
+    fn load_persisted(storage: &StateStorage) -> LoadedQueue {
         // A blob that can't be read must never abort AppService construction
         // (which would bounce the user to the login screen): the queue starts
         // empty. Both blobs are kept first, since the empty queue is saved
@@ -320,7 +344,12 @@ impl QueueManager {
                 if let Err(e) = &kept {
                     warn!(" [QUEUE] Couldn't keep a copy of the unreadable queue: {e:#}");
                 }
-                return (Queue::default(), SongPool::default(), kept.is_ok());
+                return LoadedQueue {
+                    queue: Queue::default(),
+                    pool: SongPool::default(),
+                    dirty: kept.is_ok(),
+                    unreadable: true,
+                };
             }
         };
 
@@ -340,7 +369,19 @@ impl QueueManager {
             row.entry_id = i as u64;
         }
 
-        (queue, pool, dirty)
+        LoadedQueue {
+            queue,
+            pool,
+            dirty,
+            unreadable: false,
+        }
+    }
+
+    /// Whether the saved queue couldn't be read, so that this one started
+    /// empty: what is stored beside it (the "Playing From" playlist) then
+    /// describes a queue that isn't there.
+    pub(crate) fn started_unreadable(&self) -> bool {
+        self.started_unreadable
     }
 
     /// The order and the pool as stored; empty where nothing is.

@@ -326,6 +326,12 @@ impl QueueService {
         });
     }
 
+    /// Whether the saved queue couldn't be read, so that this one started
+    /// empty ([`QueueManager::started_unreadable`]).
+    pub(crate) async fn started_unreadable(&self) -> bool {
+        self.queue_manager.lock().await.started_unreadable()
+    }
+
     /// Save what the queue holds unsaved, now: before the session's storage
     /// retires, and at quit.
     pub async fn flush(&self) {
