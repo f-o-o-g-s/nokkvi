@@ -26,6 +26,7 @@ use tracing::{debug, error, info, trace, warn};
 use super::{
     format_converter::LinkFormat,
     front_to_back_reader::FrontToBackReader,
+    mp4_fragments::FragmentMark,
     range_http_reader::{CHUNK_SIZE, ContentRange, RangeHttpReader, RangeUrl},
 };
 use crate::{
@@ -863,13 +864,14 @@ pub struct AudioDecoder {
     /// (preroll, leading trim) included: with `offset_secs`, where in the
     /// song the decoded audio ends ([`Self::stream_end_ms`]).
     decoded_frames: u64,
-    /// Where an MP4's header says the track ends, in the track's time base
-    /// ([`mp4_declared_end`]); `None` for every other container.
+    /// What tells a fragmented MP4 while a sized source is probed.
+    fragment_mark: Option<FragmentMark>,
+    /// Where the track of a whole MP4 ends, in its time base
+    /// ([`mp4_declared_end`]); `None` for everything else.
     mp4_end: Option<Timestamp>,
-    /// Set once the MP4 sample that reaches `mp4_end` was read: where the
-    /// next one would start. The reader is asked whether there is one
-    /// ([`mp4_goes_on`]) before it is read from again.
-    mp4_read_to: Option<Timestamp>,
+    /// The MP4 sample that reaches `mp4_end` was read: the reader is not
+    /// asked for another.
+    mp4_read_out: bool,
     /// Resumes of a dropped stream spent on this track without a long
     /// healthy stretch between them (the engine's decode loop keeps the
     /// count, see `resume_dropped_stream`).
@@ -966,11 +968,18 @@ fn seek_mode_for(format: FormatId) -> SeekMode {
     }
 }
 
-/// Where the header of an MP4 says its track ends. Symphonia 0.6.1's MP4
-/// reader finds the end of the media by looking for another atom, and never
-/// reads again once it found none: a seek back lands, and the first read
-/// after it fails with "isomp4: no atom pending read". So `read_buffer` stops
-/// at this end by itself and leaves the reader able to go back.
+/// Where the track of a whole MP4 ends: Symphonia sums up its sample table,
+/// so this holds whatever length the other headers name. Not for a
+/// fragmented one, whose first header can hold the first fragment alone
+/// ([`FragmentMark`]).
+///
+/// Symphonia 0.6.1's MP4 reader finds the end of the media by looking for
+/// another atom, and never reads again once it found none: a seek back lands,
+/// and the first read after it fails with "isomp4: no atom pending read". So
+/// `read_buffer` stops at this end by itself and leaves the reader able to go
+/// back. (A last sample the table gives no length starts at this end and is
+/// not played: some 20 ms. The reader could only be asked for it at the cost
+/// above.)
 fn mp4_declared_end(reader: &dyn FormatReader, track_id: u32) -> Option<Timestamp> {
     if reader.format_info().format != FORMAT_ID_ISOMP4 {
         return None;
@@ -979,18 +988,6 @@ fn mp4_declared_end(reader: &dyn FormatReader, track_id: u32) -> Option<Timestam
     Timestamp::try_from(track.duration?.get())
         .ok()
         .filter(|end| end.get() > 0)
-}
-
-/// Whether an MP4 whose header names an end at or before `next` has a sample
-/// there all the same: a fragmented one can name its first fragment's length.
-/// Asked with a seek, which a whole MP4 answers from its sample table without
-/// a read, and which lands a fragmented one on the very next sample. An
-/// answer other than "out of range" (a failed read) is left to the next read.
-fn mp4_goes_on(reader: &mut dyn FormatReader, track_id: u32, next: Timestamp) -> bool {
-    !matches!(
-        reader.seek(SeekMode::Coarse, SeekTo::Timestamp { ts: next, track_id }),
-        Err(SymphoniaError::SeekError(SeekErrorKind::OutOfRange))
-    )
 }
 
 /// Decoded frames that come before a seek's target: the reader lands on the
@@ -1323,8 +1320,9 @@ impl AudioDecoder {
             range_url: None,
             stream_cut: None,
             decoded_frames: 0,
+            fragment_mark: None,
             mp4_end: None,
-            mp4_read_to: None,
+            mp4_read_out: false,
             resume_attempts_used: 0,
         }
     }
@@ -1746,7 +1744,7 @@ impl AudioDecoder {
                         // Fetches only needed bytes on demand
                         Box::new(RangeHttpReader::new(self.url.clone(), len))
                     };
-                MediaSourceStream::new(media_source, Default::default())
+                self.sized_source(media_source)
             } else {
                 // No length. A station is a live stream. A queue song is still
                 // a finite track: the server sends it without a length when it
@@ -1794,7 +1792,7 @@ impl AudioDecoder {
             })?;
             let byte_len = file.metadata().map(|metadata| metadata.len()).ok();
             let media_source: Box<dyn MediaSource> = Box::new(file);
-            let mss = MediaSourceStream::new(media_source, Default::default());
+            let mss = self.sized_source(media_source);
             self.delivery = StreamDelivery::Sized;
             self.byte_len = byte_len;
 
@@ -1929,8 +1927,12 @@ impl AudioDecoder {
             sample_rate, channels, duration_ms
         );
 
-        self.mp4_end = mp4_declared_end(format_reader.as_ref(), track_id);
-        self.mp4_read_to = None;
+        self.mp4_end = self
+            .fragment_mark
+            .take()
+            .filter(|mark| !mark.seen())
+            .and_then(|_| mp4_declared_end(format_reader.as_ref(), track_id));
+        self.mp4_read_out = false;
         self.format_reader = Some(format_reader);
         self.decoder = Some(decoder);
         self.track_id = Some(track_id);
@@ -1969,6 +1971,14 @@ impl AudioDecoder {
             .pool_max_idle_per_host(0)
             .build()
             .context("Failed to create the streaming HTTP client")
+    }
+
+    /// The stream over a source of known length, watched for the sign of a
+    /// fragmented MP4 while the probe reads it.
+    fn sized_source(&mut self, source: Box<dyn MediaSource>) -> MediaSourceStream<'static> {
+        let (source, mark) = FragmentMark::watch(source);
+        self.fragment_mark = Some(mark);
+        MediaSourceStream::new(source, Default::default())
     }
 
     /// The source for `response` read once from front to back: a station's
@@ -2172,7 +2182,7 @@ impl AudioDecoder {
                 self.range_url = Some(reader.url_handle());
                 let media_source: Box<dyn MediaSource> = Box::new(reader);
                 Ok(OpenedStream {
-                    mss: MediaSourceStream::new(media_source, Default::default()),
+                    mss: self.sized_source(media_source),
                     hint: content_type_hint.or_else(|| Self::extract_format_hint(&self.url)),
                     recv_timeout: None,
                     header_duration_ms,
@@ -2284,8 +2294,9 @@ impl AudioDecoder {
         self.range_url = None;
         self.stream_cut = None;
         self.decoded_frames = 0;
+        self.fragment_mark = None;
         self.mp4_end = None;
-        self.mp4_read_to = None;
+        self.mp4_read_out = false;
     }
 
     /// Extract format hint from URL (file extension or query parameter)
@@ -2352,14 +2363,10 @@ impl AudioDecoder {
                 break;
             };
 
-            if let Some(next) = self.mp4_read_to.take() {
-                if !mp4_goes_on(format_reader.as_mut(), track_id, next) {
-                    trace!(" [DECODER] The MP4 track's last sample was read - treating as EOF");
-                    self.eof = true;
-                    break;
-                }
-                // More than the header named: only the reader finds this end.
-                self.mp4_end = None;
+            if self.mp4_read_out {
+                trace!(" [DECODER] The MP4 track's last sample was read - treating as EOF");
+                self.eof = true;
+                break;
             }
 
             // Get next packet
@@ -2474,10 +2481,10 @@ impl AudioDecoder {
             }
 
             if let Some(end) = self.mp4_end {
-                self.mp4_read_to = packet
+                self.mp4_read_out = packet
                     .pts
                     .checked_add(packet.dur)
-                    .filter(|&next| next >= end);
+                    .is_some_and(|next| next >= end);
             }
 
             // Compute instantaneous compressed bitrate from packet data.
@@ -2731,7 +2738,7 @@ impl AudioDecoder {
                 decoder.reset();
                 self.frame_buffer.clear();
                 self.link.restart();
-                self.mp4_read_to = None;
+                self.mp4_read_out = false;
                 self.eof = false;
                 SeekLanding::Landed
             }
@@ -5284,12 +5291,34 @@ pub(crate) mod tests {
     /// silence and the end of the queue.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_seek_back_plays_on_after_the_whole_song_was_read() {
+        use crate::audio::chunk_server::{ChunkReply, spawn_chunk_server};
+
         let dir = tempfile::tempdir().expect("a directory");
         let wav = dir.path().join("clock.wav");
         std::fs::write(&wav, clock_wav_from(0)).expect("the WAV");
         let testdata = |name: &str| format!("{}/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
+        // Read in ranges, as the app does.
+        let body = std::fs::read(testdata("clock_3s.m4a")).expect("the fixture");
+        let (over_http, _) = spawn_chunk_server(ChunkReply::WellBehaved, body).await;
+        // An MP4 whose track header (mdhd) names more than its samples hold:
+        // the reader then looks for more past the last one.
+        let long_header = dir.path().join("long_header.m4a");
+        let mut mp4 = std::fs::read(testdata("clock_3s.m4a")).expect("the fixture");
+        let mdhd = mp4.windows(4).position(|w| w == b"mdhd").expect("an mdhd");
+        let length = &mut mp4[mdhd + 20..mdhd + 24];
+        let ticks = u32::from_be_bytes(length.try_into().expect("four bytes"));
+        assert!(
+            (140_000..150_000).contains(&ticks),
+            "3 s of 48 kHz: {ticks}"
+        );
+        length.copy_from_slice(&(ticks + 1_024).to_be_bytes());
+        std::fs::write(&long_header, mp4).expect("the MP4");
         for path in [
             testdata("clock_3s.m4a"),
+            // Its chapter titles are a second track.
+            testdata("clock_3s_chapters.m4b"),
+            over_http,
+            long_header.to_string_lossy().into_owned(),
             testdata("clock.flac"),
             testdata("clock_3s.mp3"),
             testdata("clock_3s.opus"),
@@ -5312,30 +5341,33 @@ pub(crate) mod tests {
     }
 
     /// A fragmented MP4 can name its first fragment's length as the song's
-    /// (this one says 1 s of 3): the end its header declares is not where
-    /// its sound ends. (`ffmpeg -i clock_3s.m4a -c copy -movflags
-    /// +frag_keyframe -frag_duration 1000000`.)
+    /// (these say 1 s of 3): the end its header declares is not where its
+    /// sound ends, also when a still cover is a second track that is over
+    /// after a tenth of a second. (`ffmpeg -i clock_3s.m4a -c copy -movflags
+    /// +frag_keyframe -frag_duration 1000000`, the cover with `-f lavfi -i
+    /// color=red:s=16x16:r=10:d=0.1 ... -c:v mjpeg`.)
     #[tokio::test(flavor = "multi_thread")]
     async fn a_fragmented_mp4_plays_past_the_length_its_header_names() {
         let testdata = |name: &str| format!("{}/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
-        let mut plain = AudioDecoder::default();
-        let mut fragmented = AudioDecoder::default();
-        plain.init(&testdata("clock_3s.m4a")).await.expect("opens");
-        let path = testdata("clock_3s_fragmented.m4a");
-        fragmented.init(&path).await.expect("opens");
-        assert!(fragmented.duration() < 1_100, "precondition");
+        for name in ["clock_3s_fragmented.m4a", "clock_3s_fragmented_cover.mp4"] {
+            let mut plain = AudioDecoder::default();
+            let mut fragmented = AudioDecoder::default();
+            plain.init(&testdata("clock_3s.m4a")).await.expect("opens");
+            fragmented.init(&testdata(name)).await.expect("opens");
+            assert!(fragmented.duration() < 1_100, "{name}: precondition");
 
-        let mut read = || (plain.read_buffer(16_384), fragmented.read_buffer(16_384));
-        let mut bytes = 0;
-        loop {
-            let (expected, got) = read();
-            assert!(expected.data() == got.data(), "same sound after {bytes}");
-            bytes += got.data().len();
-            if got.data().is_empty() {
-                break;
+            let mut bytes = 0;
+            loop {
+                let expected = plain.read_buffer(16_384);
+                let got = fragmented.read_buffer(16_384);
+                assert!(expected.data() == got.data(), "{name}: differs at {bytes}");
+                bytes += got.data().len();
+                if got.data().is_empty() {
+                    break;
+                }
             }
+            assert!(bytes / (4 * 48) >= 2_900, "{name}: {bytes}");
         }
-        assert!(bytes / (4 * 48) >= 2_900, "{bytes}");
     }
 
     /// A FLAC's reader halves the file's bytes on its way to a target and

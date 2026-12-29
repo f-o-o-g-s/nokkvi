@@ -20,6 +20,7 @@ pub mod format;
 mod format_converter;
 mod front_to_back_reader;
 mod generation;
+mod mp4_fragments;
 pub mod normalization;
 
 pub(crate) mod graph_probe;
