@@ -17,6 +17,7 @@ pub mod engine;
 pub mod eq;
 pub mod fade_curve;
 pub mod format;
+mod format_converter;
 mod front_to_back_reader;
 mod generation;
 pub mod normalization;

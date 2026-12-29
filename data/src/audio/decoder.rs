@@ -24,6 +24,7 @@ use tokio_util::{
 use tracing::{debug, error, info, trace, warn};
 
 use super::{
+    format_converter::LinkFormat,
     front_to_back_reader::FrontToBackReader,
     range_http_reader::{CHUNK_SIZE, ContentRange, RangeHttpReader, RangeUrl},
 };
@@ -780,7 +781,12 @@ pub struct AudioDecoder {
     format_reader: Option<Box<dyn FormatReader>>,
     decoder: Option<Box<dyn SymphoniaDecoder>>,
     track_id: Option<u32>,
+    /// The format every read hands over: the one the stream opened in (or the
+    /// one it keeps after a reconnect, [`Self::keep_output_format`]).
     format: AudioFormat,
+    /// The format the open part of the stream is decoded in, converted to
+    /// `format` where the two differ.
+    link: LinkFormat,
     duration: u64, // milliseconds
     url: String,
     initialized: bool,
@@ -1294,6 +1300,7 @@ impl AudioDecoder {
             decoder: None,
             track_id: None,
             format: AudioFormat::invalid(),
+            link: LinkFormat::new(AudioFormat::invalid()),
             duration: 0,
             url: String::new(),
             initialized: false,
@@ -1927,6 +1934,7 @@ impl AudioDecoder {
         self.format_reader = Some(format_reader);
         self.decoder = Some(decoder);
         self.track_id = Some(track_id);
+        self.link = LinkFormat::new(audio_format.clone());
         self.format = audio_format;
         self.duration = duration_ms;
         self.live_codec = Some(codec_name);
@@ -2264,6 +2272,7 @@ impl AudioDecoder {
         self.decoder = None;
         self.track_id = None;
         self.format = AudioFormat::invalid();
+        self.link = LinkFormat::new(AudioFormat::invalid());
         self.duration = 0;
         self.seek_scale = 1.0;
         self.initialized = false;
@@ -2381,7 +2390,7 @@ impl AudioDecoder {
                     match symphonia_registry::make_track_decoder(format_reader.as_ref(), false) {
                         Ok((dec, new_track_id)) => {
                             let (format, codec_name) = decoder_output_format(dec.as_ref());
-                            self.format = format;
+                            self.link.follow(format, &self.format);
                             self.live_codec = Some(codec_name);
                             self.track_id = Some(new_track_id);
                             self.decoder = Some(dec);
@@ -2476,7 +2485,7 @@ impl AudioDecoder {
             // the decoder trims as encoder delay/padding — the bytes cover them.
             let block_dur = packet.block_dur().get();
             if block_dur > 0 {
-                let sample_rate = self.format.sample_rate() as u64;
+                let sample_rate = u64::from(self.link.decoded().sample_rate());
                 if sample_rate > 0 {
                     let bits = packet.data.len() as u64 * 8;
                     let instantaneous_kbps = (bits * sample_rate) / (block_dur * 1000);
@@ -2501,11 +2510,17 @@ impl AudioDecoder {
                     let mut interleaved = Vec::new();
                     audio_buf.copy_bytes_to_vec_interleaved_as::<f32>(&mut interleaved);
 
+                    self.link.follow(
+                        AudioFormat::new(SampleFormat::F32, rate, channels as u32),
+                        &self.format,
+                    );
+
                     let mut decoded_bytes = interleaved.as_slice();
                     let bytes_per_frame = channels * std::mem::size_of::<f32>();
+                    let decoded_frames = (decoded_bytes.len() / bytes_per_frame.max(1)) as u64;
                     self.decoded_frames = self
                         .decoded_frames
-                        .saturating_add((decoded_bytes.len() / bytes_per_frame.max(1)) as u64);
+                        .saturating_add(self.link.output_frames(decoded_frames));
 
                     // M8 leading-silence trim (content-aware — the decoder's
                     // gapless trim is format bookkeeping, this drops musical
@@ -2540,6 +2555,8 @@ impl AudioDecoder {
                         );
                         decoded_bytes = &decoded_bytes[drop..];
                     }
+                    let converted = self.link.convert(decoded_bytes);
+                    let decoded_bytes = converted.as_deref().unwrap_or(decoded_bytes);
 
                     let needed = bytes.saturating_sub(output_data.len());
                     let to_take = needed.min(decoded_bytes.len());
@@ -2562,10 +2579,14 @@ impl AudioDecoder {
                     // Zero-fill to maintain time sync and prevent buffer
                     // starvation; frames before a seek's target are dropped.
                     let dur = packet.dur.get();
-                    self.decoded_frames = self.decoded_frames.saturating_add(dur);
+                    self.decoded_frames = self
+                        .decoded_frames
+                        .saturating_add(self.link.output_frames(dur));
                     fill_silence_for_error(
                         self.format.channel_count() as usize,
-                        dur - take_seek_preroll(&mut self.seek_preroll_frames, dur),
+                        self.link.output_frames(
+                            dur - take_seek_preroll(&mut self.seek_preroll_frames, dur),
+                        ),
                         self.format.bytes_per_sample(),
                         bytes,
                         &mut output_data,
@@ -2580,10 +2601,14 @@ impl AudioDecoder {
                     // Zero-fill to maintain time sync and prevent buffer
                     // starvation; frames before a seek's target are dropped.
                     let dur = packet.dur.get();
-                    self.decoded_frames = self.decoded_frames.saturating_add(dur);
+                    self.decoded_frames = self
+                        .decoded_frames
+                        .saturating_add(self.link.output_frames(dur));
                     fill_silence_for_error(
                         self.format.channel_count() as usize,
-                        dur - take_seek_preroll(&mut self.seek_preroll_frames, dur),
+                        self.link.output_frames(
+                            dur - take_seek_preroll(&mut self.seek_preroll_frames, dur),
+                        ),
                         self.format.bytes_per_sample(),
                         bytes,
                         &mut output_data,
@@ -2693,7 +2718,7 @@ impl AudioDecoder {
                     .find(|t| t.id == track_id)
                     .and_then(|t| t.time_base);
                 self.seek_preroll_frames =
-                    seek_preroll_frames(&seeked_to, time_base, self.format.sample_rate());
+                    seek_preroll_frames(&seeked_to, time_base, self.link.decoded().sample_rate());
                 debug!(
                     "🔍 [DECODER SEEK] format_reader.seek() completed in {:?}, seeked to ts={} \
                      (target ts={}, dropping {} preroll frames)",
@@ -2705,6 +2730,7 @@ impl AudioDecoder {
                 // Flush decoder buffers
                 decoder.reset();
                 self.frame_buffer.clear();
+                self.link.restart();
                 self.mp4_read_to = None;
                 self.eof = false;
                 SeekLanding::Landed
@@ -2724,7 +2750,17 @@ impl AudioDecoder {
         }
     }
 
-    /// Get detected audio format
+    /// Hand every read over in `format`, whatever this stream opened in: the
+    /// output still runs in the format of the connection before it (a
+    /// station's reconnect). Before the first read of the open stream.
+    pub fn keep_output_format(&mut self, format: &AudioFormat) {
+        if format.is_valid() {
+            self.format = format.clone();
+            self.link.follow(self.link.decoded().clone(), format);
+        }
+    }
+
+    /// The audio format every read hands over
     pub fn format(&self) -> &AudioFormat {
         &self.format
     }
@@ -3853,21 +3889,8 @@ pub(crate) mod tests {
     /// song change.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_ogg_station_plays_on_past_a_song_change() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         const THREE_SECONDS: &[u8] = include_bytes!("../../testdata/clock_3s.opus");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/live.ogg", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let mut request = [0u8; 2048];
-                let _ = socket.read(&mut request).await;
-                let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nicy-name: X\r\n\
-                               Connection: close\r\n\r\n";
-                let _ = socket.write_all(headers.as_bytes()).await;
-                let _ = socket.write_all(&THREE_SECONDS.repeat(2)).await;
-                let _ = socket.shutdown().await;
-            }
-        });
+        let url = spawn_ogg_station(vec![THREE_SECONDS.repeat(2)]).await;
         let mut decoder = AudioDecoder::default();
         decoder.set_source_kind(SourceKind::Station);
         decoder.init(&url).await.expect("the station opens");
@@ -3882,6 +3905,105 @@ pub(crate) mod tests {
         // 48 kHz mono f32.
         let heard_ms = bytes * 1000 / (48_000 * 4);
         assert!((5_900..=6_100).contains(&heard_ms), "heard {heard_ms} ms");
+    }
+
+    /// An Ogg station: its nth listener gets the nth body (the last one from
+    /// then on), then it hangs up.
+    pub(crate) async fn spawn_ogg_station(bodies: Vec<Vec<u8>>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/live.ogg", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut listeners = 0;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nicy-name: X\r\n\
+                               Connection: close\r\n\r\n";
+                let _ = socket.write_all(headers.as_bytes()).await;
+                let _ = socket
+                    .write_all(&bodies[listeners.min(bodies.len() - 1)])
+                    .await;
+                let _ = socket.shutdown().await;
+                listeners += 1;
+            }
+        });
+        url
+    }
+
+    /// A second of 1000 Hz on the left channel alone, 44.1 kHz stereo.
+    pub(crate) const LEFT_TONE_44K: &[u8] =
+        include_bytes!("../../testdata/tone_1000hz_left_44k_stereo.ogg");
+    /// A second of 440 Hz, 48 kHz mono: 48,001 samples, an odd number.
+    pub(crate) const MONO_TONE_48K: &[u8] =
+        include_bytes!("../../testdata/tone_440hz_48k_mono.ogg");
+
+    /// What `decoder` reads until EOF, as the 44.1 kHz stereo its output was
+    /// opened in, split into left and right.
+    pub(crate) fn stereo_to_eof(decoder: &mut AudioDecoder) -> (Vec<f32>, Vec<f32>) {
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        let started = std::time::Instant::now();
+        while !decoder.is_eof() && started.elapsed() < std::time::Duration::from_secs(10) {
+            let buffer = tokio::task::block_in_place(|| decoder.read_buffer(16 * 1024));
+            for sample in buffer.data().as_chunks::<4>().0 {
+                let to = if left.len() == right.len() {
+                    &mut left
+                } else {
+                    &mut right
+                };
+                to.push(f32::from_ne_bytes(*sample));
+            }
+        }
+        (left, right)
+    }
+
+    /// Half a second of `channel` from `from_ms` on, at 44.1 kHz: its pitch
+    /// (Hz) and its peak.
+    pub(crate) fn tone_at(channel: &[f32], from_ms: usize) -> (usize, f32) {
+        let from = from_ms * 441 / 10;
+        let half_second = &channel[from..from + 22_050];
+        let rises = half_second
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        let peak = half_second.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        (rises * 2, peak)
+    }
+
+    /// The output is built once, in the format a stream starts in. A chained
+    /// Ogg can go on in another one (a station's jingle in mono at 48 kHz):
+    /// that part comes out at its own speed, on both channels, and leaves
+    /// the stereo after it the right way round. Handed over as decoded it
+    /// played 1.8 times too fast, and its odd sample count swapped left and
+    /// right from there on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_that_changes_format_keeps_its_speed_and_its_channels() {
+        let chain = [LEFT_TONE_44K, MONO_TONE_48K, LEFT_TONE_44K].concat();
+        let url = spawn_ogg_station(vec![chain]).await;
+        let mut decoder = AudioDecoder::default();
+        decoder.set_source_kind(SourceKind::Station);
+        decoder.init(&url).await.expect("the station opens");
+        let opened_in = decoder.format().clone();
+        assert_eq!(
+            (opened_in.sample_rate(), opened_in.channel_count()),
+            (44_100, 2)
+        );
+
+        let (left, right) = stereo_to_eof(&mut decoder);
+
+        assert_eq!(decoder.format(), &opened_in, "one format for the output");
+        let heard_ms = left.len() * 10 / 441;
+        assert!((2_950..=3_050).contains(&heard_ms), "heard {heard_ms} ms");
+        for from_ms in [200, 2_200] {
+            let ((pitch, peak), (_, quiet)) = (tone_at(&left, from_ms), tone_at(&right, from_ms));
+            assert!((990..=1_010).contains(&pitch), "{pitch} Hz at {from_ms}");
+            assert!(peak > 0.3 && quiet < 0.01, "left {peak}, right {quiet}");
+        }
+        for channel in [&left, &right] {
+            let (pitch, peak) = tone_at(channel, 1_200);
+            assert!((430..=450).contains(&pitch), "{pitch} Hz in the mono part");
+            assert!(peak > 0.3, "{peak}");
+        }
     }
 
     /// Read `decoder` until EOF (or 10 s), as the decode loop would.

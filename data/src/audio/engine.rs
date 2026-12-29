@@ -1350,6 +1350,8 @@ async fn radio_reconnect_loop(
     reconnect_url: &str,
 ) -> RadioReconnectOutcome {
     tracing::warn!("📻 [DECODE LOOP] Radio stream dropped, attempting reconnect...");
+    // The output was built in this format and keeps running in it.
+    let output_format = decoder_guard.format().clone();
     // CRITICAL: Drop decoder_guard BEFORE sleeping!
     // Holding this lock during the backoff would deadlock the UI tick
     // (which reads position/duration via decoder.lock()).
@@ -1395,6 +1397,7 @@ async fn radio_reconnect_loop(
         }
         match dec.init(reconnect_url).await {
             Ok(()) => {
+                dec.keep_output_format(&output_format);
                 tracing::info!("📻 [RECONNECT] Success!");
                 drop(dec);
                 return RadioReconnectOutcome::Reconnected;
@@ -11323,6 +11326,46 @@ mod tests {
             !decoder_eof.load(Ordering::Acquire),
             "a superseded loop never stores EOF"
         );
+    }
+
+    /// A station can come back in another format (its relay fell over to a
+    /// mono 48 kHz one). The output still runs in the first one, so the new
+    /// stream is handed over in that: at its own speed, on both channels.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reconnected_station_keeps_the_format_the_output_runs_in() {
+        use crate::audio::decoder::tests::{
+            LEFT_TONE_44K, MONO_TONE_48K, spawn_ogg_station, stereo_to_eof, tone_at,
+        };
+
+        let url = spawn_ogg_station(vec![LEFT_TONE_44K.to_vec(), MONO_TONE_48K.to_vec()]).await;
+        let decoder = tokio::sync::Mutex::new(AudioDecoder::default());
+        let mut guard = decoder.lock().await;
+        guard.set_source_kind(SourceKind::Station);
+        guard.init(&url).await.expect("the station opens");
+        let running_in = guard.format().clone();
+        stereo_to_eof(&mut guard);
+        let decode_gen = DecodeLoopHandle::new();
+
+        let outcome = radio_reconnect_loop(
+            &decoder,
+            guard,
+            &decode_gen,
+            decode_gen.current(),
+            &AtomicBool::new(false),
+            &url,
+        )
+        .await;
+
+        assert_eq!(outcome, RadioReconnectOutcome::Reconnected);
+        let mut decoder = decoder.lock().await;
+        assert_eq!(decoder.format(), &running_in);
+        let (left, right) = stereo_to_eof(&mut decoder);
+        let heard_ms = left.len() * 10 / 441;
+        assert!((950..=1_050).contains(&heard_ms), "heard {heard_ms} ms");
+        for channel in [&left, &right] {
+            let (pitch, _) = tone_at(channel, 200);
+            assert!((430..=450).contains(&pitch), "{pitch} Hz");
+        }
     }
 
     /// A station that never comes back is given up on after the documented

@@ -105,8 +105,9 @@ impl ActiveStream {
     /// The ring only ever gets whole frames, so nothing that empties or cuts
     /// it leaves a channel behind to shift every sample after it. A part of a
     /// frame at the end of `samples` is taken and held (`cut_frame`) until the
-    /// next write brings the rest: a stream that changes its channel count
-    /// while it plays (chained Ogg) hands such parts over.
+    /// next write brings the rest. (The decoder hands over whole frames of
+    /// the output's format, a stream that changes format while it plays
+    /// included.)
     pub fn write_samples(&mut self, samples: &[f32]) -> usize {
         use ringbuf::traits::{Observer, Producer};
 
