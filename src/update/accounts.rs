@@ -111,7 +111,11 @@ impl Nokkvi {
                 // The home screen just gave way to the login form: say why.
                 self.toast_info(format!("Enter the password for {}", account.label()));
             }
-            return Task::batch([teardown, focus_first_login_field()]);
+            return Task::batch([
+                teardown,
+                focus_first_login_field(),
+                self.show_hidden_login_form(),
+            ]);
         }
 
         // Busy from now, not from when the resume starts: a login submitted
@@ -120,6 +124,17 @@ impl Nokkvi {
         teardown.chain(Task::done(Message::Accounts(AccountsMessage::ResumeSaved(
             account.owner(),
         ))))
+    }
+
+    /// The login form waits for the user: bring back a window that is closed
+    /// to the tray, where `nokkvi switch-account` can be run too. An open one
+    /// is left as it is, without the urgency hint `show_window` gives it.
+    pub(crate) fn show_hidden_login_form(&mut self) -> Task<Message> {
+        if self.tray_window_hidden {
+            self.show_window().0
+        } else {
+            Task::none()
+        }
     }
 
     /// The switch's teardown is done (the old session is parked and its

@@ -1433,9 +1433,12 @@ impl Nokkvi {
                 self.toast_info("Enter the password for this account.");
             }
         }
-        // A refused resume cleared that account's saved session: its row
-        // reads "password needed" now.
-        self.reload_accounts_task()
+        Task::batch([
+            // A refused resume cleared that account's saved session: its row
+            // reads "password needed" now.
+            self.reload_accounts_task(),
+            self.show_hidden_login_form(),
+        ])
     }
 
     /// Handles clicking an inline link (like Artist or Album) from a slot text column.

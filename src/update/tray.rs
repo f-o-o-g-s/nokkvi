@@ -20,7 +20,8 @@
 //!
 //! [`Nokkvi::show_window`] is the one entry point for every caller that
 //! wants the window back: the `show` IPC verb (which a bare second `nokkvi`
-//! launch forwards), MPRIS `Raise`, and the reopen half of the tray click.
+//! launch forwards), MPRIS `Raise`, the reopen half of the tray click, and a
+//! login form that needs the user (`show_hidden_login_form`).
 //! It checks `main_window_id` before anything else, because
 //! `set_window_hidden(false)` opens a window unconditionally. When the
 //! window is already open it can only flag it: `window::gain_focus` maps to

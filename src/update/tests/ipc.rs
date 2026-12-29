@@ -2313,6 +2313,49 @@ fn switch_account_to_one_that_needs_its_password_fills_the_form() {
     assert_eq!(app.login_page.username, "demo");
 }
 
+/// With the window closed to the tray, a switch that ends at the login form
+/// brings the window back: nobody could type the password. One that resumes
+/// leaves it closed, until the server turns the saved session down.
+#[test]
+fn switch_account_from_the_tray_shows_a_form_that_waits_for_a_password() {
+    use crate::app_message::LoginFailure;
+
+    let closed = || {
+        let mut app = logged_in_with_saved_accounts(LOCAL, "foogs");
+        app.main_window_id = None;
+        app.tray_window_hidden = true;
+        app
+    };
+
+    let mut app = closed();
+    let resp = switch_account(&mut app, "demo@demo.navidrome.org");
+    let data = resp.data.expect("a record");
+    assert_eq!(data["switch"], json!("password-needed"));
+    assert_eq!(app.screen, crate::Screen::Login);
+    assert!(!app.tray_window_hidden, "a window is opening");
+
+    for failure in [
+        LoginFailure::SessionEnded,
+        LoginFailure::PasswordNeeded,
+        LoginFailure::Failed("no answer".to_owned()),
+    ] {
+        let mut app = closed();
+        let resp = switch_account(&mut app, "guest@localhost:4533");
+        let data = resp.data.expect("a record");
+        assert_eq!(data["switch"], json!("resuming"));
+        assert!(app.tray_window_hidden, "nothing to type yet");
+
+        let _ = app.handle_login_result(Err(failure.clone()));
+        assert!(!app.tray_window_hidden, "{failure:?}");
+    }
+
+    // An open window stays the one there is.
+    let mut app = logged_in_with_saved_accounts(LOCAL, "foogs");
+    let id = app.main_window_id;
+    drop(switch_account(&mut app, "demo@demo.navidrome.org"));
+    assert_eq!(app.main_window_id, id);
+}
+
 /// The account in use is named however it is spelled, and the reply gives
 /// the label `accounts` lists.
 #[test]

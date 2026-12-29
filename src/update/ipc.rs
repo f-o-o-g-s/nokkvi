@@ -979,7 +979,8 @@ pub(crate) fn parse_zoom(raw: &str, current: f32) -> Result<f32, String> {
 /// Replies `{"account": label, "switch": "current"}` for the account in use
 /// (nothing is sent), else `"resuming"` (its saved session is being resumed)
 /// or `"password-needed"` (the login form is filled in for it), decided from
-/// what its row shows before the handler runs. Refuses while a login, resume
+/// what its row shows before the handler runs. A form that waits for the user
+/// brings back a window closed to the tray. Refuses while a login, resume
 /// or switch runs (`busy`), which the handler would ignore without a word.
 fn switch_account(
     app: &mut Nokkvi,

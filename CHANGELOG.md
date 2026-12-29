@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - In Settings, a click on the title bar or the edge of the font or theme picker no longer closes it.
 - Resizing the window or switching views no longer clears the rows you picked in Genres and Playlists.
 - Genres keep their rows and your place when the server announces a change, instead of showing "Loading..." and jumping to the top.
+- `nokkvi switch-account` opens a window closed to the tray when the account needs its password.
 
 ### Removed
 
