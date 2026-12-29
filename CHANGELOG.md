@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 
 - Seeking back in the last second of most m4a songs (all but fragmented ones) no longer goes silent and stops playback.
 - Dragging a paused song to its end and back no longer lands in the next song.
+- When a clicked song fails to start and you play it after all, Previous comes back to it instead of skipping past it.
 - A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
 
 ### Removed

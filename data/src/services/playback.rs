@@ -278,8 +278,8 @@ pub enum TrackTransitionPlan {
 /// the transition moved between, under the queue lock that moved them, and
 /// never off how the engine got there (a lap joins gaplessly, blends or
 /// loads afresh like any song change) or off the navigator's
-/// `current_song_id`, which a play that failed after its load leaves on the
-/// song before.
+/// `current_song_id`, which is a name to keep in step, not the row that
+/// plays.
 #[derive(Debug, Clone)]
 pub struct Landing {
     pub song: Song,
@@ -1463,9 +1463,8 @@ mod tests {
 
         let qm = Arc::new(Mutex::new(qm));
         let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
-        // The navigator can name another song than the row that plays (a
-        // click whose play failed after its load never named its song). The
-        // lap is the row's, so it is read off the queue.
+        // Whatever the navigator names, the lap is the row's, so it is read
+        // off the queue.
         nav.set_current_song_id(Some("stale".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();

@@ -289,10 +289,10 @@ impl PlaybackController {
     /// The controller's hard-load epilogue: [`StagedSong::load`] under the
     /// held engine lock, discharge the queue mutation's reset (even when
     /// `play()` failed: the queue changed either way), then name the song on
-    /// the navigator so consume and gapless prep follow it. The navigator is
-    /// named only once the engine took the song (a failed `play()` returns
-    /// its error with the navigator unchanged), and while the engine lock is
-    /// still held, so a Next or click queued on that lock names its own song
+    /// the navigator so consume and gapless prep follow it. That happens when
+    /// `play()` failed too: the engine holds the song by then, and the next
+    /// Play starts it. The navigator is named while the engine lock is still
+    /// held, so a Next or click queued on that lock names its own song
     /// after this one, never before. Engine before navigator is the lock
     /// order everywhere (`next`, `previous`, the completion callback).
     ///
@@ -308,11 +308,12 @@ impl PlaybackController {
         if let Some(reset) = reset {
             reset.apply_locked(&mut engine).await;
         }
-        loaded?;
-        if matches!(staged.start, StageStart::Play) && staged.start_ms.is_none() {
+        let started =
+            loaded.is_ok() && matches!(staged.start, StageStart::Play) && staged.start_ms.is_none();
+        if started {
             self.name_started_song(staged.song_id).await;
         } else {
-            // Cued, nothing plays yet: the Play that starts it says so
+            // Cued or failed, nothing plays yet: the Play that starts it says so
             // (`Self::play_loaded`). Played from an offset (a pulled queue's
             // saved position): the play it was pulled from carries on.
             self.queue_navigator
@@ -322,7 +323,7 @@ impl PlaybackController {
                 .await;
         }
         drop(engine);
-        Ok(())
+        loaded
     }
 
     /// Name `song_id` on the navigator as the song a user action just
@@ -3225,15 +3226,22 @@ mod tests {
         Ok(())
     }
 
-    /// Mode Off keeps the click byte-identical to today: the hard path never
-    /// names the song at plan time (it names it only after a successful
-    /// play(), which the unreachable server denies here).
+    /// Mode Off keeps the click on the hard path. The song is named already,
+    /// so the plan path would say at plan time that it starts again; the
+    /// hard path says so only after a successful play(), which the
+    /// unreachable server denies here.
     #[tokio::test(flavor = "multi_thread")]
     async fn play_song_from_queue_off_mode_keeps_hard_path() -> Result<()> {
-        let fx = click_fixture().await?;
+        let mut fx = click_fixture().await?;
         let _ = fx
             .queue
             .set_queue(vec![click_song("a"), click_song("b")], Some(0))
+            .await;
+        fx.playback
+            .queue_navigator
+            .lock()
+            .await
+            .set_current_song_id(Some("b".to_owned()))
             .await;
         {
             let engine_arc = fx.playback.audio_engine();
@@ -3245,10 +3253,40 @@ mod tests {
 
         assert!(result.is_err(), "hard play against 127.0.0.1:9 must fail");
         assert_eq!(
-            fx.playback.current_song_id().await,
+            fx.laps.try_recv().ok(),
             None,
             "the hard path must not run any plan-time naming"
         );
+        Ok(())
+    }
+
+    /// A click whose stream can't be opened (the server is gone) leaves the
+    /// engine holding the clicked song, and Play goes on with that one. So
+    /// the navigator names it too: the history goes by that name, and took
+    /// the song before for the one left, so Previous skipped the clicked one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_play_that_fails_after_its_load_still_names_the_song() -> Result<()> {
+        let fx = click_fixture().await?;
+        let songs = vec![click_song("a"), click_song("b"), click_song("c")];
+        let _ = fx.queue.set_queue(songs, Some(0)).await;
+        fx.playback
+            .queue_navigator
+            .lock()
+            .await
+            .set_current_song_id(Some("a".to_owned()))
+            .await;
+
+        let clicked = fx.playback.play_song_from_queue("b", 1).await;
+
+        assert!(clicked.is_err(), "precondition: the server is gone");
+        let source = fx.playback.audio_engine().lock().await.source().to_owned();
+        assert!(source.contains("id=b&"), "Play starts b: {source}");
+        assert_eq!(fx.playback.current_song_id().await.as_deref(), Some("b"));
+        // Neither starts, with no server; the queue moves all the same.
+        assert!(fx.playback.next().await.is_err());
+        assert_eq!(queue_current(&fx).await.as_deref(), Some("c"));
+        assert!(fx.playback.previous().await.is_err());
+        assert_eq!(queue_current(&fx).await.as_deref(), Some("b"));
         Ok(())
     }
 
