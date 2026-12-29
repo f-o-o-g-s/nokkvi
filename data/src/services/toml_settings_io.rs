@@ -189,6 +189,16 @@ impl TomlSections {
     }
 }
 
+/// The sentence for a config.toml that can't be read or parsed at all, at a
+/// launch and at a hot reload alike.
+pub fn unreadable_notice(error: &anyhow::Error) -> String {
+    // The root cause's first line is the useful part ("TOML parse error at
+    // line 3, column 9"); the rest is a multi-line snippet.
+    let root_cause = error.root_cause().to_string();
+    let reason = root_cause.lines().next().unwrap_or_default();
+    format!("Couldn't reload config.toml, kept the current settings: {reason}")
+}
+
 /// The values in effect, which a value that can't be read falls back to.
 #[derive(Debug, Default)]
 pub struct CurrentSections {

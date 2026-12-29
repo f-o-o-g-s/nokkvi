@@ -242,6 +242,48 @@ async fn an_account_switch_repeats_no_word_about_config_toml() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+/// A config.toml that doesn't parse: the first login says what a hot reload
+/// of the same file says, the line and all, and leaves the file as it is.
+#[tokio::test]
+async fn a_launch_on_a_broken_config_toml_says_what_a_reload_says() {
+    use crate::app_message::{Message, ToastMessage};
+
+    let _guard = sse_slot_guard();
+    crate::test_helpers::ConfigFile::hold();
+    let path = nokkvi_data::utils::paths::get_config_path().expect("the test's dirs");
+    let broken = "server_url = \"http://localhost:1\"\nlight_mode = tru\n# mine\n";
+    std::fs::write(&path, broken).expect("seed");
+    let (mut app, db_path) = super::library::test_app_with_shell().await;
+    let shell = app.app_service.take().expect("the shell just built");
+    let settings = shell.settings().settings_manager();
+    let config_notice = settings.lock().await.take_load_notice();
+    let refused = shell.settings().reload_from_toml().await;
+    let reload = crate::update::config::settings_reload_message(Err(
+        refused.expect_err("the file doesn't parse")
+    ));
+    let Message::Toast(ToastMessage::Push(reload)) = reload else {
+        panic!("a failed reload must toast, got {reload:?}");
+    };
+
+    let _ = app.handle_login_result(Ok(crate::app_message::LoginSuccess {
+        shell,
+        resolved_url: "http://localhost:1".to_owned(),
+        username: "me".to_owned(),
+        user_id: String::new(),
+        unreadable: Vec::new(),
+        config_notice,
+    }));
+
+    let told: Vec<_> = app.toast.toasts.iter().map(|t| &t.message).collect();
+    assert!(reload.message.contains("line 2"), "{}", reload.message);
+    assert!(told.contains(&&reload.message), "{told:?}");
+    assert_eq!(std::fs::read_to_string(&path).expect("config.toml"), broken);
+
+    crate::services::navidrome_sse::clear();
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 /// A resume whose session check the server refused (a changed password)
 /// leaves the login form ready for the new password: no home screen, no
 /// error on the form, the username kept, a password typed while the check

@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - Genres keep their rows and your place when the server announces a change, instead of showing "Loading..." and jumping to the top.
 - `nokkvi switch-account` opens a window closed to the tray when the account needs its password.
 - Covers still loading at a logout or account switch no longer end up in the next session.
+- A config.toml that doesn't parse is reported at launch with the line of the mistake.
 
 ### Removed
 

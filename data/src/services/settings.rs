@@ -120,9 +120,10 @@ impl SettingsManager {
         } else {
             manager.read_sections()
         };
-        if let Err(e) = &sections {
-            tracing::warn!("Error reading config.toml: {e}");
-        }
+        let unparsed = sections.as_ref().err().map(|e| {
+            tracing::warn!("Error reading config.toml: {e:#}");
+            crate::services::toml_settings_io::unreadable_notice(e)
+        });
         let unreadable = sections.as_ref().map_or(true, |read| {
             read.malformed
                 .contains(&crate::services::toml_settings_io::TomlSection::Settings)
@@ -135,7 +136,7 @@ impl SettingsManager {
         // Neither file says nokkvi ran here before, so the visualizer is a new
         // install's too, written out below like the rest of its look.
         let new_visualizer = first_run && migrate && sections.visualizer.is_none();
-        manager.load_notice = sections.load_notice();
+        manager.load_notice = unparsed.or_else(|| sections.load_notice());
         tracing::debug!(
             "⚙️ [SETTINGS] TOML sections: [settings]={}, [hotkeys]={}, [views]={}",
             sections.settings.is_some(),
@@ -4348,6 +4349,38 @@ mod reload_tests {
             assert_eq!(notice.is_some(), told, "{radius}: {notice:?}");
             assert!(notice.is_none_or(|text| text.contains("scope.radius")));
             assert_eq!(manager.take_load_notice(), None, "once");
+        }
+    }
+
+    /// A config.toml that doesn't parse is told with the place of the mistake,
+    /// on a new install and on one with settings saved, and stays as the user
+    /// left it, through a setting changed after that too.
+    #[test]
+    fn a_launch_names_the_line_a_broken_config_toml_breaks_at() {
+        let broken = "[settings]\nstable_viewport = true\nlight_mode = tru\n# mine\n";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+        let on_disk = || std::fs::read_to_string(&path).expect("config.toml");
+        for saved in [false, true] {
+            if saved {
+                std::fs::write(&path, "[settings]\n").expect("seed");
+                let storage = StateStorage::new(redb.clone()).expect("storage");
+                SettingsManager::open(storage, Some(path.clone()))
+                    .set_volume(0.3)
+                    .expect("a save");
+            }
+            std::fs::write(&path, broken).expect("seed");
+            let storage = StateStorage::new(redb.clone()).expect("storage");
+            let mut manager = SettingsManager::open(storage, Some(path.clone()));
+
+            let notice = manager.take_load_notice();
+            assert!(
+                notice.as_ref().is_some_and(|text| text.contains("line 3")),
+                "saved {saved}: {notice:?}"
+            );
+            assert_eq!(on_disk(), broken, "saved {saved}: the launch");
+            let write = manager.set_eq_mode(crate::audio::eq::EqMode::Parametric);
+            assert_eq!(on_disk(), broken, "saved {saved}: a save, {write:?}");
         }
     }
 

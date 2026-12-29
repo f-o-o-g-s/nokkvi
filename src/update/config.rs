@@ -194,12 +194,8 @@ pub(crate) fn settings_reload_message(result: anyhow::Result<ReloadedSettings>) 
         }
         Err(e) => {
             tracing::warn!("Not reloading config.toml, keeping the current settings: {e:#}");
-            // The root cause's first line is the useful part ("TOML parse
-            // error at line 3, column 9"); the rest is a multi-line snippet.
-            let root_cause = e.root_cause().to_string();
-            let reason = root_cause.lines().next().unwrap_or_default();
             Message::Toast(ToastMessage::Push(Toast::new(
-                format!("Couldn't reload config.toml, kept the current settings: {reason}"),
+                nokkvi_data::services::toml_settings_io::unreadable_notice(&e),
                 ToastLevel::Warning,
             )))
         }
