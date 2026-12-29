@@ -226,7 +226,23 @@ impl Nokkvi {
             task = Task::batch(std::iter::once(task).chain(shown));
         }
         self.sync_harbour_feed();
-        task
+        self.scope_artwork(task)
+    }
+
+    /// Stamp the artwork messages `task` sends with the session it was made
+    /// in, as `shell_task` stamps its results: a cover still on its way at a
+    /// logout belongs to the old server's ids, and the root drops it. Done
+    /// here, once, for every fetch, warm and refresh, however it is built.
+    fn scope_artwork(&self, task: Task<Message>) -> Task<Message> {
+        // Read after the handler: a login's own covers are the new session's.
+        let generation = self.session_generation.current();
+        task.map(move |message| {
+            if matches!(message, Message::Artwork(_)) {
+                Self::session_scoped(generation, message)
+            } else {
+                message
+            }
+        })
     }
 
     /// Route a message to the handler for its domain.

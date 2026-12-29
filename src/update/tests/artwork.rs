@@ -14,8 +14,8 @@ use super::library::test_app_with_shell;
 use crate::{
     app_message::{ArtworkMessage, MiniArt},
     test_helpers::{
-        make_album, make_artist, make_queue_song, make_song, seed_albums, seed_artists, seed_songs,
-        songs_indexed, test_app,
+        make_album, make_artist, make_playlist, make_queue_song, make_song, seed_albums,
+        seed_artists, seed_songs, songs_indexed, test_app,
     },
     update::{
         components::{passive_artwork_version, should_refetch},
@@ -727,4 +727,115 @@ fn the_playing_songs_cover_outlasts_the_covers_browsed_past_it() {
     assert!(shown(&app, "album_s1").is_some(), "the playing cover stays");
     assert_eq!(shown(&app, "a2"), None, "the oldest browsed cover gave way");
     assert!(shown(&app, "a5").is_some());
+}
+
+// ============================================================================
+// A cover belongs to the session that asked for it
+// ============================================================================
+
+/// What the covers of one session leave behind in the caches of `app`.
+fn covers_held(app: &crate::Nokkvi) -> usize {
+    let art = &app.artwork;
+    art.album_art.len()
+        + art.radio_art.len()
+        + art.playlist_custom_art.len()
+        + art.large_staging.len()
+        + art.large_artwork.len()
+}
+
+/// A cover still on its way at a logout landed in the next session's caches,
+/// under the old server's ids, and Refresh Artwork said "Artwork refreshed"
+/// on the login screen.
+#[test]
+fn a_cover_on_its_way_at_a_logout_is_not_the_next_sessions() {
+    use nokkvi_data::types::radio_station::RadioStation;
+
+    use crate::{
+        View,
+        app_message::{ArtworkMessage, Message},
+        test_session::Session,
+        update::components::SessionEnd,
+    };
+
+    let cover = |request: &nokkvi_data::services::api::test_server::Recorded| {
+        (request.path == "/rest/getCoverArt").then(|| format!("GIF89a{}", "a picture ".repeat(40)))
+    };
+    let asks: [(&str, View, Option<Message>); 6] = [
+        ("albums", View::Albums, None),
+        ("artists", View::Artists, None),
+        ("radios", View::Radios, None),
+        ("playlists", View::Playlists, None),
+        (
+            "the big cover",
+            View::Queue,
+            Some(Message::Artwork(ArtworkMessage::LoadLarge("x0".into()))),
+        ),
+        (
+            "Refresh Artwork",
+            View::Queue,
+            Some(Message::Artwork(ArtworkMessage::RefreshAlbumArtwork(
+                "x0".into(),
+            ))),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, view, ask) in asks {
+        // Which session the covers land in: their own, none (the login
+        // screen), or the one after.
+        for lands in ["its own", "none", "the next"] {
+            let mut session = Session::answering(cover);
+            let app = &mut session.app;
+            app.current_view = view;
+            let mut album = make_album("x0", "Album", "Artist");
+            album.artwork_url = format!("{}/rest/getCoverArt?id=al-x0", session.server.base_url);
+            app.library.albums.set_from_vec(vec![album]);
+            app.library
+                .artists
+                .set_from_vec(vec![make_artist("x0", "Artist")]);
+            let mut playlist = make_playlist("x0", "Playlist");
+            playlist.uploaded_image = Some("x0.png".to_owned());
+            app.library.playlists.set_from_vec(vec![playlist]);
+            app.library.radio_stations = vec![RadioStation {
+                id: "x0".into(),
+                name: "Station".into(),
+                stream_url: "http://stream".into(),
+                home_page_url: None,
+                cover_art: Some("ra-x0".into()),
+            }]
+            .into();
+
+            let ask = ask.clone().unwrap_or(Message::WindowResized(1200.0, 900.0));
+            let answers = session.run_stamped(|app| app.update(ask));
+            assert!(
+                !session.asked("getCoverArt").is_empty(),
+                "{what}: a cover is asked for"
+            );
+
+            let shell = session.shell.clone();
+            session.app.toast.toasts.clear();
+            if lands != "its own" {
+                let _ = session.app.reset_session_state(SessionEnd::Ended);
+            }
+            if lands == "the next" {
+                session.app.session_generation.bump();
+                session.app.app_service = Some(shell);
+                session.app.screen = crate::Screen::Home;
+            }
+            for answer in answers {
+                let _ = session.run_stamped(|app| app.update(answer));
+            }
+
+            let app = &session.app;
+            let own = lands == "its own";
+            let toasted = app
+                .toast
+                .toasts
+                .iter()
+                .any(|toast| toast.message == "Artwork refreshed");
+            if (covers_held(app) > 0) != own || toasted != (own && what == "Refresh Artwork") {
+                wrong.push((what, lands, covers_held(app), toasted));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

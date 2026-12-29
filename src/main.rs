@@ -1101,7 +1101,8 @@ impl Nokkvi {
     /// The mapped message arrives wrapped in `Message::SessionScoped` with the
     /// `session_generation` of dispatch time, so the root can drop a result
     /// from a session that has since ended. A task built on a bare
-    /// `Task::perform` over a shell handle is outside that gate.
+    /// `Task::perform` over a shell handle is outside that gate, unless it
+    /// answers with `Message::Artwork` (`Nokkvi::scope_artwork`).
     pub(crate) fn shell_task<F, Fut, T>(
         &self,
         f: F,

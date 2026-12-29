@@ -367,6 +367,15 @@ impl Session {
         &mut self,
         handler: impl FnOnce(&mut Nokkvi) -> Task<Message>,
     ) -> Vec<Message> {
+        self.run_stamped(handler).into_iter().map(bare).collect()
+    }
+
+    /// [`Self::run`], with the messages as the root gets them: a result that
+    /// belongs to its session still carries that session's stamp.
+    pub(crate) fn run_stamped(
+        &mut self,
+        handler: impl FnOnce(&mut Nokkvi) -> Task<Message>,
+    ) -> Vec<Message> {
         let task = {
             let _inside = self.runtime.enter();
             handler(&mut self.app)
@@ -378,7 +387,7 @@ impl Session {
             let mut messages = Vec::new();
             loop {
                 match tokio::time::timeout(PATIENCE, stream.next()).await {
-                    Ok(Some(Action::Output(message))) => messages.push(bare(message)),
+                    Ok(Some(Action::Output(message))) => messages.push(message),
                     Ok(Some(_)) => {}
                     Ok(None) => return messages,
                     Err(_) => panic!(

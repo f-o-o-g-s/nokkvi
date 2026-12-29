@@ -2281,8 +2281,9 @@ pub enum Message {
     Waveform(WaveformMessage),
     /// Session was terminated (e.g. 401 Unauthorized) — logout and notify
     SessionExpired,
-    /// A `shell_task` result, stamped with `Nokkvi::session_generation` as it
-    /// stood when the task was dispatched. The root dispatcher hands `message`
+    /// A `shell_task` result, or an artwork message any task sends
+    /// (`Nokkvi::scope_artwork`), stamped with `Nokkvi::session_generation` as
+    /// it stood when the task was dispatched. The root dispatcher hands `message`
     /// on while that session is current and drops it once the session has
     /// ended: iced Tasks outlive a logout, so a late result (a rejection that
     /// would log the next session out, a reload, a toast) must not act on the
