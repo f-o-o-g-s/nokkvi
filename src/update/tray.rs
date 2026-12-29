@@ -36,7 +36,11 @@ use iced::{
 };
 use tracing::{debug, warn};
 
-use crate::{Message, Nokkvi, services::tray::TrayEvent, update::needs::Needs};
+use crate::{
+    Message, Nokkvi,
+    services::tray::{TrayConnection, TrayEvent, TrayGone},
+    update::needs::Needs,
+};
 
 impl TrayEvent {
     /// What the menu item needs before it acts (`update/needs.rs`).
@@ -104,9 +108,10 @@ impl Nokkvi {
                 } else {
                     format!("{} — {}", self.playback.title, self.playback.artist)
                 };
-                connection.set_playing_state(self.playback.playing, title);
-                connection.set_private_mode(self.private_mode.is_on());
+                let (playing, private) = (self.playback.playing, self.private_mode.is_on());
                 self.tray_connection = Some(connection);
+                self.tell_tray(|tray| tray.set_playing_state(playing, title));
+                self.tell_tray(|tray| tray.set_private_mode(private));
                 Task::none()
             }
             TrayEvent::Activate => self.toggle_window_visibility(),
@@ -115,6 +120,22 @@ impl Nokkvi {
             TrayEvent::Previous => self.handle_prev_track(),
             TrayEvent::TogglePrivateMode => self.handle_toggle_private_mode(),
             TrayEvent::Quit => Task::done(Message::QuitApp),
+        }
+    }
+
+    /// Tell the tray something, when there is one. Its thread ends without a
+    /// tray to register with and when the icon is switched off; the handle
+    /// goes with it here, and the next [`TrayEvent::Connected`] brings a new
+    /// one.
+    pub(crate) fn tell_tray(
+        &mut self,
+        tell: impl FnOnce(&mut TrayConnection) -> Result<(), TrayGone>,
+    ) {
+        if let Some(tray) = &mut self.tray_connection
+            && tell(tray) == Err(TrayGone)
+        {
+            debug!(" Tray thread gone — dropping its handle");
+            self.tray_connection = None;
         }
     }
 

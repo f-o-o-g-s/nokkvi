@@ -106,9 +106,7 @@ impl Nokkvi {
         // Both ways: what plays was heard, or is about to be, with it on.
         self.keep_current_play_private();
         debug!("Private mode: turned {}", if on { "on" } else { "off" });
-        if let Some(tray) = &self.tray_connection {
-            tray.set_private_mode(on);
-        }
+        self.tell_tray(|tray| tray.set_private_mode(on));
         if !on {
             self.toast_info(if self.hides_current_play() {
                 "Private Mode off: plays count again from the next song"

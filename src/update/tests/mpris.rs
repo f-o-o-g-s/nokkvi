@@ -409,3 +409,69 @@ fn a_set_position_on_a_live_transcode_does_not_seek() {
 
     assert_eq!(app.scrobble.last_position, UNTOUCHED);
 }
+
+/// The tick says what plays ten times a second, and the tray hears only a
+/// change: each update makes its service build the menu and the icon anew.
+#[test]
+fn the_tray_hears_of_a_change_once() {
+    use crate::services::tray::{TrayCommand, TrayConnection, TrayEvent};
+
+    let (mut app, _mpris) = connected_app();
+    app.playback.title = "Low".to_string();
+    let (tray, rx) = TrayConnection::test_pair();
+    let _ = app.handle_tray(TrayEvent::Connected(tray));
+    let tick = |app: &mut crate::Nokkvi, paused| {
+        let update = PlaybackStateUpdate {
+            playing: true,
+            paused,
+            ..make_playback_update()
+        };
+        let _ = app.handle_playback_state_updated(update);
+    };
+    let playing = |rx: &std::sync::mpsc::Receiver<TrayCommand>| -> Vec<bool> {
+        let playing = rx.try_iter().filter_map(|command| match command {
+            TrayCommand::SetPlayingState { is_playing, .. } => Some(is_playing),
+            TrayCommand::SetPrivateMode(_) => None,
+        });
+        playing.collect()
+    };
+    tick(&mut app, false);
+    let _ = playing(&rx);
+
+    (0..5).for_each(|_| tick(&mut app, false));
+    assert!(playing(&rx).is_empty(), "nothing changed");
+    (0..5).for_each(|_| tick(&mut app, true));
+    assert_eq!(playing(&rx), [false], "paused, said once");
+    (0..5).for_each(|_| tick(&mut app, false));
+    assert_eq!(playing(&rx), [true], "and playing again");
+}
+
+/// A desktop without a tray ends the tray's thread, as Show Tray Icon off
+/// does: the app lets go of it at the next thing it has to say. The icon
+/// switched on again is a new thread that hears everything anew.
+#[test]
+fn a_tray_that_is_gone_is_let_go_and_a_new_one_told_all() {
+    use crate::services::tray::{TrayCommand, TrayConnection, TrayEvent};
+
+    let (mut app, _mpris) = connected_app();
+    let (tray, rx) = TrayConnection::test_pair();
+    let _ = app.handle_tray(TrayEvent::Connected(tray));
+    drop(rx);
+    let _ = app.handle_toggle_private_mode();
+    assert!(app.tray_connection.is_none(), "its thread has ended");
+
+    let (tray, rx) = TrayConnection::test_pair();
+    let _ = app.handle_tray(TrayEvent::Connected(tray));
+    assert!(app.tray_connection.is_some());
+    let told: Vec<_> = rx.try_iter().collect();
+    assert!(
+        matches!(
+            told[..],
+            [
+                TrayCommand::SetPlayingState { .. },
+                TrayCommand::SetPrivateMode(true)
+            ]
+        ),
+        "{told:?}"
+    );
+}

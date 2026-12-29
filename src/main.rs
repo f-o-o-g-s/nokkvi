@@ -448,9 +448,9 @@ pub struct Nokkvi {
     // System Tray (StatusNotifierItem)
     // -------------------------------------------------------------------------
     /// Handle to push state into the tray. Set by each `TrayEvent::Connected`
-    /// and kept after Show Tray Icon goes off: the tray thread shuts itself
-    /// down when its subscription is cancelled, sends to it are then dropped
-    /// silently, and the next `Connected` replaces the handle.
+    /// and dropped by `Nokkvi::tell_tray` at the first change after its thread
+    /// ended (Show Tray Icon off, or a desktop without a tray). `None` says
+    /// nothing about the setting.
     pub tray_connection: Option<services::tray::TrayConnection>,
     /// Whether the window is currently hidden into the tray.
     pub tray_window_hidden: bool,

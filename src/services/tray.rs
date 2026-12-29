@@ -47,8 +47,8 @@ const TRAY_EVENT_CHANNEL_DEPTH: usize = 32;
 /// events are ready.
 const TRAY_EVENT_POLL_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Tray cmd loop can idle longer — only set_playing_state is sent, and
-/// only on track changes.
+/// Tray cmd loop can idle longer: commands come only when the state changes
+/// (`TrayConnection` leaves the rest out).
 const TRAY_CMD_IDLE_SLEEP: Duration = Duration::from_millis(50);
 
 /// Events emitted by tray menu activations / icon clicks.
@@ -80,30 +80,62 @@ pub(crate) enum TrayCommand {
     SetPrivateMode(bool),
 }
 
-/// Handle for pushing state updates to the tray. Cheap to clone.
+/// The tray's thread has ended: no tray to register with, or the icon off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TrayGone;
+
+/// Handle for pushing state updates to the tray. It keeps what it last sent,
+/// so the tick can say the state every time and only a change goes out: ksni
+/// builds the menu and decodes the icon again for each update.
 #[derive(Debug, Clone)]
 pub struct TrayConnection {
     sender: std_mpsc::Sender<TrayCommand>,
+    /// The playing flag and title last sent.
+    playing_sent: Option<(bool, String)>,
+    /// The Private Mode check last sent.
+    private_sent: Option<bool>,
 }
 
 impl TrayConnection {
-    pub fn set_playing_state(&self, is_playing: bool, title: impl Into<String>) {
-        self.send(TrayCommand::SetPlayingState {
-            is_playing,
-            title: title.into(),
-        });
+    /// A connection whose commands land on the returned receiver instead of
+    /// a tray thread. Dropping the receiver is that thread ending.
+    #[cfg(test)]
+    pub(crate) fn test_pair() -> (Self, std_mpsc::Receiver<TrayCommand>) {
+        let (sender, receiver) = std_mpsc::channel();
+        (Self::new(sender), receiver)
     }
 
-    pub fn set_private_mode(&self, on: bool) {
-        self.send(TrayCommand::SetPrivateMode(on));
-    }
-
-    fn send(&self, command: TrayCommand) {
-        // A closed channel means the tray thread has ended (icon off, or
-        // shutdown).
-        if self.sender.send(command).is_err() {
-            debug!(" Tray thread gone; dropped a state update");
+    fn new(sender: std_mpsc::Sender<TrayCommand>) -> Self {
+        Self {
+            sender,
+            playing_sent: None,
+            private_sent: None,
         }
+    }
+
+    pub(crate) fn set_playing_state(
+        &mut self,
+        is_playing: bool,
+        title: String,
+    ) -> Result<(), TrayGone> {
+        let state = (is_playing, title);
+        if self.playing_sent.as_ref() == Some(&state) {
+            return Ok(());
+        }
+        let title = state.1.clone();
+        self.playing_sent = Some(state);
+        self.send(TrayCommand::SetPlayingState { is_playing, title })
+    }
+
+    pub(crate) fn set_private_mode(&mut self, on: bool) -> Result<(), TrayGone> {
+        if self.private_sent.replace(on) == Some(on) {
+            return Ok(());
+        }
+        self.send(TrayCommand::SetPrivateMode(on))
+    }
+
+    fn send(&self, command: TrayCommand) -> Result<(), TrayGone> {
+        self.sender.send(command).map_err(|_closed| TrayGone)
     }
 }
 
@@ -253,7 +285,7 @@ pub(crate) fn run() -> impl Sipper<Never, TrayEvent> {
             run_tray_thread(event_tx, cmd_rx);
         });
 
-        let connection = TrayConnection { sender: cmd_tx };
+        let connection = TrayConnection::new(cmd_tx);
         output.send(TrayEvent::Connected(connection)).await;
 
         loop {
@@ -349,7 +381,8 @@ enum LoopExit {
 /// `TrayConnection` is.
 ///
 /// The subscription check is the one that fires in practice. `Nokkvi`
-/// keeps its `TrayConnection` after Show Tray Icon goes off, so waiting for
+/// keeps its `TrayConnection` after Show Tray Icon goes off, until it next
+/// has something to say (`Nokkvi::tell_tray`), so waiting for
 /// the command channel alone left the thread, and the icon, running with
 /// nothing to deliver its clicks to.
 async fn pump_commands(
@@ -397,7 +430,7 @@ mod tests {
         // loop must end anyway, or the icon outlives the setting.
         let (event_tx, event_rx) = tokio_mpsc::channel::<TrayEvent>(1);
         let (cmd_tx, cmd_rx) = std_mpsc::channel();
-        let _still_held_by_the_app = TrayConnection { sender: cmd_tx };
+        let _still_held_by_the_app = TrayConnection::new(cmd_tx);
         drop(event_rx);
 
         let exit = tokio::time::timeout(
@@ -415,7 +448,7 @@ mod tests {
     async fn the_command_loop_notices_a_subscription_dropped_while_idle() {
         let (event_tx, event_rx) = tokio_mpsc::channel::<TrayEvent>(1);
         let (cmd_tx, cmd_rx) = std_mpsc::channel();
-        let _still_held_by_the_app = TrayConnection { sender: cmd_tx };
+        let _still_held_by_the_app = TrayConnection::new(cmd_tx);
 
         let started = tokio::time::Instant::now();
         let (exit, ()) = tokio::join!(
@@ -439,9 +472,9 @@ mod tests {
     async fn commands_are_applied_in_order_until_the_app_drops_its_handle() {
         let (event_tx, _event_rx) = tokio_mpsc::channel::<TrayEvent>(1);
         let (cmd_tx, cmd_rx) = std_mpsc::channel();
-        let connection = TrayConnection { sender: cmd_tx };
-        connection.set_playing_state(true, "A");
-        connection.set_playing_state(false, "B");
+        let mut connection = TrayConnection::new(cmd_tx);
+        assert_eq!(connection.set_playing_state(true, "A".to_owned()), Ok(()));
+        assert_eq!(connection.set_playing_state(false, "B".to_owned()), Ok(()));
         drop(connection);
 
         let mut seen = Vec::new();

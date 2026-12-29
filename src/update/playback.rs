@@ -1797,9 +1797,10 @@ impl Nokkvi {
         }
 
         // Mirror Play/Pause label + tooltip title to the system tray.
-        if let Some(ref tray) = self.tray_connection {
+        if self.tray_connection.is_some() {
             let text = self.playing_text();
-            tray.set_playing_state(u.playing && !u.paused, tray_title(text.title, text.artist));
+            let title = tray_title(text.title, text.artist);
+            self.tell_tray(|tray| tray.set_playing_state(u.playing && !u.paused, title));
         }
     }
 }

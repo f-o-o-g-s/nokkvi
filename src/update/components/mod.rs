@@ -2170,12 +2170,9 @@ impl Nokkvi {
         if let Some(ref conn) = self.mpris_connection {
             conn.set_playback_status(self.playback.transport().mpris());
         }
-        if let Some(ref tray) = self.tray_connection {
-            tray.set_playing_state(
-                false,
-                crate::update::playback::tray_title(&self.playback.title, &self.playback.artist),
-            );
-        }
+        let title =
+            crate::update::playback::tray_title(&self.playback.title, &self.playback.artist);
+        self.tell_tray(|tray| tray.set_playing_state(false, title));
         // The scrobble latches gate one submission per track. A submission in
         // flight at logout never gets its result (the root drops it with the
         // session, `Message::SessionScoped`), so release them here: the same
