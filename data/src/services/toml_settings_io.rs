@@ -300,8 +300,17 @@ fn usable_part(
 /// Read config.toml once and extract all four sections. Returns all-`None`
 /// sections when the file doesn't exist; errors only on a read failure or a
 /// file-level parse failure (which would have failed every per-section
-/// reader identically).
+/// reader identically). Whatever the file holds after such a failure is then
+/// an edit memory has not loaded.
 pub fn read_all_toml_sections(
+    config_path: &std::path::Path,
+    current: &CurrentSections,
+) -> Result<TomlSections> {
+    read_and_record_sections(config_path, current)
+        .inspect_err(|_| crate::utils::paths::record_unreadable(config_path))
+}
+
+fn read_and_record_sections(
     config_path: &std::path::Path,
     current: &CurrentSections,
 ) -> Result<TomlSections> {

@@ -4384,6 +4384,61 @@ mod reload_tests {
         }
     }
 
+    /// A file the launch couldn't read is fixed by hand, and nokkvi saves a
+    /// setting before the watcher has brought the fix in: the save took the
+    /// file for one it had loaded and wrote memory's old values over it. Told
+    /// for a mistake, for text that isn't UTF-8, and for a second session of a
+    /// run whose first one read the very file the fix brings back.
+    #[test]
+    fn a_save_right_after_a_broken_config_toml_is_fixed_keeps_the_fix() {
+        use crate::utils::paths::{hash_config_bytes, was_internal_write};
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let fixed = "[settings]\nstart_view = \"Albums\"\ncrossfade_duration_secs = 9\n\n\
+                     [hotkeys]\ntoggle_play = \"F8\"\n\n[visualizer]\nopacity = 0.25\n";
+        let mistake = fixed.replace("= 9", "= ").into_bytes();
+        let latin1 = [b"# caf\xe9\n", fixed.as_bytes()].concat();
+        for (what, broken, read_before) in [
+            ("a mistake", &mistake, false),
+            ("not UTF-8", &latin1, false),
+            ("a second session", &mistake, true),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let path = tmp.path().join("config.toml");
+            let open = |redb: &str| {
+                let storage = StateStorage::new(tmp.path().join(redb)).expect("storage");
+                SettingsManager::open(storage, Some(path.clone()))
+            };
+            if read_before {
+                std::fs::write(&path, fixed).expect("seed");
+                drop(open("first.redb"));
+            }
+            std::fs::write(&path, broken).expect("seed");
+            let mut manager = open("a.redb");
+            let refused = manager.set_eq_mode(crate::audio::eq::EqMode::Parametric);
+            assert!(refused.is_err(), "{what}: a broken file is not written");
+            assert_eq!(&std::fs::read(&path).expect("config.toml"), broken);
+
+            std::fs::write(&path, fixed).expect("the user's fix");
+            manager.set_sfx_volume(0.31).expect("a save");
+
+            let text = std::fs::read_to_string(&path).expect("config.toml");
+            for line in fixed.lines() {
+                assert!(text.contains(line), "{what}: {line:?} is gone:\n{text}");
+            }
+            assert!(text.contains("sfx_volume = 0.31"), "{what}:\n{text}");
+            assert!(
+                !was_internal_write(&path, hash_config_bytes(text.as_bytes())),
+                "{what}: the watcher must reload, memory has not seen the fix"
+            );
+            // The reload it brings: the fix and the save are both in effect.
+            manager.reload_from_toml().expect("reload");
+            let live = manager.get_player_settings();
+            assert_eq!(live.crossfade_duration_secs, 9, "{what}");
+            assert!((live.sfx_volume - 0.31).abs() < 1e-6, "{what}");
+            assert!((manager.visualizer().opacity - 0.25).abs() < 1e-6, "{what}");
+        }
+    }
+
     /// The user's own keys in config.toml are in effect at launch, and a
     /// reset of one brings back that one's default, in the file too.
     #[test]

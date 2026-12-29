@@ -276,17 +276,30 @@ pub fn was_internal_write(path: &Path, content_hash: u64) -> bool {
 /// never reload (the owner, 2026-12-10: a script's edit followed 0-100 ms
 /// later by a layout save lost the edit every time).
 ///
+/// `None` for a file the loader could not read ([`record_unreadable`]): memory
+/// matches nothing it can hold.
+///
 /// Only files a loader registers are tracked: a theme file has no entry, and
 /// writes to it go on as before.
-static LOADED: Mutex<Option<HashMap<PathBuf, u64>>> = Mutex::new(None);
+static LOADED: Mutex<Option<HashMap<PathBuf, Option<u64>>>> = Mutex::new(None);
 
 /// The settings loader has just read `content` from `path` (empty for a file
 /// that does not exist) and is about to put it in memory.
 pub fn record_loaded(path: &Path, content: &str) {
+    LOADED.lock().get_or_insert_with(HashMap::new).insert(
+        normalize_path(path),
+        Some(hash_config_bytes(content.as_bytes())),
+    );
+}
+
+/// The settings loader could not read `path`, or not as TOML: memory holds
+/// none of it, so the file the user makes of it is an edit from outside until
+/// a load has read that.
+pub fn record_unreadable(path: &Path) {
     LOADED
         .lock()
         .get_or_insert_with(HashMap::new)
-        .insert(normalize_path(path), hash_config_bytes(content.as_bytes()));
+        .insert(normalize_path(path), None);
 }
 
 /// Whether `content`, just read from `path`, holds an edit from outside that
@@ -296,7 +309,7 @@ fn holds_unloaded_edit(path: &Path, content: &str) -> bool {
         .lock()
         .as_ref()
         .and_then(|map| map.get(&normalize_path(path)))
-        .is_some_and(|loaded| *loaded != hash_config_bytes(content.as_bytes()))
+        .is_some_and(|loaded| *loaded != Some(hash_config_bytes(content.as_bytes())))
 }
 
 /// The app wrote `content` over content it had loaded: memory matches it.
@@ -306,7 +319,7 @@ fn record_loaded_if_tracked(path: &Path, content: &str) {
         .as_mut()
         .and_then(|map| map.get_mut(&normalize_path(path)))
     {
-        *loaded = hash_config_bytes(content.as_bytes());
+        *loaded = Some(hash_config_bytes(content.as_bytes()));
     }
 }
 
