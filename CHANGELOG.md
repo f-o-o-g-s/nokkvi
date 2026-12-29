@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - On a desktop without a system tray, Show Tray Icon no longer writes a line to the log ten times a second.
 - In Settings, a click on the title bar or the edge of the font or theme picker no longer closes it.
 - Resizing the window or switching views no longer clears the rows you picked in Genres and Playlists.
+- Genres keep their rows and your place when the server announces a change, instead of showing "Loading..." and jumping to the top.
 
 ### Removed
 

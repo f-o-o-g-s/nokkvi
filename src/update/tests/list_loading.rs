@@ -1168,15 +1168,18 @@ fn a_reload_reaches_the_open_album() {
     }
 }
 
-/// The Genres come whole. A server event reloads a list's behind its back.
+fn genres(range: std::ops::Range<usize>) -> Vec<nokkvi_data::backend::genres::GenreUIViewData> {
+    range
+        .map(|i| make_genre(&format!("g{i}"), &format!("Genre {i}")))
+        .collect()
+}
+
+/// The Genres come whole. A server event reloads them behind the user's back:
+/// the rows stay on screen, with the cursor on its genre. The slots drew
+/// "Loading..." and started again at the top.
 #[test]
-fn a_genres_list_stays_on_its_rows_through_a_reload() {
+fn the_genres_stay_on_their_rows_through_a_reload() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    let genres = |range: std::ops::Range<usize>| -> Vec<_> {
-        range
-            .map(|i| make_genre(&format!("g{i}"), &format!("Genre {i}")))
-            .collect()
-    };
     for as_list in [true, false] {
         let mut app = home_app();
         app.current_view = View::Genres;
@@ -1192,18 +1195,64 @@ fn a_genres_list_stays_on_its_rows_through_a_reload() {
         let at = slots.list().map(|list| list.viewport().scroll());
 
         let _ = app.reload_genres_in_background();
-        assert_eq!(app.library.genres.shows_loading(), !as_list);
+        assert!(app.library.genres.is_loading(), "list {as_list}");
+        assert!(!app.library.genres.shows_loading(), "list {as_list}");
         // Three genres are gone from the top.
-        let _ = app.handle_genres_loaded(Ok(genres(3..200)), 197, None, as_list);
+        let _ = app.handle_genres_loaded(Ok(genres(3..200)), 197, None, true);
         let _ = app.update(Message::NoOp);
         let slots = &app.genres_page.common.slot_list;
-        assert_eq!(slots.cursor(), if as_list { 17 } else { 0 });
+        assert_eq!(slots.cursor(), 17, "list {as_list}");
         if let (Some(at), Some(list)) = (at, slots.list()) {
             let gone = f64::from(3.0 * shape().metrics.song);
             assert!((list.viewport().scroll() - (at - gone)).abs() < 1.0);
         }
         assert_eq!(missing_rows::<GenresTarget>(&app), 0);
     }
+}
+
+/// Random deals a new order on every load, so a server event leaves the
+/// Genres alone under it, like the other lists.
+#[test]
+fn a_server_event_leaves_random_genres_as_they_are() {
+    for as_list in [false, true] {
+        let mut app = test_app();
+        app.show_as_list(LibraryList::Genres, as_list);
+        app.library.genres.set_from_vec(genres(0..200));
+        app.genres_page.common.current_sort_mode = SortMode::Random;
+
+        let _ = app.reload_genres_in_background();
+
+        assert!(!app.library.genres.is_loading(), "list {as_list}");
+    }
+}
+
+/// The slots ask for the covers of the rows a reload brought under them, the
+/// centred genre's whole collage with them.
+#[test]
+fn a_genres_reload_asks_for_the_covers_of_the_slots_on_show() {
+    let mut session = crate::test_session::Session::start();
+    let app = &mut session.app;
+    app.show_as_list(LibraryList::Genres, false);
+    app.library.genres.set_from_vec(genres(0..40));
+    app.genres_page.common.slot_list.set_offset(20, 40);
+    let centre = app.library.genres[20].id.clone();
+
+    let sent = session.send(Message::GenresLoader(GenresLoaderMessage::Loaded(
+        Ok(genres(3..40)),
+        37,
+        None,
+        true,
+    )));
+
+    assert_eq!(session.app.genres_page.common.slot_list.viewport_offset, 17);
+    let asked = sent.iter().any(|message| {
+        matches!(
+            message,
+            Message::Artwork(crate::app_message::ArtworkMessage::LoadCollage(_, id, ..))
+                if *id == centre
+        )
+    });
+    assert!(asked, "{sent:?}");
 }
 
 // L6

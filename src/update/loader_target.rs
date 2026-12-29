@@ -238,8 +238,9 @@ pub(crate) trait LoaderTarget {
     fn prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>>;
     fn center_large_artwork_task(app: &mut Nokkvi) -> Option<Task<Message>>;
     /// The artwork tasks after a background reload. Default: the same as a
-    /// foreground load's. `PlaylistsTarget` overrides it: its foreground
-    /// tasks click row 0, which a reload that keeps its place must not.
+    /// foreground load's. `GenresTarget` and `PlaylistsTarget` override it:
+    /// their foreground tasks click row 0, which a reload that keeps its place
+    /// must not.
     fn background_prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>> {
         Self::prefetch_artwork_tasks(app)
     }
@@ -259,11 +260,9 @@ pub(crate) trait LoaderTarget {
     /// reload the viewport's centred row (its anchor) is found again by id
     /// (the reload fetched every row down to it, `reload_rows`), keeping the user's position in
     /// large libraries; a row gone from the list leaves the viewport at the
-    /// same offset, clamped to the new length. `GenresTarget` overrides to
-    /// reset to 0 unconditionally (a small, fully-refreshed list);
-    /// `PlaylistsTarget` resets to 0 on a foreground load only and keeps its
-    /// row on a background reload, which follows every star and rating the
-    /// user gives a playlist.
+    /// same offset, clamped to the new length. `GenresTarget` and
+    /// `PlaylistsTarget` reset to 0 on a foreground load only and keep their
+    /// row on a background reload.
     fn apply_viewport_on_load(app: &mut Nokkvi, background: bool, anchor_id: Option<&str>) {
         anchored_viewport_on_load::<Self>(app, background, anchor_id);
     }
@@ -707,9 +706,8 @@ impl LoaderTarget for GenresTarget {
         app.genres_page.expansion.flattened_len(&app.library.genres)
     }
 
-    // Genres are a small, fully-refreshed list: a load the user asked for, and
-    // every load of the slots, starts at the top. A list's background reload
-    // stays on its rows (`reload_genres_in_background`).
+    // Genres come whole: a load the user asked for starts at the top, a
+    // background reload stays on its rows (`reload_genres_in_background`).
     fn apply_viewport_on_load(app: &mut Nokkvi, background: bool, anchor_id: Option<&str>) {
         if background {
             anchored_viewport_on_load::<Self>(app, true, anchor_id);
@@ -719,11 +717,14 @@ impl LoaderTarget for GenresTarget {
     }
 
     /// The reload kept its place, so no click on row 0: warm the collages
-    /// alone. The rows it brought ask for their own (`ListTarget::on_show`).
-    fn background_prefetch_artwork_tasks(_app: &mut Nokkvi) -> Vec<Task<Message>> {
-        vec![Task::done(Message::Artwork(
-            ArtworkMessage::StartCollagePrefetch(CollageTarget::Genre),
-        ))]
+    /// and the artwork of the rows now on screen instead.
+    fn background_prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>> {
+        vec![
+            Task::done(Message::Artwork(ArtworkMessage::StartCollagePrefetch(
+                CollageTarget::Genre,
+            ))),
+            Self::on_show(app),
+        ]
     }
 
     fn prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>> {

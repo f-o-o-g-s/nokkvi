@@ -101,14 +101,13 @@ impl Nokkvi {
     }
 
     /// Reload the genres behind the user's back (the server announced a
-    /// change): a list keeps its rows on show and its cursor on its genre. The
-    /// slots start again at the top, as for a load the user asked for.
+    /// change): the rows stay on show, with the cursor on its genre. Random
+    /// deals a new order on every load, so it keeps the rows it has.
     pub(crate) fn reload_genres_in_background(&mut self) -> Task<Message> {
-        let list = self.loads_as_list::<GenresTarget>();
-        if list && self.genres_page.common.current_sort_mode == SortMode::Random {
+        if self.genres_page.common.current_sort_mode == SortMode::Random {
             return Task::none();
         }
-        self.load_genres(list)
+        self.load_genres(true)
     }
 
     pub(super) fn load_genres(&mut self, background: bool) -> Task<Message> {
