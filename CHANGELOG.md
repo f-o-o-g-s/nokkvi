@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - Importing a smart playlist, Create new without a name no longer takes the Update button away.
 - On a desktop without a system tray, Show Tray Icon no longer writes a line to the log ten times a second.
 - In Settings, a click on the title bar or the edge of the font or theme picker no longer closes it.
+- Resizing the window or switching views no longer clears the rows you picked in Genres and Playlists.
 
 ### Removed
 

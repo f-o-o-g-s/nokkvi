@@ -249,35 +249,10 @@ impl Nokkvi {
                 }
                 Task::batch(tasks)
             }
-            // A list asks for its covers without a click, which would select.
-            View::Genres if self.genres_page.common.slot_list.list().is_some() => {
-                GenresTarget::on_show(self)
-            }
-            View::Playlists if self.playlists_page.common.slot_list.list().is_some() => {
-                PlaylistsTarget::on_show(self)
-            }
-            View::Genres if !self.library.genres.is_empty() => {
-                // Re-dispatch a SetOffset to trigger collage artwork loading
-                let offset = self.genres_page.common.slot_list.viewport_offset;
-                Task::done(Message::Genres(crate::views::GenresMessage::SlotList(
-                    crate::widgets::SlotListPageMessage::SetOffset(
-                        offset,
-                        iced::keyboard::Modifiers::default(),
-                    ),
-                )))
-            }
-            View::Playlists if !self.library.playlists.is_empty() => {
-                // Re-dispatch a SetOffset to trigger collage artwork loading
-                let offset = self.playlists_page.common.slot_list.viewport_offset;
-                Task::done(Message::Playlists(
-                    crate::views::PlaylistsMessage::SlotList(
-                        crate::widgets::SlotListPageMessage::SetOffset(
-                            offset,
-                            iced::keyboard::Modifiers::default(),
-                        ),
-                    ),
-                ))
-            }
+            // Asked for without a click, which would drop the ticked rows and
+            // move the highlight.
+            View::Genres => GenresTarget::on_show(self),
+            View::Playlists => PlaylistsTarget::on_show(self),
             View::Radios => {
                 let mut tasks = vec![self.prefetch_radio_logo_tasks()];
                 if let Some(task) = self.center_large_artwork_load_task(View::Radios) {
@@ -288,7 +263,7 @@ impl Nokkvi {
             View::PlaylistEditor => self.editor_artwork_prefetch_tasks(),
             // Harbour warms its shelf artwork through the Harbour loader,
             // not the slot-list viewport prefetch.
-            View::Harbour | View::Genres | View::Playlists | View::Settings => Task::none(),
+            View::Harbour | View::Settings => Task::none(),
         }
     }
 
@@ -306,8 +281,8 @@ impl Nokkvi {
     /// task, mirroring what each view's normal `NavigateUp`/`NavigateDown`/
     /// `SetOffset` action emits. Returns `None` when the view doesn't have
     /// a per-slot large-artwork concept (Genres/Playlists drive their
-    /// collage panel through a separate `LoadArtwork` action that
-    /// `prefetch_view_artwork` re-synthesizes via `SetOffset`), when
+    /// collage panel through a separate `LoadArtwork` action, and
+    /// `prefetch_view_artwork` through `ListTarget::on_show`), when
     /// the centered item's artwork is already cached (the Albums and Artists
     /// arms still start their info settle timer then), when the view has no
     /// artwork panel to draw it in (`view_artwork_shown`), or when there is

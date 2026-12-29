@@ -922,3 +922,76 @@ mod library_resync_parity {
         assert_eq!(sized, pooled);
     }
 }
+
+/// A resize and a view switch ask for the artwork of the Genres and Playlists
+/// slots on show. They did it by a click on the centred one, which dropped
+/// the ticked rows and moved the highlight.
+#[test]
+fn a_resize_or_a_switch_keeps_the_rows_picked_in_genres_and_playlists() {
+    use nokkvi_data::types::library_lists::LibraryList;
+
+    use crate::{
+        View,
+        app_message::{ArtworkMessage, Message, NavigationMessage},
+    };
+
+    for (view, list) in [
+        (View::Genres, LibraryList::Genres),
+        (View::Playlists, LibraryList::Playlists),
+    ] {
+        for switched in [false, true] {
+            for ticked in [true, false] {
+                let case = format!("{view:?}, switched {switched}, ticked {ticked}");
+                let mut session = crate::test_session::Session::start();
+                let app = &mut session.app;
+                app.show_as_list(list, false);
+                app.window.width = 1400.0;
+                app.window.height = 900.0;
+                app.current_view = view;
+                let ids = || (0..40).map(|n| format!("r{n}"));
+                seed_genres(app, ids().map(|id| make_genre(&id, &id)).collect());
+                let playlists = ids().map(|id| make_playlist(&id, &id)).collect();
+                app.library.playlists.set_from_vec(playlists);
+                app.resync_slot_counts();
+                let page = app.view_page_mut(view).expect("a page").common_mut();
+                page.slot_list.set_offset(20, 40);
+                if ticked {
+                    page.handle_selection_toggle(19, 40);
+                    page.handle_selection_toggle(21, 40);
+                } else {
+                    page.slot_list.set_selected(21, 40);
+                }
+                let picked = |app: &crate::Nokkvi| {
+                    let page = app.view_page(view).expect("a page").common();
+                    (page.ticked_rows(), page.get_center_item_index(40))
+                };
+                let before = picked(app);
+                let centre = if ticked { "r20" } else { "r21" };
+                assert_eq!(before.0.is_some(), ticked, "{case}");
+
+                let sent = if switched {
+                    session.app.current_view = View::Songs;
+                    session.send(Message::Navigation(NavigationMessage::SwitchView(view)))
+                } else {
+                    session.send(Message::WindowResized(1400.0, 1000.0))
+                };
+                let next: Vec<_> = sent
+                    .iter()
+                    .flat_map(|message| session.send(message.clone()))
+                    .collect();
+
+                assert_eq!(picked(&session.app), before, "{case}");
+                let asked = sent.iter().chain(&next).any(|message| {
+                    matches!(
+                        message,
+                        Message::Artwork(ArtworkMessage::LoadCollage(_, id, ..)) if id == centre
+                    )
+                });
+                assert!(
+                    asked,
+                    "{case}: the centred row's collage: {sent:?} {next:?}"
+                );
+            }
+        }
+    }
+}
