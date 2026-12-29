@@ -16,12 +16,11 @@ All notable changes to this project will be documented in this file.
 - Seeking back in the last second of most m4a songs (all but fragmented ones) no longer goes silent and stops playback.
 - Dragging a paused song to its end and back no longer lands in the next song.
 - When a clicked song fails to start and you play it after all, Previous comes back to it instead of skipping past it.
-- Songs with more than two channels (5.1 FLAC, say) now play their centre and surrounds too, mixed to stereo, not just front left and right.
+- FLAC, WAV and ALAC songs with more than two channels (5.1, say) now play them all, mixed to stereo, not just the front two.
 - A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
 - A click to the left or right of a picker or of Trawl closes it, as a click above or below already did.
 - When the saved queue can't be read and starts empty, the Queue no longer names the playlist it was playing from.
 - Importing a smart playlist, Create new without a name no longer takes the Update button away.
-- On a desktop without a system tray, Show Tray Icon no longer writes a line to the log ten times a second.
 - In Settings, a click on the title bar or the edge of the font or theme picker no longer closes it.
 - Resizing the window or switching views no longer clears the rows you picked in Genres and Playlists.
 - Genres keep their rows and your place when the server announces a change, instead of showing "Loading..." and jumping to the top.
