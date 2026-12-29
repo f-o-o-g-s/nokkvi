@@ -1341,6 +1341,36 @@ fn nsp_import_owned_smart_collision_opens_three_way() {
     );
 }
 
+/// "Create new" with the name emptied is refused, and the dialog stays as it
+/// was: Update went missing while the note still offered it.
+#[test]
+fn nsp_import_create_new_without_a_name_keeps_both_buttons() {
+    use crate::widgets::text_input_dialog::{
+        TextInputDialogAction as A, TextInputDialogMessage as D,
+    };
+
+    let mut app = capable_app();
+    app.library
+        .playlists
+        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
+    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(Message::TextInputDialog(D::ValueChanged(" ".into())));
+    let _ = app.update(Message::TextInputDialog(D::SubmitExtra));
+
+    let dialog = &app.text_input_dialog;
+    assert!(dialog.visible, "refused, so still open");
+    assert!(
+        matches!(&dialog.action, Some(A::ImportNspUpdate { playlist_id, .. }) if playlist_id == "sp1"),
+        "{:?}",
+        dialog.action
+    );
+    let extra = dialog.extra_action.as_ref();
+    assert!(
+        matches!(extra, Some((label, A::ImportNspCreate { .. })) if label == "Create new"),
+        "{extra:?}"
+    );
+}
+
 /// Owned smart collision on a file-backed synced row with 0.62+ caps:
 /// Update carries the detach (`sync: false`) and the note says so.
 #[test]

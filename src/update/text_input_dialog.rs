@@ -81,10 +81,19 @@ impl Nokkvi {
             TextInputDialogMessage::SubmitExtra => {
                 // Swap the third button's action into the primary slot and
                 // run the shared submit path (same validation + close).
-                if let Some((_, action)) = self.text_input_dialog.extra_action.take() {
-                    self.text_input_dialog.action = Some(action);
+                let Some((label, action)) = self.text_input_dialog.extra_action.take() else {
+                    return self.handle_text_input_submit();
+                };
+                let primary = self.text_input_dialog.action.replace(action);
+                let task = self.handle_text_input_submit();
+                // Refused (an empty name): the dialog is still open, and each
+                // action goes back to its own button.
+                let dialog = &mut self.text_input_dialog;
+                if dialog.visible {
+                    let refused = std::mem::replace(&mut dialog.action, primary);
+                    dialog.extra_action = refused.map(|action| (label, action));
                 }
-                self.handle_text_input_submit()
+                task
             }
         }
     }
