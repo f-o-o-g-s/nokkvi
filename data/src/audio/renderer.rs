@@ -1204,6 +1204,11 @@ impl AudioRenderer {
         trace!("▶ Renderer::start() completed — stream active");
     }
 
+    /// Whether playback is paused, from the pause's fade-out on.
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Stop playback.
     pub fn stop(&mut self) {
         trace!("⏹ Renderer: stop() called");

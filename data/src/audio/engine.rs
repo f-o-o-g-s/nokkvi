@@ -3229,6 +3229,16 @@ impl CustomAudioEngine {
                         }
                     }
 
+                    // Paused, the song keeps its place: joining the next one
+                    // would move the queue under the pause, and a seek back
+                    // would land in the next song. Play starts the loop
+                    // again, which comes back here with the ring still
+                    // holding the song's last second.
+                    if renderer.lock().is_paused() {
+                        tracing::debug!("📭 [DECODE LOOP] Decoder EOF while paused — left to Play");
+                        break;
+                    }
+
                     // =========================================================
                     // GAPLESS TRANSITION: try to swap the next decoder inline
                     // =========================================================

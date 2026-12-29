@@ -4136,39 +4136,103 @@ mod tests {
         Ok(())
     }
 
-    /// A gapless join that lands while playback is paused (the read-ahead
-    /// reaches the song's end, as after a paused seek to its last second)
-    /// moves the queue on and stays paused. Its completion once found the
-    /// engine not playing, loaded the next song afresh and played it.
+    /// A pause that gets the engine lock between a gapless join and its
+    /// completion: the queue moves on to the joined song and stays paused.
+    /// The completion once found the engine not playing, loaded the next
+    /// song afresh and played it.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_gapless_join_while_paused_stays_paused() -> Result<()> {
+    async fn a_pause_that_overtakes_a_gapless_join_stays_paused() -> Result<()> {
         let server = spawn_clock_server(ClockReply::Raw).await;
         let (fx, _mixer) = joinable_fixture(&server, &["a", "b", "c"]).await?;
-        let opens_of_b = || {
-            server
-                .requests()
-                .iter()
-                .filter(|r| r.param("id").as_deref() == Some("b"))
-                .count()
-        };
-        let prepared = opens_of_b();
-        fx.playback.audio_engine().lock().await.pause();
+        let prepared = opens_of(&server, "b");
 
-        fx.playback.seek(9.5).await?;
+        let playback = fx.playback.clone();
+        overtake_a_gapless_join(&fx, async move { playback.pause().await }).await?;
+
         let followed = wait_for_current(&fx, "b").await;
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-        let (paused, playing) = {
-            let engine_arc = fx.playback.audio_engine();
-            let engine = engine_arc.lock().await;
-            (engine.immediate_paused(), engine.immediate_playing())
-        };
-        let opened = opens_of_b();
-        fx.playback.audio_engine().lock().await.stop().await;
-
+        let paused = paused_not_playing(&fx).await;
+        let opened = opens_of(&server, "b");
+        stop_engine(&fx).await;
         assert!(followed, "the queue follows the join to b");
-        assert!(paused && !playing, "the join leaves playback paused");
+        assert!(paused, "the join leaves playback paused");
         assert_eq!(opened, prepared, "b is not loaded a second time");
+        Ok(())
+    }
+
+    /// How often `server` was asked for the song `id`.
+    fn opens_of(server: &ClockServer, id: &str) -> usize {
+        let requests = server.requests();
+        requests
+            .iter()
+            .filter(|r| r.param("id").as_deref() == Some(id))
+            .count()
+    }
+
+    async fn paused_not_playing(fx: &ClickFixture) -> bool {
+        let engine_arc = fx.playback.audio_engine();
+        let engine = engine_arc.lock().await;
+        engine.immediate_paused() && !engine.immediate_playing()
+    }
+
+    /// A paused song dragged to its end stays the queue's song: the
+    /// read-ahead reaches the end there and then, and joining the next song
+    /// moved the queue under the pause, so a drag back moved the next song.
+    /// Play is what goes on: from the place dragged back to, or through the
+    /// join, with the song that was prepared.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_song_dragged_to_its_end_stays_the_playing_one() -> Result<()> {
+        use crate::types::queue::RepeatMode;
+        let settle = || tokio::time::sleep(std::time::Duration::from_millis(300));
+        for (songs, repeat, next) in [
+            (vec!["a", "b"], RepeatMode::None, Some("b")),
+            (vec!["a", "b"], RepeatMode::Track, Some("a")),
+            (vec!["a"], RepeatMode::None, None),
+        ] {
+            for end in [9.5, 10.0] {
+                let case = format!("{songs:?} {repeat:?} to {end}");
+                let server = spawn_clock_server(ClockReply::Raw).await;
+                let queued = songs.iter().map(|id| flac_song(id)).collect();
+                let (mut fx, _mixer) =
+                    playing_clock_fixture_with(&server, StreamQuality::default(), queued).await?;
+                fx.playback.set_repeat_mode(repeat).await;
+                if next.is_some() {
+                    prepare_next(&fx).await;
+                }
+                let opened = next.map(|id| opens_of(&server, id));
+                fx.playback.pause().await?;
+                let playing = fx.playback.audio_engine().lock().await.source_generation();
+
+                fx.playback.seek(end).await?;
+                settle().await;
+                let joined = fx.playback.audio_engine().lock().await.source_generation() != playing;
+                assert!(!joined, "{case}: no join under the pause");
+                assert_eq!(queue_current(&fx).await.as_deref(), Some("a"), "{case}");
+                fx.playback.seek(2.0).await?;
+                settle().await;
+                let place = fx.playback.audio_engine().lock().await.position();
+                assert_eq!(place, 2_000, "{case}: back in the same song");
+                assert_eq!(queue_current(&fx).await.as_deref(), Some("a"), "{case}");
+                assert!(paused_not_playing(&fx).await, "{case}: still paused");
+                assert_eq!(fx.laps.try_recv().ok(), None, "{case}: no lap");
+
+                if let Some(next) = next
+                    && end < 10.0
+                {
+                    fx.playback.seek(end).await?;
+                    settle().await;
+                    fx.playback.play().await?;
+                    assert!(wait_for_current(&fx, next).await, "{case}: Play joins");
+                    settle().await;
+                    let lap = fx.laps.try_recv().ok();
+                    assert_eq!(lap.is_some(), repeat == RepeatMode::Track, "{case}");
+                    let asked = Some(opens_of(&server, next));
+                    // The seeks read "a" again, which is its own next song
+                    // under repeat-one.
+                    assert!(next == "a" || asked == opened, "{case}: not loaded again");
+                }
+                stop_engine(&fx).await;
+            }
+        }
         Ok(())
     }
 
