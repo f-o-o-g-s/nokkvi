@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Seeking back in the last second of an AAC or ALAC (m4a) song no longer goes silent and stops playback.
+
 ### Removed
 
 ## v0.38.1 — 2026-12-27
