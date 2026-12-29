@@ -638,16 +638,10 @@ pub(crate) fn trawl_modal_overlay<'a>(
     .padding(Padding::new(theme::MODAL_PANEL_PADDING))
     .style(theme::modal_frame_style);
 
-    let modal_row = row![
-        Space::new().width(Length::FillPortion(1)),
-        modal_panel,
-        Space::new().width(Length::FillPortion(1)),
-    ]
-    .width(Length::Fill)
-    .align_y(Alignment::Center);
-
+    // The panel alone: with spacers in a row beside it, the scaffold's
+    // `opaque` covered them too and a click there did not close Trawl.
     let scaffold = theme::modal_scaffold(
-        modal_row.boxed(),
+        modal_panel.boxed(),
         TrawlModalMessage::Close,
         theme::MODAL_BACKDROP_ALPHA,
     );
@@ -1735,5 +1729,23 @@ mod tests {
         );
         let line = picker.height.max(13.0 * 1.4 + 10.0) + TRAY_LINE_GAP;
         assert!(line <= TRAY_EXTRA_LINE, "a line takes {line}");
+    }
+
+    /// A press beside the panel closes Trawl, one on the panel does not.
+    #[tokio::test]
+    async fn a_press_beside_the_panel_closes_it() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let state = state_with("", None);
+        let (mix, art) = (TrawlCrate::default(), HashMap::new());
+        let window = iced::Size::new(1400.0, 900.0);
+        let modal = trawl_modal_overlay(&state, &mix, window, &art);
+        let mut hand =
+            crate::test_helpers::Hand::new(&renderer, modal, (window.width, window.height));
+        let press = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+        for (x, y) in [(20.0, 450.0), (1380.0, 450.0), (700.0, 10.0)] {
+            let sent = hand.gesture(&[(press, iced::Point::new(x, y))]);
+            assert_eq!(format!("{sent:?}"), "[Close]", "at {x}, {y}");
+        }
+        assert!(hand.click_on("Trawl").is_empty(), "on the title bar");
     }
 }

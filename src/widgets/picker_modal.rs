@@ -11,7 +11,7 @@
 use iced::{
     Alignment, Element, Length, Padding, Widget as _,
     font::Weight,
-    widget::{Space, button, column, container, mouse_area, row, svg, text},
+    widget::{Space, button, column, container, mouse_area, opaque, row, svg, text},
 };
 
 use crate::{
@@ -238,21 +238,20 @@ pub(crate) fn picker_modal<'a, T, M: Clone + 'a>(
     .padding(Padding::new(theme::MODAL_PANEL_PADDING))
     .style(theme::modal_frame_style);
 
-    // The panel takes the middle 5/7 of the backdrop's width.
-    // `theme::modal_scaffold` adds the `opaque(...)` press-capture shield (a
-    // click on padding inside the panel doesn't bubble to the backdrop and
-    // dismiss the modal) and the `MODAL_BACKDROP_ALPHA` dim.
+    // The panel takes the middle 5/7 of the backdrop's width. `opaque` goes
+    // around it alone: a click on padding inside the panel doesn't bubble to
+    // the backdrop and dismiss the modal, one on the spacers beside it does.
     let modal_row = row![
         Space::new().width(Length::FillPortion(1)),
-        modal_panel,
+        opaque(modal_panel),
         Space::new().width(Length::FillPortion(1)),
     ]
     .width(Length::Fill)
     .align_y(Alignment::Center);
 
-    let scaffold = theme::modal_scaffold(modal_row.boxed(), on_close, theme::MODAL_BACKDROP_ALPHA);
+    let scaffold = theme::modal_backdrop(modal_row.boxed(), on_close, theme::MODAL_BACKDROP_ALPHA);
 
-    // `opaque` (inside the scaffold) captures presses, not scrolls, so the
+    // `opaque` captures presses, not scrolls, so the
     // wheel steps the list anywhere over the modal.
     mouse_area(scaffold)
         .on_scroll(move |delta| {
@@ -322,5 +321,38 @@ mod tests {
         assert_eq!(list.centered(), Some(&"Delta"), "stops at the last match");
         list.set_offset(0);
         assert_eq!(list.centered(), Some(&"Beta"));
+    }
+
+    /// A press beside the panel closes the picker, as one above or below it
+    /// does; one on the panel does not.
+    #[tokio::test]
+    async fn a_press_beside_the_panel_closes_it() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let list = list();
+        let chrome = PickerChrome {
+            title: "Pick one",
+            after_title: None,
+            before_close: None,
+            search_placeholder: "Search",
+            search_input_id: "picker_test_search",
+            on_search: |_| "search",
+            on_close: "close",
+            on_up: "up",
+            on_down: "down",
+            on_set_offset: |_| "seek",
+            empty_text: "Nothing",
+            window_height: 600.0,
+        };
+        let row = |entry: &&'static str, _: SlotListRowContext| text(*entry).boxed();
+        let modal = picker_modal(chrome, &list, row);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (700.0, 600.0));
+        let press = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+        for (x, y) in [(20.0, 300.0), (680.0, 300.0), (350.0, 20.0), (350.0, 580.0)] {
+            let sent = hand.gesture(&[(press, iced::Point::new(x, y))]);
+            assert_eq!(sent, ["close"], "at {x}, {y}");
+        }
+        // The title is no control, so only the panel itself takes this press.
+        assert!(hand.click_on("Pick one").is_empty(), "on the title bar");
+        assert!(hand.click_on("Alpha").is_empty(), "on a row");
     }
 }

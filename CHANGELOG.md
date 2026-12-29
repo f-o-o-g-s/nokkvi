@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - Dragging a paused song to its end and back no longer lands in the next song.
 - When a clicked song fails to start and you play it after all, Previous comes back to it instead of skipping past it.
 - A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
+- A click to the left or right of a picker or of Trawl closes it, as a click above or below already did.
 
 ### Removed
 
