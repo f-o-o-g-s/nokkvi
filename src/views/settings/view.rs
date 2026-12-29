@@ -12,7 +12,7 @@
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Widget as _,
     font::Weight,
-    widget::{Space, button, column, container, mouse_area, row, stack, svg, text},
+    widget::{Space, button, column, container, mouse_area, opaque, row, stack, svg, text},
 };
 use nokkvi_data::utils::fuzzy;
 
@@ -800,9 +800,10 @@ fn render_picker_modal<'a>(
     });
 
     // ── Centered panel + dimmed backdrop (press → Escape, wheel → Up/Down) ──
+    // `opaque` goes around the panel alone (`theme::modal_backdrop`).
     let modal_row = row![
         Space::new().width(Length::FillPortion(1)),
-        modal_panel,
+        opaque(modal_panel),
         Space::new().width(Length::FillPortion(1)),
     ]
     .width(Length::Fill)
@@ -813,17 +814,11 @@ fn render_picker_modal<'a>(
         ..Color::BLACK
     };
 
-    mouse_area(
-        container(modal_row)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center(Length::Fill)
-            .style(move |_: &iced::Theme| container::Style {
-                background: Some(backdrop_color.into()),
-                ..Default::default()
-            }),
-    )
-    .on_press(SettingsMessage::Escape)
+    mouse_area(theme::modal_backdrop(
+        modal_row.boxed(),
+        SettingsMessage::Escape,
+        move || backdrop_color,
+    ))
     .on_scroll(|delta| {
         let (iced::mouse::ScrollDelta::Lines { y, .. }
         | iced::mouse::ScrollDelta::Pixels { y, .. }) = delta;
@@ -1246,4 +1241,29 @@ fn render_section_pill<'a>(
             }
         })
         .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A press beside the font or theme picker's panel closes it, one on the
+    /// panel does not.
+    #[tokio::test]
+    async fn only_a_press_beside_a_pickers_panel_closes_it() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let body = |_, _| {
+            let empty = Space::new().width(Length::Fill).height(Length::Fill);
+            empty.boxed()
+        };
+        let modal = render_picker_modal("Pick one", "Search", "picker_test", "", 600.0, body);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, modal, (700.0, 600.0));
+        let press = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+        for (x, y) in [(20.0, 300.0), (680.0, 300.0), (350.0, 20.0), (350.0, 580.0)] {
+            let sent = hand.gesture(&[(press, iced::Point::new(x, y))]);
+            assert_eq!(format!("{sent:?}"), "[Escape]", "at {x}, {y}");
+        }
+        assert!(hand.click_on("Pick one").is_empty(), "on the title bar");
+        assert!(hand.click().is_empty(), "beside its rows");
+    }
 }

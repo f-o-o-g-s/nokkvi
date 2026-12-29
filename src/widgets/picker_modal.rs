@@ -249,7 +249,10 @@ pub(crate) fn picker_modal<'a, T, M: Clone + 'a>(
     .width(Length::Fill)
     .align_y(Alignment::Center);
 
-    let scaffold = theme::modal_backdrop(modal_row.boxed(), on_close, theme::MODAL_BACKDROP_ALPHA);
+    let scaffold = theme::modal_backdrop(modal_row.boxed(), on_close, || iced::Color {
+        a: theme::MODAL_BACKDROP_ALPHA,
+        ..theme::bg0_hard()
+    });
 
     // `opaque` captures presses, not scrolls, so the
     // wheel steps the list anywhere over the modal.

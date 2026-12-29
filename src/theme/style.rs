@@ -163,17 +163,21 @@ pub(crate) fn modal_scaffold<'a, M: Clone + 'a>(
     modal_backdrop(
         iced::widget::opaque(dialog_box).boxed(),
         on_backdrop_press,
-        backdrop_alpha,
+        move || Color {
+            a: backdrop_alpha,
+            ..bg0_hard()
+        },
     )
 }
 
 /// [`modal_scaffold`] for a dialog that shares its row with spacers (a panel
 /// as wide as a part of the window): the caller wraps the dialog alone in
-/// `opaque`, so a press on a spacer still reaches the backdrop.
+/// `opaque`, so a press on a spacer still reaches the backdrop. `color` is
+/// the wash over the window behind.
 pub(crate) fn modal_backdrop<'a, M: Clone + 'a>(
     content: iced::Element<'a, M>,
     on_backdrop_press: M,
-    backdrop_alpha: f32,
+    color: impl Fn() -> Color + 'a,
 ) -> iced::Element<'a, M> {
     use iced::{
         Alignment, Length,
@@ -185,13 +189,9 @@ pub(crate) fn modal_backdrop<'a, M: Clone + 'a>(
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .align_y(Alignment::Center)
-            .style(move |_| {
-                let mut bg = bg0_hard();
-                bg.a = backdrop_alpha;
-                container::Style {
-                    background: Some(bg.into()),
-                    ..Default::default()
-                }
+            .style(move |_| container::Style {
+                background: Some(color().into()),
+                ..Default::default()
             }),
     )
     .on_press(on_backdrop_press);
