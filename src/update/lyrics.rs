@@ -115,7 +115,9 @@ impl Nokkvi {
         let mode = match self.settings.lyrics_mode {
             LyricsMode::Auto => {
                 if let Some(song_id) = self.queue_song_id().map(str::to_owned) {
-                    let show = !self.lyrics_layer_wanted();
+                    // A split that waits for this song's lyrics is on show
+                    // too: the press closes it.
+                    let show = !self.lyrics_layer_wanted() && !self.theater_split_open();
                     self.lyrics.auto_override = Some(crate::state::AutoOverride { song_id, show });
                 }
                 return Task::none();
@@ -176,12 +178,19 @@ impl Nokkvi {
         if self.settings.lyrics_mode.is_active() {
             return self.lyrics_kick_if_unresolved();
         }
-        self.lyrics.clear();
         // A dissolve in flight belongs to the sheet just switched off.
         // `clear()` cannot drop it — every song change calls `park_outgoing`
         // and then `clear()`, so clearing there would kill the crossfade
         // dissolve it just parked.
         self.lyrics.outgoing = None;
+        // Theater Mode's split is still to close: its words fade as it does.
+        if self.theater_split_open() {
+            self.lyrics.park_outgoing(
+                crate::widgets::lyrics_viewport::lyrics_center_pos(),
+                crate::state::SPLIT_DURATION.as_millis() as u32,
+            );
+        }
+        self.lyrics.clear();
         self.release_lyrics_backdrop();
         Task::none()
     }
@@ -247,17 +256,18 @@ impl Nokkvi {
                     let qm = qm_arc.lock().await;
                     qm.get_current_song()
                 };
-                match song {
-                    Some(song) if song.id == sid => shell.resolve_lyrics(&song, index, opts).await,
-                    _ => None,
-                }
+                // The queue has moved on meanwhile: that song has a lookup of
+                // its own, and this one never ran, so it found nothing out.
+                let song = song.filter(|song| song.id == sid)?;
+                Some(shell.resolve_lyrics(&song, index, opts).await)
             },
-            move |doc| {
-                Message::LyricsLoader(LyricsLoaderMessage::Loaded {
+            move |answer| match answer {
+                Some(doc) => Message::LyricsLoader(LyricsLoaderMessage::Loaded {
                     song_id,
                     doc: Box::new(doc.unwrap_or_default()),
                     epoch,
-                })
+                }),
+                None => Message::NoOp,
             },
         )
     }

@@ -117,6 +117,7 @@ mod tab_numbers;
 mod text_input_dialog;
 mod theater;
 mod theater_card;
+mod theater_split;
 mod toolbar;
 mod track_artwork;
 mod trawl_menu;

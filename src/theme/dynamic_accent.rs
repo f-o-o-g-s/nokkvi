@@ -43,7 +43,17 @@ impl AccentSeed {
         seed_color_at(self, saturation(self), l)
     }
 
-    #[cfg(test)]
+    /// The seed's hue at Oklch lightness `l` with `chroma`, or as much of it
+    /// as sRGB holds there.
+    pub(crate) fn shade(self, l: f32, chroma: f32) -> Color {
+        Color::from_oklch(Oklch {
+            l,
+            c: chroma.min(max_chroma(l, self.hue)),
+            h: self.hue,
+            a: 1.0,
+        })
+    }
+
     pub(crate) fn from_color(color: Color) -> Self {
         let Oklch { l, c, h, .. } = color.into_oklch();
         Self {

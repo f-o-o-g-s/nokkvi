@@ -310,6 +310,7 @@
   "artwork_cover": "hide_everywhere",
   "cover_pane_fit": "stretch",
   "theater_cover_fit": "crop",
+  "theater_lyrics": "on_cover",
   "cover_extend_edges": false,
   "theater_controls": "always_hidden",
   "theater_window_fullscreen": true,

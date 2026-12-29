@@ -62,7 +62,7 @@ impl CardRoom {
 
     const fn size(self) -> Size {
         match self {
-            Self::Cover(size) | Self::Pane { size, .. } => size,
+            Self::Cover(size) | Self::PlainCover(size) | Self::Pane { size, .. } => size,
         }
     }
 }
@@ -1478,7 +1478,7 @@ mod on_screen {
         at: Point,
     ) -> (Vec<PlayerBarMessage>, Vec<bool>) {
         let size = match data.room {
-            CardRoom::Cover(cover) => card_size(cover),
+            CardRoom::Cover(_) | CardRoom::PlainCover(_) => card_size_in(data.room),
             CardRoom::Pane { size, .. } => size,
         };
         let mut card = PointerGate::new(cover_card(data), live);
@@ -1514,7 +1514,7 @@ mod on_screen {
     /// What the card says of a pointer that moves through `path`.
     fn hovers(renderer: &iced::Renderer, data: CoverCardData<'_>, path: &[Point]) -> Vec<bool> {
         let size = match data.room {
-            CardRoom::Cover(cover) => card_size(cover),
+            CardRoom::Cover(_) | CardRoom::PlainCover(_) => card_size_in(data.room),
             CardRoom::Pane { size, .. } => size,
         };
         let mut card = cover_card(data);
@@ -2093,7 +2093,7 @@ mod on_screen {
     fn seat(room: CardRoom, n: usize) -> Point {
         let body = card_body(room);
         let size = match room {
-            CardRoom::Cover(cover) => card_size(cover),
+            CardRoom::Cover(_) | CardRoom::PlainCover(_) => card_size_in(room),
             CardRoom::Pane { size, .. } => size,
         };
         let top = room.group_top(&body);
@@ -2502,7 +2502,7 @@ mod on_screen {
                 vec![rows_top + title + artist / 2.0]
             };
             let width = match room {
-                CardRoom::Cover(cover) => card_size(cover).width,
+                CardRoom::Cover(_) | CardRoom::PlainCover(_) => card_size_in(room).width,
                 CardRoom::Pane { size, .. } => size.width,
             };
             let at = |bar, held, point| {
@@ -2712,7 +2712,7 @@ mod on_screen {
             let body = card_body(room);
             let size = room.size();
             let size = match room {
-                CardRoom::Cover(cover) => card_size(cover),
+                CardRoom::Cover(_) | CardRoom::PlainCover(_) => card_size_in(room),
                 CardRoom::Pane { .. } => size,
             };
             let taken = if keys == CoverCardKeys::All

@@ -19,10 +19,11 @@ use crate::{
             NormalizationLevel, OverCoverStyle, PlayerBarStyle, PlayerKeys, PlayerStyle,
             QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
             SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            StripClickAction, StripSeparator, TheaterControls, TheaterLyrics, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -628,6 +629,9 @@ crate::player_settings_schema! {
     /// How Theater Mode sizes the cover (Native / Crop to Fill / Stretch).
     #[serde(default)]
     same theater_cover_fit: CoverPaneFit = CoverPaneFit::default(),
+    /// Where Theater Mode puts a song's lyrics (beside the cover / over it).
+    #[serde(default)]
+    same theater_lyrics: TheaterLyrics = TheaterLyrics::default(),
     /// Whether a cover at Native Shape (a cover pane, Theater Mode) has its
     /// outer edges stretched across the backdrop beside it (default: true).
     #[serde(default = "default_true")]

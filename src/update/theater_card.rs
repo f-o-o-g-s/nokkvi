@@ -4,8 +4,8 @@
 //! Whoever's player is the card ([`Nokkvi::player_style`]) has it there in the
 //! bar's place: bottom centre, drawn larger on a larger window (a TV is looked
 //! at from across the room). It is the card of a cover as large as the window,
-//! laid out in the window's size divided by [`TheaterCard::scale`] and drawn
-//! through [`Scaled`](crate::widgets::scaled::Scaled). It comes and goes with
+//! or of the cover beside the words in a split one, laid out in that size
+//! divided by [`TheaterCard::scale`] and drawn through [`Scaled`](crate::widgets::scaled::Scaled). It comes and goes with
 //! Theater's own chrome (`TheaterState::chrome`), so the Theater Controls
 //! setting is its setting too.
 
@@ -19,7 +19,8 @@ use crate::{
     app_message::Message,
     update::bar_over_cover::TOAST_HEIGHT,
     widgets::{
-        PlayerBarMessage, cover_card,
+        PlayerBarMessage,
+        cover_card::{self, CardRoom},
         theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
     },
 };
@@ -38,9 +39,14 @@ const GAP_SCALE: f32 = 1.6;
 /// The Now Playing card in Theater Mode ([`Nokkvi::theater_card`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TheaterCard {
-    /// The window in the card's own pixels: its size divided by `scale`. The
-    /// card is that of a cover as large, and is clipped to it.
+    /// The window in the card's own pixels: its size divided by `scale`.
+    window: Size,
+    /// What the card sits on and is clipped to, in the same pixels: the
+    /// window, as the cover fills it, or in a split window the cover beside
+    /// the words, which it so never covers.
     pub area: Rectangle,
+    /// What the card is fitted to there.
+    pub room: CardRoom,
     /// The gap under the card, in the same pixels.
     gutter: f32,
     /// How many times its own size it is drawn.
@@ -48,16 +54,39 @@ pub(crate) struct TheaterCard {
 }
 
 impl TheaterCard {
-    /// The card of a `window` this large.
-    fn in_window(window: Size) -> Self {
+    /// The card of a `window` this large, or of the `cover` in it that a split
+    /// moves there: `open` for where it heads, `progress` for how far it is.
+    /// The card takes the cover's room at once and goes along with it.
+    fn in_window(window: Size, split: Option<(Rectangle, bool, f32)>) -> Self {
         let scale = (window.width.min(window.height) / OWN_SIZE_SIDE).clamp(1.0, MAX_SCALE);
-        let area = Rectangle::new(
-            Point::ORIGIN,
-            Size::new(window.width / scale, window.height / scale),
-        );
+        let own = Size::new(window.width / scale, window.height / scale);
+        let whole = Rectangle::new(Point::ORIGIN, own);
+        let (area, room) = match split {
+            None => (whole, CardRoom::Cover(own)),
+            Some((cover, open, progress)) => {
+                let cover = cover * (1.0 / scale);
+                let size = if open { cover.size() } else { own };
+                let foot = |r: Rectangle| Point::new(r.x + r.width / 2.0, r.y + r.height);
+                let (from, to) = (foot(whole), foot(cover));
+                let foot = from + (to - from) * progress;
+                let area = Rectangle::new(
+                    Point::new(foot.x - size.width / 2.0, foot.y - size.height),
+                    size,
+                );
+                let room = if open {
+                    CardRoom::PlainCover(size)
+                } else {
+                    CardRoom::Cover(size)
+                };
+                (area, room)
+            }
+        };
+        let card = cover_card::card_size_in(room);
         Self {
+            window: own,
             area,
-            gutter: cover_card::gutter_within(area.size(), GAP / scale.min(GAP_SCALE)),
+            room,
+            gutter: cover_card::gutter_beside(area.size(), card, GAP / scale.min(GAP_SCALE)),
             scale,
         }
     }
@@ -66,7 +95,13 @@ impl TheaterCard {
     /// bottom whatever Card Position says, which is the cover's (the lyrics
     /// have the middle here).
     pub(crate) fn slid(&self, offset: f32) -> Rectangle {
-        cover_card::card_slid_rect(self.area, CoverCardPosition::Bottom, self.gutter, offset)
+        cover_card::slid_rect(
+            self.area,
+            cover_card::card_size_in(self.room),
+            CoverCardPosition::Bottom,
+            self.gutter,
+            offset,
+        )
     }
 
     /// The card at rest, in window coordinates.
@@ -80,7 +115,7 @@ impl TheaterCard {
     /// through the bottom edge as the card goes. `None` where a low window
     /// leaves no room above the card.
     pub(crate) fn corner(&self, offset: f32) -> Option<Rectangle> {
-        let window = self.area * self.scale;
+        let window = self.window * self.scale;
         let icon = Rectangle::new(
             Point::new(
                 window.width - CORNER_INSET - CORNER_BUTTON_SIZE,
@@ -111,14 +146,14 @@ impl TheaterCard {
         if self.toast_goes_under() {
             return 0.0;
         }
-        (1.0 - offset) * (self.area.height * self.scale - self.rest().y)
+        (1.0 - offset) * (self.window.height * self.scale - self.rest().y)
     }
 
     /// Whether the gap under the card is high enough for a toast. It has room
     /// for one line there: a second one would run up over the card.
     pub(crate) fn toast_goes_under(&self) -> bool {
         let card = self.rest();
-        self.area.height * self.scale - (card.y + card.height) >= TOAST_HEIGHT
+        self.window.height * self.scale - (card.y + card.height) >= TOAST_HEIGHT
     }
 }
 
@@ -130,8 +165,19 @@ impl Nokkvi {
         if !self.theater.active || self.player_style() != PlayerStyle::Card {
             return None;
         }
-        let card = TheaterCard::in_window(Size::new(self.window.width, self.window.height));
-        Self::cover_fits_card(card.area).then_some(card)
+        let window = Size::new(self.window.width, self.window.height);
+        let now = Instant::now();
+        let split = self
+            .theater_split_places()
+            .filter(|_| self.theater.split.shows(now))
+            .map(|places| {
+                let split = &self.theater.split;
+                (places.cover, split.open, split.progress(now))
+            });
+        let whole = Rectangle::new(Point::ORIGIN, window);
+        let card = TheaterCard::in_window(window, split);
+        // By the window, split or not: the player never changes with a song.
+        Self::cover_fits_card(whole * (1.0 / card.scale)).then_some(card)
     }
 
     /// Whether Theater Mode's chrome should be on screen at `now`: the one

@@ -625,6 +625,15 @@ keyword_table! {
             "album art",
             "fullscreen cover",
         ],
+        "general.theater_lyrics" => &[
+            "theatre",
+            "lyrics beside cover",
+            "lyrics over cover",
+            "split",
+            "side by side",
+            "karaoke",
+            "moving background",
+        ],
         "general.theater_controls" => &[
             "theatre",
             "hide player bar",

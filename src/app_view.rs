@@ -1739,9 +1739,9 @@ impl Nokkvi {
         .inner_menus_first()
     }
 
-    /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
+    /// Theater Mode's layout (see `update/theater.rs`). A fixed five-layer
     /// `Stack`, because `Stack` matches child state by position: the panel,
-    /// the two bottom-band layers (real or placeholder), and the `chrome`, which
+    /// the split ([`Self::theater_stage`], real or empty), the two bottom-band layers (real or placeholder), and the `chrome`, which
     /// stays mounted at the same index and only moves.
     fn theater_view<'a>(&'a self, chrome: Element<'a, Message>) -> Element<'a, Message> {
         use crate::widgets::base_slot_list_layout::artwork_outer_bg;
@@ -1777,9 +1777,150 @@ impl Nokkvi {
             },
         );
 
-        self.bottom_band_layers(Stack::new().push(panel.boxed()))
-            .push(chrome)
-            .boxed()
+        self.bottom_band_layers(
+            Stack::new()
+                .push(panel.boxed())
+                .push(self.theater_stage(now)),
+        )
+        .push(chrome)
+        .boxed()
+    }
+
+    /// Theater Mode's split over its panel (ui-theater.md "The split"): the
+    /// moving light over the whole window, the cover on its way to the left
+    /// and the words on the right. An empty layer while the window is not
+    /// split. No part of it takes the pointer but a plain sheet's wheel, so
+    /// the panel under it keeps its menu and the hiding cursor.
+    ///
+    /// The panel under it draws neither the lyrics nor the visualizer then
+    /// ([`Self::playing_panel`]), and is not drawn at all once the light
+    /// covers it.
+    fn theater_stage(&self, now: std::time::Instant) -> Element<'_, Message> {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+
+        use crate::{
+            theme,
+            update::theater_split::between,
+            widgets::{
+                base_slot_list_layout::{ArtworkPlaceholder, split_cover, visualizer_layer},
+                lyrics_viewport::{SheetFit, lyrics_text_layer, words_clearing},
+                overflow_pin::OverflowPin,
+                theater_light::{TheaterLight, theater_light},
+                visualizer::VisualizationMode,
+            },
+        };
+        let split = &self.theater.split;
+        let (Some(places), true) = (self.theater_split_places(), split.shows(now)) else {
+            return iced::widget::Space::new().boxed();
+        };
+        let (width, height) = (self.window.width, self.window.height);
+        let whole = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, height));
+        let progress = split.progress(now);
+        let over_cover =
+            self.over_cover_overlays_for(crate::update::layout::OverCoverHost::NowPlaying);
+        let (milkdrop, on_cover, boat) = match over_cover {
+            (Some((viz, VisualizationMode::Milkdrop, share)), _) => {
+                (Some((viz, VisualizationMode::Milkdrop, share)), None, None)
+            }
+            // The visualizer's targets are built for one size: it steps out
+            // while the cover moves.
+            (on_cover, boat) if !split.moving(now) => (None, on_cover, boat),
+            _ => (None, None, None),
+        };
+        let behind_milkdrop = milkdrop.is_some();
+
+        // The background.
+        let mut stage = Stack::new().width(Length::Fill).height(Length::Fill);
+        stage = stage.push(match (split.colors_at(now), milkdrop) {
+            (_, Some(milkdrop)) => iced::widget::stack![
+                container(iced::widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|_theme| container::Style {
+                        background: Some(theme::bg0_hard().into()),
+                        ..Default::default()
+                    }),
+                visualizer_layer(&milkdrop, width, height),
+                words_clearing(places.words, width),
+            ]
+            .boxed(),
+            (Some(colors), None) => theater_light(TheaterLight {
+                colors,
+                clock: split.light_clock,
+                words: (
+                    places.words.x / width,
+                    (places.words.x + places.words.width) / width,
+                ),
+                // A cover that fills the window hides what comes up behind it;
+                // round a square one the light fades in over its gaps, ahead of
+                // the cover, which would else leave a copy of itself behind.
+                opacity: match theme::theater_cover_fit() {
+                    CoverPaneFit::Crop | CoverPaneFit::Stretch => 1.0,
+                    CoverPaneFit::Native => (progress * 12.0).min(1.0),
+                },
+                day: Self::light_is_day(),
+            }),
+            (None, None) => iced::widget::Space::new().boxed(),
+        });
+
+        // The words, under the cover: it crosses them clean on its way.
+        let sheet = crate::widgets::lyrics_viewport::LyricsPanelData {
+            accent: split.sung_ink,
+            fit: SheetFit::Column,
+            opacity: split.words(now),
+            arrival: split.sheet_arrival(now),
+            empty_message: None,
+            ..self.lyrics_sheet_data()
+        };
+        stage = stage.push(
+            OverflowPin::new(lyrics_text_layer(
+                sheet,
+                Some(|delta| Message::Queue(views::QueueMessage::LyricsWheel(delta))),
+                places.words.width,
+                places.words.height,
+            ))
+            .position(places.words.position())
+            .boxed(),
+        );
+
+        // The cover, from where the panel has it. MilkDrop hides the panel's,
+        // so there it fades in where it goes.
+        let fit = theme::theater_cover_fit();
+        let from = match fit {
+            CoverPaneFit::Crop | CoverPaneFit::Stretch => whole,
+            CoverPaneFit::Native => {
+                let side = width.min(height);
+                iced::Rectangle::new(
+                    iced::Point::new((width - side) / 2.0, (height - side) / 2.0),
+                    iced::Size::new(side, side),
+                )
+            }
+        };
+        let (at, opacity) = if behind_milkdrop {
+            (places.cover, progress)
+        } else {
+            (between(from, places.cover, progress), 1.0)
+        };
+        let content_fit = match fit {
+            CoverPaneFit::Stretch => iced::ContentFit::Fill,
+            CoverPaneFit::Crop | CoverPaneFit::Native => iced::ContentFit::Cover,
+        };
+        stage = stage.push(
+            OverflowPin::new(split_cover(
+                self.sharp_playing_cover(),
+                ArtworkPlaceholder::Ship,
+                content_fit,
+                at.size(),
+                opacity,
+                progress,
+                Self::light_is_day(),
+                on_cover.as_ref(),
+                boat,
+            ))
+            .position(at.position())
+            .boxed(),
+        );
+        stage.boxed()
     }
 
     /// Theater Mode's exit icon. Its own hover flag holds the chrome like the
@@ -1922,6 +2063,11 @@ impl Nokkvi {
         };
         let shape = self.playing_panel_shape(surface);
         let (over_art, boat) = match surface {
+            // The split draws them ([`Self::theater_stage`]): their one
+            // renderer draws in one place a frame.
+            PlayingSurface::Theater if self.theater_split_shows(std::time::Instant::now()) => {
+                (None, None)
+            }
             PlayingSurface::Theater | PlayingSurface::NowPlaying => {
                 self.over_cover_overlays_for(OverCoverHost::NowPlaying)
             }
@@ -1998,14 +2144,18 @@ impl Nokkvi {
         if let Some(panel) = surface.panel() {
             groups.extend(self.pane_setting_menu(panel));
         } else if !self.playing_cover_hidden(surface) {
-            // Theater Mode is no pane: its menu lists its own cover fit,
-            // while it shows the cover as a picture, and at Native Shape
-            // whether the cover's edges fill the screen beside it.
-            groups.push(Self::cover_fit_rows(
-                crate::update::pane_settings::PaneSetting::TheaterCoverFit,
-                crate::theme::theater_cover_fit(),
-            ));
-            groups.push(self.theater_extend_edges_rows());
+            // Theater Mode is no pane: its menu lists its own settings by
+            // hand. Where the lyrics go, then, while the cover has the whole
+            // window (beside the words it is always square), its fit there and
+            // at Native Shape whether its edges fill the screen beside it.
+            groups.push(self.theater_lyrics_rows());
+            if !self.theater_split_open() {
+                groups.push(Self::cover_fit_rows(
+                    crate::update::pane_settings::PaneSetting::TheaterCoverFit,
+                    crate::theme::theater_cover_fit(),
+                ));
+                groups.push(self.theater_extend_edges_rows());
+            }
         }
         groups.push(preset_group);
         let entries = crate::widgets::context_menu::join_panel_groups(groups);
@@ -2156,6 +2306,13 @@ impl Nokkvi {
         let mut slots = widgets::visualizer::resolve_placement(mode, cfg);
         if self.visualizer_panel_hosts()
             && let Some(mode) = slots.bottom_band.take().or_else(|| slots.card.take())
+        {
+            slots.over_art = Some(mode);
+        }
+        // Across a split window's bottom it would cross the words: it plays on
+        // the cover.
+        if self.theater_split_shows(std::time::Instant::now())
+            && let Some(mode) = slots.bottom_band.take()
         {
             slots.over_art = Some(mode);
         }
@@ -3445,41 +3602,50 @@ impl Nokkvi {
         (self.lyrics_layer_wanted()
             && (self.playback.playing || self.playback.paused)
             && self.playing().song().is_some())
-        .then(|| {
-            // The outgoing sheet's dissolve progress is read continuously here
-            // (the per-frame tick redraws); the 100 ms playback tick
-            // drops the record once it completes.
-            let dissolve = self.lyrics.outgoing.as_ref().and_then(|outgoing| {
-                let progress = outgoing.progress(std::time::Instant::now());
-                (progress < 1.0).then(|| crate::widgets::lyrics_viewport::DissolveView {
-                    lines: &outgoing.doc.lines,
-                    synced: outgoing.synced,
-                    center: outgoing.center,
-                    progress,
-                })
-            });
-            // The "no lyrics" message is a RESOLVED verdict, shown only
-            // once this track's resolve has landed (matched_song_id == current).
-            // While a resolve is still in flight matched_song_id is None, so the
-            // panel stays blank rather than flashing a false negative on every
-            // skip. Also suppressed while the previous sheet is still dissolving.
-            let resolved_no_match = self.lyrics.doc.lines.is_empty()
-                && dissolve.is_none()
-                && self.lyrics.matched_song_id.is_some()
-                && self.lyrics.matched_song_id.as_deref() == self.queue_song_id();
-            crate::widgets::lyrics_viewport::LyricsPanelData {
-                lines: &self.lyrics.doc.lines,
-                synced: self.lyrics.doc.synced,
-                active_index: self.lyrics.active_index,
-                empty_message: resolved_no_match.then_some("No lyrics for this track"),
-                dissolve,
-                clock_ms: self.lyrics.clock_ms,
-                word_highlight: self.settings.lyrics_word_highlight,
-                align: self.settings.lyrics_alignment,
-                text_size: self.settings.lyrics_text_size,
-                other_lines: self.settings.lyrics_other_lines,
-            }
-        })
+        .then(|| self.lyrics_sheet_data())
+    }
+
+    /// The sheet held right now, whether or not the layer is wanted: what
+    /// Theater Mode's split draws while it goes, or waits for the next song's
+    /// ([`Self::theater_stage`]).
+    pub(crate) fn lyrics_sheet_data(&self) -> crate::widgets::lyrics_viewport::LyricsPanelData<'_> {
+        // The outgoing sheet's dissolve progress is read continuously here
+        // (the per-frame tick redraws); the 100 ms playback tick
+        // drops the record once it completes.
+        let dissolve = self.lyrics.outgoing.as_ref().and_then(|outgoing| {
+            let progress = outgoing.progress(std::time::Instant::now());
+            (progress < 1.0).then(|| crate::widgets::lyrics_viewport::DissolveView {
+                lines: &outgoing.doc.lines,
+                synced: outgoing.synced,
+                center: outgoing.center,
+                progress,
+            })
+        });
+        // The "no lyrics" message is a RESOLVED verdict, shown only
+        // once this track's resolve has landed (matched_song_id == current).
+        // While a resolve is still in flight matched_song_id is None, so the
+        // panel stays blank rather than flashing a false negative on every
+        // skip. Also suppressed while the previous sheet is still dissolving.
+        let resolved_no_match = self.lyrics.doc.lines.is_empty()
+            && dissolve.is_none()
+            && self.lyrics.matched_song_id.is_some()
+            && self.lyrics.matched_song_id.as_deref() == self.queue_song_id();
+        crate::widgets::lyrics_viewport::LyricsPanelData {
+            lines: &self.lyrics.doc.lines,
+            synced: self.lyrics.doc.synced,
+            active_index: self.lyrics.active_index,
+            empty_message: resolved_no_match.then_some("No lyrics for this track"),
+            dissolve,
+            clock_ms: self.lyrics.clock_ms,
+            word_highlight: self.settings.lyrics_word_highlight,
+            align: self.settings.lyrics_alignment,
+            text_size: self.settings.lyrics_text_size,
+            other_lines: self.settings.lyrics_other_lines,
+            accent: None,
+            fit: crate::widgets::lyrics_viewport::SheetFit::Panel,
+            opacity: 1.0,
+            arrival: 1.0,
+        }
     }
 
     // -------------------------------------------------------------------------

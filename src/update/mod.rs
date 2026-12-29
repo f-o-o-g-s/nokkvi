@@ -131,6 +131,7 @@ mod tests_star_rating;
 mod text_input_dialog;
 pub(crate) mod theater;
 pub(crate) mod theater_card;
+pub(crate) mod theater_split;
 mod toast;
 mod trawl_modal;
 mod tray;

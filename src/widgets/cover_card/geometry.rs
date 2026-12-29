@@ -370,6 +370,10 @@ pub(crate) enum CardRoom {
     /// A cover it floats over, inset from its edges and no wider than its
     /// cap.
     Cover(Size),
+    /// The playing cover, whole, in Theater Mode's split: the card there draws
+    /// no small one, and is narrower by it. Two copies of one picture touching
+    /// look like a mistake.
+    PlainCover(Size),
     /// A pane of its own, which it fills.
     Pane { size: Size, form: PaneForm },
 }
@@ -511,7 +515,7 @@ impl CardRoom {
     /// wide would be inset in.
     pub(super) fn cover_width(self) -> f32 {
         match self {
-            Self::Cover(cover) => cover.width,
+            Self::Cover(cover) | Self::PlainCover(cover) => cover.width,
             // [`card_margin`] undone: the share, held to its bounds.
             Self::Pane { size, .. } => (size.width / (1.0 - 2.0 * SIDE_MARGIN))
                 .max(size.width + 2.0 * SIDE_MARGIN_MIN)
@@ -544,7 +548,7 @@ impl CardRoom {
                 PaneForm::Wide | PaneForm::ShortWide => true,
                 PaneForm::Beside | PaneForm::Stacked | PaneForm::Short(_) => false,
             },
-            Self::Cover(_) => false,
+            Self::Cover(_) | Self::PlainCover(_) => false,
         }
     }
 
@@ -567,7 +571,7 @@ impl CardRoom {
                 form: PaneForm::Short(line),
                 ..
             } => Some(line),
-            Self::Pane { .. } | Self::Cover(_) => None,
+            Self::Pane { .. } | Self::Cover(_) | Self::PlainCover(_) => None,
         }
     }
 
@@ -585,7 +589,9 @@ impl CardRoom {
     /// The card in it, `body` its own.
     pub(super) fn card(self, body: &Body) -> Size {
         match self {
-            Self::Cover(_) => Size::new(body.width, body.m.height(body.padding)),
+            Self::Cover(_) | Self::PlainCover(_) => {
+                Size::new(body.width, body.m.height(body.padding))
+            }
             Self::Pane { size, .. } => size,
         }
     }
@@ -596,6 +602,10 @@ impl CardRoom {
             Self::Cover(cover) => {
                 (cover.width - 2.0 * card_margin(cover.width)).clamp(0.0, CARD_MAX_WIDTH)
             }
+            Self::PlainCover(cover) => (cover.width - 2.0 * card_margin(cover.width)).clamp(
+                0.0,
+                CARD_MAX_WIDTH - TILE_GAP - Metrics::FULL.with_cover().rows_height(),
+            ),
             Self::Pane { size, .. } => size.width,
         }
     }
@@ -603,7 +613,9 @@ impl CardRoom {
     /// Whether a card `height` tall fits, with its usual gutters on a cover.
     fn fits(self, height: f32) -> bool {
         match self {
-            Self::Cover(cover) => cover.height >= height + 2.0 * usual_gutter(cover.width),
+            Self::Cover(cover) | Self::PlainCover(cover) => {
+                cover.height >= height + 2.0 * usual_gutter(cover.width)
+            }
             Self::Pane { size, .. } => size.height >= height,
         }
     }
@@ -613,7 +625,7 @@ impl CardRoom {
     /// card fills. The drawing and [`rows_in_pane`] both read it.
     pub(super) fn group_top(self, body: &Body) -> f32 {
         match self {
-            Self::Cover(_) => body.padding,
+            Self::Cover(_) | Self::PlainCover(_) => body.padding,
             Self::Pane { size, .. } => ((size.height - body.group_height()) / 2.0).max(0.0),
         }
     }
@@ -701,15 +713,20 @@ pub(super) fn card_body(room: CardRoom) -> Body {
     let (m, padding) = rows_for(room, Metrics::for_room(room).with_cover());
     let tile = m.rows_height();
     let rows = Body::rows_width(width, padding, TILE_GAP + tile);
-    if room.compact() || rows < m.transport_needs(MODES_SIDE) {
+    let plain = matches!(room, CardRoom::PlainCover(_));
+    if room.compact() || plain || rows < m.transport_needs(MODES_SIDE) {
         let (m, padding) = rows_for(room, Metrics::for_room(room));
+        let has_slider = !room.compact()
+            && (!plain
+                || Body::rows_width(width, padding, 0.0)
+                    >= m.transport_needs(volume_side(VOLUME_LENGTH)));
         return Body {
             m,
             padding,
             inset: padding,
             width,
             tile: None,
-            slider: (!room.compact()).then_some(VOLUME_LENGTH),
+            slider: has_slider.then_some(VOLUME_LENGTH),
             columns: None,
             short: None,
         };
@@ -776,7 +793,11 @@ pub(crate) fn stacks_small_cover(room: CardRoom) -> bool {
 
 /// The card's size over `cover`.
 pub(super) fn card_size(cover: Size) -> Size {
-    let room = CardRoom::Cover(cover);
+    card_size_in(CardRoom::Cover(cover))
+}
+
+/// The card's size in `room`.
+pub(crate) fn card_size_in(room: CardRoom) -> Size {
     room.card(&card_body(room))
 }
 
@@ -1017,7 +1038,12 @@ pub(crate) fn card_gutter(cover: Size) -> f32 {
 /// `usual` as far as `cover` has the height for it ([`card_gutter`]). Theater
 /// Mode has a usual gutter of its own (`TheaterCard`).
 pub(crate) fn gutter_within(cover: Size, usual: f32) -> f32 {
-    let spare = (cover.height - card_size(cover).height) / 2.0;
+    gutter_beside(cover, card_size(cover), usual)
+}
+
+/// [`gutter_within`] for a card `size` big.
+pub(crate) fn gutter_beside(cover: Size, size: Size, usual: f32) -> f32 {
+    let spare = (cover.height - size.height) / 2.0;
     usual.min(spare.max(CARD_MIN_GUTTER))
 }
 
@@ -1051,7 +1077,18 @@ pub(crate) fn card_slid_rect(
     gutter: f32,
     offset: f32,
 ) -> Rectangle {
-    let size = card_size(cover.size());
+    slid_rect(cover, card_size(cover.size()), position, gutter, offset)
+}
+
+/// [`card_slid_rect`] of a card `size` big: Theater Mode's is of another
+/// [room](CardRoom::PlainCover) while its window is split.
+pub(crate) fn slid_rect(
+    cover: Rectangle,
+    size: Size,
+    position: CoverCardPosition,
+    gutter: f32,
+    offset: f32,
+) -> Rectangle {
     let y = match position {
         CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter + card_halo()),
         CoverCardPosition::Middle => {

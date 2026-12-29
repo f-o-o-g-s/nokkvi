@@ -23,10 +23,10 @@ use crate::{
             NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger,
             RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
             SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
-            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            TheaterControls, TheaterLyrics, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -90,6 +90,8 @@ pub struct TomlSettings {
     pub cover_pane_fit: CoverPaneFit,
     #[serde(default)]
     pub theater_cover_fit: CoverPaneFit,
+    #[serde(default)]
+    pub theater_lyrics: TheaterLyrics,
     /// Whether a Native Shape cover's edges stretch across the backdrop.
     pub cover_extend_edges: bool,
     #[serde(default)]
@@ -533,6 +535,7 @@ impl Default for TomlSettings {
             artwork_cover: ArtworkCover::default(),
             cover_pane_fit: CoverPaneFit::default(),
             theater_cover_fit: CoverPaneFit::default(),
+            theater_lyrics: TheaterLyrics::default(),
             cover_extend_edges: true,
             theater_controls: TheaterControls::default(),
             theater_window_fullscreen: false,

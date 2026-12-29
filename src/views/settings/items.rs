@@ -685,6 +685,7 @@ mod tests {
                 "general.artwork_auto_max_pct",
                 "general.artwork_vertical_height_pct",
                 "general.theater_cover_fit",
+                "general.theater_lyrics",
                 "general.theater_controls",
                 "general.theater_window_fullscreen",
             ],

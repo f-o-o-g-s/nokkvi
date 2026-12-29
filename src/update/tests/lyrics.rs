@@ -46,7 +46,7 @@ fn plain_doc(line_count: usize) -> LrcDocument {
     }
 }
 
-fn update_for(song_id: &str, position_ms: u32) -> PlaybackStateUpdate {
+pub(super) fn update_for(song_id: &str, position_ms: u32) -> PlaybackStateUpdate {
     PlaybackStateUpdate {
         position: position_ms / 1000,
         position_ms,
@@ -1920,6 +1920,22 @@ fn looking_up(current: usize) -> crate::test_session::Session {
     app.scrobble.tracked_song_id = Some(format!("s{current}"));
     app.playback.playing = true;
     session
+}
+
+/// A lookup that finds the queue already on another song never ran: it says
+/// nothing, where "none found" would take the lyrics off the screen (and send
+/// Theater Mode's cover back) for a song nobody looked up.
+#[test]
+fn a_lookup_for_a_song_the_queue_has_left_answers_nothing() {
+    let mut session = looking_up(0);
+    let sent = session.run(|app| app.dispatch_lyrics_resolve("s1".to_owned()));
+    assert!(looked_up(&session).is_empty());
+    assert!(
+        !sent
+            .iter()
+            .any(|message| matches!(message, Message::LyricsLoader(_))),
+        "{sent:?}"
+    );
 }
 
 /// The songs the server was asked the lyrics of.

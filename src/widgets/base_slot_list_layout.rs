@@ -437,6 +437,9 @@ pub(crate) enum ArtworkPlaceholder {
     /// [`cover_backdrop`], no glyph: the Cover Art setting's hidden-cover
     /// backdrop, so the over-cover visualizer stands out.
     Backdrop,
+    /// The ship on a plain tile: a playing song with no cover, beside its
+    /// words in Theater Mode's split, where an empty square would look broken.
+    Ship,
 }
 
 /// How an artwork panel sizes itself.
@@ -514,6 +517,7 @@ impl ArtworkPlaceholder {
         let background = match self {
             ArtworkPlaceholder::Backdrop => cover_backdrop(),
             ArtworkPlaceholder::Blank | ArtworkPlaceholder::RadioTower => artwork_outer_bg(),
+            ArtworkPlaceholder::Ship => theme::bg1(),
         };
         let base = container(match self {
             ArtworkPlaceholder::Blank | ArtworkPlaceholder::Backdrop => text("").boxed(),
@@ -526,6 +530,14 @@ impl ArtworkPlaceholder {
                 color: Some(theme::fg2()),
             })
             .boxed(),
+            ArtworkPlaceholder::Ship => {
+                let side = if let Length::Fixed(side) = height {
+                    side * 0.4
+                } else {
+                    96.0
+                };
+                crate::widgets::app_logo::app_logo(side).boxed()
+            }
         })
         .width(width)
         .height(height)
@@ -852,6 +864,72 @@ fn compose_cover_panel<'a, Message: 'a + 'static>(
     } else {
         panel
     }
+}
+
+/// One visualizer mode over a `w` x `h` rect of its own: MilkDrop behind
+/// Theater Mode's split, where the cover is a picture on it.
+pub(crate) fn visualizer_layer<'a, Message: 'a + 'static>(
+    (viz, mode, _): &(
+        crate::widgets::visualizer::Visualizer,
+        crate::widgets::visualizer::VisualizationMode,
+        f32,
+    ),
+    w: f32,
+    h: f32,
+) -> Element<'a, Message> {
+    container(viz.clone().mode(*mode).view::<Message>())
+        .width(Length::Fixed(w))
+        .height(Length::Fixed(h))
+        .boxed()
+}
+
+/// The cover in Theater Mode's split, `size` big, with what plays on it. It
+/// stands off the light behind it by a soft shadow that comes with `lift` (0
+/// to 1). `opacity` fades the picture itself.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the picture's own look plus one argument per optional layer on it"
+)]
+pub(crate) fn split_cover<'a, Message: 'a + 'static>(
+    artwork_handle: Option<&'a iced::widget::image::Handle>,
+    placeholder: ArtworkPlaceholder,
+    fit: ContentFit,
+    size: iced::Size,
+    opacity: f32,
+    lift: f32,
+    day: bool,
+    over_art: Option<&(
+        crate::widgets::visualizer::Visualizer,
+        crate::widgets::visualizer::VisualizationMode,
+        f32,
+    )>,
+    boat: Option<OverCoverBoat<'a>>,
+) -> Element<'a, Message> {
+    let (w, h) = (size.width, size.height);
+    let picture: Element<'a, Message> = match artwork_handle {
+        Some(handle) => iced::widget::image(handle.clone())
+            .content_fit(fit)
+            .width(Length::Fixed(w))
+            .height(Length::Fixed(h))
+            .opacity(opacity)
+            .boxed(),
+        None => placeholder.content(Length::Fixed(w), Length::Fixed(h)),
+    };
+    // Lighter and wider on a light theme, where a tight one reads as a frame.
+    let (dark, reach) = if day { (0.25, 0.09) } else { (0.50, 0.06) };
+    let base = container(picture)
+        .width(Length::Fixed(w))
+        .height(Length::Fixed(h))
+        .style(move |_theme| container::Style {
+            shadow: iced::Shadow {
+                color: iced::Color::from_rgba(0.0, 0.0, 0.0, dark * lift * opacity),
+                offset: iced::Vector::new(0.0, h * 0.015),
+                blur_radius: h * reach,
+            },
+            ..Default::default()
+        })
+        .boxed();
+    compose_cover_panel(base, w, h, over_art, boat, None, None)
 }
 
 /// The wrapper every panel [`single_artwork_panel_inner`] builds sits in

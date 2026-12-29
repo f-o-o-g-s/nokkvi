@@ -643,6 +643,28 @@ pub(crate) fn lyrics_accent() -> Color {
     })
 }
 
+/// `ink` moved away from the background, its hue and as much of its color as
+/// sRGB holds kept, until it stands out there like a headline (10:1): the sung
+/// line beside the cover in Theater Mode, over a light of the same colors.
+pub(crate) fn ink_that_stands_out(ink: Color) -> Color {
+    const FLOOR: f32 = 10.0;
+    const STEP: f32 = 0.02;
+    let ground = bg0_hard();
+    let seed = super::AccentSeed::from_color(ink);
+    let step = if legible_text_on(ground) == Color::WHITE {
+        STEP
+    } else {
+        -STEP
+    };
+    let mut l = seed.lightness;
+    let mut out = ink;
+    while contrast_ratio(out, ground) < FLOOR && (0.12..0.96).contains(&l) {
+        l += step;
+        out = seed.shade(l, seed.chroma);
+    }
+    out
+}
+
 /// Least [`lyric_line_hue`] the active lyric line keeps. Every shipped theme
 /// marks that line by hue, not by lightness: its accent sits at or below the
 /// lightness of the dimmed lines around it. The weakest of the 46 variants is

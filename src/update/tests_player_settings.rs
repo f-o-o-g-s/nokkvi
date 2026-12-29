@@ -308,6 +308,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         artwork_cover: ArtworkCover::HideEverywhere,
         cover_pane_fit: nokkvi_data::types::player_settings::CoverPaneFit::Stretch,
         theater_cover_fit: nokkvi_data::types::player_settings::CoverPaneFit::Crop,
+        theater_lyrics: nokkvi_data::types::player_settings::TheaterLyrics::OnCover,
         cover_extend_edges: !shipped.cover_extend_edges,
         theater_controls: TheaterControls::AlwaysHidden,
         theater_window_fullscreen: !shipped.theater_window_fullscreen,

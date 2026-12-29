@@ -1267,13 +1267,19 @@ impl Nokkvi {
                     // does the sheet of a song that was not playing (a queue
                     // restored at launch resolves its song's sheet while
                     // stopped; parked, it faded over the next cover).
-                    if self.settings.crossfade_enabled
-                        && transport_was_live
-                        && self.lyrics_sheet_on_screen()
-                    {
+                    //
+                    // Theater Mode's split is there to read from: the old words
+                    // go in a moment (`SHEET_OUT_MS`), never seconds of two
+                    // sheets on one another.
+                    let duration_ms = if self.theater_split_open() {
+                        crate::state::SHEET_OUT_MS
+                    } else if self.settings.crossfade_enabled {
+                        self.settings.crossfade_duration_secs.saturating_mul(1000)
+                    } else {
+                        0
+                    };
+                    if duration_ms > 0 && transport_was_live && self.lyrics_sheet_on_screen() {
                         let center = crate::widgets::lyrics_viewport::lyrics_center_pos();
-                        let duration_ms =
-                            self.settings.crossfade_duration_secs.saturating_mul(1000);
                         self.lyrics.park_outgoing(center, duration_ms);
                     }
                     match song_id.as_deref() {
@@ -1292,8 +1298,9 @@ impl Nokkvi {
                     }
                     // Auto keeps the next song's cover plain until its lyrics
                     // are known; a sheet parked to dissolve would surface
-                    // mid-fade once they land.
-                    if !self.lyrics_layer_wanted() {
+                    // mid-fade once they land. Theater Mode's split waits for
+                    // them open, and there the old sheet fades out meanwhile.
+                    if !self.lyrics_layer_wanted() && !self.theater_split_open() {
                         self.lyrics.outgoing = None;
                     }
                 }

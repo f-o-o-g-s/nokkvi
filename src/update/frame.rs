@@ -289,6 +289,7 @@ impl Nokkvi {
             return false;
         }
         self.theater.in_motion(self.theater_chrome_target(now), now)
+            || self.theater_split_in_motion(now)
     }
 
     /// A sheet dissolving out, a synced sheet's glide still easing toward

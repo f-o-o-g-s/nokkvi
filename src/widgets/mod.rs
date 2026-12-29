@@ -65,6 +65,7 @@ pub(crate) mod tall_target;
 pub(crate) mod text_field;
 pub(crate) mod text_measure;
 pub(crate) mod theater_corner;
+pub(crate) mod theater_light;
 pub(crate) mod track_info_strip;
 pub(crate) mod visualizer;
 

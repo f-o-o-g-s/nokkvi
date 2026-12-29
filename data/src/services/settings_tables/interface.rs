@@ -20,8 +20,8 @@ use crate::{
             CollapsedAppearance, CoverCardCorners, CoverCardKeys, CoverCardPosition,
             CoverCardSurface, CoverPaneFit, IconSet, ListRowHeight, ListSpacing, NavDisplayMode,
             NavLayout, OverCoverStyle, PlayerStyle, QueueLayout, ScrollbarVisibility, SeekbarStyle,
-            SlotRowHeight, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
-            TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            SlotRowHeight, StripClickAction, StripSeparator, TheaterControls, TheaterLyrics,
+            ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -872,6 +872,26 @@ define_settings! {
                 read_field: |d| d.theater_cover_fit.as_ref(),
             },
         },
+        TheaterLyricsSetting {
+            key: "general.theater_lyrics",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_theater_lyrics(TheaterLyrics::from_label(&v)),
+            toml_apply: |ts, p| p.theater_lyrics = ts.theater_lyrics,
+            read: |src, out| out.theater_lyrics = src.theater_lyrics,
+            write: |ps, ts| ts.theater_lyrics = ps.theater_lyrics,
+            ui_meta: {
+                label: "Theater Lyrics",
+                category: "Theater",
+                subtitle: Some(
+                    "Where Theater Mode puts a song's lyrics · Beside the Cover moves the cover \
+                     to the left and the words to the right, over a slow light in the cover's \
+                     colors · On the Cover keeps the cover on the whole screen with the words \
+                     on it · also in Theater Mode's right-click menu",
+                ),
+                options: TheaterLyrics::LABELS,
+                read_field: |d| d.theater_lyrics.as_ref(),
+            },
+        },
         TheaterControlsSetting {
             key: "general.theater_controls",
             value_type: Enum,
@@ -1192,6 +1212,7 @@ mod tests {
             artwork_cover: "Show".into(),
             cover_pane_fit: "Native".into(),
             theater_cover_fit: "Native".into(),
+            theater_lyrics: "Beside the Cover".into(),
             cover_extend_edges: true,
             theater_controls: "Auto-hide".into(),
             theater_window_fullscreen: false,
@@ -1206,10 +1227,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_seven_rows() {
+    fn build_interface_tab_settings_items_emits_forty_eight_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 47);
+        assert_eq!(entries.len(), 48);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1443,6 +1464,7 @@ mod tests {
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
         assert!(keys.contains(&"general.cover_pane_fit"));
         assert!(keys.contains(&"general.theater_cover_fit"));
+        assert!(keys.contains(&"general.theater_lyrics"));
         assert!(keys.contains(&"general.cover_extend_edges"));
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
@@ -1459,7 +1481,7 @@ mod tests {
         assert!(keys.contains(&"general.ui_scale"));
         assert!(keys.contains(&"general.list_row_height"));
         assert!(keys.contains(&"general.list_spacing"));
-        assert_eq!(keys.len(), 59);
+        assert_eq!(keys.len(), 60);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

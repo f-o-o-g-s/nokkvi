@@ -256,7 +256,7 @@ impl Nokkvi {
                 PaneForm::ShortWide => CardShape::LowStrip,
                 PaneForm::Beside => CardShape::beside_in(size),
             },
-            Some(CardRoom::Cover(_)) | None => CardShape::Wide,
+            Some(CardRoom::Cover(_) | CardRoom::PlainCover(_)) | None => CardShape::Wide,
         }
     }
 

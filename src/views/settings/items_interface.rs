@@ -292,6 +292,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             icon: THEATER,
         },
         macro_rows.take("general.theater_cover_fit"),
+        macro_rows.take("general.theater_lyrics"),
         macro_rows.take("general.theater_controls"),
         macro_rows.take("general.theater_window_fullscreen"),
     ];

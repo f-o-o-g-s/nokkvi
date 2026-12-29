@@ -65,6 +65,9 @@ pub enum PaneSetting {
     /// is no pane's: it lists the fit and, at Native Shape, Extend Cover
     /// Edges.
     TheaterCoverFit,
+    /// Where Theater Mode puts a song's lyrics: beside the cover or on it. On
+    /// Theater Mode's own menu.
+    TheaterLyrics,
     /// Whether a cover at Native Shape has its edges stretched across the
     /// backdrop beside it: one setting for the cover panes and Theater
     /// Mode, listed after a fit while that fit is Native (Crop and Stretch
@@ -161,6 +164,7 @@ impl PaneSetting {
         match self {
             Self::CoverFit => Some("general.cover_pane_fit"),
             Self::TheaterCoverFit => Some("general.theater_cover_fit"),
+            Self::TheaterLyrics => Some("general.theater_lyrics"),
             Self::CoverExtendEdges => Some("general.cover_extend_edges"),
             Self::LyricsAlignment => Some("general.lyrics_alignment"),
             Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
@@ -207,6 +211,7 @@ impl PaneSetting {
             Self::CoverFit => Some(Self::CoverExtendEdges),
             // Nothing the menu hides depends on these.
             Self::TheaterCoverFit
+            | Self::TheaterLyrics
             | Self::CoverExtendEdges
             | Self::LyricsAlignment
             | Self::LyricsWordHighlight
@@ -500,6 +505,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         // Every other setting has a Settings row (`settings_key`).
         PaneSetting::CoverFit
         | PaneSetting::TheaterCoverFit
+        | PaneSetting::TheaterLyrics
         | PaneSetting::CoverExtendEdges
         | PaneSetting::LyricsAlignment
         | PaneSetting::LyricsWordHighlight
@@ -591,6 +597,15 @@ pub(crate) fn bar_over_cover_auto_hide_rows<M>(
 }
 
 impl Nokkvi {
+    /// Theater Mode's Theater Lyrics rows; none with lyrics off or under a
+    /// station, which have no words to place.
+    pub(crate) fn theater_lyrics_rows(&self) -> Vec<PanelMenuEntry<Message>> {
+        if !self.settings.lyrics_mode.is_active() || !self.active_playback.is_queue() {
+            return Vec::new();
+        }
+        self.pane_choice_rows(None, PaneSetting::TheaterLyrics)
+    }
+
     /// Theater Mode's Extend Cover Edges row, after its own fit while that
     /// is Native: Theater Mode is no pane, so its menu builds its settings
     /// by hand (`playing_panel_menu`). Empty at Crop or Stretch.
@@ -979,6 +994,7 @@ impl Nokkvi {
         match setting {
             PaneSetting::CoverFit => Choice(crate::theme::cover_pane_fit().as_label()),
             PaneSetting::TheaterCoverFit => Choice(crate::theme::theater_cover_fit().as_label()),
+            PaneSetting::TheaterLyrics => Choice(self.settings.theater_lyrics.as_label()),
             PaneSetting::CoverExtendEdges => Toggle(crate::theme::cover_extend_edges()),
             PaneSetting::LyricsAlignment => Choice(self.settings.lyrics_alignment.as_label()),
             PaneSetting::LyricsWordHighlight => {

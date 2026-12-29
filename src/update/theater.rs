@@ -90,6 +90,7 @@ pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
     if !app.theater.active {
         return;
     }
+    app.step_theater_split(now);
     let target = app.theater_chrome_target(now);
     app.theater.steer(target, now);
     if !target {
@@ -308,6 +309,8 @@ impl Nokkvi {
             from: 0.0,
         };
 
+        self.snap_theater_split(now);
+
         self.open_menu = None;
         // The nav bar it would highlight is hidden.
         self.nav_focus = None;
@@ -416,6 +419,7 @@ impl Nokkvi {
             return false;
         }
         self.theater.active = false;
+        self.theater.split = crate::state::TheaterSplit::default();
         // The bar unmounts, so its `on_exit` may never fire.
         self.theater.bar_hovered = false;
         self.theater.corner_hovered = false;
@@ -541,8 +545,16 @@ impl Nokkvi {
             PlayingSurface::Artwork => !self.lyrics_yields(LyricsHost::Artwork),
             PlayingSurface::Visualizer => false,
         };
+        // A window that splits shows words beside the cover only, so the cover
+        // stays clear while they are looked up, and gets the no-match note
+        // once there are none.
+        let beside = surface == PlayingSurface::Theater
+            && self.theater_split_places().is_some()
+            && self.sheet_state() != Some(super::theater_split::SheetState::Missing);
         // Transport-gated and queue-only already (`None` for radio).
-        hosts.then(|| self.queue_lyrics_panel_data()).flatten()
+        (hosts && !beside)
+            .then(|| self.queue_lyrics_panel_data())
+            .flatten()
     }
 
     /// The picture `surface` shows under its layers. `None` means the
@@ -581,6 +593,17 @@ impl Nokkvi {
             &self.artwork.large_artwork.snapshot,
             &self.artwork.album_art.snapshot,
             blurred,
+            self.current_queue_song_cover_key(),
+        )
+    }
+
+    /// The playing song's cover as it is, never frosted: beside its words
+    /// nothing lies on it.
+    pub(crate) fn sharp_playing_cover(&self) -> Option<&Handle> {
+        theater_cover(
+            &self.artwork.large_artwork.snapshot,
+            &self.artwork.album_art.snapshot,
+            None,
             self.current_queue_song_cover_key(),
         )
     }

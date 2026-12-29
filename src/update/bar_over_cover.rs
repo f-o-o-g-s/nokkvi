@@ -173,7 +173,7 @@ impl CardSite {
     /// the card of a pane as big.
     pub(crate) fn room(self) -> CardRoom {
         match self {
-            Self::Theater(card) => CardRoom::Cover(card.area.size()),
+            Self::Theater(card) => card.room,
             Self::Cover(place) => CardRoom::Cover(place.area.size()),
             Self::Pane(card) | Self::Dock(card) => {
                 crate::widgets::cover_card::in_pane(card.size()).0

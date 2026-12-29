@@ -29,6 +29,8 @@ pub struct TheaterState {
     pub window_focused: bool,
     /// Where the chrome is going, since when, and from what offset it left.
     pub chrome: ChromeMotion,
+    /// The cover on the left and the words on the right.
+    pub split: super::TheaterSplit,
     /// The window's mode before Theater Fills the Screen went fullscreen;
     /// restored (and consumed) on exit.
     pub prior_window_mode: Option<iced::window::Mode>,
@@ -51,6 +53,7 @@ impl Default for TheaterState {
                 since: Instant::now(),
                 from: 0.0,
             },
+            split: super::TheaterSplit::default(),
             prior_window_mode: None,
             restore_sent: None,
         }

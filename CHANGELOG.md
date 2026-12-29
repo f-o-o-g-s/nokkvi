@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- In Theater Mode, a song's lyrics now stand beside its cover, over a slow light in the cover's colors. MilkDrop fills the window behind both.
+- Theater Lyrics, in Settings and on Theater Mode's right-click menu, puts the lyrics back on the cover.
+
 ### Changed
 
 ### Fixed

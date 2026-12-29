@@ -18,3 +18,17 @@ define_labeled_enum! {
         AlwaysHidden { label: "Always hidden", wire: "always_hidden" },
     }
 }
+
+define_labeled_enum! {
+    /// Where Theater Mode puts a song's lyrics.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TheaterLyrics {
+        /// The cover on the left, the words on the right, over a moving
+        /// light in the cover's colors.
+        #[default]
+        BesideCover { label: "Beside the Cover", wire: "beside_cover" },
+        /// On the cover, which keeps the whole window.
+        OnCover { label: "On the Cover", wire: "on_cover" },
+    }
+}

@@ -16,7 +16,8 @@ use crate::{
             LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
             RatingReminderTrigger, RoundedMode, SkipLowRated, SlotRowHeight,
             SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            TheaterControls, TrackArtwork, TrackInfoDisplay, VolumeNormalizationMode,
+            TheaterControls, TheaterLyrics, TrackArtwork, TrackInfoDisplay,
+            VolumeNormalizationMode,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -1351,6 +1352,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_theater_lyrics(&mut self, lyrics: TheaterLyrics) -> Result<()> {
+        self.settings.player.theater_lyrics = lyrics;
+        self.save()
+    }
+
     pub fn set_cover_extend_edges(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.cover_extend_edges = enabled;
         self.save()
@@ -2460,6 +2466,7 @@ mod sentinel_roundtrip_tests {
             artwork_cover: ArtworkCover::HideEverywhere,             // default Show
             cover_pane_fit: CoverPaneFit::Stretch,                   // default Native
             theater_cover_fit: CoverPaneFit::Crop,                   // default Native
+            theater_lyrics: TheaterLyrics::OnCover,                  // default BesideCover
             cover_extend_edges: false,                               // default true
             theater_controls: TheaterControls::AlwaysHidden,         // default AutoHide
             theater_window_fullscreen: true,                         // default false

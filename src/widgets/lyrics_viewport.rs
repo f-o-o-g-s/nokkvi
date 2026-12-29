@@ -58,6 +58,18 @@ const H_PAD: f32 = 18.0;
 const LYRICS_REFERENCE_SIDE: f32 = 540.0;
 /// The largest panel-fit scale (a 1440p Queue cover, a 4K theater window).
 const LYRICS_MAX_SCALE: f32 = 2.5;
+/// The width of a column ([`SheetFit::Column`]) whose lyrics draw at the base
+/// size, and the least they draw at in a narrower one. At a text size of 150%
+/// a line then holds some 40 characters of a monospaced font.
+const LYRICS_REFERENCE_COLUMN: f32 = 580.0;
+const COLUMN_MIN_SCALE: f32 = 0.7;
+/// How dark the clearing behind the words is over MilkDrop.
+const CLEARING_ALPHA: f32 = 0.45;
+/// How far from the window's top and bottom edge a column's lines fade out, as
+/// a share of its height.
+const EDGE_FADE: f32 = 0.12;
+/// Halvings of the width a wrapped line is balanced in: to a hundredth of it.
+const BALANCE_STEPS: usize = 6;
 /// Max wrapped rows a slot reserves at 100% text; longer lines clip (honest
 /// trade — the corpus p95 line is 54 chars, well inside 2 rows at typical
 /// panel widths). A bigger Lyrics: Text Size wraps the same line to more
@@ -301,6 +313,53 @@ pub(crate) struct LyricsPanelData<'a> {
     pub text_size: f32,
     /// How far the lines around the current one fade (Lyrics: Other Lines).
     pub other_lines: LyricsOtherLines,
+    /// The current line's ink; `None` for the theme's (`lyrics_accent`).
+    pub accent: Option<Color>,
+    /// What the sheet is fitted to.
+    pub fit: SheetFit,
+    /// The whole sheet's opacity, as it comes and goes with Theater Mode's
+    /// split.
+    pub opacity: f32,
+    /// How far the current sheet's own lines have come in, 0 to 1, whatever a
+    /// dissolving one does under them.
+    pub arrival: f32,
+}
+
+/// What a sheet's text grows with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SheetFit {
+    /// The shorter side of the cover it lies on ([`panel_fit_scale`]). Every
+    /// line takes the height of the tallest one.
+    #[default]
+    Panel,
+    /// The width of a column of its own beside the cover, in Theater Mode's
+    /// split: a line there is as long as the column lets it be, whatever the
+    /// window's height. Each line takes its own height, or the one line that
+    /// wraps would spread every other one, and the sheet fades out toward the
+    /// window's top and bottom edge.
+    Column,
+}
+
+impl LyricsPanelData<'_> {
+    /// The scale every lyric dimension takes in `bounds`.
+    fn text_scale(&self, bounds: Size) -> f32 {
+        match self.fit {
+            SheetFit::Panel => lyric_text_scale(bounds.width, bounds.height, self.text_size),
+            SheetFit::Column => {
+                (bounds.width / LYRICS_REFERENCE_COLUMN).clamp(COLUMN_MIN_SCALE, LYRICS_MAX_SCALE)
+                    * text_size_multiplier(self.text_size)
+            }
+        }
+    }
+
+    /// What is kept free between the text and the panel's sides: a column of
+    /// its own has the window's margins around it.
+    fn h_pad(&self, text_scale: f32) -> f32 {
+        match self.fit {
+            SheetFit::Panel => H_PAD * text_scale,
+            SheetFit::Column => 0.0,
+        }
+    }
 }
 
 /// The lyric text scale for a panel of `width` × `height`: 1.0 up to a
@@ -364,12 +423,12 @@ struct State {
     paragraphs: Vec<Plain<<iced::Renderer as TextRenderer>::Paragraph>>,
     /// The doc, width, scale and alignment the cache was shaped for.
     cache_key: ShapeKey,
-    /// Uniform slot height for this document (max wrapped rows, clamped).
-    slot_height: f32,
+    /// Where this document's lines sit.
+    slots: Slots,
     /// Second cache for the dissolving outgoing sheet (empty when idle).
     out_paragraphs: Vec<Plain<<iced::Renderer as TextRenderer>::Paragraph>>,
     out_cache_key: ShapeKey,
-    out_slot_height: f32,
+    out_slots: Slots,
     /// The active line's measured words for the word-level highlight; `None`
     /// while the highlight is off or the active line has no word timing.
     active_words: Option<ActiveWordLayout>,
@@ -386,7 +445,7 @@ struct State {
 /// text scale can come from two sizes on two panel heights). The alignment
 /// is part of it because a wrapped line's rows take it inside the paragraph.
 /// Every input is fixed between frames, so a steady panel never reshapes.
-type ShapeKey = (u64, u32, u32, usize, LyricsAlignment);
+type ShapeKey = (u64, u32, u32, usize, LyricsAlignment, SheetFit);
 
 /// The shaping key for a doc of `doc_hash` shaped at `text_width` and
 /// `text_scale` with slots of at most `row_cap` rows (pure).
@@ -396,6 +455,7 @@ fn shape_key(
     text_scale: f32,
     row_cap: usize,
     align: LyricsAlignment,
+    fit: SheetFit,
 ) -> ShapeKey {
     (
         doc_hash,
@@ -403,7 +463,51 @@ fn shape_key(
         (text_scale * 100.0).round() as u32,
         row_cap,
         align,
+        fit,
     )
+}
+
+/// Where a shaped sheet's lines sit: each one's height and its middle, from
+/// the first line's, in pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Slots {
+    heights: Vec<f32>,
+    middles: Vec<f32>,
+}
+
+impl Slots {
+    /// Lines stacked at these `heights`.
+    fn stacked(heights: Vec<f32>) -> Self {
+        let mut middles = Vec::with_capacity(heights.len());
+        let mut top = -heights.first().map_or(0.0, |first| first / 2.0);
+        for height in &heights {
+            middles.push(top + height / 2.0);
+            top += height;
+        }
+        Self { heights, middles }
+    }
+
+    /// The middle at `position` in line numbers, a fraction between the two
+    /// lines around it, so the column glides from line to line whatever their
+    /// heights.
+    fn middle_at(&self, position: f32) -> f32 {
+        let line = position.max(0.0).floor() as usize;
+        let Some(&here) = self.middles.get(line) else {
+            return self.middles.last().copied().unwrap_or(0.0);
+        };
+        let next = self.middles.get(line + 1).copied().unwrap_or(here);
+        here + (next - here) * (position.max(0.0) - line as f32)
+    }
+
+    /// The mean height, which the wheel counts a line as. 0 for a sheet not
+    /// shaped yet.
+    fn pitch(&self) -> f32 {
+        if self.heights.is_empty() {
+            0.0
+        } else {
+            self.heights.iter().sum::<f32>() / self.heights.len() as f32
+        }
+    }
 }
 
 /// The uniform slot height of a doc whose tallest line wraps to `rows` rows
@@ -693,9 +797,9 @@ fn accent_fills(
     fills
 }
 
-/// Shape a doc's lines at `text_width`, returning the paragraphs plus the
-/// per-document uniform slot height (max wrapped rows, clamped — constant
-/// within the doc so the scroll math stays exact: index × slot_height).
+/// Shape a doc's lines at `text_width`, returning the paragraphs plus where
+/// they sit: on a cover all at one height (max wrapped rows, clamped), in a
+/// column of their own each at its own, a blank line at half a row.
 fn shape_lines(
     lines: &[LrcLine],
     text_width: f32,
@@ -703,10 +807,14 @@ fn shape_lines(
     text_scale: f32,
     row_cap: usize,
     align: LyricsAlignment,
-) -> (Vec<Plain<<iced::Renderer as TextRenderer>::Paragraph>>, f32) {
+    fit: SheetFit,
+) -> (
+    Vec<Plain<<iced::Renderer as TextRenderer>::Paragraph>>,
+    Slots,
+) {
     let line_height = LINE_HEIGHT * text_scale;
     let mut paragraphs = Vec::with_capacity(lines.len());
-    let mut max_rows = 1usize;
+    let mut rows_of = Vec::with_capacity(lines.len());
     for line in lines {
         let text = Text {
             content: line.text.as_str(),
@@ -723,13 +831,54 @@ fn shape_lines(
         };
         let mut paragraph = Plain::default();
         paragraph.update(text);
-        let rows = (paragraph.min_bounds().height / line_height)
-            .round()
-            .max(1.0) as usize;
-        max_rows = max_rows.max(rows.min(row_cap));
+        let rows_in = |paragraph: &Plain<_>| {
+            (paragraph.min_bounds().height / line_height)
+                .round()
+                .max(1.0) as usize
+        };
+        let rows = rows_in(&paragraph);
+        // A column wraps a line into rows of about one length, not a full one
+        // and a word left over: the narrowest width that takes no row more.
+        if fit == SheetFit::Column && rows > 1 {
+            let (mut short, mut long) = (text_width / rows as f32, text_width);
+            for _ in 0..BALANCE_STEPS {
+                let width = f32::midpoint(short, long);
+                paragraph.update(Text {
+                    bounds: Size::new(width, f32::INFINITY),
+                    ..text
+                });
+                if rows_in(&paragraph) > rows {
+                    short = width;
+                } else {
+                    long = width;
+                }
+            }
+            paragraph.update(Text {
+                bounds: Size::new(long, f32::INFINITY),
+                ..text
+            });
+        }
+        rows_of.push(rows.min(row_cap));
         paragraphs.push(paragraph);
     }
-    (paragraphs, slot_height(max_rows, text_scale))
+    let heights = match fit {
+        SheetFit::Panel => {
+            let tallest = rows_of.iter().copied().max().unwrap_or(1);
+            vec![slot_height(tallest, text_scale); lines.len()]
+        }
+        SheetFit::Column => lines
+            .iter()
+            .zip(rows_of)
+            .map(|(line, rows)| {
+                if line.text.trim().is_empty() {
+                    line_height / 2.0
+                } else {
+                    slot_height(rows, text_scale)
+                }
+            })
+            .collect(),
+    };
+    (paragraphs, Slots::stacked(heights))
 }
 
 /// Fill a paragraph with its glyph halo: the dual offset-ring in `bg0_hard`
@@ -795,7 +944,7 @@ fn falloff_at(distance: f32, steps: FalloffSteps) -> f32 {
     }
 }
 
-/// Draw one lyric column (paragraphs at a uniform slot height) centered on
+/// Draw one lyric column (paragraphs at their `slots`) centered on
 /// `center_pos`, with the continuous alpha falloff scaled by `alpha_factor`
 /// (the dissolve cross-blend: outgoing fades out as incoming fades in).
 ///
@@ -803,6 +952,9 @@ fn falloff_at(distance: f32, steps: FalloffSteps) -> f32 {
 /// a plain one holds a flat full-brightness band `PLAIN_BAND_LINES` wide either
 /// side of the center before the same curve takes over — no line of an untimed
 /// sheet is current, so none may look it.
+///
+/// Within `fade` of the panel's top and bottom edge the lines fade out (0 for
+/// a panel whose edges cut them).
 #[expect(
     clippy::too_many_arguments,
     reason = "the per-frame draw helper; its one caller passes that frame's layout and colors"
@@ -811,7 +963,7 @@ fn draw_column(
     renderer: &mut iced::Renderer,
     paragraphs: &[Plain<<iced::Renderer as TextRenderer>::Paragraph>],
     bounds: Rectangle,
-    slot_h: f32,
+    slots: &Slots,
     center_pos: f32,
     alpha_factor: f32,
     active_index: Option<usize>,
@@ -820,13 +972,18 @@ fn draw_column(
     base: Color,
     text_scale: f32,
     align: LyricsAlignment,
+    h_pad: f32,
+    fade: f32,
     steps: FalloffSteps,
     words: Option<&WordHighlightFrame<'_>>,
 ) {
     let center_y = bounds.y + bounds.height / 2.0;
-    for (i, paragraph) in paragraphs.iter().enumerate() {
+    let middle = slots.middle_at(center_pos);
+    let placed = slots.heights.iter().zip(&slots.middles);
+    for (i, (paragraph, (&slot_h, &at))) in paragraphs.iter().zip(placed).enumerate() {
         let offset_slots = i as f32 - center_pos;
-        let slot_top = center_y - slot_h / 2.0 + offset_slots * slot_h;
+        let slot_mid = center_y + at - middle;
+        let slot_top = slot_mid - slot_h / 2.0;
 
         // Cull slots fully outside the panel.
         if slot_top + slot_h < bounds.y || slot_top > bounds.y + bounds.height {
@@ -839,7 +996,14 @@ fn draw_column(
         } else {
             falloff_at((distance - PLAIN_BAND_LINES).max(0.0), steps)
         };
-        let alpha = falloff * alpha_factor.clamp(0.0, 1.0);
+        let edge = (slot_mid - bounds.y).min(bounds.y + bounds.height - slot_mid);
+        let edge = if fade > 0.0 {
+            // Gone a little before the edge would cut it.
+            ((edge - fade * 0.2) / fade).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let alpha = falloff * edge * alpha_factor.clamp(0.0, 1.0);
         // The active line's accent fades in as the center arrives.
         let arrive = (1.0 - distance).clamp(0.0, 1.0);
         // With word timing the active line keeps its base ink and the accent
@@ -868,12 +1032,7 @@ fn draw_column(
             continue;
         };
         let pos = iced::Point::new(
-            line_x(
-                bounds,
-                H_PAD * text_scale,
-                paragraph.min_bounds().width,
-                align,
-            ),
+            line_x(bounds, h_pad, paragraph.min_bounds().width, align),
             slot_top + SLOT_PAD * text_scale,
         );
         renderer.with_translation(Vector::new(0.0, 0.0), |renderer| {
@@ -1010,8 +1169,8 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
 
         // (Re-)shape the paragraphs when the doc, the panel width, the text
         // size or the alignment changes.
-        let text_scale = lyric_text_scale(bounds.width, bounds.height, self.data.text_size);
-        let text_width = (bounds.width - 2.0 * H_PAD * text_scale).max(1.0);
+        let text_scale = self.data.text_scale(bounds);
+        let text_width = (bounds.width - 2.0 * self.data.h_pad(text_scale)).max(1.0);
         let scale = renderer.hint_factor();
         let align = self.data.align;
         let row_cap = slot_row_cap(self.data.text_size);
@@ -1021,19 +1180,21 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
             text_scale,
             row_cap,
             align,
+            self.data.fit,
         );
         if state.cache_key != key {
             state.cache_key = key;
-            let (paragraphs, slot_height) = shape_lines(
+            let (paragraphs, slots) = shape_lines(
                 self.data.lines,
                 text_width,
                 scale,
                 text_scale,
                 row_cap,
                 align,
+                self.data.fit,
             );
             state.paragraphs = paragraphs;
-            state.slot_height = slot_height;
+            state.slots = slots;
         }
 
         // Measure the active line's words for the word-level highlight, again
@@ -1095,19 +1256,21 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                 text_scale,
                 row_cap,
                 align,
+                self.data.fit,
             );
             if state.out_cache_key != out_key {
                 state.out_cache_key = out_key;
-                let (paragraphs, slot_height) = shape_lines(
+                let (paragraphs, slots) = shape_lines(
                     dissolve.lines,
                     text_width,
                     scale,
                     text_scale,
                     row_cap,
                     align,
+                    self.data.fit,
                 );
                 state.out_paragraphs = paragraphs;
-                state.out_slot_height = slot_height;
+                state.out_slots = slots;
             }
         } else if !state.out_paragraphs.is_empty() {
             state.out_paragraphs = Vec::new();
@@ -1129,9 +1292,12 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let text_scale = lyric_text_scale(bounds.width, bounds.height, self.data.text_size);
-        let h_pad = H_PAD * text_scale;
-        let line_height = LINE_HEIGHT * text_scale;
+        let text_scale = self.data.text_scale(bounds.size());
+        let h_pad = self.data.h_pad(text_scale);
+        let fade = match self.data.fit {
+            SheetFit::Panel => 0.0,
+            SheetFit::Column => bounds.height * EDGE_FADE,
+        };
 
         // Empty state — but NOT during a cold-path dissolve, where the
         // previous sheet must keep fading below while the resolve runs.
@@ -1156,7 +1322,6 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
             return;
         }
 
-        let slot_h = drawn_slot_height(state.slot_height, text_scale);
         // The column's center in slot-index space, published by the frame tick
         // and clamped to THIS doc so a stale value from a previous one (a long
         // plain sheet before a short synced one) can't fling the column.
@@ -1174,11 +1339,14 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         // Contrast-assured against the glyph halo's `bg0_hard` surface — the
         // raw `accent_bright` is under-floor on some light themes — and apart
         // from `base` by hue: a grey cover accent leaves the theme's here.
-        let accent = theme::lyrics_accent();
+        let accent = self.data.accent.unwrap_or_else(theme::lyrics_accent);
         let base = theme::fg0();
         // Cross-blend: while the previous sheet dissolves out, the incoming
         // one fades in against it (crossfade-coupled transition).
-        let incoming_factor = self.data.dissolve.map_or(1.0, |d| d.progress);
+        let opacity = self.data.opacity.clamp(0.0, 1.0);
+        let incoming_factor = self.data.dissolve.map_or(1.0, |d| d.progress)
+            * opacity
+            * self.data.arrival.clamp(0.0, 1.0);
         let steps = falloff_steps(self.data.other_lines);
 
         // The word-level highlight over the active line, from the lyric clock.
@@ -1207,15 +1375,17 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                     renderer,
                     &state.out_paragraphs,
                     bounds,
-                    state.out_slot_height.max(line_height),
+                    &state.out_slots,
                     dissolve.center.clamp(0.0, out_max),
-                    1.0 - dissolve.progress,
+                    (1.0 - dissolve.progress) * opacity,
                     None,
                     dissolve.synced,
                     accent,
                     base,
                     text_scale,
                     self.data.align,
+                    h_pad,
+                    fade,
                     steps,
                     None,
                 );
@@ -1224,7 +1394,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                 renderer,
                 &state.paragraphs,
                 bounds,
-                slot_h,
+                &state.slots,
                 center_pos,
                 incoming_factor,
                 // `None` for a plain sheet, which never accents a line
@@ -1235,6 +1405,8 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                 base,
                 text_scale,
                 self.data.align,
+                h_pad,
+                fade,
                 steps,
                 word_frame.as_ref(),
             );
@@ -1269,12 +1441,9 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         // Publish the DELTA, never an absolute: two notches arriving between
         // renders would both read the same constructor-captured base and one
         // would be silently lost (the rule `volume_slider` spells out).
-        let text_scale = lyric_text_scale(
-            layout.bounds().width,
-            layout.bounds().height,
-            self.data.text_size,
-        );
-        let slot_h = drawn_slot_height(tree.state.downcast_ref::<State>().slot_height, text_scale);
+        let text_scale = self.data.text_scale(layout.bounds().size());
+        let slot_h =
+            drawn_slot_height(tree.state.downcast_ref::<State>().slots.pitch(), text_scale);
         let lines = wheel_lines(*delta, slot_h);
         // A purely horizontal scroll (shift-wheel, a sideways swipe) converts
         // to zero lines and moves nothing, so it is left for whatever else
@@ -1318,6 +1487,36 @@ pub(crate) fn lyrics_scrim<'a, Message: 'a>(width: f32, height: f32) -> Element<
         .height(Length::Fixed(height))
         .style(|_theme| container::Style {
             background: Some(scrim_gradient().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// A soft dark clearing behind the words' column (`words`, in a window `width`
+/// wide), over a MilkDrop preset that fills the window behind them: the far
+/// lines sink into a bright one. Nothing over the cover's side.
+pub(crate) fn words_clearing<'a, Message: 'a>(
+    words: Rectangle,
+    width: f32,
+) -> Element<'a, Message> {
+    use iced::widget::container;
+
+    let at = |x: f32| (x / width.max(1.0)).clamp(0.0, 1.0);
+    let clear = |a: f32| Color {
+        a,
+        ..theme::bg0_hard()
+    };
+    let (left, right) = (words.x, words.x + words.width);
+    let gradient = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
+        .add_stop(at(left - words.width * 0.12), clear(0.0))
+        .add_stop(at(left + words.width * 0.18), clear(CLEARING_ALPHA))
+        .add_stop(at(right - words.width * 0.12), clear(CLEARING_ALPHA))
+        .add_stop(1.0, clear(CLEARING_ALPHA * 0.3));
+    container(iced::widget::Space::new())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme| container::Style {
+            background: Some(iced::Gradient::Linear(gradient).into()),
             ..Default::default()
         })
         .boxed()
@@ -1508,8 +1707,22 @@ mod tests {
         assert_eq!(a, b);
         let width = w - 2.0 * H_PAD * a;
         assert_ne!(
-            shape_key(7, width, a, slot_row_cap(2.0), LyricsAlignment::Center),
-            shape_key(7, width, b, slot_row_cap(1.0), LyricsAlignment::Center),
+            shape_key(
+                7,
+                width,
+                a,
+                slot_row_cap(2.0),
+                LyricsAlignment::Center,
+                SheetFit::Panel
+            ),
+            shape_key(
+                7,
+                width,
+                b,
+                slot_row_cap(1.0),
+                LyricsAlignment::Center,
+                SheetFit::Panel
+            ),
         );
     }
 
@@ -1523,6 +1736,7 @@ mod tests {
                 scale,
                 slot_row_cap(size),
                 LyricsAlignment::Center,
+                SheetFit::Panel,
             )
         };
         // The same inputs give the same key, so frames on a steady panel
@@ -1781,14 +1995,15 @@ mod tests {
             words: vec![],
         });
         let align = LyricsAlignment::Center;
-        let (paragraphs, slot_h) = shape_lines(&lines, 200.0, None, 1.0, 1, align);
+        let (paragraphs, slots) = shape_lines(&lines, 200.0, None, 1.0, 1, align, SheetFit::Panel);
+        let slot_h = slots.pitch();
         let bounds = Rectangle::with_size(Size::new(200.0, 3.0 * slot_h));
         renderer.reset(bounds);
         draw_column(
             &mut renderer,
             &paragraphs,
             bounds,
-            slot_h,
+            &slots,
             1.0,
             1.0,
             Some(1),
@@ -1797,6 +2012,8 @@ mod tests {
             Color::from_rgb(0.0, 0.0, 1.0),
             1.0,
             align,
+            0.0,
+            0.0,
             falloff_steps(LyricsOtherLines::Normal),
             None,
         );
@@ -1808,6 +2025,68 @@ mod tests {
             .map(|line| line.chunks(4).any(|px| px[0] > 200 && px[2] < 50))
             .collect();
         assert_eq!(accented, [false, true, false]);
+    }
+
+    /// On a cover every line takes the tallest one's height; in a column of its
+    /// own a wrapped line keeps its extra rows to itself, a blank one takes
+    /// half a row, and the glide runs from middle to middle.
+    #[test]
+    fn a_wrapped_line_spreads_its_neighbours_only_on_a_cover() {
+        let lines = [
+            "short",
+            "a line long enough to wrap onto a second row",
+            "",
+            "short",
+        ]
+        .map(|text| LrcLine {
+            time_ms: 0,
+            text: text.into(),
+            words: vec![],
+        });
+        let slots = |fit| shape_lines(&lines, 250.0, None, 1.0, 4, LyricsAlignment::Center, fit).1;
+        let (one, two) = (slot_height(1, 1.0), slot_height(2, 1.0));
+        assert_eq!(slots(SheetFit::Panel).heights, [two; 4]);
+        let column = slots(SheetFit::Column);
+        assert_eq!(column.heights, [one, two, LINE_HEIGHT / 2.0, one]);
+        assert_eq!(column.middles[0], 0.0);
+        assert_eq!(column.middles[1], (one + two) / 2.0);
+        assert_eq!(column.middle_at(0.5), (one + two) / 4.0);
+        assert_eq!(column.middle_at(9.0), column.middles[3], "past the end");
+    }
+
+    /// A line that wraps in a column breaks near its middle, not one word from
+    /// its end, and takes no row more for it.
+    #[test]
+    fn a_wrapped_line_in_a_column_leaves_no_word_alone() {
+        let line = LrcLine {
+            time_ms: 0,
+            text: "we will make you forget it all with the taste of it".into(),
+            words: vec![],
+        };
+        let center = LyricsAlignment::Center;
+        let shape = |width, fit| {
+            let (paragraphs, slots) = shape_lines(
+                std::slice::from_ref(&line),
+                width,
+                None,
+                1.0,
+                4,
+                center,
+                fit,
+            );
+            (paragraphs[0].min_bounds().width, slots.heights[0])
+        };
+        let (whole, _) = shape(f32::INFINITY, SheetFit::Panel);
+        // Room for all but the last word.
+        let width = whole * 0.97;
+        let (cover, two_rows) = shape(width, SheetFit::Panel);
+        let (column, height) = shape(width, SheetFit::Column);
+        assert_eq!(height, two_rows);
+        assert!(cover > whole * 0.8, "one long row on a cover: {cover}");
+        assert!(
+            column < whole * 0.65,
+            "two of a length: {column} of {whole}"
+        );
     }
 
     #[test]

@@ -49,7 +49,10 @@ impl Nokkvi {
     pub(crate) fn dynamic_accent_tick(&mut self) -> Task<Message> {
         self.theme_edit_tick();
         let follow = self.cover_follow();
-        if !follow.any() {
+        // Theater Mode's split takes its light from the cover whatever the two
+        // settings say; with both off the theme keeps its own colors
+        // (`theme::set_cover_colors`).
+        if !follow.any() && !self.theater_split_shows(std::time::Instant::now()) {
             self.dynamic_accent_release();
             return Task::none();
         }
