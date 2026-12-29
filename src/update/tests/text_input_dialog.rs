@@ -285,6 +285,10 @@ async fn a_dialog_takes_the_keyboard_from_the_search_behind_it() {
     let cases = [
         (row(PlaylistContextEntry::Rename), Some(DIALOG_INPUT_ID)),
         (add, Some(DIALOG_INPUT_ID)),
+        (
+            Message::PlaylistsFetchedForDialog(vec![("pl1".to_owned(), "Diary".to_owned())]),
+            Some(DIALOG_INPUT_ID),
+        ),
         (station, Some(DIALOG_INPUT_ID)),
         (
             Message::Layout(crate::app_message::LayoutMessage::SaveAs),
