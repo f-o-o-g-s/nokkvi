@@ -13,8 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Seeking back in the last second of an AAC or ALAC (m4a) song no longer goes silent and stops playback.
-- A radio station that changes its sample rate, or between mono and stereo, no longer plays at the wrong speed or swaps left and right.
+- Seeking back in the last second of most m4a songs (all but fragmented ones) no longer goes silent and stops playback.
+- A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
 
 ### Removed
 
