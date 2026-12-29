@@ -4784,8 +4784,10 @@ impl CustomAudioEngine {
     /// toggle — which only takes effect on the next track — can't make the badge
     /// claim BIT-PERFECT while the running stream is still on the DSP path. The
     /// brief renderer lock matches `position()`, already taken every snapshot.
+    /// A song mixed down to stereo isn't, on any stream: what plays is no
+    /// longer what the file holds.
     pub fn current_stream_bit_perfect(&self) -> bool {
-        self.renderer.lock().current_stream_bit_perfect()
+        !self.stream.downmixed && self.renderer.lock().current_stream_bit_perfect()
     }
 
     // =========================================================================
@@ -10197,6 +10199,7 @@ mod tests {
                 byte_len: None,
                 codec: Some("flac-incoming".to_string()),
                 offset_secs: 0,
+                downmixed: false,
             },
             replay_gain: None,
             generation: engine.source_generation(),
@@ -11860,6 +11863,139 @@ mod tests {
             .skip(skip)
             .map(crate::audio::decoder::tests::LoggedRequest::time_offset)
             .collect()
+    }
+
+    /// The tones of `tones_5_1.*` (half a second at 48 kHz, each at half of
+    /// full scale), front left, front right, centre, LFE, back left, back
+    /// right, and the share of each the stereo mix plays left and right: the
+    /// ITU-R BS.775 weights over their sum, 1 + 2 * 0.7071.
+    const TONES_5_1: [(f32, [f32; 2]); 6] = [
+        (400.0, [0.4142, 0.0]),
+        (700.0, [0.0, 0.4142]),
+        (1_100.0, [0.2929, 0.2929]),
+        (100.0, [0.0, 0.0]),
+        (1_700.0, [0.2929, 0.0]),
+        (2_300.0, [0.0, 0.2929]),
+    ];
+
+    /// Play `song` to its first sound through a stereo output and give back
+    /// 200 ms of it, left and right, from 100 ms on.
+    async fn heard_in_stereo(engine: &mut CustomAudioEngine, song: &[u8]) -> [Vec<f32>; 2] {
+        use crate::audio::chunk_server::{ChunkReply, spawn_chunk_server};
+        let mut mixer = clock_output(engine).await;
+        let (url, _) = spawn_chunk_server(ChunkReply::WellBehaved, song.to_vec()).await;
+        engine.load_track_with_rg(&url, None, None, None).await;
+        engine.play().await.expect("the song plays");
+        // Half a second fits the ring: with all of it read, no pull runs dry.
+        while !engine.decoder.lock().await.is_eof() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        while next_frame(&mut mixer) == [0.0, 0.0] {}
+        play_out(&mut mixer, 100);
+        let heard = (0..9_600).map(|_| next_frame(&mut mixer));
+        let (left, right) = heard.map(|[left, right]| (left, right)).unzip();
+        [left, right]
+    }
+
+    /// How loud the tone at `hz` is in 200 ms of `channel` (48 kHz), as a
+    /// share of the half of full scale the file has it at.
+    fn share_of(channel: &[f32], hz: f32) -> f32 {
+        let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
+        for (i, sample) in channel.iter().enumerate() {
+            let angle = std::f64::consts::TAU * f64::from(hz) * i as f64 / 48_000.0;
+            sin += f64::from(*sample) * angle.sin();
+            cos += f64::from(*sample) * angle.cos();
+        }
+        (sin.hypot(cos) * 2.0 / channel.len() as f64 / 0.5) as f32
+    }
+
+    /// The device is stereo. A 5.1 song used to play its front left and right
+    /// there and nothing else, so a voice in the centre was missing. The
+    /// Vorbis file holds its channels in another order than the FLAC, and
+    /// Symphonia 0.6.1 lets some of each into the others (ffmpeg doesn't), so
+    /// that one is only asked to have every tone in about its place.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_5_1_song_plays_every_channel_in_stereo() {
+        for (name, song, within) in [
+            (
+                "flac",
+                &include_bytes!("../../testdata/tones_5_1.flac")[..],
+                0.01,
+            ),
+            (
+                "vorbis",
+                &include_bytes!("../../testdata/tones_5_1.ogg")[..],
+                0.2,
+            ),
+        ] {
+            let mut engine = CustomAudioEngine::new();
+            let heard = heard_in_stereo(&mut engine, song).await;
+            engine.stop().await;
+
+            let shares =
+                TONES_5_1.map(|(hz, _)| [share_of(&heard[0], hz), share_of(&heard[1], hz)]);
+            let as_mixed = TONES_5_1
+                .iter()
+                .zip(&shares)
+                .all(|((_, mix), heard)| (0..2).all(|to| (mix[to] - heard[to]).abs() < within));
+            assert!(
+                as_mixed,
+                "{name}: FL FR C LFE BL BR, each [left, right]: {shares:.2?}"
+            );
+        }
+    }
+
+    /// A 5.1 song plays into the stereo one after it with no frame between
+    /// them, and only the stereo one is bit-perfect: a mix isn't what the
+    /// file holds, though its stream was built for untouched samples.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_5_1_song_joins_a_stereo_one_and_never_counts_as_bit_perfect() {
+        use crate::audio::chunk_server::{ChunkReply, spawn_chunk_server};
+        let song = include_bytes!("../../testdata/tones_5_1.flac").to_vec();
+        let (url, _) = spawn_chunk_server(ChunkReply::WellBehaved, song).await;
+        let (next_url, _) = spawn_chunk_server(ChunkReply::WellBehaved, clock_wav_from(0)).await;
+        let mut engine = CustomAudioEngine::new();
+        let mut mixer = clock_output(&mut engine).await;
+        engine.load_track_with_rg(&url, None, None, None).await;
+        let mut next = AudioDecoder::default();
+        next.init(&next_url).await.expect("the next song opens");
+        engine.play().await.expect("the 5.1 song plays");
+        // The read-ahead is at the end of so short a song already: paused, it
+        // waits there for Play, which finds the next song prepared.
+        engine.pause();
+        engine
+            .store_prepared_decoder(
+                next,
+                next_url.clone(),
+                None,
+                PreparedTransitionDirectives::default(),
+            )
+            .await;
+        engine.play().await.expect("the 5.1 song plays on");
+        assert!(engine.renderer.lock().current_stream_bit_perfect());
+        assert!(!engine.current_stream_bit_perfect(), "a mix is on");
+        let joined = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while engine.gapless_transition_info.lock().await.is_none() {
+            assert!(std::time::Instant::now() < joined, "the songs join");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // Let the read-ahead put the start of the next song in the ring.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        while next_frame(&mut mixer) == [0.0, 0.0] {}
+        // The tones start at 0, so the frame just taken is the second of the
+        // 24,000 (half a second); the clock then counts milliseconds from 0.
+        for _ in 2..24_000 {
+            next_frame(&mut mixer);
+        }
+        let clock: Vec<u64> = (0..9_600).map(|_| next_heard_ms(&mut mixer)).collect();
+        engine.consume_gapless_transition().await;
+        let stereo_is_bit_perfect = engine.current_stream_bit_perfect();
+        engine.stop().await;
+
+        let off = (0..).zip(&clock).find(|(frame, ms)| frame / 48 != **ms);
+        assert_eq!(off, None, "(frame after the join, the ms it plays)");
+        assert!(stereo_is_bit_perfect);
     }
 
     /// A seek on a transcode nokkvi asked for opens the track again ONCE, at

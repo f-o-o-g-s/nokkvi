@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - Seeking back in the last second of most m4a songs (all but fragmented ones) no longer goes silent and stops playback.
 - Dragging a paused song to its end and back no longer lands in the next song.
 - When a clicked song fails to start and you play it after all, Previous comes back to it instead of skipping past it.
+- Songs with more than two channels (5.1 FLAC, say) now play their centre and surrounds too, mixed to stereo, not just front left and right.
 - A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
 - A click to the left or right of a picker or of Trawl closes it, as a click above or below already did.
 - When the saved queue can't be read and starts empty, the Queue no longer names the playlist it was playing from.

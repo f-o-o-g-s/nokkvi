@@ -5,7 +5,7 @@ use std::sync::{
 
 use anyhow::{Context, Result};
 use symphonia::core::{
-    audio::Channels,
+    audio::layouts,
     codecs::audio::AudioDecoder as SymphoniaDecoder,
     errors::{Error as SymphoniaError, SeekErrorKind},
     formats::{
@@ -24,13 +24,13 @@ use tokio_util::{
 use tracing::{debug, error, info, trace, warn};
 
 use super::{
-    format_converter::LinkFormat,
+    format_converter::{Decoded, LinkFormat},
     front_to_back_reader::FrontToBackReader,
     mp4_fragments::FragmentMark,
     range_http_reader::{CHUNK_SIZE, ContentRange, RangeHttpReader, RangeUrl},
 };
 use crate::{
-    audio::{AudioBuffer, AudioFormat, SampleFormat, symphonia_registry},
+    audio::{AudioBuffer, AudioFormat, symphonia_registry},
     utils::{
         artwork_url::{requests_transcode, with_time_offset},
         url_redaction::redact_subsonic_url,
@@ -684,6 +684,9 @@ pub struct StreamFacts {
     /// `timeOffset` the server honoured ([`AudioDecoder::offset_secs`]), 0
     /// for a stream from the start. The track's URL never carries it.
     pub offset_secs: u64,
+    /// Whether the song has more than two channels, mixed to stereo while it
+    /// is decoded ([`AudioDecoder::is_downmixed`]): never bit-perfect.
+    pub downmixed: bool,
 }
 
 impl StreamFacts {
@@ -694,6 +697,7 @@ impl StreamFacts {
             byte_len: decoder.byte_len(),
             codec: decoder.live_codec(),
             offset_secs: decoder.offset_secs(),
+            downmixed: decoder.is_downmixed(),
         }
     }
 }
@@ -782,8 +786,9 @@ pub struct AudioDecoder {
     format_reader: Option<Box<dyn FormatReader>>,
     decoder: Option<Box<dyn SymphoniaDecoder>>,
     track_id: Option<u32>,
-    /// The format every read hands over: the one the stream opened in (or the
-    /// one it keeps after a reconnect, [`Self::keep_output_format`]).
+    /// The format every read hands over: the one the stream opened in, in
+    /// stereo when it has more channels (or the one it keeps after a
+    /// reconnect, [`Self::keep_output_format`]).
     format: AudioFormat,
     /// The format the open part of the stream is decoded in, converted to
     /// `format` where the two differ.
@@ -1273,19 +1278,22 @@ fn probed_track_duration_ms(track: &Track) -> u64 {
     calculated_ms
 }
 
-/// Output format and codec short name of a freshly built Symphonia decoder.
+/// What a freshly built Symphonia decoder decodes, and its codec's short name.
 ///
 /// Reads the decoder's own codec parameters rather than the track's: each
 /// decoder starts from a clone of the track's and some (FLAC, AAC, ALAC) fill
 /// in fields from the stream header. Every codec decodes to interleaved f32
 /// (see `read_buffer`), which losslessly represents 16- and 24-bit integer PCM
 /// — the prerequisite for bit-perfect hi-res playback.
-fn decoder_output_format(decoder: &dyn SymphoniaDecoder) -> (AudioFormat, String) {
+fn decoder_output_format(decoder: &dyn SymphoniaDecoder) -> (Decoded, String) {
     let params = decoder.codec_params();
     let sample_rate = params.sample_rate.unwrap_or(44100);
-    let channels = params.channels.as_ref().map_or(2, Channels::count) as u32;
+    let channels = params
+        .channels
+        .clone()
+        .unwrap_or(layouts::CHANNEL_LAYOUT_STEREO);
     (
-        AudioFormat::new(SampleFormat::F32, sample_rate, channels),
+        Decoded::new(sample_rate, channels),
         decoder.codec_info().short_name.to_string(),
     )
 }
@@ -1297,7 +1305,7 @@ impl AudioDecoder {
             decoder: None,
             track_id: None,
             format: AudioFormat::invalid(),
-            link: LinkFormat::new(AudioFormat::invalid()),
+            link: LinkFormat::closed(),
             duration: 0,
             url: String::new(),
             initialized: false,
@@ -1861,7 +1869,8 @@ impl AudioDecoder {
         trace!(" [DECODER] Found audio track with ID: {}", track_id);
         trace!(" [DECODER] Codec decoder created successfully");
 
-        let (audio_format, codec_name) = decoder_output_format(decoder.as_ref());
+        let (decoded, codec_name) = decoder_output_format(decoder.as_ref());
+        let (link, audio_format) = LinkFormat::open(decoded);
         let sample_rate = audio_format.sample_rate();
         let channels = audio_format.channel_count();
 
@@ -1936,7 +1945,7 @@ impl AudioDecoder {
         self.format_reader = Some(format_reader);
         self.decoder = Some(decoder);
         self.track_id = Some(track_id);
-        self.link = LinkFormat::new(audio_format.clone());
+        self.link = link;
         self.format = audio_format;
         self.duration = duration_ms;
         self.live_codec = Some(codec_name);
@@ -2282,7 +2291,7 @@ impl AudioDecoder {
         self.decoder = None;
         self.track_id = None;
         self.format = AudioFormat::invalid();
-        self.link = LinkFormat::new(AudioFormat::invalid());
+        self.link = LinkFormat::closed();
         self.duration = 0;
         self.seek_scale = 1.0;
         self.initialized = false;
@@ -2512,18 +2521,16 @@ impl AudioDecoder {
                 Ok(audio_buf) => {
                     // Convert to interleaved f32 bytes. The decoder has already
                     // dropped the encoder delay/padding frames (gapless trim).
-                    let channels = audio_buf.spec().channels().count();
+                    let channels = audio_buf.spec().channels();
                     let rate = audio_buf.spec().rate();
                     let mut interleaved = Vec::new();
                     audio_buf.copy_bytes_to_vec_interleaved_as::<f32>(&mut interleaved);
 
-                    self.link.follow(
-                        AudioFormat::new(SampleFormat::F32, rate, channels as u32),
-                        &self.format,
-                    );
+                    self.link
+                        .follow(Decoded::new(rate, channels.clone()), &self.format);
 
                     let mut decoded_bytes = interleaved.as_slice();
-                    let bytes_per_frame = channels * std::mem::size_of::<f32>();
+                    let bytes_per_frame = channels.count() * std::mem::size_of::<f32>();
                     let decoded_frames = (decoded_bytes.len() / bytes_per_frame.max(1)) as u64;
                     self.decoded_frames = self
                         .decoded_frames
@@ -2765,6 +2772,12 @@ impl AudioDecoder {
             self.format = format.clone();
             self.link.follow(self.link.decoded().clone(), format);
         }
+    }
+
+    /// Whether the open stream has more than two channels, which every read
+    /// hands over mixed to stereo.
+    pub fn is_downmixed(&self) -> bool {
+        self.link.is_downmixed()
     }
 
     /// The audio format every read hands over
@@ -3975,6 +3988,55 @@ pub(crate) mod tests {
             .count();
         let peak = half_second.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
         (rises * 2, peak)
+    }
+
+    /// A mono or stereo song comes out as the file holds it, bit for bit:
+    /// only more channels than the device has are mixed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mono_and_stereo_songs_come_out_bit_for_bit() {
+        use crate::audio::{
+            SampleFormat,
+            chunk_server::{ChunkReply, spawn_chunk_server},
+        };
+        for channels in [1_u16, 2] {
+            // Any f32 there is, but for the ones that are no number.
+            let mut seed = 0x2545_F491_u32;
+            let samples: Vec<u8> = std::iter::repeat_with(|| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                f32::from_bits(seed)
+            })
+            .filter(|sample| sample.is_finite())
+            .take(48_000)
+            .flat_map(f32::to_le_bytes)
+            .collect();
+            let frame = channels * 4;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt \x10\0\0\0");
+            wav.extend_from_slice(&3_u16.to_le_bytes()); // float
+            wav.extend_from_slice(&channels.to_le_bytes());
+            wav.extend_from_slice(&48_000_u32.to_le_bytes());
+            wav.extend_from_slice(&(48_000 * u32::from(frame)).to_le_bytes());
+            wav.extend_from_slice(&frame.to_le_bytes());
+            wav.extend_from_slice(&32_u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+            wav.extend_from_slice(&samples);
+            let (url, _) = spawn_chunk_server(ChunkReply::WellBehaved, wav).await;
+            let mut decoder = AudioDecoder::default();
+            decoder.init(&url).await.expect("the song opens");
+            assert_eq!(
+                decoder.format(),
+                &AudioFormat::new(SampleFormat::F32, 48_000, u32::from(channels))
+            );
+
+            let mut heard = Vec::new();
+            while !decoder.is_eof() {
+                let buffer = tokio::task::block_in_place(|| decoder.read_buffer(16 * 1024));
+                heard.extend_from_slice(buffer.data());
+            }
+            assert!(heard == samples, "{channels} channels: samples changed");
+        }
     }
 
     /// The output is built once, in the format a stream starts in. A chained

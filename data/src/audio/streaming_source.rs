@@ -223,8 +223,8 @@ pub(crate) fn gain_switch_queue() -> (ringbuf::HeapProd<GainSwitch>, HeapCons<Ga
 
 /// Visualizer callback type: a batch of interleaved f32 samples (scaled to S16
 /// range), the sample rate, and the channel count the samples are interleaved
-/// at. The count is the source file's own: the decoder never upmixes, so mono
-/// and surround tracks arrive as they are.
+/// at. The decoder never upmixes, so a mono track arrives as it is; one with
+/// more than two channels arrives mixed to stereo.
 pub type VisualizerCallback = Arc<dyn Fn(&[f32], u32, NonZero<u16>) + Send + Sync>;
 
 /// Shared slot for the visualizer callback. All streams created from the same

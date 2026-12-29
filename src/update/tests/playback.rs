@@ -2338,6 +2338,7 @@ fn tick_for(
         byte_len,
         codec: codec.map(str::to_string),
         offset_secs: 0,
+        downmixed: false,
     };
     tick_with(song, Some(&stream_url_of(&song.id)), Some(stream))
 }
@@ -2576,6 +2577,7 @@ fn a_tick_whose_engine_already_names_the_next_song_holds_the_verdict() {
         byte_len: Some(4_100_000),
         codec: Some("mp3".to_string()),
         offset_secs: 0,
+        downmixed: false,
     };
 
     let _ = app.handle_playback_state_updated(tick_with(

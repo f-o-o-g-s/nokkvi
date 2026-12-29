@@ -950,10 +950,10 @@ impl VisualizerState {
     /// Converts f32→f64 inline during `extend` to avoid any heap allocation on
     /// the real-time audio thread.
     ///
-    /// The batch is interleaved at the file's own channel count and is folded
+    /// The batch is interleaved at the stream's channel count and is folded
     /// to stereo frames here, the way the stereo output plays it (rodio's
-    /// `ChannelCountConverter`): mono goes to both sides, a surround track
-    /// keeps its front pair. Everything that reads the buffer can then take
+    /// `ChannelCountConverter`): mono goes to both sides. (The decoder has
+    /// mixed more than two channels to stereo before.) Everything that reads the buffer can then take
     /// left, right, left, right for granted.
     pub(crate) fn audio_callback(
         &self,
@@ -2515,8 +2515,8 @@ mod tests {
 
     /// The sample buffer holds stereo frames whatever the file's layout, so the
     /// spectrum, the Scope ring and the MilkDrop analyzer all read it the same
-    /// way. A mono track plays on both sides; a surround track plays its front
-    /// pair, which is what the stereo output keeps of it.
+    /// way. A mono track plays on both sides. More than two channels never get
+    /// here (the decoder mixes them); if they did, the front pair would stay.
     #[test]
     fn every_channel_layout_is_buffered_as_stereo_frames() {
         let state = test_state();
