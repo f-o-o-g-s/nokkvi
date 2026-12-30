@@ -238,6 +238,8 @@ impl Nokkvi {
                     let covers = self.history_rows_changed();
                     Task::batch([covers, self.read_history_songs(generation)])
                 }
+                // The song of a play that came before may be missing still.
+                Ok(None) if self.history.wants_songs() => self.read_history_songs(generation),
                 Ok(None) => {
                     self.history.news_running = false;
                     Task::none()
@@ -403,6 +405,7 @@ impl Nokkvi {
 
     /// What is held stays on screen: only an empty view says why.
     fn history_read_failed(&mut self, error: HistoryReadError) -> Task<Message> {
+        self.history.want_missing_songs();
         if std::mem::take(&mut self.history.news_running) {
             return self.small_history_read_failed(error);
         }

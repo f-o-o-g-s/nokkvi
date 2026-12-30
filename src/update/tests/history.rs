@@ -1274,6 +1274,37 @@ fn a_counted_play_leaves_the_song_to_be_checked() {
     assert_eq!(session.app.history.songs["s1"].song.rating, Some(4));
 }
 
+/// The song of a new play could not be read: the next look for news asks for it
+/// again, though the log has nothing new by then.
+#[test]
+fn a_new_plays_song_that_could_not_be_read_is_asked_for_again() {
+    let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut session = {
+        let away = Arc::clone(&away);
+        Session::answering(move |request| match request.path.as_str() {
+            "/api/scrobble" => {
+                let row = serde_json::json!({"id": 9, "mediaFileId": "n0", "submissionTime": history_time(9) + 60});
+                let mut rows = vec![row];
+                let held = serde_json::from_str::<Vec<serde_json::Value>>(&logged(request)?);
+                rows.extend(held.expect("rows"));
+                Some(serde_json::Value::from(rows).to_string())
+            }
+            "/api/song" if away.load(std::sync::atomic::Ordering::SeqCst) => Some("no".to_owned()),
+            "/api/song" => Some(r#"[{"id": "n0", "title": "Song n0"}]"#.to_owned()),
+            _ => None,
+        })
+    };
+    session.app.current_view = View::History;
+    session.app.history = history_of(&TWO_DAYS);
+    away.store(true, std::sync::atomic::Ordering::SeqCst);
+    settle(&mut session, scrobbled("n0"));
+    assert_eq!(session.app.history.plays.len(), 5);
+    assert_eq!(rows(&session.app.history)[1], "s0", "not read");
+    away.store(false, std::sync::atomic::Ordering::SeqCst);
+    settle(&mut session, scrobbled("n0"));
+    assert_eq!(rows(&session.app.history)[1], "n0");
+}
+
 // --- The cover pane ---------------------------------------------------------
 
 fn panel(app: &Nokkvi) -> crate::state::PanelText {

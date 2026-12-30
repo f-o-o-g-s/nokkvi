@@ -316,6 +316,12 @@ impl HistoryState {
                 }
             }
         }
+        self.want_missing_songs();
+    }
+
+    /// Note the songs the log names that are not held. Again after a read of
+    /// some failed, or the next one would not ask for them.
+    pub fn want_missing_songs(&mut self) {
         let mut seen = HashSet::new();
         self.wanted = self
             .plays
@@ -324,6 +330,10 @@ impl HistoryState {
             .filter(|id| !self.songs.contains_key(*id) && seen.insert(*id))
             .map(str::to_owned)
             .collect();
+    }
+
+    pub fn wants_songs(&self) -> bool {
+        !self.wanted.is_empty()
     }
 
     /// The next songs to ask for; empty once all have been.
