@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - Covers still loading at a logout or account switch no longer end up in the next session.
 - A config.toml that doesn't parse is reported at launch with the line of the mistake.
 - Fixing a config.toml that was broken at launch no longer loses your lines when nokkvi saves a setting at the same moment.
+- A right-click beside the cover opens the menu too, in Theater Mode and in the Now Playing and Browsing Art panes.
 
 ### Removed
 

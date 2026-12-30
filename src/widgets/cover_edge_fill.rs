@@ -22,7 +22,7 @@
 //! beside it.
 //!
 //! The widget wraps the cover square and keeps the square's bounds, so the
-//! panel's menu, its hover corner and every layer on the cover keep theirs.
+//! panel's hover corner and every layer on the cover keep theirs.
 //! (It wraps a cover that fills its field too, with no picture, so a fit
 //! change keeps the panel's tree: `base_slot_list_layout::edge_fill`.)
 //! It draws OUTSIDE those bounds, into the field the square is centred in,

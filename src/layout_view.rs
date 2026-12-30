@@ -34,7 +34,9 @@ use crate::{
         pane_settings::{PaneSetting, PaneSettingValue},
     },
     widgets::{
-        base_slot_list_layout::{ArtworkBleed, artwork_outer_bg, cover_backdrop},
+        base_slot_list_layout::{
+            ArtworkBleed, artwork_outer_bg, centred_on_field, wrap_with_panel_menu,
+        },
         hover_overlay::HoverOverlay,
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         press_first::PressFirst,
@@ -938,42 +940,11 @@ impl Nokkvi {
         }
     }
 
-    /// A panel showing the playing song ([`Nokkvi::playing_panel`]), centred
-    /// on its field as Theater Mode centres it: a cover is a square and its
-    /// pane rarely is. A Visualizer or Lyrics pane with nothing to draw says
-    /// why (`playing_panel_hint`). The panes that show the cover (Now
-    /// Playing, Browsing Art on the playing song) reveal Theater Mode's
-    /// expand icon on hover, as the Queue's own cover does.
+    /// A panel showing the playing song ([`Nokkvi::playing_panel`]). A
+    /// Visualizer or Lyrics pane with nothing to draw says why
+    /// (`playing_panel_hint`).
     fn playing_pane(&self, surface: PlayingSurface) -> Element<'_, Message> {
-        let field = if self.playing_cover_hidden(surface) {
-            cover_backdrop()
-        } else {
-            artwork_outer_bg()
-        };
-        let playing = self.playing_panel(surface);
-        let playing = if surface.reveals_theater_corner() {
-            // `hover` is the OUTERMOST wrapper so the panel's right-click
-            // menu (inside) keeps working; the icon's own `mouse_area`
-            // captures only its left press.
-            iced::widget::hover(
-                playing,
-                crate::widgets::theater_corner::enter_layer(
-                    Message::Theater(crate::app_message::TheaterMessage::Toggle),
-                    surface
-                        .panel()
-                        .map_or(Some(0.0), |kind| self.theater_corner_rise_on(kind)),
-                ),
-            )
-            .boxed()
-        } else {
-            playing
-        };
-        let panel = container(playing)
-            .center(Length::Fill)
-            .style(move |_theme| container::Style {
-                background: Some(field.into()),
-                ..Default::default()
-            });
+        let panel = self.playing_panel(surface);
         // Always two layers, so a hint coming or going rebuilds nothing.
         let hint: Element<'_, Message> = match self.playing_panel_hint(surface) {
             Some(message) => container(
@@ -998,7 +969,7 @@ impl Nokkvi {
     /// view's data and sending the view's messages, so its text overlay,
     /// its links and its menu rows work as in the column), at the pane's
     /// shape (the Cover Pane Fit setting) and centred on its field like a
-    /// cover, under the pane's own right-click menu
+    /// cover, the whole field under the pane's own right-click menu
     /// ([`Self::artwork_pane_view_menu`]).
     /// Under the Queue, whose artwork panel is the playing song, it is the
     /// playing song as Now Playing draws it (`PlayingSurface::Artwork`).
@@ -1024,20 +995,13 @@ impl Nokkvi {
                 self.open_menu.as_ref(),
                 Message::SetOpenMenu,
             );
-        let panel = crate::widgets::base_slot_list_layout::wrap_with_panel_menu(
-            parts.panel,
+        wrap_with_panel_menu(
+            centred_on_field(parts.panel, artwork_outer_bg()),
             entries,
             menu_open,
             menu_position,
             on_menu_change,
-        );
-        container(panel)
-            .center(Length::Fill)
-            .style(|_theme| container::Style {
-                background: Some(artwork_outer_bg().into()),
-                ..Default::default()
-            })
-            .boxed()
+        )
     }
 
     /// `view`'s artwork panel and its menu rows as the root's: built from

@@ -3,19 +3,25 @@
 
 use std::time::{Duration, Instant};
 
-use iced::{Color, Rectangle, Size};
+use iced::{Color, Point, Rectangle, Size};
 use nokkvi_data::types::{
     lyrics::{LrcDocument, LrcLine},
     pane_layout::SHIPPED_LAYOUT,
-    player_settings::{ArtworkCover, LyricsMode, TheaterLyrics, VisualizationMode},
+    player_settings::{
+        ArtworkCover, CoverPaneFit, LyricsMode, PlayerStyle, TheaterLyrics, VisualizationMode,
+    },
     visualizer_config::VisualizerPlacement,
 };
 
-use super::{bar_over_cover::BarGuard, cover_card::card::card_app};
+use super::{
+    bar_over_cover::BarGuard,
+    cover_card::card::card_app,
+    drawn::{click_on, opens, right_click},
+};
 use crate::{
     Nokkvi, View,
-    app_message::{Message, TheaterMessage},
-    state::{SHEET_OUT_MS, SPLIT_DURATION},
+    app_message::{ContextMenuId, Message, OpenMenu, TheaterMessage},
+    state::{ChromeMotion, SHEET_OUT_MS, SLIDE_DURATION, SPLIT_DURATION},
     test_helpers::*,
     theme::{self, AccentSeed, CoverPalette},
     update::{
@@ -26,6 +32,8 @@ use crate::{
     widgets::{
         cover_card::{CardRoom, card_size_in},
         lyrics_viewport::SheetInk,
+        player_bar::player_bar_height,
+        theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
     },
 };
 
@@ -60,8 +68,13 @@ fn plays(app: &mut Nokkvi, song: &str, doc: Option<LrcDocument>) {
 /// Theater Mode in a `width` x `height` window with lyrics in Auto, on a song
 /// with words.
 fn theater(width: f32, height: f32) -> Nokkvi {
+    theater_over(SHIPPED_LAYOUT, width, height)
+}
+
+/// [`theater`] entered from the layout `spec`.
+fn theater_over(spec: &str, width: f32, height: f32) -> Nokkvi {
     theme::set_artwork_cover(ArtworkCover::Show);
-    let mut app = card_app(View::Albums, SHIPPED_LAYOUT, false);
+    let mut app = card_app(View::Albums, spec, false);
     app.settings.lyrics_mode = LyricsMode::Auto;
     plays(&mut app, "first", Some(words()));
     let _ = app.handle_window_resized(width, height);
@@ -588,12 +601,7 @@ fn theaters_menu_lists_where_the_lyrics_go() {
 fn milkdrops_rows_stay_on_the_split_windows_menu() {
     let _guard = BarGuard::take();
     let mut app = tv();
-    app.visualizer = Some(crate::widgets::visualizer::Visualizer::new(
-        192,
-        app.visualizer_config.clone(),
-        app.milkdrop.shared.clone(),
-    ));
-    app.settings.visualization_mode = VisualizationMode::Milkdrop;
+    milkdrop(&mut app);
     assert!(app.split_plays_visualizer());
     let menu = app.playing_panel_menu(PlayingSurface::Theater, false);
     assert!(
@@ -602,6 +610,175 @@ fn milkdrops_rows_stay_on_the_split_windows_menu() {
     );
     app.settings.visualization_mode = VisualizationMode::Off;
     assert!(!app.split_plays_visualizer());
+}
+
+/// MilkDrop on, wherever this window draws it.
+fn milkdrop(app: &mut Nokkvi) {
+    app.visualizer = Some(crate::widgets::visualizer::Visualizer::new(
+        192,
+        app.visualizer_config.clone(),
+        app.milkdrop.shared.clone(),
+    ));
+    app.settings.visualization_mode = VisualizationMode::Milkdrop;
+}
+
+/// The cover whole, its words on it, at rest.
+fn whole(app: &mut Nokkvi) {
+    app.settings.theater_lyrics = TheaterLyrics::OnCover;
+    app.theater.split.snap(false, Instant::now());
+}
+
+/// Long enough ago for the player's slide to be over.
+fn long_ago() -> Instant {
+    Instant::now() - SLIDE_DURATION * 4
+}
+
+/// A right-click anywhere in Theater Mode opens its menu there, whatever the
+/// window shows: beside a square cover as well as on it, and where the player
+/// would be while it is out of sight.
+#[tokio::test]
+async fn a_right_click_anywhere_opens_theaters_menu() {
+    let renderer = software_renderer().await;
+    type Setup<'a> = &'a dyn Fn(&mut Nokkvi);
+    let cases: [(&str, bool, Setup<'_>); 7] = [
+        ("split", true, &|_| {}),
+        ("player out of sight", true, &|app| {
+            app.theater.chrome = ChromeMotion::Hidden {
+                since: long_ago(),
+                from: 0.0,
+            };
+        }),
+        ("whole", false, &whole),
+        ("cover hidden", false, &|_| {
+            theme::set_artwork_cover(ArtworkCover::HideInTheater);
+        }),
+        ("radio", false, &seed_radio_playback),
+        ("MilkDrop, split", true, &milkdrop),
+        ("MilkDrop, whole", false, &|app| {
+            whole(app);
+            milkdrop(app);
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (name, split, setup) in cases {
+        let mut app = tv();
+        setup(&mut app);
+        assert_eq!(app.theater_split_drawn(), split, "precondition: {name}");
+        // Beside the player where it is up. A square cover is 420 to 1500.
+        let mut points = vec![
+            Point::new(960.0, 300.0),
+            Point::new(1450.0, 540.0),
+            Point::new(1700.0, 300.0),
+            Point::new(60.0, 60.0),
+            Point::new(300.0, 400.0),
+            Point::new(1916.0, 4.0),
+            Point::new(4.0, 1076.0),
+        ];
+        if !app.theater.chrome.is_shown() {
+            let card = app.theater_card().expect("a card");
+            points.push(card.rest().center());
+            points.push(card.corner(0.0).expect("an icon").center());
+        }
+        for fit in CoverPaneFit::ALL {
+            theme::set_theater_cover_fit(fit);
+            for &at in &points {
+                let sent = right_click(&app, at, &renderer);
+                let expected = [opens(ContextMenuId::TheaterPanel, at)];
+                if format!("{sent:?}") != format!("{expected:?}") {
+                    wrong.push(format!("{name}, {fit:?}, {at:?}: {sent:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The player and the exit icon keep the right-click over them: the player has
+/// a menu of its own and the icon none.
+#[tokio::test]
+async fn a_right_click_on_the_player_or_the_exit_icon_is_theirs() {
+    let renderer = software_renderer().await;
+    let menus = |sent: Vec<Message>| -> Vec<OpenMenu> {
+        sent.into_iter()
+            .filter_map(|message| match message {
+                Message::SetOpenMenu(menu) => menu,
+                _ => None,
+            })
+            .collect()
+    };
+    let window = Rectangle::with_size(Size::new(1920.0, 1080.0));
+    for (style, split) in [
+        (PlayerStyle::Card, true),
+        (PlayerStyle::Card, false),
+        (PlayerStyle::Bar, true),
+        (PlayerStyle::Bar, false),
+    ] {
+        // No pane holds the player here, so the setting says which it is.
+        let mut app = theater_over("row(60, main, lyrics)", 1920.0, 1080.0);
+        app.settings.player_bar_card = style == PlayerStyle::Card;
+        app.theater.chrome = ChromeMotion::Shown {
+            since: long_ago(),
+            from: 1.0,
+        };
+        if !split {
+            whole(&mut app);
+        }
+        let (player, icon) = match app.theater_card() {
+            Some(card) => (card.rest(), card.corner(0.0).expect("an icon")),
+            None => {
+                let bar = Rectangle {
+                    y: window.height - player_bar_height(),
+                    height: player_bar_height(),
+                    ..window
+                };
+                let side = CORNER_BUTTON_SIZE;
+                let corner = Point::new(
+                    window.width - CORNER_INSET - side,
+                    bar.y - CORNER_INSET - side,
+                );
+                (bar, Rectangle::new(corner, Size::new(side, side)))
+            }
+        };
+        assert_eq!(
+            app.theater_card().is_some(),
+            style == PlayerStyle::Card,
+            "precondition: the player is the {style:?}"
+        );
+        let on_player = [
+            Point::new(player.x + 20.0, player.y + 8.0),
+            player.center(),
+            Point::new(
+                player.x + player.width - 20.0,
+                player.y + player.height - 8.0,
+            ),
+        ];
+        for fit in CoverPaneFit::ALL {
+            theme::set_theater_cover_fit(fit);
+            let case = format!("{style:?}, split {split}, {fit:?}");
+            for at in on_player {
+                let sent = right_click(&app, at, &renderer);
+                let [OpenMenu::Context { id, .. }] = &menus(sent)[..] else {
+                    panic!("{case}, {at:?}: not one menu");
+                };
+                let of_the_player = matches!(
+                    id,
+                    ContextMenuId::CoverCard
+                        | ContextMenuId::CoverCardSong
+                        | ContextMenuId::PlayerBar
+                        | ContextMenuId::Strip
+                );
+                assert!(of_the_player, "{case}, {at:?}: {id:?}");
+            }
+            let opened = menus(right_click(&app, icon.center(), &renderer));
+            assert!(opened.is_empty(), "{case}: the icon opened {opened:?}");
+            let sent = click_on(&app, icon.center(), &renderer);
+            assert!(
+                sent.iter()
+                    .any(|m| matches!(m, Message::Theater(TheaterMessage::Exit))),
+                "precondition: {case}: the icon stands there: {sent:?}"
+            );
+        }
+    }
 }
 
 /// The last frame of a move draws it done, however the clock falls between a

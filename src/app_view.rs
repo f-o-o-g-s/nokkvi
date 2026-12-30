@@ -1744,32 +1744,12 @@ impl Nokkvi {
     /// the split ([`Self::theater_stage`], real or empty), the two bottom-band layers (real or placeholder), and the `chrome`, which
     /// stays mounted at the same index and only moves.
     fn theater_view<'a>(&'a self, chrome: Element<'a, Message>) -> Element<'a, Message> {
-        use crate::widgets::base_slot_list_layout::artwork_outer_bg;
-
-        // The square artwork modes draw their square at the panel's own origin
-        // (the slot-list layouts centre it and paint the letterbox), so the
-        // theater container does both here.
         let now = std::time::Instant::now();
         let menu_open = self.open_menu.is_some();
-        // A hidden cover makes the whole window the backdrop.
-        let field = if Self::theater_cover_hidden() {
-            crate::widgets::base_slot_list_layout::cover_backdrop()
-        } else {
-            artwork_outer_bg()
-        };
-        let panel = container(self.theater_panel())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
-            .style(move |_theme| container::Style {
-                background: Some(field.into()),
-                ..Default::default()
-            });
         // The cursor hides on idle, as in a video player. `mouse_area` applies
         // this only where the content reports no interaction of its own, and
         // any other interaction (leaving theater included) restores it.
-        let panel = iced::widget::mouse_area(panel).interaction(
+        let panel = iced::widget::mouse_area(self.theater_panel()).interaction(
             if crate::update::theater::cursor_hidden(&self.theater, now, menu_open) {
                 iced::mouse::Interaction::Hidden
             } else {
@@ -2039,7 +2019,8 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// Theater Mode's now-playing panel (see [`Self::playing_panel`]).
+    /// Theater Mode's now-playing panel, as large as the window (see
+    /// [`Self::playing_panel`]).
     fn theater_panel(&self) -> Element<'_, Message> {
         self.playing_panel(PlayingSurface::Theater)
     }
@@ -2055,6 +2036,12 @@ impl Nokkvi {
     /// or Lyrics panel on screen, Now Playing leaves that layer to it
     /// (`over_cover_host`, `lyrics_host`).
     ///
+    /// The panel stands in the middle of its field, which fills the pane or
+    /// the window: a cover at Native Shape is a square and they rarely are.
+    /// The right-click menu is the whole field's. Theater Mode's expand icon,
+    /// on the panes that show the cover, is the cover's: it sits in its
+    /// corner.
+    ///
     /// Radio shows the station's art or the tower glyph, and no lyrics.
     pub(crate) fn playing_panel(&self, surface: PlayingSurface) -> Element<'_, Message> {
         use crate::{
@@ -2062,7 +2049,8 @@ impl Nokkvi {
             update::layout::OverCoverHost,
             widgets::{
                 base_slot_list_layout::{
-                    ArtworkPlaceholder, single_artwork_panel_with_visualizer_and_menu,
+                    ArtworkPlaceholder, artwork_outer_bg, centred_on_field, cover_backdrop,
+                    single_artwork_panel_with_visualizer, wrap_with_panel_menu,
                 },
                 context_menu::panel_menu_open_state,
             },
@@ -2105,7 +2093,7 @@ impl Nokkvi {
         let (menu_open, menu_position, on_menu_change) =
             panel_menu_open_state(menu_id, self.open_menu.as_ref(), Message::SetOpenMenu);
 
-        single_artwork_panel_with_visualizer_and_menu(
+        let panel = single_artwork_panel_with_visualizer(
             self.surface_cover(surface),
             over_art,
             boat,
@@ -2113,6 +2101,30 @@ impl Nokkvi {
             Some(|delta| Message::Queue(views::QueueMessage::LyricsWheel(delta))),
             placeholder,
             shape,
+        );
+        let panel = if surface.reveals_theater_corner() {
+            // Around the panel, inside its field: `hover` sizes the icon's
+            // layer to what it wraps.
+            iced::widget::hover(
+                panel,
+                crate::widgets::theater_corner::enter_layer(
+                    Message::Theater(crate::app_message::TheaterMessage::Toggle),
+                    surface
+                        .panel()
+                        .map_or(Some(0.0), |kind| self.theater_corner_rise_on(kind)),
+                ),
+            )
+            .boxed()
+        } else {
+            panel
+        };
+        let field = if cover_hidden {
+            cover_backdrop()
+        } else {
+            artwork_outer_bg()
+        };
+        wrap_with_panel_menu(
+            centred_on_field(panel, field),
             entries,
             menu_open,
             menu_position,

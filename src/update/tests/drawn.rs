@@ -4,18 +4,20 @@
 //! Where a pane stands, how large it is and which view it holds are answers
 //! the app gives itself (`layout.rs`); these look at what comes of them.
 
-use iced::{Point, Rectangle, Renderer, Size};
+use iced::{Event, Point, Rectangle, Renderer, Size, mouse};
 use nokkvi_data::types::{
     pane_layout::{LAYOUT_PRESETS, PaneLayout, PaneView, PanelKind},
-    player_settings::{LyricsMode, QueueLayout, VisualizationMode},
+    player_settings::{ArtworkCover, CoverPaneFit, LyricsMode, QueueLayout, VisualizationMode},
 };
 
 use super::list_texts::{Shown, at};
 use crate::{
     Nokkvi, View,
-    app_message::{LayoutMessage, Message},
+    app_message::{ContextMenuId, LayoutMessage, Message, OpenMenu, TheaterMessage},
     test_helpers::*,
+    theme,
     views::header_row::shown::texts,
+    widgets::theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
 };
 
 /// The home screen on Albums, the panes as `spec` has them, over a library of
@@ -43,9 +45,25 @@ fn shown(app: &Nokkvi, renderer: &Renderer) -> Shown {
     texts(window, width, height, renderer)
 }
 
-fn click_on(app: &Nokkvi, at: Point, renderer: &Renderer) -> Vec<Message> {
+pub(super) fn click_on(app: &Nokkvi, at: Point, renderer: &Renderer) -> Vec<Message> {
     let window = app.view(iced::window::Id::unique());
     click(renderer, window, size(app), (at.x, at.y))
+}
+
+/// What a right press at `at` sends from the whole window.
+pub(super) fn right_click(app: &Nokkvi, at: Point, renderer: &Renderer) -> Vec<Message> {
+    let window = app.view(iced::window::Id::unique());
+    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+    send(renderer, window, size(app), &press, (at.x, at.y)).sent
+}
+
+/// The message that opens the menu `id` for a right press at `at`: a menu
+/// opens a little off the pointer.
+pub(super) fn opens(id: ContextMenuId, at: Point) -> Message {
+    Message::SetOpenMenu(Some(OpenMenu::Context {
+        id,
+        position: at + iced::Vector::new(5.0, 5.0),
+    }))
 }
 
 /// Where the pane of `kind` stands in the window.
@@ -185,4 +203,89 @@ async fn the_library_button_never_counts_past_the_libraries_there_are() {
         laid_out(&renderer, button, Size::new(200.0, 50.0)).width
     };
     assert_eq!([width(3), width(5), width(7)], [60.0, 30.0, 30.0]);
+}
+
+/// A pane that shows a cover opens its menu wherever it is right-clicked,
+/// beside a square cover as well as on it. The two cover panes stand 1400
+/// wide and some 800 high here, so 300 on each side is no cover.
+#[tokio::test]
+async fn a_right_click_beside_a_panes_cover_opens_the_panes_menu() {
+    let renderer = software_renderer().await;
+    theme::set_artwork_cover(ArtworkCover::Show);
+    // Two albums' covers as a collage, a square at every fit.
+    let genres = |app: &mut Nokkvi| {
+        let mut genre = make_genre("g1", "Rock");
+        genre.album_count = 2;
+        seed_genres(app, vec![genre]);
+        let tile = iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]);
+        let collages = &mut app.artwork.genre.collage;
+        collages.put("g1".to_owned(), vec![tile.clone(), tile]);
+        app.current_view = View::Genres;
+        app.sync_main_view();
+    };
+    let on_the_queue = |app: &mut Nokkvi| {
+        app.current_view = View::Queue;
+        app.sync_main_view();
+    };
+    type Setup<'a> = &'a dyn Fn(&mut Nokkvi);
+    let cases: [(&str, PanelKind, Setup<'_>); 6] = [
+        ("Now Playing", PanelKind::NowPlaying, &|_| {}),
+        ("Visualizer", PanelKind::Visualizer, &|_| {}),
+        ("Lyrics", PanelKind::Lyrics, &|_| {}),
+        ("Browsing Art on Albums", PanelKind::Artwork, &|_| {}),
+        ("Browsing Art on a collage", PanelKind::Artwork, &genres),
+        (
+            "Browsing Art on the playing song",
+            PanelKind::Artwork,
+            &on_the_queue,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, kind, setup) in cases {
+        let mut app = window(&format!("row(30, main, {})", kind.key()));
+        setup(&mut app);
+        settle(&mut app);
+        let pane = app.layout.pane_of(kind).expect("the pane");
+        let stands = pane_box(&app, kind);
+        assert!(stands.width > stands.height + 400.0, "{name}: {stands:?}");
+        for fit in CoverPaneFit::ALL {
+            theme::set_cover_pane_fit(fit);
+            for (side, x) in [
+                ("left edge", stands.x + 4.0),
+                ("beside the cover", stands.x + 200.0),
+                ("middle", stands.center_x()),
+                ("right edge", stands.x + stands.width - 4.0),
+            ] {
+                let at = Point::new(x, stands.center_y());
+                let expected = [
+                    Message::Layout(LayoutMessage::PaneClicked(pane)),
+                    opens(ContextMenuId::LayoutPanel(kind), at),
+                ];
+                let sent = right_click(&app, at, &renderer);
+                if format!("{sent:?}") != format!("{expected:?}") {
+                    wrong.push(format!("{name}, {fit:?}, {side}: {sent:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Theater Mode's icon sits in the corner of the cover, not of the pane.
+#[tokio::test]
+async fn a_panes_theater_icon_keeps_to_the_corner_of_its_square_cover() {
+    let renderer = software_renderer().await;
+    theme::set_artwork_cover(ArtworkCover::Show);
+    theme::set_cover_pane_fit(CoverPaneFit::Native);
+    let app = window("row(30, main, now-playing)");
+    let stands = pane_box(&app, PanelKind::NowPlaying);
+    let inset = CORNER_INSET + CORNER_BUTTON_SIZE / 2.0;
+    let enters = |right: f32| {
+        let at = Point::new(right - inset, stands.y + stands.height - inset);
+        let sent = click_on(&app, at, &renderer);
+        sent.iter()
+            .any(|message| matches!(message, Message::Theater(TheaterMessage::Toggle)))
+    };
+    assert!(enters(stands.center_x() + stands.height / 2.0));
+    assert!(!enters(stands.x + stands.width));
 }

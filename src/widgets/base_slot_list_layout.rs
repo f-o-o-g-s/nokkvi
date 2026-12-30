@@ -1007,6 +1007,24 @@ pub(crate) fn wrap_with_panel_menu<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// `panel` centred on a `field` that takes all the room there is, for a
+/// surface that is a cover's alone (a pane, Theater Mode): at Native Shape the
+/// panel is a square, and its host rarely is. The surface's menu goes around
+/// this ([`wrap_with_panel_menu`]), not around the panel, so a right-click
+/// beside the square opens it too.
+pub(crate) fn centred_on_field<'a, Message: 'a>(
+    panel: Element<'a, Message>,
+    field: Color,
+) -> Element<'a, Message> {
+    iced::widget::container(panel)
+        .center(Length::Fill)
+        .style(move |_theme| iced::widget::container::Style {
+            background: Some(field.into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
 /// Artwork panel with the active visualizer overlaid on the cover (when
 /// `over_art` is `Some`) plus a right-click menu built from `menu_entries`.
 /// Used by the Queue now-playing panel for the over-cover visualizer placement
