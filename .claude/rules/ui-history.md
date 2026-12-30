@@ -35,5 +35,6 @@ The server's play log (`/api/scrobble`, Navidrome 0.64), newest first, under a l
 - **The listens held are one stretch without gaps** (`Listens`), read on at either end as the rows run out (`read_more_listens`), one read at a time, never under a search, and resting after a failure. ListenBrainz takes one request a second.
 - **Rows that come in above without being new** (`ListensAim::Newer`, after a jump) go through `lay_history_out(false)`: left at the top, the view would show them and pull in the next page, up through the years.
 - **A count is shown only where it is true of the whole history** (`has_whole_log`, `has_whole_day`): no Plays column, no "26 plays" or "First:" in the cover pane, no count on a day a page ends in. The toolbar says "400 loaded • ListenBrainz".
+- **The calendar's months are counted by ListenBrainz only where it rests** (`rest_on_month`, 0.4 s): steps through months and years cost no request.
 - **A listen without a library song** has no `song_at`: whatever plays or adds goes through `files_gone`, which says so.
 - **An error's own text stays out of logs and toasts** (it can hold the user's name): `listens_trouble` has the words.

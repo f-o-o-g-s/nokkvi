@@ -6,8 +6,9 @@
 //! ([`DayPickerAction::Ask`]), because one source has to fetch them: until the
 //! answer is in, the month is loading, which is something else than empty. One
 //! ask is out at a time, so paging through ten months asks for the one it
-//! started on and the one it ended on. An ask can also wait for the end of a
-//! load ([`DayPickerMessage::Grown`]).
+//! started on and the one it ended on, and whoever counts can let a month go
+//! that was only passed ([`DayPickerMessage::Passed`]). An ask can also wait for
+//! the end of a load ([`DayPickerMessage::Grown`]).
 
 use std::collections::BTreeMap;
 
@@ -56,6 +57,12 @@ impl Month {
     pub(crate) fn stepped(self, forward: bool) -> Self {
         let (year, month) = calendar::shift_month(self.year, self.month, forward);
         Self::new(year, month)
+    }
+
+    /// The same month of the next year, or of the one before.
+    fn year_stepped(self, forward: bool) -> Self {
+        let years = if forward { 1 } else { -1 };
+        Self::new(self.year + years, self.month)
     }
 }
 
@@ -130,6 +137,9 @@ pub enum DayPickerMessage {
     Move(i64),
     /// Show the next month, or the one before.
     Turn { forward: bool },
+    /// Show the same month of the next year, or of the one before; the last or
+    /// the first month with plays where that lies past it.
+    TurnYear { forward: bool },
     /// Take the day the cursor is on.
     PickCursor,
     /// Take this day.
@@ -138,9 +148,12 @@ pub enum DayPickerMessage {
     Point(Day),
     /// The pointer left this day.
     Unpoint(Day),
+    /// This month was asked for and left before anybody counted it: whichever
+    /// is on show by now is asked for in its place.
+    Passed(Month),
     /// The plays of a month, asked for or not; `None` where they could not be
-    /// had. Every [`DayPickerAction::Ask`] has to get one, or a `Grown`, or no
-    /// other month is asked for.
+    /// had. Every [`DayPickerAction::Ask`] has to get one, or a `Passed`, or a
+    /// `Grown`, or no other month is asked for.
     Counted(Month, Option<MonthPlays>),
     /// There are more plays than were known, from `first` to `last`: every
     /// month is to be counted again.
@@ -227,6 +240,17 @@ impl DayPicker {
         self.month() != Month::of(end)
     }
 
+    /// Whether the plays reach over a year, so that a step of one leads
+    /// somewhere the first and the last month don't.
+    pub fn has_years(&self) -> bool {
+        Month::of(self.first).year_stepped(true) <= Month::of(self.last)
+    }
+
+    /// Whether the month on show is `month` and waits to be counted.
+    pub fn waits_for(&self, month: Month) -> bool {
+        self.asked == Some(month) && self.month() == month
+    }
+
     /// Whether `day` can be taken: it is known to have plays.
     pub fn takes(&self, day: Day) -> bool {
         let known = self.known.get(&Month::of(day));
@@ -254,13 +278,16 @@ impl DayPicker {
                 self.aim = self.cursor.day;
                 action
             }
-            DayPickerMessage::Turn { forward } => {
-                if !self.can_turn(forward) {
+            DayPickerMessage::Turn { forward } => self.turn_to(self.month().stepped(forward)),
+            DayPickerMessage::TurnYear { forward } => {
+                self.turn_to(self.month().year_stepped(forward))
+            }
+            DayPickerMessage::Passed(month) => {
+                if self.asked != Some(month) {
                     return DayPickerAction::None;
                 }
-                let Month { year, month } = self.month().stepped(forward);
-                let day = calendar::clamp_day(year, month, self.aim);
-                self.go_to(Day::new(year, month, day))
+                self.asked = None;
+                self.ask()
             }
             DayPickerMessage::Grown { first, last } => {
                 (self.first, self.last) = (first.min(last), last);
@@ -308,6 +335,17 @@ impl DayPicker {
         } else {
             DayPickerAction::None
         }
+    }
+
+    /// The cursor to the day aimed at in `month`, or in the last month that way
+    /// with plays.
+    fn turn_to(&mut self, month: Month) -> DayPickerAction {
+        let month = month.clamp(Month::of(self.first), Month::of(self.last));
+        if month == self.month() {
+            return DayPickerAction::None;
+        }
+        let day = calendar::clamp_day(month.year, month.month, self.aim);
+        self.go_to(month.day(day))
     }
 
     /// The cursor to `day`, or as far that way as there are plays.
@@ -413,6 +451,64 @@ mod tests {
         let _ = picker.update(DayPickerMessage::Move(-1));
         let _ = picker.update(DayPickerMessage::Turn { forward: false });
         assert_eq!(picker.cursor(), Day::new(2026, 1, 27));
+    }
+
+    /// Where the cursor is over plays from `first` to `last`, from `day` after the
+    /// steps in `years` (`true`: forward).
+    fn after_years(first: Day, last: Day, day: Day, years: &[bool]) -> Day {
+        let mut picker = DayPicker::new(first, last, Some(day));
+        for forward in years {
+            let _ = picker.update(DayPickerMessage::TurnYear { forward: *forward });
+        }
+        picker.cursor()
+    }
+
+    #[test]
+    fn a_year_step_keeps_the_month_and_stops_at_the_ends() {
+        let (first, last) = (Day::new(2023, 5, 20), Day::new(2026, 3, 9));
+        let after = |day, years: &[bool]| after_years(first, last, day, years);
+        let leap = Day::new(2024, 2, 29);
+        assert_eq!(after(leap, &[true]), Day::new(2025, 2, 28));
+        assert_eq!(after(leap, &[true, false]), leap, "the day aimed at");
+        let (july, march) = (Day::new(2024, 7, 25), Day::new(2025, 4, 5));
+        assert_eq!(after(july, &[false]), Day::new(2023, 7, 25));
+        let may = Day::new(2023, 5, 25);
+        assert_eq!(after(july, &[false, false]), may, "the first month");
+        assert_eq!(after(july, &[false, false, false]), may);
+        assert_eq!(after(march, &[true]), Day::new(2026, 3, 5), "the last");
+        assert_eq!(after(march, &[true, true]), Day::new(2026, 3, 5));
+        assert_eq!(after(march, &[false, false]), first, "its days before");
+    }
+
+    #[test]
+    fn there_are_year_steps_from_a_year_of_months_on() {
+        let has = |first, last| DayPicker::new(first, last, None).has_years();
+        let december = Day::new(2026, 12, 1);
+        assert!(!has(Day::new(2026, 1, 1), december));
+        assert!(!has(FIRST, LAST), "two calendar years, five months");
+        assert!(has(Day::new(2025, 12, 31), december));
+        assert!(has(Day::new(2009, 6, 17), december));
+    }
+
+    /// Whoever counts let the month go because it was only passed.
+    #[test]
+    fn a_passed_month_is_let_go_for_the_one_on_show() {
+        let mut picker = open_on(Day::new(2026, 3, 1));
+        let back = DayPickerMessage::Turn { forward: false };
+        let (february, january) = (Month::new(2026, 2), Month::new(2026, 1));
+        assert_eq!(picker.update(back), DayPickerAction::Ask(february));
+        assert!(picker.waits_for(february));
+        assert_eq!(picker.update(back), DayPickerAction::None);
+        assert!(!picker.waits_for(february) && !picker.waits_for(january));
+        let passed = DayPickerMessage::Passed;
+        let next = picker.update(passed(february));
+        assert_eq!(next, DayPickerAction::Ask(january));
+        assert_eq!(picker.update(passed(february)), DayPickerAction::None);
+        assert!(picker.waits_for(january), "a late word changes nothing");
+        // February is still to be counted.
+        let _ = picker.update(DayPickerMessage::Counted(january, None));
+        let forward = DayPickerMessage::Turn { forward: true };
+        assert_eq!(picker.update(forward), DayPickerAction::Ask(february));
     }
 
     /// Opened on part of a log, then told of all of it: the months are counted

@@ -135,8 +135,35 @@ async fn opening_it_takes_the_keyboard_off_the_search() {
 #[test]
 fn a_chord_stays_the_apps() {
     let mut app = open_over_songs(&[18]);
-    let _ = press_with(&mut app, Named::ArrowRight, Modifiers::SHIFT);
-    assert_eq!(cursor(&app), Some(DECEMBER.day(18)));
+    let chords = [
+        (Named::ArrowRight, Modifiers::SHIFT),
+        (Named::PageUp, Modifiers::CTRL),
+        (Named::PageUp, Modifiers::SHIFT | Modifiers::CTRL),
+    ];
+    for (key, modifiers) in chords {
+        let _ = press_with(&mut app, key, modifiers);
+        assert_eq!(
+            cursor(&app),
+            Some(DECEMBER.day(18)),
+            "{key:?} {modifiers:?}"
+        );
+    }
+}
+
+#[test]
+fn shift_and_page_up_step_a_year() {
+    let mut app = open_over_songs(&[18]);
+    if let Some(OpenMenu::Days { days, .. }) = &mut app.open_menu {
+        days.picker = DayPicker::new(Day::new(2023, 3, 9), LAST, Some(DECEMBER.day(18)));
+    }
+    for (key, lands) in [
+        (Named::PageUp, Day::new(2025, 12, 18)),
+        (Named::PageUp, Day::new(2024, 12, 18)),
+        (Named::PageDown, Day::new(2025, 12, 18)),
+    ] {
+        let _ = press_with(&mut app, key, Modifiers::SHIFT);
+        assert_eq!(cursor(&app), Some(lands), "{key:?}");
+    }
 }
 
 #[test]

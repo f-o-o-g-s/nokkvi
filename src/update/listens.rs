@@ -6,7 +6,7 @@
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use iced::Task;
@@ -14,7 +14,7 @@ use nokkvi_data::{
     backend::listens::{ListensRead, month_span},
     services::listenbrainz_history::ListensError,
     types::{
-        day_picker::Month,
+        day_picker::{DayPickerMessage, Month},
         history::{Day, DaySpan, HistorySource},
     },
 };
@@ -26,6 +26,11 @@ use crate::{
     state::{DragSource, HistoryLoad, ListensAim},
     views::history::listens_trouble,
 };
+
+/// How long the calendar stands on a month before ListenBrainz is asked for
+/// it: longer than between two clicks on an arrow, so that the months and the
+/// years stepped through cost no request.
+const MONTH_REST: Duration = Duration::from_millis(400);
 
 impl Nokkvi {
     /// See which ListenBrainz token is set: asked as the view is entered or
@@ -261,21 +266,42 @@ impl Nokkvi {
         Task::none()
     }
 
-    /// Ask for the listens of `month`, unless they are held or a search is on:
-    /// its days are those it found something on.
-    pub(super) fn count_listens_of(&self, month: Month) -> Option<Task<Message>> {
+    /// Whether ListenBrainz has to count `month`: not where its listens are
+    /// held, nor under a search, whose days are those it found something on.
+    pub(super) fn asks_for_listens_of(&self, month: Month) -> bool {
         let history = &self.history;
-        let (from, to) = month_span(month)?;
-        if !history.is_listens()
-            || history.is_narrowed()
-            || (history.listens).has_all_of(from..to, &history.plays)
-        {
-            return None;
+        history.is_listens()
+            && !history.is_narrowed()
+            && month_span(month)
+                .is_some_and(|(from, to)| !history.listens.has_all_of(from..to, &history.plays))
+    }
+
+    /// Come back to `month` once the calendar has stood on it for a moment.
+    pub(super) fn rest_on_month(&self, month: Month) -> Task<Message> {
+        self.shell_task(
+            |_| tokio::time::sleep(MONTH_REST),
+            move |()| Message::HistoryLoader(HistoryLoaderMessage::Rested(month)),
+        )
+    }
+
+    /// Have `month` counted if the calendar is still on it, or go on to the one
+    /// it is on by now.
+    pub(super) fn count_rested_month(&mut self, month: Month) -> Task<Message> {
+        let waits = matches!(
+            &self.open_menu,
+            Some(OpenMenu::Days { days, .. }) if days.picker.waits_for(month)
+        );
+        if !waits {
+            return self.handle_day_picker(DayPickerMessage::Passed(month));
         }
-        Some(self.shell_task(
+        if !self.asks_for_listens_of(month) {
+            let plays = Some(self.history.month_plays(month));
+            return self.handle_day_picker(DayPickerMessage::Counted(month, plays));
+        }
+        self.shell_task(
             move |shell| async move { shell.count_listens(month).await },
             move |result| Message::HistoryLoader(HistoryLoaderMessage::Month { month, result }),
-        ))
+        )
     }
 
     /// Read the listens of `day` and those before it, unless they are held.

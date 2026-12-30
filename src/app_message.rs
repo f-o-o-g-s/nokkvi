@@ -1902,6 +1902,9 @@ pub enum HistoryLoaderMessage {
             nokkvi_data::services::listenbrainz_history::ListensError,
         >,
     },
+    /// The calendar asked for this month a moment ago. If it still shows it,
+    /// ListenBrainz is asked; a month that was only passed is not.
+    Rested(nokkvi_data::types::day_picker::Month),
     /// The listens of each day of a month, for the calendar.
     Month {
         month: nokkvi_data::types::day_picker::Month,

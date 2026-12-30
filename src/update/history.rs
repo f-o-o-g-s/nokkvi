@@ -173,7 +173,11 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_history_loader(&mut self, message: HistoryLoaderMessage) -> Task<Message> {
-        // For the calendar, which outlives a load. Its months are one log's.
+        // Both for the calendar, which outlives a load.
+        if let HistoryLoaderMessage::Rested(month) = message {
+            return self.count_rested_month(month);
+        }
+        // Its months are one log's.
         if let HistoryLoaderMessage::Month { month, result } = message {
             if !self.history.is_listens() {
                 return Task::none();
@@ -245,7 +249,7 @@ impl Nokkvi {
                 Err(e) => self.listens_failed(aim, e),
             },
             // Taken above.
-            HistoryLoaderMessage::Month { .. } => Task::none(),
+            HistoryLoaderMessage::Rested(_) | HistoryLoaderMessage::Month { .. } => Task::none(),
             HistoryLoaderMessage::Checked { result, .. } => match result {
                 Ok(songs) => {
                     if self.history.take_checked(songs) {
@@ -784,8 +788,8 @@ impl Nokkvi {
                 if self.history.filling && !self.history.is_listens() {
                     return Task::none();
                 }
-                if let Some(count) = self.count_listens_of(month) {
-                    return count;
+                if self.asks_for_listens_of(month) {
+                    return self.rest_on_month(month);
                 }
                 let plays = Some(self.history.month_plays(month));
                 return self.handle_day_picker(DayPickerMessage::Counted(month, plays));

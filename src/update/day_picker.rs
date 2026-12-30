@@ -61,7 +61,17 @@ impl Nokkvi {
         key: &Key,
         modifiers: Modifiers,
     ) -> Option<DayPickerMessage> {
-        if !matches!(self.open_menu, Some(OpenMenu::Days { .. })) || !modifiers.is_empty() {
+        if !matches!(self.open_menu, Some(OpenMenu::Days { .. })) {
+            return None;
+        }
+        if modifiers == Modifiers::SHIFT {
+            return match key {
+                Key::Named(Named::PageUp) => Some(DayPickerMessage::TurnYear { forward: false }),
+                Key::Named(Named::PageDown) => Some(DayPickerMessage::TurnYear { forward: true }),
+                _ => None,
+            };
+        }
+        if !modifiers.is_empty() {
             return None;
         }
         match key {

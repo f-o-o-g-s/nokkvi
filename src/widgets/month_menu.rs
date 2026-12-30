@@ -6,14 +6,14 @@
 
 use iced::{
     Alignment, Color, Element, Length, Size, Widget as _, mouse,
-    widget::{column, container, mouse_area, row, svg, text},
+    widget::{Space, column, container, mouse_area, row, svg, text},
 };
 use nokkvi_data::{
     types::{
         day_picker::{DayPicker, DayPickerMessage, Month, MonthState, day_text},
         history::Day,
     },
-    utils::noun::Noun,
+    utils::{calendar::MonthGrid, noun::Noun},
 };
 
 use super::{
@@ -38,7 +38,7 @@ const PADDING: f32 = 12.0;
 pub(super) const PANEL_W: f32 = SIZE.width() + 2.0 * PADDING;
 /// Text size of the month's count and of the foot line.
 const NOTE_SIZE: f32 = MENU_TEXT_SIZE - 2.0;
-/// A month arrow: its square, and the chevron in it.
+/// An arrow of the title line: its square, and the chevron in it.
 const ARROW: f32 = 24.0;
 const ARROW_ICON: f32 = 15.0;
 
@@ -79,6 +79,8 @@ pub(crate) struct MonthMenu {
     /// Whether there is a month to go back to, and on to.
     pub back: bool,
     pub forward: bool,
+    /// Whether there are steps of a year too.
+    pub years: bool,
 }
 
 impl MonthMenu {
@@ -91,7 +93,19 @@ impl MonthMenu {
             named: picker.named(),
             back: picker.can_turn(false),
             forward: picker.can_turn(true),
+            years: picker.has_years(),
         }
+    }
+
+    /// "December 2026"; "Dec 2026" beside the steps of a year, whose arrows
+    /// take the room the month's count needs. The foot line has it in full.
+    fn title(&self) -> String {
+        let MonthGrid {
+            month_name, year, ..
+        } = self.month.grid();
+        let letters = if self.years { 3 } else { month_name.len() };
+        let name: String = month_name.chars().take(letters).collect();
+        format!("{name} {year}")
     }
 
     /// The words beside the month's name.
@@ -180,7 +194,7 @@ fn day_cell<Message>(
     }
 }
 
-/// A month arrow; `press` is `None` at the end of the log.
+/// An arrow of the title line; `press` is `None` at the end of the log.
 fn arrow<'a, Message: Clone + 'a>(
     icon: &'static str,
     press: Option<Message>,
@@ -225,9 +239,17 @@ pub(super) fn panel<'a, Message: Clone + 'a>(
     send: fn(DayPickerMessage) -> Message,
 ) -> Element<'a, Message> {
     let grid = menu.month.grid();
-    let turn = |on: bool, forward| on.then(|| send(DayPickerMessage::Turn { forward }));
+    let turn = |icon, on: bool, message| arrow(icon, on.then(|| send(message)));
+    let year = |icon, on, forward| {
+        if menu.years {
+            turn(icon, on, DayPickerMessage::TurnYear { forward })
+        } else {
+            Space::new().boxed()
+        }
+    };
+    let month = |icon, on, forward| turn(icon, on, DayPickerMessage::Turn { forward });
     let head = row![
-        text(format!("{} {}", grid.month_name, grid.year))
+        text(menu.title())
             .size(MENU_TEXT_SIZE)
             .font(theme::weighted_ui_font(iced::font::Weight::Bold))
             .color(theme::fg0())
@@ -235,8 +257,10 @@ pub(super) fn panel<'a, Message: Clone + 'a>(
         container(note(menu.note(), theme::fg2()))
             .width(Length::Fill)
             .padding(iced::Padding::ZERO.left(8.0)),
-        arrow("assets/icons/chevron-left.svg", turn(menu.back, false)),
-        arrow("assets/icons/chevron-right.svg", turn(menu.forward, true)),
+        year("assets/icons/chevrons-left.svg", menu.back, false),
+        month("assets/icons/chevron-left.svg", menu.back, false),
+        month("assets/icons/chevron-right.svg", menu.forward, true),
+        year("assets/icons/chevrons-right.svg", menu.forward, true),
     ]
     .align_y(Alignment::Center);
     let days = month_grid(&grid, &SIZE, |day| day_cell(menu, day, send));
@@ -315,14 +339,23 @@ mod tests {
             assert_eq!(presses(hand.click_on(empty)), [], "{empty} has no plays");
         }
         let back = DayPickerMessage::Turn { forward: false };
-        let head = presses(hand.across(Some("December 2026")));
-        assert_eq!(head, [back], "no month after the last play's");
+        let year_back = DayPickerMessage::TurnYear { forward: false };
+        let head = presses(hand.across(Some("Dec 2026")));
+        assert_eq!(head, [year_back, back], "nothing after the last play's");
 
         let mut november = december(true);
         let _ = november.update(back);
         let mut hand = Hand::new(&renderer, drawn(&november), (300.0, 320.0));
-        let head = presses(hand.across(Some("November 2026")));
-        assert_eq!(head, [back, DayPickerMessage::Turn { forward: true }]);
+        let head = presses(hand.across(Some("Nov 2026")));
+        let on = DayPickerMessage::Turn { forward: true };
+        let year_on = DayPickerMessage::TurnYear { forward: true };
+        assert_eq!(head, [year_back, back, on, year_on]);
+
+        // Within one year the months alone are stepped through.
+        let mut short = DayPicker::new(Day::new(2026, 1, 1), LAST, None);
+        let _ = short.update(back);
+        let mut hand = Hand::new(&renderer, drawn(&short), (300.0, 320.0));
+        assert_eq!(presses(hand.across(Some("November 2026"))), [back, on]);
     }
 
     #[tokio::test]
@@ -346,7 +379,7 @@ mod tests {
             words.filter(|word| word.len() > 2).collect::<Vec<_>>()
         };
         let mut picker = december(false);
-        let title = "December 2026";
+        let title = "Dec 2026";
         let day = "Friday, December 18";
         assert_eq!(says(&picker), [title, "Loading...", day]);
         let _ = picker.update(DayPickerMessage::Counted(DECEMBER, None));

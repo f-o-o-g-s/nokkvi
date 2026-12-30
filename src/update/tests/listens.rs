@@ -7,8 +7,8 @@ use nokkvi_data::{
     backend::listens::ListensRead,
     services::listenbrainz_history::{ListensError, ListensPage},
     types::{
-        day_picker::{DayPickerMessage, Month, MonthPlays},
-        history::{HistorySource, ListenText, Play, PlayId, PlayTrack},
+        day_picker::{DayPicker, DayPickerMessage, Month, MonthPlays},
+        history::{Day, HistorySource, ListenText, Play, PlayId, PlayTrack},
         library_lists::LibraryList,
     },
     utils::noun::Noun,
@@ -21,7 +21,10 @@ use crate::{
     test_helpers::{history_day, history_of, history_time, home_app},
     test_session::{Session, ready},
     views::{HistoryAction, HistoryMessage, RowAction, history::listens_trouble},
-    widgets::{SlotListPageMessage, context_menu::LibraryContextEntry, view_header::ToolbarRoom},
+    widgets::{
+        SlotListPageMessage, context_menu::LibraryContextEntry, month_menu::DayMenu,
+        view_header::ToolbarRoom,
+    },
 };
 
 /// The server's log has s0; ListenBrainz's plays are in words alone. A token is
@@ -317,6 +320,70 @@ fn the_calendar_reaches_past_the_listens_held() {
     // Its calendar, opened under the search, is counted from the rows.
     let _ = count(&mut app);
     assert_eq!(on_the_2nd(&app), Some(0));
+}
+
+/// Stepped through ten years, the calendar has ListenBrainz count the month it
+/// ends on and none of those it passed.
+#[test]
+fn only_the_month_the_calendar_rests_on_is_counted() {
+    let mut session = Session::start();
+    let shell = session.app.app_service.take();
+    session.app = showing();
+    session.app.app_service = shell;
+    let last = history_day(28);
+    let first = Day::new(last.year - 12, 1, 1);
+    session.app.open_menu = Some(OpenMenu::Days {
+        view: View::History,
+        trigger_bounds: iced::Rectangle::default(),
+        days: Box::new(DayMenu {
+            picker: DayPicker::new(first, last, None),
+            on_pick: |_| Message::NoOp,
+            on_ask: |month| Message::History(HistoryMessage::CountMonth(month)),
+        }),
+    });
+    // What the calendar's steps lead to; pages of the list are another matter.
+    let send = |session: &mut Session, message| -> Vec<String> {
+        let sent = session.send(message).into_iter();
+        sent.filter_map(|message| match message {
+            Message::History(HistoryMessage::CountMonth(month)) => {
+                Some(format!("count {}", month.year))
+            }
+            Message::HistoryLoader(HistoryLoaderMessage::Rested(month)) => {
+                Some(format!("rested {}", month.year))
+            }
+            Message::HistoryLoader(HistoryLoaderMessage::Month { month, .. }) => {
+                Some(format!("asked ListenBrainz for {}", month.year))
+            }
+            _ => None,
+        })
+        .collect()
+    };
+    let back = || {
+        Message::History(HistoryMessage::DayPicker(DayPickerMessage::TurnYear {
+            forward: false,
+        }))
+    };
+    let year = |back: i32| Month::new(last.year - back, last.month);
+    let count = |month| Message::History(HistoryMessage::CountMonth(month));
+    let rested = |month| Message::HistoryLoader(HistoryLoaderMessage::Rested(month));
+
+    let sent = send(&mut session, back());
+    assert_eq!(sent, [format!("count {}", year(1).year)]);
+    let sent = send(&mut session, count(year(1)));
+    assert_eq!(sent, [format!("rested {}", year(1).year)]);
+    for _ in 0..9 {
+        assert!(send(&mut session, back()).is_empty(), "one is waited for");
+    }
+    let sent = send(&mut session, rested(year(1)));
+    assert_eq!(sent, [format!("count {}", year(10).year)]);
+    let sent = send(&mut session, count(year(10)));
+    assert_eq!(sent, [format!("rested {}", year(10).year)]);
+    let sent = send(&mut session, rested(year(10)));
+    assert_eq!(sent, [format!("asked ListenBrainz for {}", year(10).year)]);
+
+    // Closed while it waited, nothing is asked for.
+    let _ = session.send(Message::SetOpenMenu(None));
+    assert!(send(&mut session, rested(year(10))).is_empty());
 }
 
 /// Failing with nothing to show, the view says why; with plays on show it keeps
