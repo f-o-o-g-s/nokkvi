@@ -100,6 +100,7 @@ impl ListLoading {
             | View::Genres
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => None,

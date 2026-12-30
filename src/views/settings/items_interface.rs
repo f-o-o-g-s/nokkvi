@@ -634,6 +634,7 @@ mod tests {
                 "Playlists",
                 "Similar",
                 "Radios",
+                "History",
                 "Playlist Editor",
             ]
             .map(|label| (label.to_string(), on(label)))
@@ -669,6 +670,7 @@ mod tests {
                 "Genres",
                 "Playlists",
                 "Radio",
+                "History",
                 "Harbour"
             ]
         );
@@ -700,6 +702,7 @@ mod tests {
             ("Songs", true),
             ("Genres", false),
             ("Playlists", true),
+            ("History", true),
         ]
         .map(|(label, on)| (label.to_string(), on));
         assert_eq!(shown, expect);

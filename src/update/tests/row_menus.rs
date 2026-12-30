@@ -20,7 +20,7 @@ use crate::{
             view::{PlaylistRowFlags, playlist_context_entries},
         },
     },
-    widgets::context_menu::{LibraryContextEntry, playlist_child_entries},
+    widgets::context_menu::{LibraryContextEntry, day_entries, playlist_child_entries},
 };
 
 /// Flattened index of the parent row and of its first expanded child.
@@ -352,6 +352,30 @@ fn similar_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Cl
     }
 }
 
+/// Three folded days of one play each.
+fn history_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let plays = [("s0", 9), ("s1", 8), ("s2", 7)];
+    let mut history = crate::test_helpers::history_of(&plays);
+    for (_, day) in plays {
+        history.toggle_day(crate::test_helpers::history_day(day));
+    }
+    history.rebuild("");
+    let mut page = crate::views::HistoryPage::default();
+    tick(&mut page.common, ticked, 3);
+    let action = page.update(
+        crate::views::HistoryMessage::ContextMenuAction(row, entry),
+        &history,
+    );
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            crate::views::HistoryAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
 fn queue_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
     let songs: Vec<_> = ["s0", "s1", "s2"]
         .into_iter()
@@ -475,6 +499,12 @@ fn plain_fixtures() -> Vec<Fixture> {
             click: similar_click,
         },
         Fixture {
+            view: "History",
+            ids: ["s0", "s1", "s2"],
+            menus: [day_entries(), day_entries(), day_entries()],
+            click: history_click,
+        },
+        Fixture {
             view: "Queue",
             ids: ["s0", "s1", "s2"],
             menus: [queue_entries(), queue_entries(), queue_entries()],
@@ -492,7 +522,8 @@ fn batch_ids(action: &RowAction) -> Option<Vec<String>> {
             .collect()
     };
     match action {
-        RowAction::ShufflePlay(payload)
+        RowAction::Play(payload)
+        | RowAction::ShufflePlay(payload)
         | RowAction::AddToQueue(payload)
         | RowAction::AddToDefaultPlaylist(payload)
         | RowAction::AddToPlaylist(payload) => Some(keys(&payload.items)),

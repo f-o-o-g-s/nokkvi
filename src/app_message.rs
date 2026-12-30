@@ -1843,6 +1843,50 @@ pub enum SongsLoaderMessage {
     },
 }
 
+// --- History Loader --------------------------------------------------------
+
+/// Why the play log could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryReadError {
+    SessionEnded,
+    /// No play log an app can read: before Navidrome 0.64.
+    ServerTooOld,
+    Other(String),
+}
+
+/// A log and the songs it names.
+pub(crate) type KeptPlays = (
+    std::sync::Arc<Vec<nokkvi_data::types::history::Play>>,
+    std::collections::HashMap<String, std::sync::Arc<nokkvi_data::types::history::HistorySong>>,
+);
+
+/// The steps of a History load (`update/history.rs`), each under the load's
+/// `generation` (`HistoryState::generation`).
+#[derive(Debug, Clone)]
+pub enum HistoryLoaderMessage {
+    /// What the disk had.
+    Kept {
+        generation: u64,
+        kept: Option<KeptPlays>,
+    },
+    /// The server's whole log.
+    Log {
+        generation: u64,
+        result: Result<std::sync::Arc<Vec<nokkvi_data::types::history::Play>>, HistoryReadError>,
+    },
+    /// Some of the songs it names.
+    Songs {
+        generation: u64,
+        result: Result<
+            std::collections::HashMap<
+                String,
+                std::sync::Arc<nokkvi_data::types::history::HistorySong>,
+            >,
+            HistoryReadError,
+        >,
+    },
+}
+
 // --- Genres Loader ---------------------------------------------------------
 
 /// Genres loader results — single-shot full-list response (genres are not
@@ -2316,6 +2360,8 @@ pub enum Message {
     LoadPlaylists,
     /// Load internet radio stations from Subsonic API
     LoadRadioStations,
+    /// Read the server's play log for the History view
+    LoadHistory,
     /// Load the Harbour home view's shelves (one joined fetch)
     LoadHarbour,
     /// Harbour backend results (shelves + hero pool, playlist quad ids)
@@ -2393,6 +2439,7 @@ pub enum Message {
     AlbumsLoader(AlbumsLoaderMessage),
     ArtistsLoader(ArtistsLoaderMessage),
     SongsLoader(SongsLoaderMessage),
+    HistoryLoader(HistoryLoaderMessage),
     GenresLoader(GenresLoaderMessage),
     PlaylistsLoader(PlaylistsLoaderMessage),
     QueueLoader(QueueLoaderMessage),
@@ -2485,6 +2532,7 @@ pub enum Message {
     Settings(views::SettingsMessage),
     /// Similar Songs page messages
     Similar(views::SimilarMessage),
+    History(views::HistoryMessage),
     /// Internet Radio page messages
     Radios(views::RadiosMessage),
     /// Harbour home view messages

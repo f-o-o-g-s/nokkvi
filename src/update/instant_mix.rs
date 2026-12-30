@@ -403,8 +403,8 @@ impl Nokkvi {
     fn focused_mix_ask(&self) -> Option<FocusedMix> {
         use crate::{
             views::{
-                AlbumsMessage, ArtistsMessage, GenresMessage, PlaylistsMessage, QueueMessage,
-                SimilarMessage, SongsMessage, expansion::SlotListEntry,
+                AlbumsMessage, ArtistsMessage, GenresMessage, HistoryMessage, PlaylistsMessage,
+                QueueMessage, SimilarMessage, SongsMessage, expansion::SlotListEntry,
                 playlists::PlaylistContextEntry, queue::QueueContextEntry,
             },
             widgets::{SlotListPageState, context_menu::LibraryContextEntry},
@@ -451,6 +451,10 @@ impl Nokkvi {
             View::Songs => {
                 let row = menu_row(&self.songs_page.common, self.library.songs.len())?;
                 Message::Songs(SongsMessage::ContextMenuAction(row, MIX))
+            }
+            View::History => {
+                let row = menu_row(&self.history_page.common, self.history.rows.len())?;
+                Message::History(HistoryMessage::ContextMenuAction(row, MIX))
             }
             View::Playlists => {
                 let page = &self.playlists_page;

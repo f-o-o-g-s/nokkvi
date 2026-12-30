@@ -5,8 +5,8 @@ use iced::Task;
 use nokkvi_data::types::{
     library_lists::LibraryList,
     list_columns::{
-        AlbumsListColumn, ArtistsListColumn, GenresListColumn, PlaylistsListColumn,
-        SimilarListColumn, SongsListColumn,
+        AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+        PlaylistsListColumn, SimilarListColumn, SongsListColumn,
     },
     name_set::NameSet,
     player_settings::{ListRowHeight, ListSpacing},
@@ -55,6 +55,7 @@ impl_list_menu_columns! {
     genres_page => GenresListColumn @ Genres,
     playlists_page => PlaylistsListColumn @ Playlists,
     similar_page => SimilarListColumn @ Similar,
+    history_page => HistoryListColumn @ History,
 }
 
 impl ListMenuColumn for NoColumn {
@@ -134,6 +135,9 @@ impl Nokkvi {
             LibraryList::Similar => {
                 RowTicks::of::<SimilarListColumn>(&self.similar_page.list_columns, None)
             }
+            LibraryList::History => {
+                RowTicks::of::<HistoryListColumn>(&self.history_page.list_columns, None)
+            }
             // Their columns are fixed, and their views know them.
             LibraryList::Radios | LibraryList::PlaylistEditor => RowTicks::default(),
         })
@@ -187,6 +191,7 @@ impl Nokkvi {
             View::Genres => LibraryList::Genres,
             View::Playlists => LibraryList::Playlists,
             View::Radios => LibraryList::Radios,
+            View::History => LibraryList::History,
             View::PlaylistEditor => LibraryList::PlaylistEditor,
             View::Queue | View::Harbour | View::Settings => {
                 return ListToolbar {

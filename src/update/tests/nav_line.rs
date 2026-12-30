@@ -107,7 +107,7 @@ fn pane(app: &Nokkvi, kind: PanelKind) -> Pane {
 }
 
 /// Every view with a toolbar of its own.
-const LISTS: [View; 7] = [
+const LISTS: [View; 8] = [
     View::Queue,
     View::Albums,
     View::Artists,
@@ -115,6 +115,7 @@ const LISTS: [View; 7] = [
     View::Genres,
     View::Playlists,
     View::Radios,
+    View::History,
 ];
 
 /// What must hold of any state a message ends in: the bars, the pages and the
@@ -1321,7 +1322,7 @@ async fn a_tab_keeps_its_place_whatever_view_is_current() {
         for form in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
             let base = app.nav_bar_view_data(800.0);
             let places = tab_places(&renderer, &base, form, 800.0);
-            assert_eq!(places.len(), 8, "{display:?} {form:?}");
+            assert_eq!(places.len(), 9, "{display:?} {form:?}");
             for current in NavView::ALL {
                 let mut data = base.clone();
                 data.lit = Some(NavFocus::Tab(current));

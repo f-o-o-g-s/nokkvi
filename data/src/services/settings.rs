@@ -1645,6 +1645,51 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_history_show_select(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_select = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_time(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_time = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_thumbnail(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_thumbnail = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_stars(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_stars = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_album(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_album = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_genre(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_genre = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_duration(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_duration = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_plays(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_plays = enabled;
+        self.save()
+    }
+
+    pub fn set_history_show_love(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_love = enabled;
+        self.save()
+    }
+
     pub fn set_similar_show_index(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.view_columns.similar_show_index = enabled;
         self.save()
@@ -2256,6 +2301,7 @@ mod sentinel_roundtrip_tests {
             genres_list_columns: own_columns(&["index"]),
             playlists_list_columns: own_columns(&["updatedat"]),
             similar_list_columns: own_columns(&["artist"]),
+            history_list_columns: own_columns(&["time", "album"]),
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
@@ -2446,6 +2492,15 @@ mod sentinel_roundtrip_tests {
                 similar_show_duration: false,  // default true
                 similar_show_love: false,      // default true
                 similar_show_select: true,     // default false
+                history_show_select: true,     // default false
+                history_show_time: false,      // default true
+                history_show_thumbnail: false, // default true
+                history_show_stars: true,      // default false
+                history_show_album: true,      // default false
+                history_show_genre: true,      // default false
+                history_show_duration: false,  // default true
+                history_show_plays: true,      // default false
+                history_show_love: false,      // default true
 
                 // Preview columns
                 preview_show_stars: false,    // default true
@@ -3463,6 +3518,7 @@ q = 2
             "interface.genres_list_columns",
             "interface.playlists_list_columns",
             "interface.similar_list_columns",
+            "interface.history_list_columns",
             "interface.player_bar_menu_modes",
             "interface.player_bar_card",
             "interface.pane_layout",
@@ -3582,6 +3638,10 @@ q = 2
         assert_eq!(
             out.similar_list_columns, src.similar_list_columns,
             "similar_list_columns residual"
+        );
+        assert_eq!(
+            out.history_list_columns, src.history_list_columns,
+            "history_list_columns residual"
         );
         // player_bar_menu_modes (Vec<String>, Interface).
         assert_eq!(
@@ -3736,6 +3796,15 @@ q = 2
             similar_show_duration: !d.similar_show_duration,
             similar_show_love: !d.similar_show_love,
             similar_show_select: !d.similar_show_select,
+            history_show_select: !d.history_show_select,
+            history_show_time: !d.history_show_time,
+            history_show_thumbnail: !d.history_show_thumbnail,
+            history_show_stars: !d.history_show_stars,
+            history_show_album: !d.history_show_album,
+            history_show_genre: !d.history_show_genre,
+            history_show_duration: !d.history_show_duration,
+            history_show_plays: !d.history_show_plays,
+            history_show_love: !d.history_show_love,
             preview_show_stars: !d.preview_show_stars,
             preview_show_love: !d.preview_show_love,
             preview_show_plays: !d.preview_show_plays,
@@ -4836,9 +4905,9 @@ mod reload_tests {
         use super::ColumnPersist as _;
         use crate::types::{
             list_columns::{
-                AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
-                ListColumn, PlaylistsListColumn, QueueListColumn, SimilarListColumn,
-                SongsListColumn,
+                AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+                LibraryListColumn, ListColumn, PlaylistsListColumn, QueueListColumn,
+                SimilarListColumn, SongsListColumn,
             },
             name_set::Named as _,
         };
@@ -4864,7 +4933,7 @@ mod reload_tests {
             std::fs::write(&path, format!("[settings]\n{slots}")).expect("seed");
             let mut mgr = opened(&redb, &path);
             let (before, slots) = (sets(&mgr), mgr.settings.player.view_columns.clone());
-            assert_eq!(before.len(), 7);
+            assert_eq!(before.len(), 8);
 
             let column = *C::ALL
                 .iter()
@@ -4920,6 +4989,7 @@ mod reload_tests {
         flip_library::<GenresListColumn>();
         flip_library::<PlaylistsListColumn>();
         flip_library::<SimilarListColumn>();
+        flip_library::<HistoryListColumn>();
     }
 
     /// Both of the Queue's list settings from an app.redb or a config.toml that

@@ -1514,6 +1514,21 @@ pub(crate) fn slot_list_labeled_index_column<'a, Message: 'a>(
     .boxed()
 }
 
+/// The index column where it says when a row was played.
+pub(crate) fn slot_list_clock_column<'a, Message: 'a>(
+    time: String,
+    font_size: f32,
+    style: SlotListSlotStyle,
+    opacity: f32,
+) -> Element<'a, Message> {
+    let ink = slot_list_static_icon_color(style, theme::fg2(), opacity);
+    container(slot_list_text(time, font_size, ink))
+        .width(Length::Fixed(SLOT_LIST_INDEX_WIDTH))
+        .align_x(iced::Alignment::Center)
+        .align_y(iced::Alignment::Center)
+        .boxed()
+}
+
 /// A song's track number right before its title, right-aligned so the titles
 /// under one album header start on one line. Empty for a song without one.
 pub(crate) fn slot_list_track_number<'a, Message: 'a>(

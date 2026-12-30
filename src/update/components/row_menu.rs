@@ -18,6 +18,7 @@ impl Nokkvi {
     pub(crate) fn handle_row_action(&mut self, action: RowAction) -> Task<Message> {
         match action {
             // The menu's resolve cleared the selection already.
+            RowAction::Play(payload) => self.play_batch_in_order_task(payload),
             RowAction::ShufflePlay(payload) => self.play_batch_task(payload, true),
             RowAction::AddToQueue(payload) => self.add_or_insert_batch_to_queue_task(payload),
             RowAction::AddToDefaultPlaylist(payload) => {

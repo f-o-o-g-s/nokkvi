@@ -465,6 +465,7 @@ const fn ipc_switchable(view: View) -> bool {
         | View::Genres
         | View::Playlists
         | View::Radios
+        | View::History
         | View::Harbour
         | View::Settings => true,
         // Contextual destination — never a switch-view target.
@@ -485,6 +486,7 @@ fn view_name(view: View) -> &'static str {
         View::Genres => "genres",
         View::Playlists => "playlists",
         View::Radios => "radios",
+        View::History => "history",
         View::Harbour => "harbour",
         View::Settings => "settings",
         View::PlaylistEditor => "playlist-editor",

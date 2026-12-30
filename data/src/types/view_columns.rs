@@ -161,6 +161,26 @@ pub struct ViewColumns {
     /// Leading multi-select checkbox column (default: false).
     pub similar_show_select: bool,
 
+    // -- History view column toggles --
+    /// Leading multi-select checkbox column (default: false).
+    pub history_show_select: bool,
+    /// Leading column with the time of day a song was played.
+    pub history_show_time: bool,
+    /// Leading thumbnail column.
+    pub history_show_thumbnail: bool,
+    /// Star-rating column.
+    pub history_show_stars: bool,
+    /// Album column.
+    pub history_show_album: bool,
+    /// Genre column.
+    pub history_show_genre: bool,
+    /// Duration column.
+    pub history_show_duration: bool,
+    /// Column with the song's play count.
+    pub history_show_plays: bool,
+    /// Heart (favorite) column.
+    pub history_show_love: bool,
+
     // -- Smart-playlist preview column toggles (rules editor's results pane) --
     /// Star-rating column (default: true).
     pub preview_show_stars: bool,
@@ -256,6 +276,15 @@ impl Default for ViewColumns {
             similar_show_duration: true,
             similar_show_love: true,
             similar_show_select: false,
+            history_show_select: false,
+            history_show_time: true,
+            history_show_thumbnail: true,
+            history_show_stars: false,
+            history_show_album: false,
+            history_show_genre: false,
+            history_show_duration: true,
+            history_show_plays: false,
+            history_show_love: true,
             preview_show_stars: true,
             preview_show_love: true,
             preview_show_plays: true,

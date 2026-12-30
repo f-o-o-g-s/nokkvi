@@ -763,7 +763,7 @@ mod tests {
                 let tree = mount(&renderer, &mut bar, size);
                 // container > row > tray > column > [cluster, strip]
                 let strip = &tree.children[0].children[0].children[0].children[1];
-                assert_eq!(strip.children.len(), 8, "{mode:?} {shown:?}");
+                assert_eq!(strip.children.len(), 9, "{mode:?} {shown:?}");
                 let (queue, harbour) = (&strip.children[0].size, &strip.children[1].size);
                 assert_eq!(harbour.width, queue.width, "{mode:?} {shown:?}");
                 assert_eq!(harbour.width, side_nav_width(), "{mode:?} {shown:?}");

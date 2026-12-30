@@ -1221,6 +1221,40 @@ impl Ui {
     }
 }
 
+/// A time on day `day` of a made-up month (1 to 28) that is on that day in
+/// every time zone nearer than twelve hours to UTC.
+pub(crate) fn history_time(day: i64) -> i64 {
+    1_764_590_400 + (day - 1) * 86_400
+}
+
+/// The day [`history_time`] is on.
+pub(crate) fn history_day(day: i64) -> nokkvi_data::types::history::Day {
+    nokkvi_data::types::history::day_of(history_time(day)).expect("a day")
+}
+
+/// A History with `plays` (a song's id and its day), the newest first.
+pub(crate) fn history_of(plays: &[(&str, i64)]) -> crate::state::HistoryState {
+    use nokkvi_data::types::history::{HistorySong, Play, PlayId, PlayTrack};
+    let mut history = crate::state::HistoryState::default();
+    history.load = crate::state::HistoryLoad::Ready;
+    for (song, _) in plays {
+        let made = make_song(song, &format!("Song {song}"), "Band").into();
+        let kept = HistorySong::new(made, false, None);
+        (history.songs).insert((*song).to_owned(), std::sync::Arc::new(kept));
+    }
+    let newest = plays.len() as i64;
+    let log = plays.iter().zip(0..).map(|((song, day), below)| Play {
+        id: PlayId::Server(newest - below),
+        // The first of a day the latest in it.
+        at: history_time(*day) - below * 60,
+        track: PlayTrack::Library((*song).to_owned()),
+    });
+    history.take_log(std::sync::Arc::new(log.collect()));
+    history.unsaved = false;
+    history.rebuild("");
+    history
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

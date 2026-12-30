@@ -1,0 +1,482 @@
+//! The History view's toolbar, its rows as slots and its artwork panel.
+
+use iced::{
+    Alignment, Element, Length, Widget as _,
+    widget::{Row, Space, column, container, text},
+};
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{
+        history::{PlayTrack, clock_text},
+        history_rows::HistoryRow,
+    },
+    utils::{formatters, noun::Noun},
+};
+
+use super::{
+    super::{ToolbarData, song_cover_key},
+    HistoryMessage, HistoryPage, HistoryViewData,
+    list::{DrawnFrom, day_line, missing_tag, row_with_menu},
+};
+use crate::{
+    View,
+    state::HistoryLoad,
+    theme,
+    widgets::{
+        self, SlotListPageMessage,
+        base_slot_list_layout::{
+            ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape,
+            base_slot_list_layout_with_handle, single_artwork_panel_pilled,
+        },
+        checkbox_dropdown::HeaderMenu,
+        context_menu::{LibraryContextEntry, PanelMenuEntry},
+        link_text::LinkText,
+        slot_list::{
+            FavoriteIconKind, SLOT_LIST_SLOT_PADDING, SlotHoverCallback, SlotListConfig,
+            SlotListRowContext, SlotTextColumn, primary_slot_button, slot_list_artwork_column,
+            slot_list_background_container, slot_list_clock_column, slot_list_favorite_icon,
+            slot_list_star_rating, slot_list_text, slot_list_text_column_tagged,
+            slot_list_view_with_scroll, wrap_with_select_column_for,
+        },
+        view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
+    },
+};
+
+/// The one order there is, in the sort's place.
+const ORDER: &str = "Newest First";
+
+const ALBUM_PORTION: u16 = 22;
+const STARS_PORTION: u16 = 11;
+const PLAYS_PORTION: u16 = 13;
+const DURATION_PORTION: u16 = 10;
+const LOVE_PORTION: u16 = 5;
+
+impl HistoryPage {
+    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, HistoryMessage> {
+        widgets::view_header::view_header(self.toolbar_config(data))
+    }
+
+    /// What [`Self::toolbar`] is built from, which the state side reads too
+    /// (`Nokkvi::line_tools_folded`).
+    pub(crate) fn toolbar_config<'a>(
+        &'a self,
+        data: &ToolbarData,
+    ) -> ViewHeaderConfig<'a, String, HistoryMessage> {
+        use HistoryMessage::SlotList;
+        let columns = HeaderMenu::view_columns(
+            View::History,
+            self.column_visibility.dropdown_entries(),
+            HistoryMessage::ToggleColumnVisible,
+            HistoryMessage::SetOpenMenu,
+            data.columns_at,
+        );
+        let columns = data
+            .list
+            .menu(columns, &self.list_columns, |_| None, HistoryMessage::List);
+        let autohide = theme::is_autohide_toolbar();
+        ViewHeaderConfig {
+            room: data.room,
+            current_view: ORDER.to_owned(),
+            view_options: &[],
+            sort_ascending: false,
+            search_query: &self.common.search_query,
+            filtered_count: data.shown,
+            total_count: data.total,
+            item_type: Noun::PLAY,
+            search_input_id: crate::views::HISTORY_SEARCH_ID,
+            // Never sent: there is nothing to pick.
+            on_view_selected: Box::new(|_| HistoryMessage::SetOpenMenu(None)),
+            show_search: true,
+            on_search_change: Box::new(|query| {
+                SlotList(SlotListPageMessage::SearchQueryChanged(query))
+            }),
+            buttons: {
+                let mut buttons = vec![
+                    HeaderButton::Refresh(SlotList(SlotListPageMessage::RefreshViewData)),
+                    HeaderButton::CenterOnPlaying(SlotList(SlotListPageMessage::CenterOnPlaying)),
+                ];
+                buttons.extend(data.layout_button(HistoryMessage::List));
+                buttons.push(HeaderButton::Menu(columns));
+                buttons
+            },
+            sort_actions: Vec::new(),
+            on_roulette: None,
+            on_hover_enter: autohide.then_some(SlotList(SlotListPageMessage::ToolbarHoverEnter)),
+            on_hover_exit: autohide.then_some(SlotList(SlotListPageMessage::ToolbarHoverExit)),
+            on_dropdown_open: None,
+            on_dropdown_close: None,
+            total_duration_secs: None,
+            // Without it the collapsed strip shows a direction arrow, as if the
+            // order could be turned.
+            sort_placeholder: Some(ORDER),
+            more: Some(MoreMenu::of(
+                View::History,
+                HistoryMessage::SetOpenMenu,
+                data.more_at,
+            )),
+            // The log is a user's, and knows no libraries.
+            library_picker: None,
+        }
+    }
+
+    /// `toolbar` is `None` while something outside the page draws it.
+    pub fn view<'a>(
+        &'a self,
+        data: HistoryViewData<'a>,
+        toolbar: Option<ToolbarData>,
+    ) -> Element<'a, HistoryMessage> {
+        let rows = &data.history.rows;
+        let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
+            self.toolbar(&data)
+        });
+        let header = widgets::slot_list::compose_header_with_select(
+            data.chrome.select_visible,
+            self.common.select_all_state(rows.len()),
+            HistoryMessage::SlotList(SlotListPageMessage::SelectAllToggle),
+            header,
+        );
+        let layout = BaseSlotListLayoutConfig {
+            window_width: data.chrome.pane_width,
+            window_height: data.chrome.pane_height,
+            show_artwork_column: data.chrome.show_artwork,
+            slot_list_chrome: data.chrome.height(),
+            bleed: data.bleed,
+            in_pane: data.chrome.in_pane,
+        };
+        if rows.is_empty() {
+            return widgets::base_slot_list_empty_state(header, self.empty_text(&data), &layout);
+        }
+
+        let config =
+            SlotListConfig::with_dynamic_slots(data.chrome.pane_height, data.chrome.effective())
+                .with_modifiers(data.modifiers);
+        let content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
+        // Unless the pane layout's Browsing Art pane draws it.
+        let artwork = data.chrome.show_artwork.then(|| {
+            let (open, position, on_change) = widgets::context_menu::artwork_panel_open_state(
+                View::History,
+                data.menus.open,
+                HistoryMessage::SetOpenMenu,
+            );
+            self.artwork_panel(&data, PanelShape::FollowColumnMode)
+                .with_menu(open, position, on_change)
+        });
+        base_slot_list_layout_with_handle(
+            &layout,
+            header,
+            content,
+            artwork,
+            Some(HistoryMessage::ArtworkColumnDrag),
+            Some(HistoryMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+
+    /// Why no row shows.
+    pub(crate) fn empty_text(&self, data: &HistoryViewData<'_>) -> String {
+        let history = data.history;
+        if history.shows_loading() {
+            return "Loading...".to_owned();
+        }
+        if history.known > 0 {
+            return self.common.empty_message(Noun::PLAY);
+        }
+        match history.load {
+            HistoryLoad::ServerTooOld => {
+                "The history needs Navidrome 0.64 or newer on the server.".to_owned()
+            }
+            HistoryLoad::Failed => "Couldn't load the history. Refresh to try again.".to_owned(),
+            HistoryLoad::Idle | HistoryLoad::Loading | HistoryLoad::Ready => {
+                "No plays yet. The server logs each song you play, unless its \
+                 EnableScrobbleHistory setting is off. Radio isn't logged."
+                    .to_owned()
+            }
+        }
+    }
+
+    fn slots<'a>(
+        &'a self,
+        data: &HistoryViewData<'a>,
+        config: &SlotListConfig,
+    ) -> Element<'a, HistoryMessage> {
+        let from = DrawnFrom::new(data);
+        let rows = &data.history.rows[..];
+        let select = data.chrome.select_visible;
+        let stable_viewport = data.stable_viewport;
+        let list = slot_list_view_with_scroll(
+            &self.common.slot_list,
+            rows,
+            config,
+            HistoryMessage::SlotList(SlotListPageMessage::NavigateUp),
+            HistoryMessage::SlotList(SlotListPageMessage::NavigateDown),
+            crate::views::scroll_seek_msg(rows.len(), HistoryMessage::SlotList),
+            Some(SlotHoverCallback::for_slot_list(HistoryMessage::SlotList)),
+            |row, ctx| {
+                let content = match row {
+                    HistoryRow::Day {
+                        day, plays, folded, ..
+                    } => day_line(*day, *plays, *folded, from.today, &ctx),
+                    HistoryRow::Play(play) => self.play_slot(*play, from, &ctx),
+                };
+                let button =
+                    primary_slot_button(content, &ctx, stable_viewport, HistoryMessage::SlotList);
+                wrap_with_select_column_for(
+                    select,
+                    &ctx,
+                    HistoryMessage::SlotList,
+                    row_with_menu(row, button, ctx.item_index, from.menus),
+                )
+            },
+        );
+        slot_list_background_container(list)
+    }
+
+    fn play_slot<'a>(
+        &self,
+        play: usize,
+        from: DrawnFrom<'a>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, HistoryMessage> {
+        let Some(played) = from.history.plays.get(play) else {
+            return Space::new().boxed();
+        };
+        // A listen the library has no song for says its own words, and its
+        // cells stay empty.
+        let (song, missing, known) = match &played.track {
+            PlayTrack::Unmatched(text) => (
+                SongUIViewData::from(nokkvi_data::types::song::Song {
+                    title: text.title.clone(),
+                    artist: text.artist.clone(),
+                    album: text.album.clone().unwrap_or_default(),
+                    ..Default::default()
+                }),
+                false,
+                false,
+            ),
+            PlayTrack::Library(_) => match from.history.song_of(play) {
+                Some(song) => (
+                    SongUIViewData::from(song.song.clone()),
+                    song.file_missing,
+                    true,
+                ),
+                None => return Space::new().boxed(),
+            },
+        };
+        let vis = self.column_visibility;
+        let index = ctx.item_index;
+        let m = ctx.metrics;
+        let style = ctx.slot_style(false, false, 0);
+        let figures = |figures: String, portion: u16| {
+            container(slot_list_text(
+                figures,
+                m.metadata_size,
+                style.subtext_color,
+            ))
+            .width(Length::FillPortion(portion))
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center)
+            .boxed()
+        };
+        let consumed: u16 = [
+            (vis.album || vis.genre, ALBUM_PORTION),
+            (vis.stars, STARS_PORTION),
+            (vis.plays, PLAYS_PORTION),
+            (vis.duration, DURATION_PORTION),
+            (vis.love, LOVE_PORTION),
+        ]
+        .into_iter()
+        .filter_map(|(shown, portion)| shown.then_some(portion))
+        .sum();
+
+        let mut row = Row::<Element<'a, HistoryMessage>>::new()
+            .spacing(6.0)
+            .align_y(Alignment::Center);
+        if vis.time {
+            row = row.push(slot_list_clock_column(
+                clock_text(played.at),
+                m.metadata_size,
+                style,
+                ctx.opacity,
+            ));
+        }
+        if vis.thumbnail {
+            row = row.push(slot_list_artwork_column(
+                song_cover_key(&song).and_then(|key| from.covers.get(key)),
+                m.artwork_size,
+                ctx.is_center,
+                false,
+                ctx.opacity,
+            ));
+        }
+        row = row.push(slot_list_text_column_tagged(
+            SlotTextColumn {
+                title: song.title.clone(),
+                title_on_press: known.then_some(HistoryMessage::ContextMenuAction(
+                    index,
+                    LibraryContextEntry::GetInfo,
+                )),
+                title_size: m.title_size_lg,
+                subtitle: song.artist.clone(),
+                subtitle_on_press: song
+                    .artist_id
+                    .clone()
+                    .map(HistoryMessage::NavigateAndExpandArtist),
+                subtitle_size: m.subtitle_size,
+                is_bold: ctx.is_center,
+            },
+            missing.then(missing_tag).into_iter().collect(),
+            style,
+            100_u16.saturating_sub(consumed).max(20),
+        ));
+        if vis.album || vis.genre {
+            let links = theme::is_slot_text_links();
+            let link = |label: String, size: f32, press: Option<HistoryMessage>| {
+                LinkText::new(label)
+                    .size(size)
+                    .color(style.subtext_color)
+                    .hover_color(style.hover_text_color)
+                    .font(theme::ui_font())
+                    .on_press(press.filter(|_| links))
+                    .boxed()
+            };
+            let genre = song.genre.clone().filter(|genre| !genre.is_empty());
+            let album = vis.album.then(|| {
+                let press = song
+                    .album_id
+                    .clone()
+                    .map(HistoryMessage::NavigateAndExpandAlbum);
+                link(song.album.clone(), m.metadata_size, press)
+            });
+            let genre = vis.genre.then(|| {
+                let size = if vis.album {
+                    m.genre_stack_size
+                } else {
+                    m.metadata_size
+                };
+                let name = genre.clone().unwrap_or_else(|| "Unknown".to_owned());
+                link(
+                    name,
+                    size,
+                    genre.map(HistoryMessage::NavigateAndExpandGenre),
+                )
+            });
+            let names = iced::widget::Column::<Element<'a, HistoryMessage>>::new()
+                .extend(album.into_iter().chain(genre))
+                .spacing(widgets::slot_list::SLOT_LIST_STACK_SPACING);
+            row = row.push(
+                container(names)
+                    .width(Length::FillPortion(ALBUM_PORTION))
+                    .height(Length::Fill)
+                    .clip(true)
+                    .align_y(Alignment::Center)
+                    .boxed(),
+            );
+        }
+        if vis.stars {
+            row = row.push(slot_list_star_rating(
+                song.rating.unwrap_or(0).min(5) as usize,
+                m.title_size,
+                style,
+                Some(STARS_PORTION),
+                known.then_some(move |star: usize| HistoryMessage::ClickSetRating(index, star)),
+            ));
+        }
+        if vis.plays {
+            let plays = Noun::PLAY.count(song.play_count.unwrap_or(0));
+            row = row.push(figures(
+                if known { plays } else { String::new() },
+                PLAYS_PORTION,
+            ));
+        }
+        if vis.duration {
+            let time = formatters::format_time(song.duration);
+            row = row.push(figures(
+                if known { time } else { String::new() },
+                DURATION_PORTION,
+            ));
+        }
+        if vis.love {
+            let heart = if known {
+                slot_list_favorite_icon(
+                    song.is_starred,
+                    style,
+                    m.star_size,
+                    FavoriteIconKind::Heart,
+                    Some(HistoryMessage::ClickToggleStar(index)),
+                )
+            } else {
+                Space::new().boxed()
+            };
+            row = row.push(
+                container(heart)
+                    .width(Length::FillPortion(LOVE_PORTION))
+                    .padding(iced::Padding {
+                        left: 4.0,
+                        right: 4.0,
+                        ..Default::default()
+                    })
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .boxed(),
+            );
+        }
+        let content = row
+            .padding(iced::Padding {
+                left: SLOT_LIST_SLOT_PADDING,
+                right: 4.0,
+                top: 4.0,
+                bottom: 4.0,
+            })
+            .height(Length::Fill);
+        container(content)
+            .style(move |_theme| style.to_container_style())
+            .width(Length::Fill)
+            .boxed()
+    }
+
+    /// The cover of the play at the cursor, with its title and artist.
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &HistoryViewData<'a>,
+        shape: PanelShape,
+    ) -> ArtworkPanelParts<'a, HistoryMessage> {
+        let history = data.history;
+        let song = self
+            .common
+            .get_center_item_index(history.rows.len())
+            .and_then(|index| history.song_at(index))
+            .map(|song| &song.song);
+        let key = song.and_then(song_cover_key);
+        let cover = key.and_then(|key| {
+            crate::views::panel_cover(data.large_artwork, data.album_art, data.placeholders, key)
+        });
+        let menu = key
+            .map(|key| {
+                PanelMenuEntry::refresh_artwork(HistoryMessage::RefreshArtwork(key.to_owned()))
+            })
+            .into_iter()
+            .collect();
+        let pill = song.filter(|_| theme::songs_artwork_overlay()).map(|song| {
+            column![
+                text(song.title.clone())
+                    .size(20)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                    .color(theme::fg0()),
+                text(song.artist.clone())
+                    .size(16)
+                    .color(theme::fg1())
+                    .font(theme::ui_font()),
+            ]
+            .spacing(4)
+            .align_x(Alignment::Center)
+            .boxed()
+        });
+        ArtworkPanelParts {
+            panel: single_artwork_panel_pilled(cover, shape, pill),
+            menu,
+        }
+    }
+}

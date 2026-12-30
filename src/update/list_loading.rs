@@ -145,6 +145,7 @@ macro_rules! with_paged_target {
             | View::Genres
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => $not_paged,

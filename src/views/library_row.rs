@@ -20,8 +20,8 @@ use iced::{Element, Length, Widget as _, widget::container};
 use nokkvi_data::{
     types::{
         list_columns::{
-            AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
-            PlaylistsListColumn, SimilarListColumn, SongsListColumn,
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+            LibraryListColumn, PlaylistsListColumn, SimilarListColumn, SongsListColumn,
         },
         name_set::NameSet,
         sort_mode::SortMode,
@@ -36,8 +36,8 @@ use super::{
     header_row::{HeaderRow, HeaderSizes, header_row},
     line_columns::{LineColumn, LineColumns, LineLead},
     one_line_row::{
-        LineCell, NameLink, NameShare, RowLead, RowSizes, cells_in_a_row, column_cells, index_cell,
-        lead_cell,
+        LineCell, NameLink, NameShare, RowLead, RowSizes, cells_in_a_row, clock_cell, column_cells,
+        index_cell, lead_cell,
     },
     song_list_pane::{SONG_ROW_COLUMN_SPACING, two_line_cover},
 };
@@ -118,6 +118,24 @@ impl ListRowColumn for SongsListColumn {
             Self::Plays => RowPart::Cell(LibraryCell::Plays),
             Self::Love => RowPart::Cell(LibraryCell::Heart),
             Self::AlbumHeaders => RowPart::Headers,
+        }
+    }
+}
+
+impl ListRowColumn for HistoryListColumn {
+    fn part(self) -> RowPart {
+        match self {
+            Self::Select => RowPart::Select,
+            // A play's place is its time.
+            Self::Time => RowPart::Index,
+            Self::Thumbnail => RowPart::Cover,
+            Self::Stars => RowPart::Cell(LibraryCell::Stars),
+            Self::Artist => RowPart::Artist,
+            Self::Album => RowPart::Cell(LibraryCell::Album),
+            Self::Genre => RowPart::Cell(LibraryCell::Genre),
+            Self::Duration => RowPart::Cell(LibraryCell::Time),
+            Self::Plays => RowPart::Cell(LibraryCell::Plays),
+            Self::Love => RowPart::Cell(LibraryCell::Heart),
         }
     }
 }
@@ -572,6 +590,8 @@ pub(crate) struct LibraryRows {
     two_lines: bool,
     /// Some of them stand under album headers, and lead with a track number.
     numbered: bool,
+    /// Their Index column says a clock time ([`Self::on_the_clock`]).
+    clock: bool,
     figures: RowFigures,
 }
 
@@ -600,6 +620,7 @@ impl LibraryRows {
             open,
             two_lines: !metrics.one_line,
             numbered: false,
+            clock: false,
             figures: RowFigures::of(longest, &row),
         }
     }
@@ -609,6 +630,15 @@ impl LibraryRows {
     pub(crate) fn under_headers(self) -> Self {
         Self {
             numbered: true,
+            ..self
+        }
+    }
+
+    /// The same for rows whose Index column says a time, which is read: a
+    /// place in the list is not, and stands fainter.
+    pub(crate) fn on_the_clock(self) -> Self {
+        Self {
+            clock: true,
             ..self
         }
     }
@@ -771,9 +801,10 @@ impl LibraryRows {
             shares.name = shares.name.filter(|_| names.by_artist);
             (sizes.title, SecondName::Beside(shares))
         };
-        let index = columns
-            .index
-            .map(|width| index_cell(index, width, sizes, beside, style));
+        let index = columns.index.map(|width| {
+            let cell = if self.clock { clock_cell } else { index_cell };
+            cell(index, width, sizes, beside, style)
+        });
         let lead = lead_cell(lead, columns, sizes, style);
         let indent = if lead.is_some() { 0.0 } else { columns.indent };
         let names = names.into_text(sizes, ctx.is_center);

@@ -168,7 +168,9 @@ impl Nokkvi {
                     Task::batch([shelves, self.handle_harbour_search(query)])
                 }
             }
-            View::Queue | View::Radios | View::Settings | View::PlaylistEditor => Task::none(),
+            View::Queue | View::Radios | View::History | View::Settings | View::PlaylistEditor => {
+                Task::none()
+            }
         }
     }
 

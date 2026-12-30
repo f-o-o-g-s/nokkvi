@@ -3285,6 +3285,9 @@ impl Nokkvi {
         self.songs_page.column_visibility =
             views::songs::SongsColumnVisibility::restore_from(settings);
         self.songs_page.list_columns = settings.songs_list_columns.clone();
+        self.history_page.column_visibility =
+            views::history::HistoryColumnVisibility::restore_from(settings);
+        self.history_page.list_columns = settings.history_list_columns.clone();
         self.similar_page.column_visibility =
             views::similar::SimilarColumnVisibility::restore_from(settings);
         self.similar_page.list_columns = settings.similar_list_columns.clone();
@@ -3473,6 +3476,7 @@ impl Nokkvi {
                 crate::View::Songs => Task::done(Message::LoadSongs),
                 crate::View::Genres => Task::done(Message::LoadGenres),
                 crate::View::Playlists => Task::done(Message::LoadPlaylists),
+                crate::View::History => Task::done(Message::LoadHistory),
                 crate::View::Harbour => Task::done(Message::LoadHarbour),
                 // Queue always loaded in handle_login_result. The editor is
                 // never a start view (an edit session can't be restored).

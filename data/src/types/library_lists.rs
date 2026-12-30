@@ -49,5 +49,7 @@ define_library_lists! {
     /// Similar songs, and an artist's top songs.
     Similar("similar", "Similar"),
     Radios("radios", "Radios"),
+    /// Every play of the server's log.
+    History("history", "History"),
     PlaylistEditor("playlist_editor", "Playlist Editor"),
 }

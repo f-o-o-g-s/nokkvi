@@ -10,8 +10,9 @@ use crate::{
     audio::eq::{CustomEqPreset, EQ_BAND_COUNT, EqBand, EqMode, EqProfile},
     types::{
         list_columns::{
-            AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
-            PlaylistsListColumn, QueueListColumns, SimilarListColumn, SongsListColumn,
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+            LibraryListColumn, PlaylistsListColumn, QueueListColumns, SimilarListColumn,
+            SongsListColumn,
         },
         name_set::NameSet,
         player_settings::{
@@ -171,6 +172,7 @@ pub struct TomlSettings {
     pub genres_list_columns: NameSet,
     pub playlists_list_columns: NameSet,
     pub similar_list_columns: NameSet,
+    pub history_list_columns: NameSet,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -568,6 +570,7 @@ impl Default for TomlSettings {
             genres_list_columns: GenresListColumn::starting(),
             playlists_list_columns: PlaylistsListColumn::starting(),
             similar_list_columns: SimilarListColumn::starting(),
+            history_list_columns: HistoryListColumn::starting(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
@@ -681,7 +684,7 @@ impl TomlSettings {
     /// Composition: start from default TOML, apply each tab's macro-emitted
     /// `write_<tab>_toml` (whose `write:`/copy-only closures cover every
     /// user-facing key), then the consolidated `write_columns_tab_toml`
-    /// (all 57 column-visibility booleans, including `queue_show_genre` and
+    /// (all 66 column-visibility booleans, including `queue_show_genre` and
     /// `songs_show_genre` that the legacy hand-written body silently
     /// omitted).
     ///
@@ -716,7 +719,7 @@ impl TomlSettings {
         crate::services::settings_tables::write_playback_tab_toml(ps, &mut ts);
 
         // Consolidated view-column writer (define_settings! `view_columns:`
-        // clause) — all 57 column booleans across the 7 slot-list views + the
+        // clause) — all 66 column booleans across the 8 slot-list views + the
         // rules preview.
         crate::services::settings_tables::write_columns_tab_toml(ps, &mut ts);
 
@@ -852,7 +855,7 @@ mod tests {
 
     /// The settings a new install starts with that are not what leaving the
     /// key out means: the look it opens on.
-    const NEW_INSTALL_KEYS: [&str; 30] = [
+    const NEW_INSTALL_KEYS: [&str; 31] = [
         "pane_layout",
         "player_bar_card",
         "player_bar_card_surface",
@@ -870,6 +873,7 @@ mod tests {
         "albums_list_columns",
         "artists_list_columns",
         "genres_list_columns",
+        "history_list_columns",
         "queue_show_index",
         "queue_show_album",
         "albums_show_index",
@@ -922,12 +926,13 @@ mod tests {
         assert_eq!(shipped.slot_row_height, SlotRowHeight::Compact);
     }
 
-    /// True for the 57 per-view column-visibility keys (`<view>_show_<col>`).
+    /// True for the 66 per-view column-visibility keys (`<view>_show_<col>`).
     /// `queue_show_default_playlist` (the header chip) is NOT a column; the
     /// `strip_show_*` / `mini_player_show_*` / `*_artwork_overlay` toggles
     /// don't carry a view prefix and never match.
     fn is_view_column_key(key: &str) -> bool {
-        const VIEW_PREFIXES: [&str; 8] = [
+        const VIEW_PREFIXES: [&str; 9] = [
+            "history_show_",
             "albums_show_",
             "artists_show_",
             "genres_show_",
@@ -960,7 +965,7 @@ mod tests {
             "column toggles must not nest under a view_columns table, got:\n{toml_str}"
         );
 
-        // The sparse writer prunes the toml::Value table form — the 57
+        // The sparse writer prunes the toml::Value table form — the 66
         // column keys must stay top-level there too, or pruning would stop
         // seeing them and verbose/sparse round-trips would drift.
         let v = toml::Value::try_from(TomlSettings::default()).expect("to toml::Value");
@@ -976,8 +981,8 @@ mod tests {
             .collect();
         assert_eq!(
             column_keys.len(),
-            57,
-            "expected the 57 per-view column keys at the top level, got {column_keys:?}"
+            66,
+            "expected the 66 per-view column keys at the top level, got {column_keys:?}"
         );
     }
 

@@ -262,10 +262,11 @@ impl SimilarPage {
             Entry::AddAllFoundToPlaylist => all().map_or(SimilarAction::None, |payload| {
                 SimilarAction::Row(RowAction::AddToPlaylist(payload))
             }),
-            // Shuffle Play is left out of this menu (Replace Queue with All
+            // Play and Shuffle Play are left out of this menu (Replace Queue with All
             // Found plays the list), and Remove from Playlist is a playlist
             // track's, and no song opens; the rest are the shared entries.
-            Entry::ShufflePlay
+            Entry::Play
+            | Entry::ShufflePlay
             | Entry::InstantMix
             | Entry::AddToQueue
             | Entry::AddToDefaultPlaylist

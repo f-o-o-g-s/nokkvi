@@ -55,7 +55,8 @@ impl Nokkvi {
             | LibraryPage::Genres
             | LibraryPage::Playlists
             | LibraryPage::Songs
-            | LibraryPage::Radios => page.view(),
+            | LibraryPage::Radios
+            | LibraryPage::History => page.view(),
             LibraryPage::Similar | LibraryPage::Harbour => None,
         };
         view.is_some_and(|view| {
@@ -89,6 +90,11 @@ impl Nokkvi {
             more_at: self.more_menu_at(view),
             search_in_use: self.search_in_use(view),
         }
+    }
+
+    pub(crate) fn history_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
+        let (shown, known) = (self.history.shown.len(), self.history.known);
+        self.page_toolbar_data(room, View::History, shown, known)
     }
 
     pub(crate) fn albums_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
@@ -272,6 +278,12 @@ impl Nokkvi {
                 ),
                 0.0,
             ),
+            View::History => LineTools::of(
+                &self
+                    .history_page
+                    .toolbar_config(&self.history_toolbar_data(room)),
+                0.0,
+            ),
             View::Harbour => LineTools::of(
                 &views::HarbourPage::toolbar_config(&self.harbour_toolbar_data(room)),
                 0.0,
@@ -331,6 +343,11 @@ impl Nokkvi {
                 .radios_page
                 .toolbar(&self.radios_toolbar_data(room, self.filter_radio_stations().len()))
                 .map(Message::Radios)
+                .boxed(),
+            View::History => self
+                .history_page
+                .toolbar(&self.history_toolbar_data(room))
+                .map(Message::History)
                 .boxed(),
             View::Harbour => views::HarbourPage::toolbar(&self.harbour_toolbar_data(room))
                 .map(Message::Harbour)

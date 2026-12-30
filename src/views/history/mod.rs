@@ -1,0 +1,176 @@
+//! The History view: every play the server has logged, newest first, under the
+//! day it was played.
+//!
+//! - `mod.rs`: the page, its messages and actions, its columns
+//! - `update.rs`: `HistoryPage::update`
+//! - `view.rs`: toolbar, artwork panel, the rows as slots
+//! - `list.rs`: the rows as a scrolling list, and a day's line in both
+//!
+//! The rows are worked out ahead, in `state::HistoryState`, so a search or a
+//! fold is a change of state and `view` only draws.
+
+use std::collections::HashMap;
+
+use iced::widget::image;
+use nokkvi_data::types::{
+    history::Day,
+    list_columns::{HistoryListColumn, LibraryListColumn as _},
+    name_set::NameSet,
+};
+
+use super::list_menu::ListMenuMessage;
+use crate::{
+    app_message::Message,
+    widgets::{SlotListPageMessage, SlotListPageState, view_header::SortMode},
+};
+
+mod list;
+mod update;
+mod view;
+
+pub(crate) use update::batch_item;
+
+#[derive(Debug)]
+pub struct HistoryPage {
+    pub common: SlotListPageState,
+    pub column_visibility: HistoryColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
+}
+
+super::define_view_columns! {
+    HistoryColumn => HistoryColumnVisibility {
+        Select("Select"): select = false => set_history_show_select @ history_show_select,
+        Time("Time Played"): time = true => set_history_show_time @ history_show_time,
+        Thumbnail("Thumbnail"): thumbnail = true => set_history_show_thumbnail @ history_show_thumbnail,
+        Stars("Stars"): stars = false => set_history_show_stars @ history_show_stars,
+        Album("Album"): album = false => set_history_show_album @ history_show_album,
+        Genre("Genre"): genre = false => set_history_show_genre @ history_show_genre,
+        Duration("Duration"): duration = true => set_history_show_duration @ history_show_duration,
+        Plays("Plays"): plays = false => set_history_show_plays @ history_show_plays,
+        Love("Love"): love = true => set_history_show_love @ history_show_love,
+    }
+}
+
+pub struct HistoryViewData<'a> {
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
+    pub(crate) columns: Option<super::library_row::RowTicks>,
+    pub history: &'a crate::state::HistoryState,
+    pub album_art: &'a HashMap<String, image::Handle>,
+    pub placeholders: &'a HashMap<String, crate::state::Placeholder>,
+    pub large_artwork: &'a HashMap<String, image::Handle>,
+    pub chrome: crate::widgets::slot_list::SlotListChrome,
+    pub modifiers: iced::keyboard::Modifiers,
+    pub stable_viewport: bool,
+    pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
+    pub menus: crate::widgets::context_menu::RowMenus<'a>,
+}
+
+#[derive(Debug, Clone)]
+pub enum HistoryMessage {
+    SlotList(SlotListPageMessage),
+    ClickSetRating(usize, usize),
+    ClickToggleStar(usize),
+    ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
+    /// A click on the chevron of the day heading at this row.
+    ToggleSection(usize),
+    /// Shift+Enter: fold or unfold the day the cursor is in.
+    ExpandCenter,
+    RefreshArtwork(String),
+    NavigateAndExpandAlbum(String),
+    NavigateAndExpandArtist(String),
+    NavigateAndExpandGenre(String),
+    ToggleColumnVisible(HistoryColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`).
+    List(ListMenuMessage<HistoryListColumn>),
+    // Run at the root (`dispatch_view_chrome`).
+    SetOpenMenu(Option<crate::app_message::OpenMenu>),
+    ArtworkColumnDrag(crate::widgets::artwork_split_handle::DragEvent),
+    ArtworkColumnVerticalDrag(crate::widgets::artwork_split_handle::DragEvent),
+}
+
+#[derive(Debug, Clone)]
+pub enum HistoryAction {
+    /// Play the plays on show from this row down (`true`: shuffled once).
+    PlayFrom(usize, bool),
+    /// Enter on ticked rows.
+    PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
+    ToggleDay(Day),
+    Row(crate::views::RowAction),
+    Common(crate::views::CommonViewAction),
+    ToggleStar(String, bool),
+    SetRating(String, usize),
+    /// A cover key.
+    LoadLargeArtwork(String),
+    RefreshArtwork(String),
+    ColumnVisibilityChanged(HistoryColumn, bool),
+    None,
+}
+
+impl Default for HistoryPage {
+    fn default() -> Self {
+        Self {
+            // The order is fixed and never read off the page.
+            common: SlotListPageState::new(SortMode::RecentlyPlayed, false),
+            column_visibility: HistoryColumnVisibility::default(),
+            list_columns: HistoryListColumn::starting(),
+        }
+    }
+}
+
+impl HistoryPage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl super::ViewPage for HistoryPage {
+    fn common(&self) -> &SlotListPageState {
+        &self.common
+    }
+    fn common_mut(&mut self) -> &mut SlotListPageState {
+        &mut self.common
+    }
+
+    fn search_input_id(&self) -> &'static str {
+        super::HISTORY_SEARCH_ID
+    }
+
+    // Newest first, always.
+    fn sort_mode_options(&self) -> Option<&'static [SortMode]> {
+        None
+    }
+    fn sort_mode_selected_message(&self, _mode: SortMode) -> Option<Message> {
+        None
+    }
+    fn toggle_sort_order_message(&self) -> Message {
+        Message::NoOp
+    }
+
+    fn add_to_queue_message(&self) -> Option<Message> {
+        Some(self.slot_list_message(SlotListPageMessage::AddCenterToQueue))
+    }
+    fn reload_message(&self) -> Option<Message> {
+        Some(Message::LoadHistory)
+    }
+    fn expand_center_message(&self) -> Option<Message> {
+        Some(Message::History(HistoryMessage::ExpandCenter))
+    }
+
+    fn synth_set_offset_message(&self, offset: usize) -> Option<Message> {
+        Some(self.slot_list_message(SlotListPageMessage::SetOffset(
+            offset,
+            iced::keyboard::Modifiers::default(),
+        )))
+    }
+
+    fn slot_list_message(&self, msg: SlotListPageMessage) -> Message {
+        Message::History(HistoryMessage::SlotList(msg))
+    }
+
+    fn uses_horizontal_artwork_column(&self) -> bool {
+        true
+    }
+}

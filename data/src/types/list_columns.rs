@@ -233,6 +233,20 @@ define_list_columns! {
         Duration("duration", "Duration") = on,
         Love("love", "Love") = on,
     }
+
+    /// The History list, whose rows are plays.
+    library HistoryListColumn @ history_list_columns {
+        Select("select", "Select") = off,
+        Time("time", "Time Played") = on,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Stars("stars", "Stars") = on => off,
+        Artist("artist", "Artist") = on,
+        Album("album", "Album") = off,
+        Genre("genre", "Genre") = off,
+        Duration("duration", "Duration") = on,
+        Plays("plays", "Plays") = off,
+        Love("love", "Love") = on,
+    }
 }
 
 /// The columns the Queue's List and Albums show. See the module docs.
@@ -366,6 +380,7 @@ mod tests {
         covers_its_flags::<GenresListColumn>(&[]);
         covers_its_flags::<PlaylistsListColumn>(&[]);
         covers_its_flags::<SimilarListColumn>(&["artist"]);
+        covers_its_flags::<HistoryListColumn>(&["artist"]);
     }
 
     /// Each flag of the Queue's Slots answers for the column of its name.
@@ -417,6 +432,10 @@ mod tests {
             PlaylistsListColumn::starting()
         );
         assert_eq!(SimilarListColumn::shipped(), SimilarListColumn::starting());
+        assert_eq!(
+            HistoryListColumn::shipped(),
+            set(&["time", "thumbnail", "artist", "duration", "love"])
+        );
     }
 
     /// What a missing key means. A config.toml says nothing while its list
@@ -453,6 +472,10 @@ mod tests {
         assert_eq!(
             SimilarListColumn::starting(),
             set(&["thumbnail", "artist", "duration", "love"])
+        );
+        assert_eq!(
+            HistoryListColumn::starting(),
+            set(&["time", "thumbnail", "stars", "artist", "duration", "love"])
         );
     }
 

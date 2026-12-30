@@ -181,6 +181,14 @@ define_hotkey_actions! {
             settings_key: "hotkey.switch_to_radios",
             default: KeyCombo::key(KeyCode::Char('7')),
         },
+        SwitchToHistory {
+            display: "History",
+            description: "Switch to the history view: every play, day by day",
+            category: "Views",
+            toml_key: "switch_to_history",
+            settings_key: "hotkey.switch_to_history",
+            default: KeyCombo::key(KeyCode::Char('9')),
+        },
         SwitchToHarbour {
             display: "Harbour",
             description: "Switch to the Harbour home view",

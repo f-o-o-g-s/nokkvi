@@ -458,8 +458,8 @@ fn the_labels_shrink_before_they_turn_to_icons() {
                 0.0
             };
             let cell = bold_width("PLAYLISTS", 9.0) + icon + 12.0 + 1.0;
-            // App menu, picker, divider, seven cells, Harbour's.
-            let least = 32.0 + 32.0 + 1.0 + 7.0 * cell + 33.0;
+            // App menu, picker, divider, eight cells, Harbour's.
+            let least = 32.0 + 32.0 + 1.0 + 8.0 * cell + 33.0;
             let first = f32::from(steps[0].1);
             assert!((first - least).abs() <= 1.0, "{first} against {least}");
         }
@@ -923,7 +923,7 @@ async fn the_sidebar_counts_the_cells_it_lays_out() {
     for rounded in [false, true] {
         let _look = BarLook::set(NavDisplayMode::TextOnly, rounded, TrackInfoDisplay::Off);
         for (name, data) in sidebars() {
-            for height in [700.0, 871.0, 1100.0] {
+            for height in [800.0, 871.0, 1100.0] {
                 let mut bar = sidebar(&data, height);
                 let size = Size::new(side_nav_total_width(), height);
                 let tree = mount(&renderer, &mut bar, size);

@@ -2298,6 +2298,7 @@ impl Nokkvi {
             | View::Genres
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour => true,
             // The queue's panel is the playing song; Settings and the
             // playlist editor cover the panes.

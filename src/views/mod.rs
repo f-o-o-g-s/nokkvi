@@ -11,6 +11,7 @@ pub(crate) mod expansion;
 pub(crate) mod genres;
 pub(crate) mod harbour;
 pub(crate) mod header_row;
+pub(crate) mod history;
 pub(crate) mod library_cells;
 pub(crate) mod library_list;
 pub(crate) mod library_row;
@@ -40,6 +41,7 @@ pub(crate) use artists::{
 pub(crate) use browsing_panel::{BrowsingPanel, BrowsingPanelMessage, BrowsingView};
 pub(crate) use genres::{GenresAction, GenresMessage, GenresPage, GenresViewData};
 pub(crate) use harbour::{HarbourMessage, HarbourPage, HarbourToolbarData, HarbourViewData};
+pub(crate) use history::{HistoryAction, HistoryMessage, HistoryPage, HistoryViewData};
 pub(crate) use login::{LoginAction, LoginMessage, LoginPage, LoginViewData};
 pub(crate) use playlist_editor::EditorViewData;
 pub(crate) use playlists::{
@@ -567,6 +569,9 @@ pub(crate) const SIMILAR_SEARCH_ID: &str = "similar_search_input";
 
 /// Search input ID for Radios view
 pub(crate) const RADIOS_SEARCH_ID: &str = "radios_search_input";
+
+/// Search input ID for the History view
+pub(crate) const HISTORY_SEARCH_ID: &str = "history_search_input";
 
 /// Search input ID for the Harbour home view's whole-library search
 pub(crate) const HARBOUR_SEARCH_ID: &str = "harbour_search_input";

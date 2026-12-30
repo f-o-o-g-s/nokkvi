@@ -635,13 +635,13 @@ impl Nokkvi {
     /// Mutable references to every slot-list page's shared `SlotListPageState`.
     /// The whole-app fan-outs (reveal-lock clears, window-focus propagation,
     /// search-focus clears, the resize slot-count loop in `update/window.rs`)
-    /// share this one array instead of each repeating the nine page fields. It
-    /// stays hand-maintained — adding a page means adding it here; the `; 9`
+    /// share this one array instead of each repeating the ten page fields. It
+    /// stays hand-maintained — adding a page means adding it here; the `; 10`
     /// length only forces the count to match the elements listed, it won't
     /// catch a page silently left out.
     pub(super) fn all_slot_list_commons_mut(
         &mut self,
-    ) -> [&mut crate::widgets::SlotListPageState; 9] {
+    ) -> [&mut crate::widgets::SlotListPageState; 10] {
         [
             &mut self.albums_page.common,
             &mut self.artists_page.common,
@@ -650,6 +650,7 @@ impl Nokkvi {
             &mut self.queue_page.common,
             &mut self.songs_page.common,
             &mut self.radios_page.common,
+            &mut self.history_page.common,
             &mut self.similar_page.common,
             &mut self.harbour_page.common,
         ]
@@ -929,6 +930,15 @@ impl Nokkvi {
             View::Radios if self.library.radio_stations.is_empty() => {
                 Task::done(Message::LoadRadioStations)
             }
+            // Read once per session, and again after a failure.
+            View::History
+                if matches!(
+                    self.history.load,
+                    crate::state::HistoryLoad::Idle | crate::state::HistoryLoad::Failed
+                ) =>
+            {
+                Task::batch([self.handle_load_history(), self.prefetch_view_artwork(view)])
+            }
             // Harbour's artwork warm-up is loader-driven, not slot-list-viewport
             // driven, so it doesn't join the `prefetch_view_artwork` group
             // below — it re-warms explicitly on every entry instead (the LRUs
@@ -995,7 +1005,8 @@ impl Nokkvi {
             | View::Songs
             | View::Genres
             | View::Playlists
-            | View::Radios => self.prefetch_view_artwork(view),
+            | View::Radios
+            | View::History => self.prefetch_view_artwork(view),
         }
     }
 
@@ -1451,6 +1462,7 @@ impl Nokkvi {
             View::Queue
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => {}
@@ -1465,6 +1477,7 @@ impl Nokkvi {
             View::Queue
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => Task::none(),
@@ -1513,9 +1526,12 @@ impl Nokkvi {
                 Task::done(Message::LoadPlaylists)
             }
             // Non-searchable targets: just the view switch.
-            View::Queue | View::Radios | View::Harbour | View::Settings | View::PlaylistEditor => {
-                Task::none()
-            }
+            View::Queue
+            | View::Radios
+            | View::History
+            | View::Harbour
+            | View::Settings
+            | View::PlaylistEditor => Task::none(),
         };
         Task::batch([switch_task, load_task])
     }
@@ -1786,6 +1802,7 @@ impl Nokkvi {
             View::Queue
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => None,
@@ -1825,6 +1842,7 @@ impl Nokkvi {
             View::Queue
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => {}
@@ -1839,6 +1857,7 @@ impl Nokkvi {
             View::Queue
             | View::Playlists
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => Task::none(),

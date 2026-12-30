@@ -57,6 +57,10 @@
   "similar_list_columns": [
     "artist"
   ],
+  "history_list_columns": [
+    "time",
+    "album"
+  ],
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",
@@ -296,6 +300,15 @@
   "similar_show_duration": false,
   "similar_show_love": false,
   "similar_show_select": true,
+  "history_show_select": true,
+  "history_show_time": false,
+  "history_show_thumbnail": false,
+  "history_show_stars": true,
+  "history_show_album": true,
+  "history_show_genre": true,
+  "history_show_duration": false,
+  "history_show_plays": true,
+  "history_show_love": false,
   "preview_show_stars": false,
   "preview_show_love": false,
   "preview_show_plays": false,

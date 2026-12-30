@@ -119,9 +119,12 @@ pub enum ListRow {
 /// A run of neighbouring songs from one album, or an open parent's own rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListGroup {
-    /// The open parent, whose row is the header. `None` over an album's songs,
-    /// where the header is no item.
+    /// The open parent, or the day, whose row is the header. `None` over an
+    /// album's songs, where the header is no item.
     pub lead: Option<usize>,
+    /// Its items are an open parent's own rows, which the view's rows don't
+    /// count. A day's plays are rows of the view.
+    nested: bool,
     /// The rows under the header, an open parent not among them.
     pub items: Range<usize>,
     /// Running time of its songs together.
@@ -237,6 +240,7 @@ impl ListLayout {
             layout.push_group(start, run_items, group, &mut bottom);
             layout.groups.push(ListGroup {
                 lead: None,
+                nested: false,
                 items: start..end,
                 seconds: run_items.iter().map(|item| u64::from(item.seconds)).sum(),
                 header_row,
@@ -291,6 +295,7 @@ impl ListLayout {
         self.push_group(lead + 1, rows, group, bottom);
         self.groups.push(ListGroup {
             lead: Some(lead),
+            nested: true,
             items: lead + 1..lead + 1 + rows.len(),
             seconds: rows.iter().map(|row| u64::from(row.seconds)).sum(),
             header_row,
@@ -309,6 +314,7 @@ impl ListLayout {
         }
         self.groups.push(ListGroup {
             lead: Some(lead),
+            nested: false,
             items: lead + 1..lead + 1 + rows.len(),
             seconds: rows.iter().map(|row| u64::from(row.seconds)).sum(),
             header_row,
@@ -417,12 +423,12 @@ impl ListLayout {
 
     /// Where the row `item` is, or is part of, sits among the view's own rows,
     /// an open parent's not counted: its place in the loaded library. For the
-    /// Queue, which has no parents, the same number.
+    /// Queue and History, which have no parents, the same number.
     pub fn own_row(&self, item: usize) -> usize {
         let above: usize = self
             .groups
             .iter()
-            .filter(|group| group.lead.is_some_and(|lead| lead < item))
+            .filter(|group| group.nested && group.lead.is_some_and(|lead| lead < item))
             .map(|group| group.items.end.min(item + 1) - group.items.start)
             .sum();
         item - above
@@ -430,7 +436,8 @@ impl ListLayout {
 
     /// The row whose own number is `place`: [`Self::own_row`] the other way.
     pub fn item_at_own_row(&self, place: usize) -> usize {
-        let opens = |group: &&ListGroup| group.lead.is_some_and(|lead| lead < place);
+        let opens =
+            |group: &&ListGroup| group.nested && group.lead.is_some_and(|lead| lead < place);
         let below: usize = self
             .groups
             .iter()
@@ -1146,6 +1153,11 @@ mod tests {
                 }
                 assert_eq!(layout.group_of(2), Some(0));
                 assert_eq!(layout.group_of(4), None, "a day is no play");
+                // The covers to fetch are asked for by these numbers.
+                for item in 0..8 {
+                    assert_eq!(layout.own_row(item), item);
+                    assert_eq!(layout.item_at_own_row(item), item);
+                }
             }
         }
     }

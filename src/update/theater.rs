@@ -172,6 +172,7 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::SwitchToGenres
         | A::SwitchToPlaylists
         | A::SwitchToRadios
+        | A::SwitchToHistory
         | A::SwitchToHarbour
         | A::GoHome
         | A::SwitchToSettings

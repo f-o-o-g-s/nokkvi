@@ -6,8 +6,9 @@ use crate::{
         hotkey_config::HotkeyConfig,
         library_lists::LibraryList,
         list_columns::{
-            AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
-            PlaylistsListColumn, QueueListColumns, SimilarListColumn, SongsListColumn,
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+            LibraryListColumn, PlaylistsListColumn, QueueListColumns, SimilarListColumn,
+            SongsListColumn,
         },
         name_set::NameSet,
         player_settings::{
@@ -171,6 +172,8 @@ crate::player_settings_schema! {
     same playlists_list_columns: NameSet = PlaylistsListColumn::shipped(),
     #[serde(default = "SimilarListColumn::starting")]
     same similar_list_columns: NameSet = SimilarListColumn::shipped(),
+    #[serde(default = "HistoryListColumn::starting")]
+    same history_list_columns: NameSet = HistoryListColumn::shipped(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.
@@ -1031,12 +1034,13 @@ mod tests {
         assert!(parsed.replay_gain_prevent_clipping);
     }
 
-    /// True for the 57 per-view column-visibility keys (`<view>_show_<col>`).
+    /// True for the 66 per-view column-visibility keys (`<view>_show_<col>`).
     /// `queue_show_default_playlist` (the header chip) is NOT a column; the
     /// `strip_show_*` / `mini_player_show_*` / `*_artwork_overlay` toggles
     /// don't carry a view prefix and never match.
     fn is_view_column_key(key: &str) -> bool {
-        const VIEW_PREFIXES: [&str; 8] = [
+        const VIEW_PREFIXES: [&str; 9] = [
+            "history_show_",
             "albums_show_",
             "artists_show_",
             "genres_show_",
@@ -1072,8 +1076,8 @@ mod tests {
             .collect();
         assert_eq!(
             column_keys.len(),
-            57,
-            "expected the 57 per-view column keys at the top level, got {column_keys:?}"
+            66,
+            "expected the 66 per-view column keys at the top level, got {column_keys:?}"
         );
     }
 
@@ -1115,6 +1119,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 57, "expected to check all 57 column keys");
+        assert_eq!(checked, 66, "expected to check all 66 column keys");
     }
 }

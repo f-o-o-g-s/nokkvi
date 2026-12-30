@@ -9,8 +9,8 @@
 use iced::Rectangle;
 use nokkvi_data::types::{
     list_columns::{
-        AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn, ListColumn,
-        PlaylistsListColumn, SimilarListColumn, SongsListColumn,
+        AlbumsListColumn, ArtistsListColumn, GenresListColumn, HistoryListColumn,
+        LibraryListColumn, ListColumn, PlaylistsListColumn, SimilarListColumn, SongsListColumn,
     },
     name_set::NameSet,
     player_settings::{ListRowHeight, ListSpacing, QueueLayout},
@@ -73,6 +73,9 @@ impl ListMenuTitle for PlaylistsListColumn {
 }
 impl ListMenuTitle for SimilarListColumn {
     const TITLE: &'static str = "Columns in Similar";
+}
+impl ListMenuTitle for HistoryListColumn {
+    const TITLE: &'static str = "Columns in History";
 }
 
 impl ListToolbar {

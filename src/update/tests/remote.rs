@@ -292,7 +292,7 @@ mod nav_focus {
     #[test]
     fn enter_on_harbours_item_opens_harbour() {
         with_layout(NavLayout::Top, || {
-            let mut app = home_app(View::Radios);
+            let mut app = home_app(View::History);
             menu(&mut app);
             named(&mut app, Named::ArrowRight);
             assert_eq!(app.nav_focus, Some(NavFocus::Harbour));
@@ -487,18 +487,18 @@ mod nav_focus {
         );
         assert_eq!(NavFocus::Harbour.step(true, &order), NavFocus::Harbour);
         assert_eq!(
-            NavFocus::Tab(NavView::Radios).step(true, &order),
+            NavFocus::Tab(NavView::History).step(true, &order),
             NavFocus::Harbour
         );
         assert_eq!(
             NavFocus::Harbour.step(false, &order),
-            NavFocus::Tab(NavView::Radios)
+            NavFocus::Tab(NavView::History)
         );
     }
 
     #[test]
     fn the_highlight_walks_the_tabs_in_their_dragged_order() {
-        // Radio dragged to the front: Radio, Queue, Albums, …, Playlists.
+        // Radio dragged to the front: Radio, Queue, Albums, …, History.
         let order = ring(&NavTabOrder::default().moved_item(
             NavFocus::Tab(NavView::Radios),
             0,
@@ -514,7 +514,7 @@ mod nav_focus {
         );
         assert_eq!(
             NavFocus::Harbour.step(false, &order),
-            NavFocus::Tab(NavView::Playlists)
+            NavFocus::Tab(NavView::History)
         );
     }
 
@@ -534,9 +534,9 @@ mod nav_focus {
             for _ in 0..9 {
                 named(&mut app, Named::ArrowRight);
             }
-            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Radios)));
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::History)));
             named(&mut app, Named::Enter);
-            assert_eq!(app.current_view, View::Radios);
+            assert_eq!(app.current_view, View::History);
         });
     }
 

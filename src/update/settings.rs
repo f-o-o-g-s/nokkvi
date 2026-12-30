@@ -1186,12 +1186,22 @@ impl Nokkvi {
                 )),
             })
         });
+        // The kept play log goes with the login; an expired session and a
+        // switch to another account keep it. Also ahead of the teardown.
+        let forget = self.app_service.clone().map_or_else(Task::none, |shell| {
+            Task::perform(async move { shell.forget_history().await }, |result| {
+                if let Err(e) = result {
+                    tracing::warn!(" [HISTORY] The kept play log can't be deleted: {e:#}");
+                }
+                Message::NoOp
+            })
+        });
         // Shared session teardown — see `Nokkvi::reset_session_state` in
         // `update/components.rs`. Logout is silent (user took the action,
         // no toast); the helper handles the engine-stop Task + redb
         // session clear + storage caching for re-login.
         let teardown = self.reset_session_state(crate::update::components::SessionEnd::Ended);
-        Task::batch([revoke, teardown])
+        Task::batch([revoke, forget, teardown])
     }
 }
 

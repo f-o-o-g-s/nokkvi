@@ -81,6 +81,7 @@ pub enum View {
     Genres,
     Playlists,
     Radios,
+    History,
     /// Harbour home / landing view. A start-view-eligible top-level destination
     /// with a place of its own among the navigation's tabs
     /// (`nav_bar::NavFocus::Harbour`) but no `NAV_TABS` entry — so it maps to
@@ -108,6 +109,7 @@ impl View {
         View::Genres,
         View::Playlists,
         View::Radios,
+        View::History,
         View::Harbour,
         View::Settings,
         View::PlaylistEditor,
@@ -125,6 +127,7 @@ impl View {
             View::Genres => const { Self::listed_at(View::Genres) },
             View::Playlists => const { Self::listed_at(View::Playlists) },
             View::Radios => const { Self::listed_at(View::Radios) },
+            View::History => const { Self::listed_at(View::History) },
             View::Harbour => const { Self::listed_at(View::Harbour) },
             View::Settings => const { Self::listed_at(View::Settings) },
             View::PlaylistEditor => const { Self::listed_at(View::PlaylistEditor) },
@@ -161,6 +164,7 @@ impl View {
             View::Songs => Some("Songs"),
             View::Genres => Some("Genres"),
             View::Playlists => Some("Playlists"),
+            View::History => Some("History"),
             View::Harbour => Some("Harbour"),
             // None = not start-view eligible: Settings and PlaylistEditor
             // are contextual destinations, and Radios has stayed out of the
@@ -214,6 +218,9 @@ pub struct Nokkvi {
     pub queue_page: views::QueuePage,
     pub songs_page: views::SongsPage,
     pub radios_page: views::RadiosPage,
+    pub history_page: views::HistoryPage,
+    /// The plays the History view shows.
+    pub history: crate::state::HistoryState,
     pub settings_page: views::SettingsPage,
     pub similar_page: views::SimilarPage,
     pub harbour_page: views::HarbourPage,
@@ -615,6 +622,8 @@ impl Nokkvi {
             queue_page: views::QueuePage::new(),
             songs_page: views::SongsPage::new(),
             radios_page: views::RadiosPage::new(),
+            history_page: views::HistoryPage::new(),
+            history: crate::state::HistoryState::default(),
             settings_page: views::SettingsPage::new(),
             similar_page: views::SimilarPage::new(),
             harbour_page: views::HarbourPage::new(),

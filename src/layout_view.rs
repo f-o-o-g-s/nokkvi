@@ -93,6 +93,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::View(PaneView::Genres) => "assets/icons/tags.svg",
         PanelKind::View(PaneView::Playlists) => "assets/icons/list-video.svg",
         PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
+        PanelKind::View(PaneView::History) => "assets/icons/clock.svg",
         PanelKind::View(PaneView::Harbour) => crate::widgets::nav_bar::HARBOUR_TAB.1,
         PanelKind::NowPlaying => "assets/icons/circle-play.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
@@ -1062,6 +1063,11 @@ impl Nokkvi {
                     .artwork_panel(self.build_radios_view_data(bleed), shape),
                 Message::Radios,
             ),
+            View::History => rooted(
+                self.history_page
+                    .artwork_panel(&self.build_history_view_data(stable, bleed), shape),
+                Message::History,
+            ),
             View::Harbour => rooted(
                 self.harbour_page
                     .artwork_panel(&self.build_harbour_view_data(bleed), shape),
@@ -1105,7 +1111,7 @@ impl Nokkvi {
             ArtSubject::View(View::Albums) => "Album",
             ArtSubject::View(View::Artists) => "Artist",
             // The centred song's cover and its title in the overlay.
-            ArtSubject::View(View::Songs) => "Song",
+            ArtSubject::View(View::Songs | View::History) => "Song",
             ArtSubject::View(View::Genres) => "Genre",
             ArtSubject::View(View::Playlists) => "Playlist",
             // The playing station's logo, else the centred station's.

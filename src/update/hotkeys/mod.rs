@@ -102,6 +102,7 @@ impl Nokkvi {
             View::Playlists => Some(&self.playlists_page),
             View::Queue => Some(&self.queue_page),
             View::Radios => Some(&self.radios_page),
+            View::History => Some(&self.history_page),
             View::Harbour => Some(&self.harbour_page),
             // No `ViewPage` impl — the editor routes its slot events through
             // `EditorMessage::SlotList`, not the generic page dispatch.
@@ -119,6 +120,7 @@ impl Nokkvi {
             View::Playlists => Some(&mut self.playlists_page),
             View::Queue => Some(&mut self.queue_page),
             View::Radios => Some(&mut self.radios_page),
+            View::History => Some(&mut self.history_page),
             View::Harbour => Some(&mut self.harbour_page),
             View::Settings | View::PlaylistEditor => None,
         }
@@ -160,6 +162,15 @@ impl Nokkvi {
                     return self.update(Message::InfoModal(
                         crate::widgets::info_modal::InfoModalMessage::Open(Box::new(item)),
                     ));
+                }
+            }
+            // Asked for by id, as its menu does.
+            View::History => {
+                let center =
+                    (self.history_page.common).get_center_item_index(self.history.rows.len());
+                if let Some(song) = center.and_then(|row| self.history.song_at(row)) {
+                    let id = song.song.id.clone();
+                    return self.song_info_fetch_task(id);
                 }
             }
             View::Albums => {

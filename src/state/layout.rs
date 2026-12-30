@@ -104,6 +104,7 @@ pub(crate) const fn view_of(pane_view: PaneView) -> View {
         PaneView::Genres => View::Genres,
         PaneView::Playlists => View::Playlists,
         PaneView::Radios => View::Radios,
+        PaneView::History => View::History,
         PaneView::Harbour => View::Harbour,
     }
 }
@@ -119,6 +120,7 @@ pub(crate) const fn pane_view_of(view: View) -> Option<PaneView> {
         View::Genres => Some(PaneView::Genres),
         View::Playlists => Some(PaneView::Playlists),
         View::Radios => Some(PaneView::Radios),
+        View::History => Some(PaneView::History),
         View::Harbour => Some(PaneView::Harbour),
         View::Settings | View::PlaylistEditor => None,
     }
@@ -250,7 +252,7 @@ impl ScreenChange {
 /// The order the main pane looks for a view to show in, when the one it
 /// showed gets pinned elsewhere: every view a pane can show, once (checked
 /// below as the code compiles).
-const MAIN_VIEW_FALLBACKS: [View; 8] = [
+const MAIN_VIEW_FALLBACKS: [View; 9] = [
     View::Harbour,
     View::Albums,
     View::Artists,
@@ -259,6 +261,7 @@ const MAIN_VIEW_FALLBACKS: [View; 8] = [
     View::Playlists,
     View::Queue,
     View::Radios,
+    View::History,
 ];
 
 // The fallbacks hold each pinnable view once. `PaneView::ALL` holds every one

@@ -1294,6 +1294,19 @@ impl Nokkvi {
         )
     }
 
+    /// A row menu's Play: the batch in its own order, whatever Enter's shuffle
+    /// setting says.
+    pub(crate) fn play_batch_in_order_task(
+        &mut self,
+        payload: nokkvi_data::types::batch::BatchPayload,
+    ) -> Task<Message> {
+        self.queue_play_task(
+            move |shell| async move { shell.play_batch(payload, OneShotShuffle::None).await },
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
+            "Failed to play batch".to_string(),
+        )
+    }
+
     /// Replace the queue with a batch, unshuffled, without leaving the
     /// current view: a toast confirms it and the queue reloads. Similar uses
     /// this from the browsing panel, where the queue is already beside the
@@ -1870,6 +1883,8 @@ impl Nokkvi {
             // The playing song's rows and the fetch for them (its answer is
             // dropped with the session).
             track_info: _,
+            // The account's own plays; its load's counter carried.
+            history: _,
             // The root modals, through `ActiveModal::STACK`.
             text_input_dialog: _,
             info_modal: _,
@@ -1913,6 +1928,7 @@ impl Nokkvi {
             queue_page: _,
             songs_page: _,
             radios_page: _,
+            history_page: _,
             settings_page: _,
             similar_page: _,
             harbour_page: _,
@@ -1976,6 +1992,7 @@ impl Nokkvi {
         // the session (its fill result is dropped with the session).
         self.autoplay = crate::state::AutoplayState::default();
         self.track_info = crate::state::TrackInfoState::default();
+        self.history.reset_for_session();
         self.song_notifier = crate::state::SongNotifier::default();
         // Phase 1: cache the storage handle for re-login, then build a single
         // async teardown Task that — in this strict order — (1) stops the audio

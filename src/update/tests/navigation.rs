@@ -70,7 +70,8 @@ mod nav_tab_order {
                 "artists",
                 "songs",
                 "genres",
-                "playlists"
+                "playlists",
+                "history"
             ])
         );
         assert_eq!(app.nav_tab_order().views()[0], NavView::Radios);
@@ -90,7 +91,8 @@ mod nav_tab_order {
                 "songs",
                 "genres",
                 "playlists",
-                "queue"
+                "queue",
+                "history"
             ])
         );
     }
@@ -173,6 +175,7 @@ mod nav_tab_order {
                 NavView::Genres,
                 NavView::Playlists,
                 NavView::Radios,
+                NavView::History,
             ]
         );
     }
@@ -337,6 +340,7 @@ mod nav_hidden_items {
                 NavView::Artists,
                 NavView::Genres,
                 NavView::Playlists,
+                NavView::History,
             ]
         );
         // The order itself still holds every tab.
@@ -344,7 +348,7 @@ mod nav_hidden_items {
             app.settings.nav_tab_order,
             keys(&["radio", "albums", "queue"])
         );
-        assert_eq!(app.nav_tab_order().views().len(), 7);
+        assert_eq!(app.nav_tab_order().views().len(), 8);
     }
 
     #[test]
@@ -362,7 +366,7 @@ mod nav_hidden_items {
     }
 
     #[test]
-    fn hiding_all_seven_tabs_is_allowed() {
+    fn hiding_every_tab_is_allowed() {
         let mut app = test_app();
         for view in NavView::ALL {
             badge(&mut app, NavItem::Tab(view), false);
@@ -377,7 +381,8 @@ mod nav_hidden_items {
                 "songs",
                 "genres",
                 "playlists",
-                "radio"
+                "radio",
+                "history"
             ])
         );
         // Harbour is its own choice.
@@ -390,12 +395,17 @@ mod nav_hidden_items {
         }
     }
 
-    /// Queue, Songs and Radios hidden: the strip holds Albums, Artists,
+    /// Queue, Songs, Radios and History hidden: the strip holds Albums, Artists,
     /// Genres, Playlists and Harbour, and a drop names an index among those.
     #[test]
     fn a_drop_counts_only_the_tabs_on_the_strip() {
         let mut app = test_app();
-        for view in [NavView::Queue, NavView::Songs, NavView::Radios] {
+        for view in [
+            NavView::Queue,
+            NavView::Songs,
+            NavView::Radios,
+            NavView::History,
+        ] {
             badge(&mut app, NavItem::Tab(view), false);
         }
         move_tab(&mut app, NavView::Playlists, 0);
@@ -408,7 +418,7 @@ mod nav_hidden_items {
                 NavView::Genres
             ]
         );
-        // Each hidden tab is where it was: first, fourth and last.
+        // Each hidden tab is where it was: first, fourth and the last two.
         assert_eq!(
             app.settings.nav_tab_order,
             keys(&[
@@ -418,7 +428,8 @@ mod nav_hidden_items {
                 "songs",
                 "artists",
                 "genres",
-                "radio"
+                "radio",
+                "history"
             ])
         );
 
@@ -527,7 +538,7 @@ mod nav_hidden_items {
         assert!(app.nav_hidden().hides(NavItem::Tab(NavView::Songs)));
         assert!(app.nav_hidden().hides(NavItem::Harbour));
         assert!(!bar_tabs(&app).contains(&NavView::Songs));
-        assert_eq!(bar_tabs(&app).len(), 6);
+        assert_eq!(bar_tabs(&app).len(), 7);
         // The next change saves the items it knows, dropping the stray key.
         app.set_nav_item_hidden(NavItem::Libraries, true);
         assert_eq!(
@@ -609,7 +620,7 @@ mod nav_hidden_items {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let mut app = app_on_interface_settings();
         let all_on = |badges: Vec<(String, bool)>| badges.iter().all(|(_, on)| *on);
-        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 8);
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 9);
         assert!(all_on(row_badges(&app, "__toggle_nav_tabs")));
         assert_eq!(row_badges(&app, "__toggle_nav_buttons").len(), 1);
         assert!(all_on(row_badges(&app, "__toggle_nav_buttons")));
@@ -626,6 +637,7 @@ mod nav_hidden_items {
             ("Songs", true),
             ("Genres", true),
             ("Playlists", true),
+            ("History", true),
             ("Harbour", true),
         ]
         .map(|(label, on)| (label.to_string(), on));
@@ -2766,12 +2778,12 @@ mod nav_menu_button_and_harbour {
     #[test]
     fn both_bars_put_the_app_menu_at_its_end_and_harbour_where_the_order_says() {
         let mut app = test_app();
-        // As shipped: the app menu at the start, Harbour after Radio.
+        // As shipped: the app menu at the start, Harbour after the tabs.
         let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
         assert!(!top.menu_at_end && !side.menu_at_end);
         assert_eq!(
-            top.items[6..],
-            [NavFocus::Tab(NavView::Radios), NavFocus::Harbour]
+            top.items[7..],
+            [NavFocus::Tab(NavView::History), NavFocus::Harbour]
         );
         assert_eq!(side.items, top.items);
 
@@ -2801,7 +2813,7 @@ mod nav_menu_button_and_harbour {
         drop_at(&mut app, 2);
         assert_eq!(app.nav_items()[2], NavFocus::Harbour);
         assert_eq!(app.settings.nav_tab_order[2], "harbour");
-        drop_at(&mut app, 7);
+        drop_at(&mut app, 8);
         assert!(app.settings.nav_tab_order.is_empty());
     }
 
@@ -2866,7 +2878,7 @@ mod nav_menu_button_and_harbour {
         for (mode, cells) in [
             (NavDisplayMode::TextOnly, 1),
             (NavDisplayMode::TextAndIcons, 1),
-            (NavDisplayMode::IconsOnly, 8),
+            (NavDisplayMode::IconsOnly, 9),
         ] {
             crate::theme::set_nav_display_mode(mode);
             let mut app = home_app();
@@ -3037,7 +3049,7 @@ async fn no_view_switch_leaves_a_search_field_with_the_keyboard() {
         },
     };
 
-    const VIEWS: [View; 8] = [
+    const VIEWS: [View; 9] = [
         View::Queue,
         View::Albums,
         View::Artists,
@@ -3045,6 +3057,7 @@ async fn no_view_switch_leaves_a_search_field_with_the_keyboard() {
         View::Genres,
         View::Playlists,
         View::Radios,
+        View::History,
         View::Harbour,
     ];
     let renderer = software_renderer().await;

@@ -1,5 +1,5 @@
 //! Number keys that follow the nav tabs' order (the "Number Keys Follow Tab
-//! Order" setting): a plain `1` to `7` opens the tab in that place, like a
+//! Order" setting): a plain `1` to `8` opens the tab in that place, like a
 //! desktop's workspace keys, instead of a fixed view.
 
 use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn a_plain_number_names_the_tab_in_that_place() {
         let order = dragged();
-        let tabs: Vec<_> = "1234567"
+        let tabs: Vec<_> = "12345678"
             .chars()
             .map(|c| numbered_tab(&bare(c), &order))
             .collect();
@@ -126,7 +126,8 @@ mod tests {
         assert_eq!(tabs, wanted);
     }
 
-    /// Radios and Queue hidden: albums, artists, songs, genres, playlists.
+    /// Radios and Queue hidden: albums, artists, songs, genres, playlists,
+    /// history.
     #[test]
     fn the_numbers_count_only_the_tabs_that_show() {
         let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
@@ -142,7 +143,7 @@ mod tests {
                 Some(NavView::Songs),
                 Some(NavView::Genres),
                 Some(NavView::Playlists),
-                None,
+                Some(NavView::History),
                 None,
             ]
         );
@@ -155,7 +156,7 @@ mod tests {
         let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
         let radios = Some(HotkeyAction::SwitchToRadios);
         assert_eq!(by_tab_order(&bare('7'), radios, &tabs), radios);
-        assert_eq!(by_tab_order(&bare('6'), None, &tabs), None);
+        assert_eq!(by_tab_order(&bare('7'), None, &tabs), None);
         // Inside the shown tabs the place still wins.
         assert_eq!(
             by_tab_order(&bare('1'), Some(HotkeyAction::SwitchToQueue), &tabs),
@@ -166,7 +167,7 @@ mod tests {
     #[test]
     fn with_every_tab_hidden_no_number_follows_a_place() {
         let tabs = dragged_hiding(&NavView::ALL);
-        for (c, view) in "1234567".chars().zip(NavView::ALL) {
+        for (c, view) in "12345678".chars().zip(NavView::ALL) {
             assert_eq!(numbered_tab(&bare(c), &tabs), None, "{c}");
             let bound = Some(view.hotkey_action());
             assert_eq!(by_tab_order(&bare(c), bound, &tabs), bound, "{c}");
@@ -176,7 +177,7 @@ mod tests {
     #[test]
     fn numbers_past_the_tabs_other_keys_and_chords_name_none() {
         let order = dragged();
-        for c in ['0', '8', '9', 'a', '`'] {
+        for c in ['0', '9', 'a', '`'] {
             assert_eq!(numbered_tab(&bare(c), &order), None, "{c}");
         }
         assert_eq!(numbered_tab(&KeyCombo::key(KeyCode::Enter), &order), None);
@@ -317,7 +318,7 @@ mod tests {
             .iter()
             .map(|view| key_that_opens(&config, NavFocus::Tab(*view), Some(&tabs)))
             .collect();
-        let places: Vec<_> = "123456".chars().map(|c| Some(bare(c))).collect();
+        let places: Vec<_> = "1234567".chars().map(|c| Some(bare(c))).collect();
         assert_eq!(listed, places);
     }
 
@@ -329,7 +330,7 @@ mod tests {
             shift: true,
             ..bare('a')
         };
-        for combo in [shift_a, bare('9'), bare('8'), KeyCombo::key(KeyCode::Enter)] {
+        for combo in [shift_a, bare('9'), bare('0'), KeyCombo::key(KeyCode::Enter)] {
             assert_eq!(by_tab_order(&combo, albums, &order), albums, "{combo}");
             assert_eq!(by_tab_order(&combo, None, &order), None, "{combo}");
         }

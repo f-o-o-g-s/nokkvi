@@ -1094,6 +1094,12 @@ define_settings! {
             read: |src, out| out.similar_list_columns = src.similar_list_columns.clone(),
             write: |ps, ts| ts.similar_list_columns = ps.similar_list_columns.clone(),
         },
+        HistoryListColumns {
+            key: "interface.history_list_columns",
+            toml_apply: |ts, p| p.history_list_columns = ts.history_list_columns.clone(),
+            read: |src, out| out.history_list_columns = src.history_list_columns.clone(),
+            write: |ps, ts| ts.history_list_columns = ps.history_list_columns.clone(),
+        },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
         // handles itself, like the nav's.

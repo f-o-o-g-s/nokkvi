@@ -111,6 +111,10 @@ fn toolbar(app: &Nokkvi, view: LibraryList) -> Shown {
             let data = app.radios_toolbar_data(room, 0);
             shown_in(app.radios_page.toolbar_config(&data).buttons)
         }
+        LibraryList::History => {
+            let data = app.history_toolbar_data(room);
+            shown_in(app.history_page.toolbar_config(&data).buttons)
+        }
         LibraryList::Similar | LibraryList::PlaylistEditor => {
             unreachable!("{view:?} has no toolbar of this kind")
         }
@@ -136,6 +140,7 @@ fn pick(app: &mut Nokkvi, view: LibraryList, pick: Pick) -> iced::Task<Message> 
         LibraryList::Playlists => send!(handle_playlists, PlaylistsMessage),
         LibraryList::Similar => send!(handle_similar_message, SimilarMessage),
         LibraryList::Radios => send!(handle_radios, RadiosMessage),
+        LibraryList::History => send!(handle_history, HistoryMessage),
         LibraryList::PlaylistEditor => unreachable!("the editor has no button"),
     }
 }

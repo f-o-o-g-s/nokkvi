@@ -8,8 +8,13 @@
 //! never trips the server's failed-login lockout.
 
 use iced::Task;
-use nokkvi_data::{credentials::SessionOwner, services::state_storage::StateStorage};
-use tracing::{debug, info};
+use nokkvi_data::{
+    credentials::SessionOwner,
+    services::{
+        history_store::HistoryStore, queue::slots::QueueOwner, state_storage::StateStorage,
+    },
+};
+use tracing::{debug, info, warn};
 
 use super::{components::SessionEnd, navigation::ResumeSource};
 use crate::{
@@ -187,6 +192,14 @@ impl Nokkvi {
             async move {
                 teardown.await;
                 nokkvi_data::accounts::remove(&storage, &owner)?;
+                // Its queue comes back with the account; its plays are the
+                // server's to give again.
+                let owner = QueueOwner::new(&owner.server_url, &owner.username);
+                if let Err(e) =
+                    HistoryStore::for_owner(&owner).and_then(|store| store.delete_and_close())
+                {
+                    warn!(" [HISTORY] The kept play log can't be deleted: {e:#}");
+                }
                 nokkvi_data::accounts::load(&storage)
             },
             |accounts| match accounts {

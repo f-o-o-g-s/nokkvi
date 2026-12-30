@@ -242,6 +242,13 @@ impl Nokkvi {
                 }
                 Task::batch(tasks)
             }
+            View::History => {
+                let mut tasks = vec![self.prefetch_history_covers()];
+                if let Some(task) = self.center_large_artwork_load_task(View::History) {
+                    tasks.push(task);
+                }
+                Task::batch(tasks)
+            }
             View::Artists => {
                 let mut tasks = vec![self.prefetch_artist_mini_artwork_tasks()];
                 if let Some(task) = self.center_large_artwork_load_task(View::Artists) {
@@ -326,6 +333,15 @@ impl Nokkvi {
                 Some(Task::done(Message::Artwork(ArtworkMessage::LoadLarge(
                     album_id,
                 ))))
+            }
+            View::History => {
+                let row =
+                    (self.history_page.common).get_center_item_index(self.history.rows.len())?;
+                let key = self.history.song_at(row)?.song.cover_key(mode)?.to_owned();
+                if self.artwork.large_artwork.peek(&key).is_some() {
+                    return None;
+                }
+                Some(Task::done(Message::Artwork(ArtworkMessage::LoadLarge(key))))
             }
             View::Queue => {
                 // A queue that is the list alone (in a pane beside other

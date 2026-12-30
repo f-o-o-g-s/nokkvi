@@ -260,6 +260,7 @@ fn policy_table_is_pinned() {
         A::SwitchToGenres,
         A::SwitchToPlaylists,
         A::SwitchToRadios,
+        A::SwitchToHistory,
         A::SwitchToHarbour,
         A::GoHome,
         A::SwitchToSettings,

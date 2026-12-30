@@ -13,8 +13,9 @@ use iced::Task;
 use crate::{
     app_message::{Message, OpenMenu, RouletteMessage},
     views::{
-        AlbumsMessage, ArtistsMessage, GenresMessage, HarbourMessage, PlaylistsMessage,
-        QueueMessage, RadiosMessage, SimilarMessage, SongsMessage, playlists::PlaylistContextEntry,
+        AlbumsMessage, ArtistsMessage, GenresMessage, HarbourMessage, HistoryMessage,
+        PlaylistsMessage, QueueMessage, RadiosMessage, SimilarMessage, SongsMessage,
+        playlists::PlaylistContextEntry,
     },
     widgets::{artwork_split_handle::DragEvent, context_menu::LibraryContextEntry},
 };
@@ -243,6 +244,12 @@ impl_view_chrome!(SimilarMessage {
 // are a curated home list, not a shuffled library) and no inline expansion
 // (sections toggle via `ToggleSection`, not the expand SFX).
 impl_view_chrome!(HarbourMessage {
+    roulette: no,
+    expand: harbour,
+    drag: yes
+});
+// The history's days fold the way Harbour's sections do.
+impl_view_chrome!(HistoryMessage {
     roulette: no,
     expand: harbour,
     drag: yes

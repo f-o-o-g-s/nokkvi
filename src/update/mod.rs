@@ -78,6 +78,7 @@ mod frame;
 pub(crate) use frame::{AMBIENT_FRAME, FrameDemand};
 mod genres;
 mod harbour;
+mod history;
 mod hotkeys;
 mod info_modal;
 pub(crate) mod instant_mix;
@@ -782,6 +783,18 @@ impl Nokkvi {
                     View::Harbour
                 )
             }
+            Message::History(msg) => {
+                dispatch_view_with_seek!(
+                    self,
+                    msg,
+                    handle_history,
+                    crate::views::HistoryMessage::SlotList,
+                    View::History,
+                    history::HistoryTarget
+                )
+            }
+            Message::LoadHistory => self.handle_load_history(),
+            Message::HistoryLoader(msg) => self.handle_history_loader(msg),
             Message::LoadHarbour => self.handle_load_harbour(),
             Message::HarbourLoader(msg) => self.handle_harbour_loader(msg),
 

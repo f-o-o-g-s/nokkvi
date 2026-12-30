@@ -608,6 +608,7 @@ impl Nokkvi {
             }),
             // A queue song plays: no station to centre.
             View::Radios => None,
+            View::History => return self.center_history_on(&song_id),
             View::Playlists | View::Harbour | View::Settings | View::PlaylistEditor => {
                 // No meaningful match for playlists, Harbour, settings, or the editor
                 trace!(" CenterOnPlaying: No-op for {view:?} view");
@@ -648,6 +649,7 @@ impl Nokkvi {
                     )
                 }
                 View::Radios
+                | View::History
                 | View::Playlists
                 | View::Harbour
                 | View::Settings
@@ -695,6 +697,7 @@ impl Nokkvi {
                 View::Queue
                 | View::Playlists
                 | View::Radios
+                | View::History
                 | View::Harbour
                 | View::Settings
                 | View::PlaylistEditor => {

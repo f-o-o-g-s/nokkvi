@@ -12,7 +12,7 @@ use iced::Task;
 
 use super::{
     AlbumsTarget, ArtistsTarget, GenresTarget, PlaylistsTarget, SongsTarget, editor::EditorTarget,
-    queue::QueueTarget, radios::RadiosTarget, similar::SimilarTarget,
+    history::HistoryTarget, queue::QueueTarget, radios::RadiosTarget, similar::SimilarTarget,
 };
 use crate::{
     Nokkvi, View,
@@ -99,6 +99,10 @@ macro_rules! with_list_target {
                 type $target = RadiosTarget;
                 $body
             }
+            Some(View::History) => {
+                type $target = HistoryTarget;
+                $body
+            }
             Some(View::PlaylistEditor) => {
                 type $target = EditorTarget;
                 $body
@@ -113,7 +117,7 @@ macro_rules! with_list_target {
 }
 
 /// Every [`ListTarget::VIEW`].
-const LISTS: [Option<View>; 9] = [
+const LISTS: [Option<View>; 10] = [
     Some(View::Queue),
     Some(View::Albums),
     Some(View::Artists),
@@ -121,6 +125,7 @@ const LISTS: [Option<View>; 9] = [
     Some(View::Genres),
     Some(View::Playlists),
     Some(View::Radios),
+    Some(View::History),
     Some(View::PlaylistEditor),
     None,
 ];
@@ -144,19 +149,21 @@ impl RowKeys {
     /// The key of the row `id` under the open `parent` (`""`: a row of the
     /// view itself).
     pub(crate) fn of(&mut self, parent: &str, id: &str) -> u64 {
-        fn hash(of: impl Hash) -> u64 {
-            let mut hasher = DefaultHasher::new();
-            of.hash(&mut hasher);
-            hasher.finish()
-        }
-        let first = hash((parent, id));
+        let first = Self::key_of((parent, id));
         let times = self.0.entry(first).or_insert(0);
         *times += 1;
         if *times == 1 {
             first
         } else {
-            hash((first, *times))
+            Self::key_of((first, *times))
         }
+    }
+
+    /// The key of a row that is there once, by what it is.
+    pub(crate) fn key_of(of: impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        of.hash(&mut hasher);
+        hasher.finish()
     }
 }
 

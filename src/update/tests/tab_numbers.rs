@@ -60,12 +60,15 @@ fn bare(c: char) -> KeyCombo {
     KeyCombo::key(KeyCode::Char(c))
 }
 
+/// The numbers the tabs ship on: `8` is Harbour's.
+const BOUND: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "9"];
+
 #[test]
 fn off_by_default_and_each_number_keeps_its_view() {
     assert!(!test_app().settings.number_keys_follow_tab_order);
-    for (n, view) in NavView::ALL.into_iter().enumerate() {
+    for (key, view) in BOUND.into_iter().zip(NavView::ALL) {
         let mut app = app(false);
-        press(&mut app, &(n + 1).to_string());
+        press(&mut app, key);
         assert_eq!(app.current_view, View::from(view));
     }
 }
@@ -111,7 +114,7 @@ fn a_tab_on_a_custom_key_keeps_its_view_and_frees_its_number_for_the_place() {
 }
 
 /// Radios and Queue hidden: the bars show Albums, Artists, Songs, Genres,
-/// Playlists, and `1` to `5` open those.
+/// Playlists, History, and `1` to `6` open those.
 fn app_hiding_two() -> Nokkvi {
     let mut app = app(true);
     app.settings.nav_hidden_items = ["radio", "queue"].map(str::to_string).to_vec();
@@ -126,6 +129,7 @@ fn with_tabs_hidden_the_numbers_open_the_tabs_that_show() {
         View::Songs,
         View::Genres,
         View::Playlists,
+        View::History,
     ];
     for (n, view) in shown.into_iter().enumerate() {
         let mut app = app_hiding_two();
@@ -134,17 +138,15 @@ fn with_tabs_hidden_the_numbers_open_the_tabs_that_show() {
     }
 }
 
-/// A number past the last tab on screen is a number with no tab, like `8`:
+/// A number past the last tab on screen is a number with no tab, like `0`:
 /// it keeps the view it is bound to, which a hidden tab's view still is.
 #[test]
 fn a_number_past_the_last_shown_tab_keeps_its_view() {
     let mut app = app_hiding_two();
-    press(&mut app, "6");
-    assert_eq!(app.current_view, View::Playlists, "6 is bound to Playlists");
     press(&mut app, "7");
     assert_eq!(app.current_view, View::Radios, "7 is bound to Radios");
 
-    // Unbound, it does nothing, as a free 8 does.
+    // Unbound, it does nothing, as a free 0 does.
     let mut app = app_hiding_two();
     let shift_a = KeyCombo {
         shift: true,
@@ -172,10 +174,10 @@ fn hiding_and_showing_a_tab_moves_the_numbers_at_once() {
 
 #[test]
 fn with_every_tab_hidden_each_number_keeps_its_view() {
-    for (n, view) in NavView::ALL.into_iter().enumerate() {
+    for (key, view) in BOUND.into_iter().zip(NavView::ALL) {
         let mut app = app(true);
         app.settings.nav_hidden_items = NavView::ALL.map(|v| v.key().to_string()).to_vec();
-        press(&mut app, &(n + 1).to_string());
+        press(&mut app, key);
         assert_eq!(app.current_view, View::from(view));
     }
 }
@@ -184,10 +186,10 @@ fn with_every_tab_hidden_each_number_keeps_its_view() {
 /// change nothing.
 #[test]
 fn off_hidden_tabs_leave_the_numbers_alone() {
-    for (n, view) in NavView::ALL.into_iter().enumerate() {
+    for (key, view) in BOUND.into_iter().zip(NavView::ALL) {
         let mut app = app(false);
         app.settings.nav_hidden_items = ["radio", "queue"].map(str::to_string).to_vec();
-        press(&mut app, &(n + 1).to_string());
+        press(&mut app, key);
         assert_eq!(app.current_view, View::from(view));
     }
 }
@@ -196,14 +198,14 @@ fn off_hidden_tabs_leave_the_numbers_alone() {
 fn a_number_given_to_another_action_keeps_it() {
     let mut app = app(true);
     app.hotkey_config
-        .set_binding(HotkeyAction::SwitchToArtists, bare('8'));
+        .set_binding(HotkeyAction::SwitchToArtists, bare('0'));
     app.hotkey_config
         .set_binding(HotkeyAction::SwitchToHarbour, bare('3'));
     app.current_view = View::Albums;
 
     press(&mut app, "3");
     assert_eq!(app.current_view, View::Harbour);
-    press(&mut app, "8");
+    press(&mut app, "0");
     assert_eq!(app.current_view, View::Artists);
 }
 

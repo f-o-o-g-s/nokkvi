@@ -92,9 +92,12 @@ fn fallback_api_string(view: View) -> &'static str {
         View::Albums | View::Songs => "recentlyAdded",
         View::Artists => "random",
         View::Genres | View::Playlists => "name",
-        View::Queue | View::Radios | View::Harbour | View::Settings | View::PlaylistEditor => {
-            "name"
-        }
+        View::Queue
+        | View::Radios
+        | View::History
+        | View::Harbour
+        | View::Settings
+        | View::PlaylistEditor => "name",
     }
 }
 
@@ -152,6 +155,8 @@ pub(crate) fn sort_modes_for_view(view: View) -> &'static [SortMode] {
         View::Playlists => playlist_sort_modes(true),
         View::Queue => &[],
         View::Radios => &[],
+        // Newest first, always.
+        View::History => &[],
         // Harbour is not a slot-list view — no sort dropdown.
         View::Harbour => &[],
         View::Settings => &[],

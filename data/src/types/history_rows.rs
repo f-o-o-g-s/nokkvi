@@ -19,7 +19,9 @@ pub enum HistoryRow {
     /// The heading over a day's plays.
     Day {
         day: Day,
-        /// How many of the day's plays the search leaves, shown or folded.
+        /// Where the day's plays start in [`HistoryRows::shown`].
+        first: usize,
+        /// How many of them the search leaves, on show or folded away.
         plays: usize,
         folded: bool,
     },
@@ -41,8 +43,9 @@ pub struct HistoryFilter<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryRows {
     pub rows: Vec<HistoryRow>,
-    /// Plays the search leaves, those of folded days too.
-    pub shown: usize,
+    /// The plays the search leaves, by their place in the log and newest
+    /// first, those of folded days too: a heading's plays are a run of these.
+    pub shown: Vec<usize>,
     /// Plays there are to search: every one whose song is known.
     pub known: usize,
 }
@@ -89,6 +92,7 @@ pub fn build_rows(
                 let heading = built.rows.len();
                 built.rows.push(HistoryRow::Day {
                     day: span.day,
+                    first: built.shown.len(),
                     plays: 0,
                     folded: filter.folded.contains(&span.day),
                 });
@@ -96,7 +100,7 @@ pub fn build_rows(
                 heading
             }
         };
-        built.shown += 1;
+        built.shown.push(index);
         if let Some(HistoryRow::Day { plays, folded, .. }) = built.rows.get_mut(heading) {
             *plays += 1;
             if *folded {
@@ -159,9 +163,10 @@ mod tests {
         .collect()
     }
 
-    fn heading(day: u32, plays: usize, folded: bool) -> HistoryRow {
+    fn heading(day: u32, first: usize, plays: usize, folded: bool) -> HistoryRow {
         HistoryRow::Day {
             day: Day::new(2026, 12, day),
+            first,
             plays,
             folded,
         }
@@ -195,17 +200,17 @@ mod tests {
         assert_eq!(
             built.rows,
             [
-                heading(30, 2, false),
+                heading(30, 0, 2, false),
                 Row(0),
                 Row(1),
-                heading(29, 2, false),
+                heading(29, 2, 2, false),
                 Row(2),
                 Row(3),
-                heading(27, 1, false),
+                heading(27, 4, 1, false),
                 Row(4),
             ]
         );
-        assert_eq!((built.shown, built.known), (5, 5));
+        assert_eq!((built.shown, built.known), (vec![0, 1, 2, 3, 4], 5));
     }
 
     #[test]
@@ -214,15 +219,15 @@ mod tests {
         assert_eq!(
             built.rows,
             [
-                heading(30, 2, false),
+                heading(30, 0, 2, false),
                 Row(0),
                 Row(1),
-                heading(29, 2, true),
-                heading(27, 1, false),
+                heading(29, 2, 2, true),
+                heading(27, 4, 1, false),
                 Row(4),
             ]
         );
-        assert_eq!(built.shown, 5, "folded plays still count");
+        assert_eq!(built.shown, [0, 1, 2, 3, 4], "folded plays still count");
     }
 
     #[test]
@@ -244,11 +249,11 @@ mod tests {
                 })
                 .collect();
             assert_eq!(found, shown, "{query}");
-            assert_eq!((built.shown, built.known), (shown.len(), 5), "{query}");
+            assert_eq!((&built.shown[..], built.known), (shown, 5), "{query}");
         }
         assert_eq!(
             rows(&log(), "tea", &[]).rows,
-            [heading(30, 1, false), Row(1)]
+            [heading(30, 0, 1, false), Row(1)]
         );
     }
 
@@ -261,8 +266,8 @@ mod tests {
             play(1, -31_536_000, "tea"),
         ];
         let built = rows(&plays, "", &[]);
-        assert_eq!(built.rows, [heading(30, 1, false), Row(1)]);
-        assert_eq!((built.shown, built.known), (1, 1));
+        assert_eq!(built.rows, [heading(30, 0, 1, false), Row(1)]);
+        assert_eq!((built.shown, built.known), (vec![1], 1));
         assert_eq!(rows(&plays[..1], "", &[]), HistoryRows::default());
     }
 
@@ -301,8 +306,8 @@ mod tests {
             }),
         };
         let plays = [listen(Some("Lost Tapes")), listen(None)];
-        assert_eq!(rows(&plays, "", &[]).shown, 2);
-        assert_eq!(rows(&plays, "nobody", &[]).shown, 2);
-        assert_eq!(rows(&plays, "lost tapes", &[]).shown, 1);
+        assert_eq!(rows(&plays, "", &[]).shown.len(), 2);
+        assert_eq!(rows(&plays, "nobody", &[]).shown.len(), 2);
+        assert_eq!(rows(&plays, "lost tapes", &[]).shown.len(), 1);
     }
 }

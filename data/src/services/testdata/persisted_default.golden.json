@@ -37,6 +37,7 @@
     "playlists",
     "similar",
     "radios",
+    "history",
     "playlist_editor"
   ],
   "queue_list_columns": "same_as_slots",
@@ -70,6 +71,13 @@
     "duration"
   ],
   "similar_list_columns": [
+    "thumbnail",
+    "artist",
+    "duration",
+    "love"
+  ],
+  "history_list_columns": [
+    "time",
     "thumbnail",
     "artist",
     "duration",
@@ -243,6 +251,15 @@
   "similar_show_duration": true,
   "similar_show_love": true,
   "similar_show_select": false,
+  "history_show_select": false,
+  "history_show_time": true,
+  "history_show_thumbnail": true,
+  "history_show_stars": false,
+  "history_show_album": false,
+  "history_show_genre": false,
+  "history_show_duration": true,
+  "history_show_plays": false,
+  "history_show_love": true,
   "preview_show_stars": true,
   "preview_show_love": true,
   "preview_show_plays": true,

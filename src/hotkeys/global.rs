@@ -161,6 +161,7 @@ pub(crate) const fn repeats_while_held(action: HotkeyAction) -> bool {
         | A::SwitchToGenres
         | A::SwitchToPlaylists
         | A::SwitchToRadios
+        | A::SwitchToHistory
         | A::SwitchToHarbour
         | A::GoHome
         | A::SwitchToSettings
@@ -252,6 +253,9 @@ pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
         }
         HotkeyAction::SwitchToRadios => {
             Message::Navigation(NavigationMessage::SwitchView(View::Radios))
+        }
+        HotkeyAction::SwitchToHistory => {
+            Message::Navigation(NavigationMessage::SwitchView(View::History))
         }
         HotkeyAction::SwitchToHarbour
         // A remote's Home key: Harbour is nokkvi's home view.
@@ -911,6 +915,7 @@ mod tests {
             (A::SwitchToGenres, "Navigation(SwitchView(Genres))"),
             (A::SwitchToPlaylists, "Navigation(SwitchView(Playlists))"),
             (A::SwitchToRadios, "Navigation(SwitchView(Radios))"),
+            (A::SwitchToHistory, "Navigation(SwitchView(History))"),
             (A::SwitchToHarbour, "Navigation(SwitchView(Harbour))"),
             (A::SwitchToSettings, "ToggleSettings"),
             (A::ToggleTheater, "Theater(Toggle)"),

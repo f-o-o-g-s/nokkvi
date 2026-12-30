@@ -436,6 +436,15 @@ fn player_settings_loaded_restores_all_column_visibility() {
             similar_show_album: false,
             similar_show_duration: true,
             similar_show_love: false,
+            history_show_select: true,
+            history_show_time: false,
+            history_show_thumbnail: true,
+            history_show_stars: true,
+            history_show_album: false,
+            history_show_genre: true,
+            history_show_duration: false,
+            history_show_plays: true,
+            history_show_love: false,
             // Preview — restored into Nokkvi.rules_editor.preview_column_visibility by this
             // same event (no persistent page; asserted below like the 7 views)
             preview_show_stars: true,
@@ -521,6 +530,18 @@ fn player_settings_loaded_restores_all_column_visibility() {
     assert_eq!(si.album, settings.view_columns.similar_show_album);
     assert_eq!(si.duration, settings.view_columns.similar_show_duration);
     assert_eq!(si.love, settings.view_columns.similar_show_love);
+
+    // History
+    let h = app.history_page.column_visibility;
+    assert_eq!(h.select, settings.view_columns.history_show_select);
+    assert_eq!(h.time, settings.view_columns.history_show_time);
+    assert_eq!(h.thumbnail, settings.view_columns.history_show_thumbnail);
+    assert_eq!(h.stars, settings.view_columns.history_show_stars);
+    assert_eq!(h.album, settings.view_columns.history_show_album);
+    assert_eq!(h.genre, settings.view_columns.history_show_genre);
+    assert_eq!(h.duration, settings.view_columns.history_show_duration);
+    assert_eq!(h.plays, settings.view_columns.history_show_plays);
+    assert_eq!(h.love, settings.view_columns.history_show_love);
 
     // Preview — the persistent field on Nokkvi (no page), restored by the same
     // handler. Alternating T/F above so an `@ token` field-swap in the preview

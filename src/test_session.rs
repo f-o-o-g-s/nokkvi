@@ -232,6 +232,7 @@ pub(crate) fn loaded(sent: &[Message]) -> Vec<View> {
         Message::LoadGenres => Some(View::Genres),
         Message::LoadPlaylists => Some(View::Playlists),
         Message::LoadRadioStations => Some(View::Radios),
+        Message::LoadHistory => Some(View::History),
         Message::LoadQueue => Some(View::Queue),
         _ => None,
     });
@@ -272,12 +273,19 @@ impl Session {
     pub(crate) fn answering(
         answer: impl Fn(&Recorded) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
+        Self::serving(move |request| answer(request).map(|body| (200, body)))
+    }
+
+    /// [`Self::answering`], with a status of the test's own too.
+    pub(crate) fn serving(
+        answer: impl Fn(&Recorded) -> Option<(u16, String)> + Send + Sync + 'static,
+    ) -> Self {
         let respond = move |request: &Recorded| {
             let path = request.path.as_str();
             if path == "/rest/stream" {
                 (404, String::new())
-            } else if let Some(body) = answer(request) {
-                (200, body)
+            } else if let Some(answered) = answer(request) {
+                answered
             } else if path.starts_with("/rest/") {
                 (200, subsonic_ok(""))
             } else if path.starts_with("/api/") {

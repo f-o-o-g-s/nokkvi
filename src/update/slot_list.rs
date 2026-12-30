@@ -283,7 +283,8 @@ impl Nokkvi {
             | View::Songs
             | View::Genres
             | View::Playlists
-            | View::Radios => {
+            | View::Radios
+            | View::History => {
                 // The synthesized SetOffset is a click, for the centred row's
                 // artwork and the next page. A scrollbar drag selects nothing,
                 // so rows ticked before it stay ticked, as through a keyboard
@@ -486,6 +487,7 @@ impl Nokkvi {
             Some(View::Genres) => self.library.genres.is_empty(),
             Some(View::Playlists) => self.library.playlists.is_empty(),
             Some(View::Radios) => self.filter_radio_stations().is_empty(),
+            Some(View::History) => self.history.rows.is_empty(),
             Some(View::Harbour | View::Settings) => false,
             Some(View::PlaylistEditor) => self
                 .playlist_editor

@@ -114,6 +114,7 @@ impl Nokkvi {
             View::Queue
             | View::Songs
             | View::Radios
+            | View::History
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => {}
@@ -353,7 +354,7 @@ impl Nokkvi {
             View::Genres => self.library.genres.len(),
             View::Playlists => self.library.playlists.len(),
             View::Radios => self.library.radio_stations.len(),
-            View::Harbour | View::Settings | View::PlaylistEditor => 0,
+            View::History | View::Harbour | View::Settings | View::PlaylistEditor => 0,
         }
     }
 
@@ -405,10 +406,10 @@ impl Nokkvi {
                 )
             }
             // No ViewPage and nothing to pick — unreachable in practice
-            // (`roulette_view_total` returns 0 for both and
+            // (`roulette_view_total` returns 0 for them and
             // `handle_roulette_start` gates on total == 0), kept exhaustive
             // so a new view must place itself explicitly.
-            View::Harbour | View::Settings | View::PlaylistEditor => Task::none(),
+            View::History | View::Harbour | View::Settings | View::PlaylistEditor => Task::none(),
             View::Queue | View::Songs | View::Albums | View::Playlists | View::Radios => {
                 let Some(page) = self.view_page_mut(view) else {
                     return Task::none();

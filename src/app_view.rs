@@ -88,6 +88,7 @@ impl From<View> for Option<widgets::NavView> {
             View::Songs => Some(widgets::NavView::Songs),
             View::Playlists => Some(widgets::NavView::Playlists),
             View::Radios => Some(widgets::NavView::Radios),
+            View::History => Some(widgets::NavView::History),
             // Contextual destinations with no permanent nav tab.
             View::Settings
             | View::PlaylistEditor
@@ -127,6 +128,7 @@ impl From<widgets::NavView> for View {
             widgets::NavView::Songs => View::Songs,
             widgets::NavView::Playlists => View::Playlists,
             widgets::NavView::Radios => View::Radios,
+            widgets::NavView::History => View::History,
         }
     }
 }
@@ -322,6 +324,7 @@ pub(crate) enum LibraryPage {
     Playlists,
     Songs,
     Radios,
+    History,
     Similar,
     Harbour,
 }
@@ -337,18 +340,20 @@ impl LibraryPage {
             Self::Playlists => Some(View::Playlists),
             Self::Songs => Some(View::Songs),
             Self::Radios => Some(View::Radios),
+            Self::History => Some(View::History),
             Self::Harbour => Some(View::Harbour),
             Self::Similar => None,
         }
     }
 
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Albums,
         Self::Artists,
         Self::Genres,
         Self::Playlists,
         Self::Songs,
         Self::Radios,
+        Self::History,
         Self::Similar,
         Self::Harbour,
     ];
@@ -2965,6 +2970,25 @@ impl Nokkvi {
         }
     }
 
+    pub(crate) fn build_history_view_data(
+        &self,
+        stable_viewport: bool,
+        bleed: ArtworkBleed,
+    ) -> views::HistoryViewData<'_> {
+        views::HistoryViewData {
+            columns: self.list_ticks(LibraryList::History),
+            history: &self.history,
+            album_art: &self.artwork.album_art.snapshot,
+            placeholders: &self.artwork.placeholders.snapshot,
+            large_artwork: &self.artwork.large_artwork.snapshot,
+            chrome: self.library_page_chrome(LibraryPage::History),
+            modifiers: self.window.keyboard_modifiers,
+            stable_viewport,
+            bleed,
+            menus: self.row_menus(),
+        }
+    }
+
     /// Build `SimilarViewData` from current app state, for the browsing
     /// panel's tab.
     pub(crate) fn build_similar_view_data(&self) -> views::SimilarViewData<'_> {
@@ -3404,7 +3428,10 @@ impl Nokkvi {
             LibraryPage::Genres => BrowsingView::Genres,
             LibraryPage::Songs => BrowsingView::Songs,
             LibraryPage::Similar => return true,
-            LibraryPage::Playlists | LibraryPage::Radios | LibraryPage::Harbour => return false,
+            LibraryPage::Playlists
+            | LibraryPage::Radios
+            | LibraryPage::History
+            | LibraryPage::Harbour => return false,
         };
         self.split_view_active()
             && self
@@ -3425,6 +3452,7 @@ impl Nokkvi {
             LibraryPage::Playlists => &self.playlists_page.common,
             LibraryPage::Songs => &self.songs_page.common,
             LibraryPage::Radios => &self.radios_page.common,
+            LibraryPage::History => &self.history_page.common,
             LibraryPage::Similar => &self.similar_page.common,
             LibraryPage::Harbour => &self.harbour_page.common,
         }
@@ -3442,6 +3470,7 @@ impl Nokkvi {
             LibraryPage::Playlists => &mut self.playlists_page.common,
             LibraryPage::Songs => &mut self.songs_page.common,
             LibraryPage::Radios => &mut self.radios_page.common,
+            LibraryPage::History => &mut self.history_page.common,
             LibraryPage::Similar => &mut self.similar_page.common,
             LibraryPage::Harbour => &mut self.harbour_page.common,
         }
@@ -3490,6 +3519,10 @@ impl Nokkvi {
             LibraryPage::Similar => ticked_in(
                 LibraryList::Similar,
                 self.similar_page.column_visibility.select,
+            ),
+            LibraryPage::History => ticked_in(
+                LibraryList::History,
+                self.history_page.column_visibility.select,
             ),
             // Neither has a select column.
             LibraryPage::Radios | LibraryPage::Harbour => false,
@@ -4312,6 +4345,17 @@ impl Nokkvi {
                     .map(Message::Genres)
                     .boxed()
             }
+            View::History => {
+                let view_data = self.build_history_view_data(self.settings.stable_viewport, bleed);
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.history_toolbar_data(room));
+                self.history_page
+                    .view(view_data, toolbar)
+                    .map(Message::History)
+                    .boxed()
+            }
             View::Playlists => {
                 let view_data = self.build_playlists_view_data(bleed);
                 let toolbar = view_data
@@ -4415,7 +4459,7 @@ mod tests {
 
     /// Round-trip: every `NavView` variant → `View` → `Option<NavView>`
     /// returns the original. Pins that the two maps are inverses for the
-    /// 7 overlapping variants.
+    /// overlapping variants.
     #[test]
     fn nav_view_to_view_round_trips() {
         for nav in widgets::NavView::ALL {
@@ -4449,6 +4493,7 @@ mod tests {
         assert_eq!(View::from(widgets::NavView::Songs), View::Songs);
         assert_eq!(View::from(widgets::NavView::Playlists), View::Playlists);
         assert_eq!(View::from(widgets::NavView::Radios), View::Radios);
+        assert_eq!(View::from(widgets::NavView::History), View::History);
     }
 
     #[test]

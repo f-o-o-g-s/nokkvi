@@ -31,6 +31,8 @@ use crate::{
 /// What a row-menu entry asks for, whichever view it came from.
 #[derive(Debug, Clone)]
 pub enum RowAction {
+    /// Play: replace the queue with the rows, in their order.
+    Play(BatchPayload),
     /// Shuffle Play: replace the queue with the rows, shuffled once.
     ShufflePlay(BatchPayload),
     /// Add the rows to the queue (Shift+A too).
@@ -110,6 +112,9 @@ pub(crate) enum SongRow<'a> {
     /// A Similar / Top Songs result: Subsonic's too, so its folder is asked
     /// for by id as well.
     Found(&'a Song),
+    /// A play in the History view: a kept row that may be older than the
+    /// file, so its details and its folder are asked for by id.
+    Played(&'a Song),
     /// A queue row.
     Queued(&'a QueueSongUIViewData),
 }
@@ -124,7 +129,7 @@ impl<'a> SongRow<'a> {
                 &song.artist,
                 song.artist_id.as_deref(),
             ),
-            Self::Found(song) => (
+            Self::Found(song) | Self::Played(song) => (
                 &song.id,
                 &song.title,
                 &song.artist,
@@ -138,7 +143,7 @@ impl<'a> SongRow<'a> {
     fn song(self) -> Song {
         match self {
             Self::Library(song) | Self::Playlist(song) => song.clone().into(),
-            Self::Found(song) => song.clone(),
+            Self::Found(song) | Self::Played(song) => song.clone(),
             // A queue row is a projection: rebuild a playable song from it
             // (streaming keys on the id).
             Self::Queued(row) => Song {
@@ -167,6 +172,7 @@ impl<'a> SongRow<'a> {
                 InfoTarget::Item(Box::new(InfoModalItem::from_song_view_data(song)))
             }
             Self::Found(song) => InfoTarget::Item(Box::new(InfoModalItem::from_song(song))),
+            Self::Played(song) => InfoTarget::Song(song.id.clone()),
             Self::Queued(row) => InfoTarget::Song(row.id.clone()),
         }
     }
@@ -175,7 +181,7 @@ impl<'a> SongRow<'a> {
         match self {
             Self::Library(song) => FolderTarget::Path(song.path.clone()),
             Self::Playlist(song) => FolderTarget::Song(song.id.clone()),
-            Self::Found(song) => FolderTarget::Song(song.id.clone()),
+            Self::Found(song) | Self::Played(song) => FolderTarget::Song(song.id.clone()),
             Self::Queued(row) => FolderTarget::Song(row.id.clone()),
         }
     }
@@ -260,6 +266,7 @@ pub(crate) fn row_action(
 ) -> Option<RowAction> {
     use LibraryContextEntry as Entry;
     match entry {
+        Entry::Play => batch_payload(targets).map(RowAction::Play),
         Entry::ShufflePlay => batch_payload(targets).map(RowAction::ShufflePlay),
         Entry::AddToQueue => batch_payload(targets).map(RowAction::AddToQueue),
         Entry::AddToDefaultPlaylist => batch_payload(targets).map(RowAction::AddToDefaultPlaylist),

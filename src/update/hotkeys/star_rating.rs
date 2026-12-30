@@ -1,7 +1,11 @@
 //! Star/Favorite and Rating hotkey handlers
 
 use iced::Task;
-use nokkvi_data::types::ItemKind;
+use nokkvi_data::types::{
+    ItemKind,
+    history::{Day, day_label},
+    history_rows::HistoryRow,
+};
 use tracing::{debug, error};
 
 use crate::{
@@ -261,6 +265,28 @@ impl Nokkvi {
                     // Genres themselves can't be starred or rated.
                     SlotListEntry::Parent(genre) => CenterItem::Named(genre.name.clone()),
                 }),
+            View::History => {
+                let row =
+                    (self.history_page.common).get_center_item_index(self.history.rows.len())?;
+                match self.history.rows.get(row)? {
+                    // A day: Shift+A takes its plays, nothing stars or rates it.
+                    HistoryRow::Day { day, .. } => {
+                        Some(CenterItem::Named(day_label(*day, Day::today()).0))
+                    }
+                    HistoryRow::Play(play) => {
+                        let song = &self.history.song_of(*play)?.song;
+                        Some(CenterItem::Rateable(CenterItemInfo {
+                            id: song.id.clone(),
+                            name: song.title.clone(),
+                            artist: song.artist.clone(),
+                            artist_id: song.artist_id.clone(),
+                            starred: song.starred,
+                            rating: song.rating.unwrap_or(0),
+                            kind: ItemKind::Song,
+                        }))
+                    }
+                }
+            }
             View::Harbour => self.harbour_center_name().map(CenterItem::Named),
             // Nothing centered here is starred, rated or enqueued — a new
             // view must opt in explicitly.
@@ -407,6 +433,8 @@ impl Nokkvi {
         for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::update_starred_in_list(items, &song_id, starred, label);
         });
+        self.history
+            .update_song(&song_id, |song| song.starred = starred);
         self.shell_task(
             move |shell| async move {
                 let queue_manager = shell.queue().queue_manager();
@@ -614,6 +642,8 @@ impl Nokkvi {
         for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::update_rating_in_list(items, &song_id, rating_opt, label);
         });
+        self.history
+            .update_song(&song_id, |song| song.rating = rating_opt);
         // Persist to queue storage
         self.shell_task(
             move |shell| async move {

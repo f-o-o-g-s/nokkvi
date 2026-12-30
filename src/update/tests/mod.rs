@@ -49,6 +49,7 @@ mod frame;
 mod general;
 mod genres_list;
 mod harbour;
+mod history;
 mod hotkeys;
 mod instant_mix;
 mod ipc;

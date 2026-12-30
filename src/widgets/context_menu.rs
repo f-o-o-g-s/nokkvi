@@ -60,6 +60,9 @@ pub struct RowMenus<'a> {
 /// Queue view has its own `QueueContextEntry` with queue-specific actions.
 #[derive(Debug, Clone, Copy)]
 pub enum LibraryContextEntry {
+    /// Replace the queue with the rows in their order and play: a day's plays
+    /// in the History view, whose Enter folds it.
+    Play,
     /// Replace the queue with this collection/selection in a fresh random order
     /// and play from the top (one-shot Shuffle Play; never touches shuffle mode).
     ShufflePlay,
@@ -105,7 +108,8 @@ impl LibraryContextEntry {
     /// so a single-row entry leaves the ticks alone.
     pub(crate) fn takes_selection(self) -> bool {
         match self {
-            Self::ShufflePlay
+            Self::Play
+            | Self::ShufflePlay
             | Self::InstantMix
             | Self::AddToQueue
             | Self::AddToDefaultPlaylist
@@ -183,6 +187,14 @@ pub(crate) fn with_quick_add<T>(
 /// stands for its albums).
 pub(crate) fn batch_entries() -> Vec<LibraryContextEntry> {
     library_groups(&[PLAYS, ADDS])
+}
+
+/// The menu of a day's heading in the History view.
+pub(crate) fn day_entries() -> Vec<LibraryContextEntry> {
+    let plays: Vec<_> = std::iter::once(LibraryContextEntry::Play)
+        .chain(PLAYS.iter().copied())
+        .collect();
+    library_groups(&[&plays, ADDS])
 }
 
 /// Context entries for an album row (Albums view, and the album rows
@@ -333,6 +345,11 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
     on_action: impl Fn(LibraryContextEntry) -> Message,
 ) -> Element<'a, Message> {
     match entry {
+        LibraryContextEntry::Play => menu_button(
+            Some("assets/icons/play.svg"),
+            "Play",
+            on_action(LibraryContextEntry::Play),
+        ),
         LibraryContextEntry::ShufflePlay => menu_button(
             Some("assets/icons/shuffle.svg"),
             "Shuffle Play",
