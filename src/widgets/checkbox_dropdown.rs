@@ -1676,6 +1676,7 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
             }
             shell.capture_event();
         }
+        menu_dismiss::keep_wheel(event, cursor.is_over(menu_bounds), shell);
     }
 
     fn draw(

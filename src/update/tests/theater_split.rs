@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use iced::{Color, Point, Rectangle, Size};
+use iced::{Color, Point, Rectangle, Size, mouse};
 use nokkvi_data::types::{
     lyrics::{LrcDocument, LrcLine},
     pane_layout::SHIPPED_LAYOUT,
@@ -32,7 +32,7 @@ use crate::{
     widgets::{
         cover_card::{CardRoom, card_size_in},
         lyrics_viewport::SheetInk,
-        player_bar::player_bar_height,
+        player_bar::{PlayerBarMessage, player_bar_height},
         theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
     },
 };
@@ -779,6 +779,58 @@ async fn a_right_click_on_the_player_or_the_exit_icon_is_theirs() {
             );
         }
     }
+}
+
+/// Theater Mode's menu open over the card: whatever part of it lies on the
+/// seekbar, a click there never seeks (its title "Cover Fit" did), and only a
+/// row closes it.
+#[tokio::test]
+async fn the_menu_over_the_card_keeps_a_click_from_the_seekbar() {
+    let renderer = software_renderer().await;
+    let mut app = tv();
+    whole(&mut app);
+    app.playback.playing = true;
+    app.playback.duration = 200;
+    app.theater.chrome = ChromeMotion::Shown {
+        since: long_ago(),
+        from: 1.0,
+    };
+    let size = Size::new(1920.0, 1080.0);
+    let click = |app: &Nokkvi, at: Point| {
+        let mut hand = Hand::new(&renderer, app.view(iced::window::Id::unique()), size);
+        hand.gesture(&[
+            (mouse::Event::ButtonPressed(mouse::Button::Left), at),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), at),
+        ])
+    };
+    let seeks = |sent: &[Message]| {
+        sent.iter()
+            .any(|m| matches!(m, Message::PlayerBar(PlayerBarMessage::Seek(_))))
+    };
+    let rest = app.theater_card().expect("a card").rest();
+    let seekbar = (0..rest.height as u16)
+        .map(|down| Point::new(rest.center_x(), rest.y + f32::from(down)))
+        .find(|at| seeks(&click(&app, *at)))
+        .expect("precondition: a click on the card's seekbar seeks");
+    let (mut quiet, mut picked) = (0, 0);
+    // The menu from low down to high up, so each part of it passes the bar.
+    for up in (5..200_u16).step_by(3) {
+        app.open_menu = Some(OpenMenu::Context {
+            id: ContextMenuId::TheaterPanel,
+            position: Point::new(seekbar.x - 60.0, seekbar.y - f32::from(up)),
+        });
+        let sent = click(&app, seekbar);
+        assert!(!seeks(&sent), "{up} px into the menu: {sent:?}");
+        match sent.as_slice() {
+            [] => quiet += 1,
+            [_, Message::SetOpenMenu(None)] => picked += 1,
+            _ => panic!("{up} px into the menu: {sent:?}"),
+        }
+    }
+    assert!(
+        quiet > 3 && picked > 3,
+        "{quiet} between rows, {picked} rows"
+    );
 }
 
 /// The last frame of a move draws it done, however the clock falls between a

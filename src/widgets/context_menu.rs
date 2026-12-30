@@ -1385,18 +1385,12 @@ impl<'a, T, Message> ContextMenu<'a, T, Message> {
 #[derive(Debug)]
 struct State {
     menu_tree: widget::Tree,
-    /// The last press on the open menu was taken by its content: a row's
-    /// button, or the scrollbar of a menu taller than the window. A release
-    /// the content does not take after one is the scrollbar's (a row's button
-    /// takes the release of its own press), and leaves the menu open.
-    press_taken: bool,
 }
 
 impl State {
     fn new() -> Self {
         Self {
             menu_tree: widget::Tree::empty(),
-            press_taken: false,
         }
     }
 }
@@ -1804,28 +1798,33 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
             &menu_layout.bounds(),
         );
         let taken = !captured && shell.is_event_captured();
-
-        if menu_dismiss::press_began(event) && cursor_over.is_some() {
-            self.state.press_taken = taken;
+        if cursor_over.is_none() {
+            return;
         }
 
-        // Close menu after a click inside it, a row's or its ground's.
-        // Must use ButtonReleased (not ButtonPressed) because iced buttons
-        // fire on_press during the release event. Closing on press would
-        // destroy the overlay before the button can emit its message. The
-        // scrollbar's press and release (a drag of the scroller, a click on
-        // its rail) leave it open: its release closed the menu, so only the
-        // wheel scrolled a menu taller than the window.
-        if matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                | Event::Touch(touch::Event::FingerLifted { .. })
-        ) && cursor_over.is_some()
-            && !(std::mem::take(&mut self.state.press_taken) && !taken)
+        // Close menu after a click on a row. Must use ButtonReleased (not
+        // ButtonPressed) because iced buttons fire on_press during the release
+        // event. Closing on press would destroy the overlay before the button
+        // can emit its message. Only a row's button takes the release: one
+        // after a press on a title, a divider or the padding, or after a drag
+        // of the scroller, leaves the menu open.
+        if taken
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerLifted { .. })
+            )
         {
             shell.publish((self.on_open_change)(None));
             shell.request_redraw();
         }
+
+        // Every press and the wheel stop at the menu, between its rows too:
+        // what it covers must not take them.
+        if menu_dismiss::press_began(event) {
+            shell.capture_event();
+        }
+        menu_dismiss::keep_wheel(event, true, shell);
     }
 
     fn draw(
@@ -1858,13 +1857,20 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let menu_layout = self.layout;
-        self.menu.mouse_interaction(
+        let over = self.menu.mouse_interaction(
             &self.state.menu_tree,
             menu_layout,
             cursor,
             &menu_layout.bounds(),
             renderer,
-        )
+        );
+        // Between the rows the pointer is still the menu's: `None` would hand
+        // it to what lies under, the hover and the right-click with it.
+        if over == mouse::Interaction::None && cursor.is_over(menu_layout.bounds()) {
+            mouse::Interaction::Idle
+        } else {
+            over
+        }
     }
 }
 
@@ -2726,7 +2732,7 @@ mod tests {
         /// closing it: a drag of its scroller picks nothing and leaves the
         /// menu open (its release closed the menu, so only the wheel could
         /// reach the last rows). A row's click still picks the row and closes
-        /// the menu, and a click on the menu's own ground still closes it.
+        /// the menu.
         #[tokio::test]
         async fn its_scrollbar_scrolls_it_without_closing_it() {
             let renderer = software_renderer().await;
@@ -2765,11 +2771,130 @@ mod tests {
                 matches!(sent.as_slice(), [picked, CLOSE] if *picked != CLOSE),
                 "{sent:?}"
             );
-            // The menu's own padding: no row, and the menu closes, as before.
+            // The menu's own padding: no row, and the menu stays open.
             let ground = Point::new(bounds.x + 1.5, bounds.y + 1.5);
             let mut sent = send_all(&mut overlay, &renderer, &press, ground);
             sent.extend(send_all(&mut overlay, &renderer, &release, ground));
-            assert_eq!(sent, vec![CLOSE]);
+            assert!(sent.is_empty(), "a click on the padding sent {sent:?}");
+        }
+
+        /// What is under an open menu is out of reach all over it: a title, a
+        /// divider and the padding take the press and the wheel and do nothing
+        /// (a click on Theater Mode's "Cover Fit" sought the song under it).
+        /// Outside the menu a press closes it and does what it lands on.
+        #[tokio::test]
+        async fn nothing_goes_through_a_menu_between_its_rows() {
+            use iced::mouse::Button;
+
+            use crate::test_helpers::Hand;
+
+            const UNDER: usize = 100;
+            const REOPEN: usize = 101;
+            let renderer = software_renderer().await;
+            let at = Point::new(20.0, 40.0);
+            let room = Size::new(600.0, 400.0);
+            let entries = with_menu_title(
+                "Album",
+                join_panel_groups(vec![
+                    vec![
+                        PanelMenuEntry::refresh_artwork(0),
+                        PanelMenuEntry::next_preset(1),
+                    ],
+                    vec![PanelMenuEntry::check("Bars", true, 2).starts_titled_group("Style")],
+                    vec![PanelMenuEntry::previous_preset(3)],
+                ]),
+            );
+            let size = {
+                let mut menu = build_menu_element(&entries, &|entry, _| entry.view());
+                let mut tree = widget::Tree::new(&menu);
+                tree.diff(&mut menu);
+                menu.layout(
+                    &mut tree,
+                    &renderer,
+                    &layout::Limits::new(Size::ZERO, room)
+                        .width(Length::Shrink)
+                        .height(Length::Shrink),
+                );
+                tree.size
+            };
+            // A page under the menu that answers every button and the wheel.
+            let page = iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(2000.0);
+            let page = iced::widget::mouse_area(page)
+                .on_press(UNDER)
+                .on_release(UNDER)
+                .on_middle_press(UNDER);
+            let under = iced::widget::scrollable(page)
+                .smooth_scroll(false)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .on_scroll(|_| UNDER)
+                .boxed();
+            let menu = context_menu(
+                under,
+                entries,
+                |entry, _| entry.view(),
+                true,
+                Some(at),
+                |to| to.map_or(CLOSE, |_| REOPEN),
+            );
+            let mut hand = Hand::new(&renderer, menu, room);
+            let click = |button| {
+                [
+                    mouse::Event::ButtonPressed(button),
+                    mouse::Event::ButtonReleased(button),
+                ]
+            };
+            let wheel = mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 },
+            };
+            let gestures: [(&str, Vec<mouse::Event>); 4] = [
+                ("left", click(Button::Left).into()),
+                ("right", click(Button::Right).into()),
+                ("middle", click(Button::Middle).into()),
+                ("wheel", vec![wheel]),
+            ];
+            let mut wrong = Vec::new();
+            let mut picked = Vec::new();
+            let mut between = 0;
+            // Down the menu's middle, and down its left padding.
+            for x in [at.x + size.width / 2.0, at.x + 1.5] {
+                for down in 0..size.height as u16 {
+                    let to = Point::new(x, at.y + f32::from(down) + 0.5);
+                    for (name, events) in &gestures {
+                        let events: Vec<_> = events.iter().map(|event| (*event, to)).collect();
+                        let sent = hand.gesture(&events);
+                        match sent.as_slice() {
+                            [] if *name == "left" => between += 1,
+                            [] => {}
+                            [row, CLOSE] if *name == "left" && *row < 4 => picked.push(*row),
+                            _ => wrong.push(format!("{name} at {to:?}: {sent:?}")),
+                        }
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+            picked.dedup();
+            assert_eq!(picked, [0, 1, 2, 3], "each row does what it says");
+            assert!(between > 40, "titles, dividers and padding: {between}");
+
+            let outside = Point::new(500.0, 300.0);
+            for (name, expected) in [
+                ("left", vec![CLOSE, UNDER, UNDER]),
+                ("right", vec![CLOSE, REOPEN]),
+                ("wheel", vec![UNDER]),
+            ] {
+                let events = &gestures
+                    .iter()
+                    .find(|(said, _)| *said == name)
+                    .expect("one")
+                    .1;
+                // The menu here stays open for the release: it is the press
+                // that closes it.
+                let events: Vec<_> = events.iter().map(|event| (*event, outside)).collect();
+                assert_eq!(hand.gesture(&events), expected, "{name} beside the menu");
+            }
         }
 
         /// A menu that fits is laid out as it was before menus could scroll:

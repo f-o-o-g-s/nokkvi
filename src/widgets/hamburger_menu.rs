@@ -549,6 +549,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
         ) {
             return;
         }
+        menu_dismiss::keep_wheel(event, cursor.is_over(bounds), shell);
 
         match event {
             // Determine which menu item was clicked. Item-clicks fire on

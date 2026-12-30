@@ -920,7 +920,9 @@ impl<'r, 'a, M: std::fmt::Debug + 'a> Hand<'r, 'a, M> {
                     continue;
                 }
                 if over != mouse::Interaction::None {
-                    cursor = mouse::Cursor::Unavailable;
+                    // As iced hands it on: a `scrollable` still takes the
+                    // wheel from under a menu that leaves it uncaptured.
+                    cursor = cursor.levitate();
                 }
             }
             drop(menus);

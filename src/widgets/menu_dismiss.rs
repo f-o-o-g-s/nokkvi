@@ -92,6 +92,16 @@ pub(crate) fn press_began(event: &Event) -> bool {
     )
 }
 
+/// The wheel stops at an open menu, `over` which the pointer is. The menu's
+/// `mouse_interaction` keeps presses and hover from what it covers, but iced's
+/// `scrollable` takes the wheel under any overlay that leaves it uncaptured.
+/// Called after the menu's own content had the event.
+pub(crate) fn keep_wheel<Message>(event: &Event, over: bool, shell: &mut Shell<'_, Message>) {
+    if over && matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. })) {
+        shell.capture_event();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use iced::{Point, advanced::shell::Bus, keyboard::key};
@@ -115,6 +125,83 @@ mod tests {
 
     fn left_press() -> Event {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+    }
+
+    /// The page under an open menu (Settings, a Navigation pane's list) stays
+    /// where it is while the wheel turns over the menu, and scrolls beside it.
+    #[tokio::test]
+    async fn the_wheel_over_an_open_menu_leaves_the_page_under_it_alone() {
+        use iced::{
+            Element, Length, Rectangle, Size, Widget as _,
+            widget::{Space, scrollable, stack},
+        };
+
+        use crate::{
+            app_message::OpenMenu,
+            test_helpers::{Hand, software_renderer},
+            widgets::{
+                checkbox_dropdown::HeaderMenu,
+                hamburger_menu::HamburgerMenu,
+                player_modes_menu::{ModeMenuItem, ModeMenuRow, PlayerModesMenu},
+                view_header::IconCell,
+            },
+        };
+
+        let renderer = software_renderer().await;
+        let modes = ["Shuffle", "Repeat", "Consume"].map(|name| {
+            ModeMenuRow::Item(ModeMenuItem {
+                label: name.to_string(),
+                enabled: true,
+                is_active: false,
+                on_action: name.to_string(),
+            })
+        });
+        let menus: [(&str, Element<'_, String>); 3] = [
+            (
+                "app menu",
+                HamburgerMenu::new(|a| format!("{a:?}"), |o| format!("{o}"), true, false).boxed(),
+            ),
+            (
+                "modes menu",
+                PlayerModesMenu::new(modes.to_vec(), |o| format!("{o}"), true)
+                    .prefer_below(true)
+                    .boxed(),
+            ),
+            (
+                "columns menu",
+                HeaderMenu::columns(
+                    vec![("Stars", "Stars", true), ("Album", "Album", false)],
+                    str::to_string,
+                    |trigger_bounds| OpenMenu::CheckboxDropdownPreview { trigger_bounds },
+                    |menu| format!("{menu:?}"),
+                    Some(Rectangle::with_size(Size::new(44.0, 50.0))),
+                )
+                .button(IconCell::full())
+                .boxed(),
+            ),
+        ];
+        let notch = mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 },
+        };
+        for (name, menu) in menus {
+            let page = scrollable(Space::new().width(Length::Fill).height(2000.0))
+                .smooth_scroll(false)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .on_scroll(|_| "scrolled".to_string());
+            let mut hand = Hand::new(&renderer, stack![page, menu], (400.0, 600.0));
+            // Down the window through the menu, and down it beside the menu.
+            let mut quiet = |x: f32| {
+                (0..600)
+                    .step_by(3)
+                    .map(|y| Point::new(x, y as f32 + 0.5))
+                    .filter(|at| hand.gesture(&[(notch, *at)]).is_empty())
+                    .count()
+                    * 3
+            };
+            assert!(quiet(22.0) > 40, "{name}: the page scrolled under it");
+            assert_eq!(quiet(390.0), 0, "{name}: beside it the page scrolls");
+        }
     }
 
     /// Builds a throwaway `Shell` for exercising `handle_dismiss`. iced's
