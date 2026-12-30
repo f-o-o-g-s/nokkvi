@@ -5,20 +5,26 @@ use std::sync::Arc;
 
 use nokkvi_data::{
     services::api::test_server::Recorded,
-    types::{history_rows::HistoryRow, library_lists::LibraryList},
+    types::{
+        day_picker::DayPickerMessage, history::Day, history_rows::HistoryRow,
+        library_lists::LibraryList,
+    },
 };
 
 use crate::{
     Nokkvi, View,
     app_message::{
-        HistoryLoaderMessage, HistoryReadError, HotkeyMessage, Message, NavigationMessage,
+        HistoryLoaderMessage, HistoryReadError, HotkeyMessage, Message, NavigationMessage, OpenMenu,
     },
     state::{HistoryLoad, HistoryState},
     test_helpers::{history_day, history_of, history_time, home_app},
     test_session::{Session, ready},
     update::{components::SessionEnd, history::HISTORY_PLAY_CAP},
     views::{HistoryAction, HistoryMessage, RowAction},
-    widgets::{SlotListPageMessage, context_menu::LibraryContextEntry, list_layout::RowKind},
+    widgets::{
+        SlotListPageMessage, context_menu::LibraryContextEntry, list_layout::RowKind,
+        view_header::ToolbarRoom,
+    },
 };
 
 /// Two days, the newest first: s0 and s1 on the 9th, then s0 again and s2 on
@@ -491,4 +497,82 @@ fn a_second_load_waits_for_the_first() {
     let generation = app.history.generation.current();
     assert!(ready(app.handle_load_history()).is_empty());
     assert_eq!(app.history.generation.current(), generation);
+}
+
+// ============================================================================
+// The calendar
+// ============================================================================
+
+/// Open the toolbar's calendar the way its button does, and hand the app what
+/// it asks for. The plays on the 8th and the 9th it then shows.
+fn open_calendar(app: &mut Nokkvi) -> (Option<Day>, [Option<u32>; 2]) {
+    let opened = {
+        let toolbar = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+        let menu = crate::views::history::calendar(&toolbar);
+        (menu.on_open_change)(Some(iced::Rectangle::default()))
+    };
+    let mut next = vec![Message::History(opened)];
+    while let Some(message) = next.pop() {
+        next.extend(ready(app.update(message)));
+    }
+    let Some(OpenMenu::Days { days, .. }) = &app.open_menu else {
+        panic!("no calendar: {:?}", app.open_menu);
+    };
+    let plays = days.picker.plays();
+    let on = |day| plays.on(history_day(day).day);
+    (days.picker.picked(), [on(8), on(9)])
+}
+
+/// The calendar opens on the cursor's day and counts what the list shows: a
+/// folded day whole, and under a search its matches alone.
+#[test]
+fn the_calendar_counts_the_plays_on_show() {
+    let mut app = app_with(&[("s0", 9), ("s1", 9), ("s0", 8), ("s2", 8), ("s2", 8)]);
+    aim(&mut app, 4);
+    let _ = app.update(Message::History(HistoryMessage::ToggleSection(0)));
+    assert_eq!(
+        open_calendar(&mut app),
+        (Some(history_day(8)), [Some(3), Some(2)])
+    );
+    let query = SlotListPageMessage::SearchQueryChanged("song s1".to_owned());
+    let _ = app.update(slot(query));
+    assert_eq!(
+        open_calendar(&mut app),
+        (Some(history_day(9)), [Some(0), Some(1)])
+    );
+}
+
+/// A day taken in the calendar unfolds, with its heading in the first slot (or
+/// at the list's top) and the cursor on its newest play.
+#[test]
+fn a_day_taken_in_the_calendar_leads_the_view() {
+    let plays: Vec<_> = (0..120).map(|n| ("s0", 28 - n / 6)).collect();
+    for as_list in [false, true] {
+        let mut app = app_with(&plays);
+        app.settings
+            .library_lists
+            .set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let day = history_day(20);
+        app.history.folded.insert(day);
+        app.history.rebuild("");
+        app.resync_slot_counts();
+        let _ = open_calendar(&mut app);
+        let pick = Message::DayPicker(DayPickerMessage::Pick(day));
+        let mut next = vec![pick];
+        while let Some(message) = next.pop() {
+            next.extend(ready(app.update(message)));
+        }
+        assert!(app.open_menu.is_none(), "it closes");
+        assert!(!app.history.folded.contains(&day));
+        let heading = app.history.row_of_day(day).expect("its heading");
+        let total = app.history.rows.len();
+        let slots = &app.history_page.common.slot_list;
+        assert_eq!(slots.get_effective_center_index(total), Some(heading + 1));
+        let first = match slots.list() {
+            Some(list) => Some(list.viewport().visible_items().start),
+            None => slots.slot_to_item_index(0, total),
+        };
+        assert_eq!((slots.list().is_some(), first), (as_list, Some(heading)));
+    }
 }

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use iced::widget::image;
 use nokkvi_data::types::{
+    day_picker::{DayPickerMessage, Month},
     history::Day,
     list_columns::{HistoryListColumn, LibraryListColumn as _},
     name_set::NameSet,
@@ -29,6 +30,8 @@ mod update;
 mod view;
 
 pub(crate) use update::batch_item;
+#[cfg(test)]
+pub(crate) use view::calendar;
 
 #[derive(Debug)]
 pub struct HistoryPage {
@@ -50,6 +53,18 @@ super::define_view_columns! {
         Plays("Plays"): plays = false => set_history_show_plays @ history_show_plays,
         Love("Love"): love = true => set_history_show_love @ history_show_love,
     }
+}
+
+/// What the toolbar shows besides every toolbar's part.
+#[derive(Debug, Clone, Copy)]
+pub struct HistoryToolbarData<'a> {
+    pub base: super::ToolbarData,
+    /// The menu open now, for the calendar's.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    /// The first and the last day with plays on show.
+    pub days: Option<(Day, Day)>,
+    /// The day the rows on screen are of.
+    pub day_shown: Option<Day>,
 }
 
 pub struct HistoryViewData<'a> {
@@ -85,6 +100,13 @@ pub enum HistoryMessage {
     /// The layout button, or a pick in the list's menu: run at the root
     /// (`Nokkvi::handle_list_menu`).
     List(ListMenuMessage<HistoryListColumn>),
+    /// The calendar's own presses and keys: run at the root
+    /// (`Nokkvi::handle_day_picker`), as the two after it are.
+    DayPicker(DayPickerMessage),
+    /// The calendar wants the plays of a month.
+    CountMonth(Month),
+    /// A day was taken in the calendar.
+    JumpToDay(Day),
     // Run at the root (`dispatch_view_chrome`).
     SetOpenMenu(Option<crate::app_message::OpenMenu>),
     ArtworkColumnDrag(crate::widgets::artwork_split_handle::DragEvent),

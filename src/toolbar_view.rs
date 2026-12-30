@@ -92,9 +92,17 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn history_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
-        let (shown, known) = (self.history.shown.len(), self.history.known);
-        self.page_toolbar_data(room, View::History, shown, known)
+    pub(crate) fn history_toolbar_data(&self, room: ToolbarRoom) -> views::HistoryToolbarData<'_> {
+        let history = &self.history;
+        let mut days = history.days().map(|(day, _)| day);
+        views::HistoryToolbarData {
+            base: self.page_toolbar_data(room, View::History, history.shown.len(), history.known),
+            open_menu: self.open_menu.as_ref(),
+            days: days
+                .next()
+                .map(|last| (days.next_back().unwrap_or(last), last)),
+            day_shown: self.history_day_shown(),
+        }
     }
 
     pub(crate) fn albums_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {

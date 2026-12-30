@@ -7,19 +7,21 @@ use iced::{
 use nokkvi_data::{
     backend::songs::SongUIViewData,
     types::{
-        history::{PlayTrack, clock_text},
+        day_picker::DayPicker,
+        history::{Day, PlayTrack, clock_text},
         history_rows::HistoryRow,
     },
     utils::{formatters, noun::Noun},
 };
 
 use super::{
-    super::{ToolbarData, song_cover_key},
-    HistoryMessage, HistoryPage, HistoryViewData,
+    super::song_cover_key,
+    HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
     list::{DrawnFrom, day_line, missing_tag, row_with_menu},
 };
 use crate::{
     View,
+    app_message::Message,
     state::HistoryLoad,
     theme,
     widgets::{
@@ -31,6 +33,7 @@ use crate::{
         checkbox_dropdown::HeaderMenu,
         context_menu::{LibraryContextEntry, PanelMenuEntry},
         link_text::LinkText,
+        month_menu::DayMenu,
         slot_list::{
             FavoriteIconKind, SLOT_LIST_SLOT_PADDING, SlotHoverCallback, SlotListConfig,
             SlotListRowContext, SlotTextColumn, primary_slot_button, slot_list_artwork_column,
@@ -51,8 +54,34 @@ const PLAYS_PORTION: u16 = 13;
 const DURATION_PORTION: u16 = 10;
 const LOVE_PORTION: u16 = 5;
 
+/// The calendar that jumps to a day. Its days are those on show, so a search
+/// lights the days it found something on.
+pub(crate) fn calendar<'a>(page: &HistoryToolbarData<'a>) -> HeaderMenu<'a, HistoryMessage> {
+    let (days, day_shown) = (page.days, page.day_shown);
+    HeaderMenu::days(
+        "assets/icons/calendar.svg",
+        "Jump to a Day",
+        View::History,
+        page.open_menu,
+        move || {
+            let today = Day::today();
+            let (first, last) = days.unwrap_or((today, today));
+            DayMenu {
+                picker: DayPicker::new(first, last, day_shown),
+                on_pick: |day| Message::History(HistoryMessage::JumpToDay(day)),
+                on_ask: |month| Message::History(HistoryMessage::CountMonth(month)),
+            }
+        },
+        HistoryMessage::SetOpenMenu,
+        HistoryMessage::DayPicker,
+    )
+}
+
 impl HistoryPage {
-    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, HistoryMessage> {
+    pub(crate) fn toolbar<'a>(
+        &'a self,
+        data: &HistoryToolbarData<'a>,
+    ) -> Element<'a, HistoryMessage> {
         widgets::view_header::view_header(self.toolbar_config(data))
     }
 
@@ -60,9 +89,10 @@ impl HistoryPage {
     /// (`Nokkvi::line_tools_folded`).
     pub(crate) fn toolbar_config<'a>(
         &'a self,
-        data: &ToolbarData,
+        page: &HistoryToolbarData<'a>,
     ) -> ViewHeaderConfig<'a, String, HistoryMessage> {
         use HistoryMessage::SlotList;
+        let data = &page.base;
         let columns = HeaderMenu::view_columns(
             View::History,
             self.column_visibility.dropdown_entries(),
@@ -95,6 +125,7 @@ impl HistoryPage {
                     HeaderButton::Refresh(SlotList(SlotListPageMessage::RefreshViewData)),
                     HeaderButton::CenterOnPlaying(SlotList(SlotListPageMessage::CenterOnPlaying)),
                 ];
+                buttons.push(HeaderButton::Menu(calendar(page)));
                 buttons.extend(data.layout_button(HistoryMessage::List));
                 buttons.push(HeaderButton::Menu(columns));
                 buttons
@@ -123,7 +154,7 @@ impl HistoryPage {
     pub fn view<'a>(
         &'a self,
         data: HistoryViewData<'a>,
-        toolbar: Option<ToolbarData>,
+        toolbar: Option<HistoryToolbarData<'a>>,
     ) -> Element<'a, HistoryMessage> {
         let rows = &data.history.rows;
         let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {

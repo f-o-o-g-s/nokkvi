@@ -87,6 +87,9 @@ impl HistoryPage {
             // Run at the root before the page sees them.
             HistoryMessage::SetOpenMenu(_)
             | HistoryMessage::List(_)
+            | HistoryMessage::DayPicker(_)
+            | HistoryMessage::CountMonth(_)
+            | HistoryMessage::JumpToDay(_)
             | HistoryMessage::ArtworkColumnDrag(_)
             | HistoryMessage::ArtworkColumnVerticalDrag(_) => HistoryAction::None,
         }

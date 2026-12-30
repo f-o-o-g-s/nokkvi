@@ -14,6 +14,7 @@ use std::{
 };
 
 use nokkvi_data::types::{
+    day_picker::{Month, MonthPlays},
     history::{Day, HistorySong, Play, PlayId, PlayTrack, day_of},
     history_rows::{HistoryFilter, HistoryRow, build_rows},
     song::Song,
@@ -170,6 +171,31 @@ impl HistoryState {
             HistoryRow::Day { day, .. } => Some(*day),
             HistoryRow::Play(play) => day_of(self.plays.get(*play)?.at),
         }
+    }
+
+    /// The days on show with their plays, the newest first: those of the
+    /// search, a folded day like an open one.
+    pub fn days(&self) -> impl DoubleEndedIterator<Item = (Day, usize)> + '_ {
+        self.rows.iter().filter_map(|row| match row {
+            HistoryRow::Day { day, plays, .. } => Some((*day, *plays)),
+            HistoryRow::Play(_) => None,
+        })
+    }
+
+    /// The plays of each day of `month`, of those on show.
+    pub fn month_plays(&self, month: Month) -> MonthPlays {
+        let mut counted = MonthPlays::default();
+        for (day, plays) in self.days().filter(|(day, _)| Month::of(*day) == month) {
+            counted.add(day.day, u32::try_from(plays).unwrap_or(u32::MAX));
+        }
+        counted
+    }
+
+    /// The row of the heading of `day`.
+    pub fn row_of_day(&self, wanted: Day) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, HistoryRow::Day { day, .. } if *day == wanted))
     }
 
     pub fn toggle_day(&mut self, day: Day) {

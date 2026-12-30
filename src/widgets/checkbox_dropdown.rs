@@ -332,10 +332,6 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
     /// there. `open` is the menu open now, `opens` what a press opens (its
     /// month is asked for by the root), `send` what the calendar's own messages
     /// become; the root's `Message::DayPicker` works them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the History view's toolbar is its first caller")
-    )]
     pub(crate) fn days(
         icon: &'static str,
         label: &'static str,

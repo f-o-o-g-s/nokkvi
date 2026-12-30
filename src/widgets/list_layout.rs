@@ -696,6 +696,13 @@ impl ListViewport {
         self.reveal(item);
     }
 
+    /// Put `item` at the window's top, or as near to it as the list's end lets it.
+    pub fn lead_with(&mut self, item: usize) {
+        if let Some(&row) = self.layout.item_rows.get(item) {
+            self.set_scroll(self.layout.tops[row]);
+        }
+    }
+
     /// The room a held header takes above `item`.
     fn held_over(&self, item: usize) -> f64 {
         match self.layout.group_of(item) {

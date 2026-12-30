@@ -14,6 +14,7 @@ use nokkvi_data::{
     services::history_store::KeptLog,
     types::{
         ItemKind, OneShotShuffle,
+        day_picker::DayPickerMessage,
         error::NokkviError,
         history::{Day, Play},
         history_rows::HistoryRow,
@@ -332,12 +333,49 @@ impl Nokkvi {
         self.prefetch_view_artwork(View::History)
     }
 
+    /// The day the rows on screen are of: the cursor's, or that of the first
+    /// row where a list is scrolled away from it.
+    pub(crate) fn history_day_shown(&self) -> Option<Day> {
+        let slots = &self.history_page.common.slot_list;
+        let row = match slots.list() {
+            Some(list) if slots.cursor_on_show().is_none() => list.viewport().visible_items().start,
+            Some(_) | None => slots.get_effective_center_index(self.history.rows.len())?,
+        };
+        self.history.day_at(row)
+    }
+
+    /// Show `day` from its heading down, unfolded, the cursor on its newest
+    /// play.
+    fn jump_to_history_day(&mut self, day: Day) -> Task<Message> {
+        if self.history.folded.remove(&day) {
+            self.history.rebuild(&self.history_page.common.search_query);
+        }
+        let Some(heading) = self.history.row_of_day(day) else {
+            return Task::none();
+        };
+        let common = &mut self.history_page.common;
+        common.clear_selection_for_refresh();
+        let slots = &mut common.slot_list;
+        slots.lead_with(heading, heading + 1, self.history.rows.len());
+        slots.record_scroll();
+        self.prefetch_view_artwork(View::History)
+    }
+
     pub(crate) fn handle_history(&mut self, msg: HistoryMessage) -> Task<Message> {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::History) {
             return task;
         }
         if let HistoryMessage::List(pick) = msg {
             return Task::batch([self.handle_list_menu(pick), self.history_covers_for_slots()]);
+        }
+        match msg {
+            HistoryMessage::DayPicker(message) => return self.handle_day_picker(message),
+            HistoryMessage::CountMonth(month) => {
+                let plays = Some(self.history.month_plays(month));
+                return self.handle_day_picker(DayPickerMessage::Counted(month, plays));
+            }
+            HistoryMessage::JumpToDay(day) => return self.jump_to_history_day(day),
+            _ => {}
         }
         match self.history_page.update(msg, &self.history) {
             HistoryAction::Common(CommonViewAction::SearchChanged) => self.history_search_changed(),

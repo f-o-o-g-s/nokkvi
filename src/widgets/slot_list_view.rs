@@ -76,6 +76,8 @@ enum ListReveal {
     Jump(usize),
     /// Asked to be centred, wherever it shows.
     Centre(usize),
+    /// Asked for at the top, wherever it shows.
+    Top(usize),
     /// Its album's header was clicked: see `ListViewport::reveal_group`.
     Album(usize),
     /// Dropped here: scroll just enough to show them, the first ones where
@@ -130,6 +132,7 @@ impl ListMode {
             Some(ListReveal::Centre(item)) => {
                 self.viewport.center_on(item);
             }
+            Some(ListReveal::Top(item)) => self.viewport.lead_with(item),
             Some(ListReveal::Album(item)) => {
                 self.viewport.reveal_group(item);
             }
@@ -854,6 +857,20 @@ impl SlotListView {
         if offset < self.reach(total_items) {
             self.reveal(ListReveal::Centre(offset));
         }
+    }
+
+    /// Show the rows from `top` on, `top` first, with the cursor on `cursor`,
+    /// one of them: a heading and the row under it.
+    pub fn lead_with(&mut self, top: usize, cursor: usize, total_items: usize) {
+        if self.list.is_some() {
+            self.set_offset(cursor, total_items);
+            self.reveal(ListReveal::Top(top));
+            return;
+        }
+        // `viewport_offset` is the row in the centre slot.
+        let centre = top.saturating_add(self.slot_count.max(2) / 2);
+        self.set_offset(centre.min(total_items.saturating_sub(1)), total_items);
+        self.pin_selected(cursor, total_items);
     }
 
     /// [`Self::set_offset`] for a row the user moves step by step: a list
