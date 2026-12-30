@@ -226,17 +226,29 @@ fn local(at: i64) -> Option<DateTime<Local>> {
     Some(DateTime::from_timestamp(at, 0)?.with_timezone(&Local))
 }
 
-/// The first second of `date` in the local zone. Where the clocks jump over
-/// midnight the day starts after the jump; where they repeat it, at the first.
+/// The first second of `date` in the local zone, or of the date after it where
+/// the zone skipped `date` whole. Where the clocks jump over midnight the day
+/// starts after the jump; where they go back over it, at the first moment whose
+/// own date is `date`: that is the earlier one if midnight comes twice, and the
+/// later one if the earlier still belongs to the day before.
 fn first_second(date: NaiveDate) -> Option<i64> {
+    /// A skipped date and the longest jump over a midnight after it.
+    const QUARTERS: i64 = 27 * 4;
     let midnight: NaiveDateTime = date.and_hms_opt(0, 0, 0)?;
-    (0..=12).find_map(|quarters| {
-        let at = midnight + TimeDelta::minutes(15 * quarters);
-        match at.and_local_timezone(Local) {
-            LocalResult::Single(t) => Some(t.timestamp()),
-            LocalResult::Ambiguous(first, _) => Some(first.timestamp()),
-            LocalResult::None => None,
-        }
+    (0..=QUARTERS).find_map(|quarters| {
+        let clock = midnight + TimeDelta::minutes(15 * quarters);
+        // Of a time that comes twice, chrono names either one first.
+        let twice = match clock.and_local_timezone(Local) {
+            LocalResult::Single(t) => [Some(t), None],
+            LocalResult::Ambiguous(one, other) => [Some(one), Some(other)],
+            LocalResult::None => [None, None],
+        };
+        twice
+            .into_iter()
+            .flatten()
+            .map(|t| t.timestamp())
+            .filter(|at| local(*at).is_some_and(|t| t.date_naive() >= date))
+            .min()
     })
 }
 
@@ -289,19 +301,59 @@ mod tests {
         );
     }
 
+    /// The year [`day_spans_cover_a_year_without_gaps`] walks, when a zone's
+    /// own year is the point.
+    const YEAR_WALKED: &str = "NOKKVI_TEST_YEAR";
+
     /// Every day of a year, both clock changes included wherever the tests
-    /// run: the spans touch, and agree with `day_of` at both ends.
+    /// run: the spans touch, and every quarter of an hour is in the span of its
+    /// own day.
     #[test]
     fn day_spans_cover_a_year_without_gaps() {
-        let mut span = DaySpan::around(at(2026, 1, 1, 12, 0)).expect("a day");
+        let year = std::env::var(YEAR_WALKED).map_or(2026, |year| year.parse().expect("a year"));
+        let mut span = DaySpan::around(at(year, 1, 1, 12, 0)).expect("a day");
         for _ in 0..366 {
-            assert_eq!(day_of(span.from), Some(span.day));
-            assert_eq!(day_of(span.to - 1), Some(span.day));
-            assert!(span.holds(span.from) && !span.holds(span.to));
+            for at in (span.from..span.to).step_by(900).chain([span.to - 1]) {
+                assert_eq!(day_of(at), Some(span.day), "{at}");
+                assert_eq!(DaySpan::around(at), Some(span), "{at}");
+            }
+            assert!(!span.holds(span.to));
             let next = DaySpan::around(span.to).expect("the next day");
             assert_eq!(next.from, span.to);
             assert!(next.day > span.day);
             span = next;
+        }
+    }
+
+    /// The same where a midnight comes twice (Havana, the Azores), where the
+    /// clocks go back from it into the day before (Santiago, Beirut), and where
+    /// a whole date was skipped (Apia, 2011-12-30). The zone is read once a
+    /// process, so each is a run of its own.
+    #[test]
+    fn day_spans_hold_in_zones_that_change_at_midnight() {
+        for (zone, year) in [
+            ("America/Havana", "2025"),
+            ("Atlantic/Azores", "2025"),
+            ("America/Santiago", "2025"),
+            ("Asia/Beirut", "2025"),
+            ("Pacific/Apia", "2011"),
+        ] {
+            if !std::path::Path::new("/usr/share/zoneinfo")
+                .join(zone)
+                .exists()
+            {
+                continue;
+            }
+            let run = std::process::Command::new(std::env::current_exe().expect("this test"))
+                .args(["day_spans_cover_a_year_without_gaps", "--nocapture"])
+                .env("TZ", zone)
+                .env(YEAR_WALKED, year)
+                .output()
+                .expect("it runs");
+            let said = String::from_utf8_lossy(&run.stdout);
+            let failed = String::from_utf8_lossy(&run.stderr);
+            assert!(run.status.success(), "{zone}: {failed}");
+            assert!(said.contains("1 passed"), "{zone}: {said}");
         }
     }
 
