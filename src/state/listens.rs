@@ -12,7 +12,7 @@ use std::{
 };
 
 use nokkvi_data::{
-    backend::listens::ListensAsk,
+    backend::listens::{ListensAsk, MonthCount},
     services::listenbrainz_history::{ListenMatcher, ListensError, ListensPage, splice_newest},
     types::{
         day_picker::{Month, MonthPlays},
@@ -61,7 +61,8 @@ pub enum ListensAim {
 /// is up to three requests of a thousand listens each.
 #[derive(Debug, Default)]
 pub struct MonthCounts {
-    known: HashMap<Month, MonthPlays>,
+    /// Some only in part: the calendar went on to another month.
+    known: HashMap<Month, MonthCount>,
     /// Asked for, with the answer still to come.
     on_their_way: HashSet<Month>,
     /// Failed once, and when each is asked for again.
@@ -70,23 +71,26 @@ pub struct MonthCounts {
 
 impl MonthCounts {
     pub fn get(&self, month: Month) -> Option<MonthPlays> {
-        self.known.get(&month).copied()
+        let counted = self.known.get(&month)?;
+        counted.rest.is_none().then_some(counted.plays)
     }
 
     pub fn is_on_its_way(&self, month: Month) -> bool {
         self.on_their_way.contains(&month)
     }
 
-    pub fn ask(&mut self, month: Month) {
+    /// `month` is asked for. What is counted of it, to go on from.
+    pub fn ask(&mut self, month: Month) -> MonthCount {
         self.on_their_way.insert(month);
+        self.known.get(&month).copied().unwrap_or_default()
     }
 
-    /// The answer for `month`. One asked for before a [`Self::forget`] is not
-    /// kept.
-    pub fn take(&mut self, month: Month, plays: MonthPlays) {
+    /// The answer for `month`, or a part of it. One asked for before a
+    /// [`Self::forget`] is not kept.
+    pub fn take(&mut self, month: Month, count: MonthCount) {
         self.second_try.remove(&month);
         if self.on_their_way.remove(&month) {
-            self.known.insert(month, plays);
+            self.known.insert(month, count);
         }
     }
 
@@ -416,7 +420,7 @@ mod tests {
         let count = |stretch: &mut Listens, month| {
             stretch.months.ask(month);
             assert!(stretch.months.is_on_its_way(month));
-            stretch.months.take(month, MonthPlays::default());
+            stretch.months.take(month, MonthCount::default());
             assert!(!stretch.months.is_on_its_way(month));
         };
         for month in [this, before] {
@@ -432,7 +436,7 @@ mod tests {
         stretch.months.ask(this);
         stretch.join(ListensAim::Newest, &mut held, news);
         assert_eq!(counted(&stretch), [false, true]);
-        stretch.months.take(this, MonthPlays::default());
+        stretch.months.take(this, MonthCount::default());
         assert_eq!(counted(&stretch), [false, true], "it may lack the new one");
         count(&mut stretch, this);
         stretch.months.forget(None);

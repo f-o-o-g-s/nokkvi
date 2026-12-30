@@ -98,7 +98,12 @@ impl Nokkvi {
         views::HistoryToolbarData {
             base: ToolbarData {
                 // The server's whole log is read in a moment.
-                counted: if history.filling
+                counted: if history.is_listens()
+                    && history.known > 0
+                    && (history.filling || history.load == crate::state::HistoryLoad::Loading)
+                {
+                    Counted::Again("Loading... • ListenBrainz")
+                } else if history.filling
                     || (history.is_listens() && history.load == crate::state::HistoryLoad::Loading)
                 {
                     Counted::StillFilling

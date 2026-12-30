@@ -171,6 +171,10 @@ pub enum Counted {
     Whole,
     /// Part of it, and the count says so: the first load still runs.
     StillFilling,
+    /// All that was read, while it is read again or other rows are on their way:
+    /// these words stand in the count's place, in its room, so that no button
+    /// moves under a pointer.
+    Again(&'static str),
     /// Nothing: the list couldn't be loaded and says why in its place. "0 plays"
     /// beside that would be wrong, so there is no count.
     Failed,
@@ -180,13 +184,40 @@ impl Counted {
     /// `count`, of `total` rows, as the toolbar shows it.
     fn label(self, total: usize, count: String) -> String {
         match self {
-            Self::Whole => count,
+            Self::Whole | Self::Again(_) => count,
             // Before the first of its rows there is nothing to count.
             Self::StillFilling if total == 0 => "Loading...".to_owned(),
             Self::StillFilling => format!("Loading... {count}"),
             Self::Failed => String::new(),
         }
     }
+
+    /// What is written over the count, in its room.
+    fn over(self) -> Option<&'static str> {
+        match self {
+            Self::Again(words) => Some(words),
+            Self::Whole | Self::StillFilling | Self::Failed => None,
+        }
+    }
+}
+
+/// `count` as `text` draws it, or the words `over` it at the end of its room.
+fn count_or<'a, Message: 'a>(
+    count: String,
+    over: Option<&'static str>,
+    text: impl Fn(String) -> iced::widget::Text<'a>,
+) -> Element<'a, Message> {
+    let Some(over) = over else {
+        return text(count).boxed();
+    };
+    let words = text(over.to_owned())
+        .wrapping(iced::widget::text::Wrapping::None)
+        .ellipsis(iced::widget::text::Ellipsis::End);
+    iced::widget::stack![
+        text(count).color(iced::Color::TRANSPARENT),
+        container(words).width(Length::Fill).align_x(Alignment::End),
+    ]
+    .boxed()
 }
 
 /// Configuration for [`view_header`].
@@ -665,6 +696,7 @@ pub(crate) fn view_header_with_identity<
                 library_picker,
                 count: count_strip.count,
                 count_alone: count_strip.count_alone,
+                over: count_strip.over,
                 folded: folded.then_some(more).flatten(),
             },
             identity,
@@ -731,6 +763,7 @@ pub(crate) fn view_header_with_identity<
                     count,
                     // The read-only strip has no field to make room for.
                     count_alone: _,
+                    over,
                 } = count_strip;
                 let strip_text = |s: String| {
                     container(
@@ -768,7 +801,7 @@ pub(crate) fn view_header_with_identity<
                             .boxed(),
                     )
                     .push(iced::widget::Space::new().width(Length::Fill).boxed())
-                    .push(strip_text(count).boxed());
+                    .push(strip_text(over.map_or(count, str::to_owned)).boxed());
                 let strip = container(strip_row)
                     .width(Length::Fill)
                     .height(Length::Fixed(COUNT_STRIP_HEIGHT))
@@ -901,17 +934,18 @@ pub(crate) fn view_header_with_identity<
         ),
     );
 
-    let count_cell: Element<'a, Message> = container(
-        text(count_text)
-            .size(12.0)
-            .font(theme::weighted_ui_font(Weight::Medium))
-            .color(theme::fg2())
-            .width(Length::Shrink),
-    )
-    .padding([0, 14])
-    .height(Length::Fixed(HEADER_HEIGHT))
-    .align_y(Alignment::Center)
-    .boxed();
+    let count_cell: Element<'a, Message> =
+        container(count_or(count_text, counted.over(), |words| {
+            text(words)
+                .size(12.0)
+                .font(theme::weighted_ui_font(Weight::Medium))
+                .color(theme::fg2())
+                .width(Length::Shrink)
+        }))
+        .padding([0, 14])
+        .height(Length::Fixed(HEADER_HEIGHT))
+        .align_y(Alignment::Center)
+        .boxed();
 
     // Wrap the sort-dropdown cell with a sided-border divider. Pinning to
     // a fixed `SORT_CELL_MIN_WIDTH` matches the design's
@@ -1194,6 +1228,8 @@ struct CompactParts<'a, V, Message> {
     count: String,
     /// The count without the duration, when `count` carries one.
     count_alone: Option<String>,
+    /// The words in the count's place, in its room.
+    over: Option<&'static str>,
     /// On a shared line with no room for the buttons: the "more" button they
     /// fold into, and the sort shows its glyph for its name.
     folded: Option<MoreMenu<'a, Message>>,
@@ -1225,22 +1261,25 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         library_picker,
         count,
         count_alone,
+        over,
         folded,
     } = parts;
 
-    let strip_text = |s: String| {
-        container(
-            text(s)
-                .size(STRIP_TEXT_SIZE)
-                .font(theme::ui_font())
-                .color(theme::fg2())
-                .wrapping(iced::widget::text::Wrapping::None)
-                .ellipsis(iced::widget::text::Ellipsis::End),
-        )
-        .padding([0.0, room.text_pad()])
-        .align_y(Alignment::Center)
-        .height(Length::Fill)
+    let strip_words = |s: String| {
+        text(s)
+            .size(STRIP_TEXT_SIZE)
+            .font(theme::ui_font())
+            .color(theme::fg2())
+            .wrapping(iced::widget::text::Wrapping::None)
+            .ellipsis(iced::widget::text::Ellipsis::End)
     };
+    let strip_cell = |words: Element<'a, Message>| {
+        container(words)
+            .padding([0.0, room.text_pad()])
+            .align_y(Alignment::Center)
+            .height(Length::Fill)
+    };
+    let strip_text = |s: String| strip_cell(strip_words(s).boxed());
 
     let glyph_only = folded.is_some();
     let sort: Element<'a, Message> = if view_options.is_empty() {
@@ -1428,7 +1467,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     // On a shared line a hairline parts the count from the tools before it,
     // and leaves with it.
     let tail = |count: String| -> Element<'a, Message> {
-        let count = strip_text(count);
+        let count = strip_cell(count_or(count, over, strip_words));
         if room.on_line() {
             row![cell_divider(room), count].height(Length::Fill).boxed()
         } else {
@@ -1788,6 +1827,8 @@ struct CountStripParts {
     count: String,
     /// The count without the duration, when `count` carries one.
     count_alone: Option<String>,
+    /// The words in the count's place, in its room.
+    over: Option<&'static str>,
 }
 
 impl CountStripParts {
@@ -1843,6 +1884,7 @@ impl CountStripParts {
             hints,
             count,
             count_alone,
+            over: config.counted.over(),
         }
     }
 }
@@ -2368,6 +2410,7 @@ mod tests {
             library_picker,
             count: "59 songs".to_string(),
             count_alone: None,
+            over: None,
             folded: None,
         };
         let identity = identity.then(|| HeaderIdentity {

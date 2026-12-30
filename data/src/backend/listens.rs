@@ -77,14 +77,42 @@ impl AppService {
         Ok(read)
     }
 
-    /// How many listens each day of `month` has.
-    pub async fn count_listens(&self, month: Month) -> Result<MonthPlays, ListensError> {
+    /// How many listens each day of `month` has, going on from `so_far`: one
+    /// request, so that another month can go before the rest of this one.
+    pub async fn count_listens(
+        &self,
+        month: Month,
+        so_far: MonthCount,
+    ) -> Result<MonthCount, ListensError> {
         let Some((from, to)) = month_span(month) else {
-            return Ok(MonthPlays::default());
+            return Ok(MonthCount::default());
         };
-        let plays = self.own_listens_client().await?.span(from, to).await?;
-        let days = plays.iter().filter_map(|play| day_of(play.at));
-        Ok(MonthPlays::count(month, days))
+        let client = self.own_listens_client().await?;
+        let (plays, rest) = client.span(from, so_far.rest.unwrap_or(to)).await?;
+        Ok(so_far.with(month, &plays, rest))
+    }
+}
+
+/// The plays of a month as far as ListenBrainz has counted them: it gives a
+/// thousand listens at a time, from the month's end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MonthCount {
+    pub plays: MonthPlays,
+    /// The second whose earlier listens are still to be counted; `None` before
+    /// the first answer and after the last.
+    pub rest: Option<i64>,
+}
+
+impl MonthCount {
+    /// With `more` listens of `month` counted, and `rest` still to come.
+    fn with(mut self, month: Month, more: &[Play], rest: Option<i64>) -> Self {
+        for day in more.iter().filter_map(|play| day_of(play.at)) {
+            if Month::of(day) == month {
+                self.plays.add(day.day, 1);
+            }
+        }
+        self.rest = rest;
+        self
     }
 }
 
@@ -108,7 +136,24 @@ impl ListensRead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::history::Day;
+    use crate::types::history::{Day, ListenText, PlayId, PlayTrack};
+
+    /// The parts of a month add up, and its end is where nothing is left.
+    #[test]
+    fn a_month_is_counted_in_parts() {
+        let month = Month::new(2024, 2);
+        let (from, to) = month_span(month).expect("a month");
+        let play = |at| Play {
+            id: PlayId::Server(at),
+            at,
+            track: PlayTrack::Unmatched(ListenText::default()),
+        };
+        let first = MonthCount::default().with(month, &[play(to - 1), play(to - 2)], Some(to - 2));
+        assert_eq!((first.plays.total(), first.rest), (2, Some(to - 2)));
+        let whole = first.with(month, &[play(to - 3), play(from), play(from - 1)], None);
+        let (last, first) = (whole.plays.on(29), whole.plays.on(1));
+        assert_eq!((last, first, whole.rest), (3, 1, None));
+    }
 
     #[test]
     fn a_month_is_every_second_of_its_days() {

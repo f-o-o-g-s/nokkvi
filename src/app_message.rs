@@ -1913,7 +1913,7 @@ pub enum HistoryLoaderMessage {
         token: Option<u64>,
         month: nokkvi_data::types::day_picker::Month,
         result: Result<
-            nokkvi_data::types::day_picker::MonthPlays,
+            nokkvi_data::backend::listens::MonthCount,
             nokkvi_data::services::listenbrainz_history::ListensError,
         >,
     },

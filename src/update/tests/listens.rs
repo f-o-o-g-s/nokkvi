@@ -4,7 +4,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use nokkvi_data::{
-    backend::listens::ListensRead,
+    backend::listens::{ListensRead, MonthCount},
     services::listenbrainz_history::{ListensError, ListensPage},
     types::{
         day_picker::{DayPicker, DayPickerMessage, Month, MonthPlays, MonthState},
@@ -363,10 +363,11 @@ fn month_answer(
     month: Month,
     result: Result<MonthPlays, ListensError>,
 ) -> Message {
+    let whole = |plays| MonthCount { plays, rest: None };
     Message::HistoryLoader(HistoryLoaderMessage::Month {
         token,
         month,
-        result,
+        result: result.map(whole),
     })
 }
 
@@ -451,6 +452,65 @@ fn only_the_month_the_calendar_rests_on_is_counted() {
     assert_eq!(sent, [("asked ListenBrainz", year(10))]);
 }
 
+/// A month that takes several requests gives way after each: the month the
+/// calendar went on to is counted next, and coming back goes on from what there
+/// was.
+#[test]
+fn a_month_left_half_counted_lets_the_next_one_go_first() {
+    let mut session = showing_with_a_backend();
+    let last = Month::of(history_day(28));
+    let before = Month::new(last.year - 3, last.month);
+    let part = |plays: u32, rest: Option<i64>| {
+        let mut count = MonthCount {
+            rest,
+            ..MonthCount::default()
+        };
+        count.plays.add(2, plays);
+        Message::HistoryLoader(HistoryLoaderMessage::Month {
+            token: Some(1),
+            month: last,
+            result: Ok(count),
+        })
+    };
+    let turn = |forward| {
+        Message::History(HistoryMessage::DayPicker(DayPickerMessage::TurnYear {
+            forward,
+        }))
+    };
+    let on_the_2nd = |session: &Session| match &session.app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => days.picker.plays().on(2),
+        other => panic!("no calendar: {other:?}"),
+    };
+    open_calendar(&mut session.app);
+    if let Some(OpenMenu::Days { days, .. }) = &mut session.app.open_menu {
+        let _ = days.picker.ask();
+    }
+    let asked = [("asked ListenBrainz", last)];
+    assert_eq!(calendar_work(&mut session, rested(last)), asked);
+    // On show, it goes on at once, and says nothing of a part.
+    let rest = Some(history_time(20));
+    assert_eq!(calendar_work(&mut session, part(5, rest)), asked);
+    assert_eq!(on_the_2nd(&session), None);
+
+    for _ in 0..3 {
+        assert_eq!(calendar_work(&mut session, turn(false)), []);
+    }
+    let rest = Some(history_time(10));
+    let sent = calendar_work(&mut session, part(6, rest));
+    assert_eq!(sent, [("count", before)], "the month on show is next");
+    let months = &session.app.history.listens.months;
+    assert_eq!(months.get(last), None, "a part is no count");
+    assert!(!months.is_on_its_way(last), "nothing more is asked of it");
+
+    let kept = session.app.history.listens.months.ask(last);
+    assert_eq!((kept.plays.on(2), kept.rest), (6, rest));
+    for _ in 0..3 {
+        let _ = calendar_work(&mut session, turn(true));
+    }
+    let _ = calendar_work(&mut session, part(7, None));
+    assert_eq!(on_the_2nd(&session), Some(7));
+}
+
 /// A month counted once stays counted, and one being counted is not asked for a
 /// second time, however often the calendar is opened.
 #[test]
@@ -499,7 +559,7 @@ fn a_month_is_counted_once_for_every_calendar() {
     // Refresh has all of them counted anew.
     let mut app = showing();
     app.history.listens.months.ask(month);
-    (app.history.listens.months).take(month, MonthPlays::default());
+    (app.history.listens.months).take(month, MonthCount::default());
     let _ = app.update(Message::LoadHistory);
     assert_eq!(app.history.listens.months.get(month), None);
 }
@@ -653,7 +713,7 @@ fn a_refresh_far_down_the_years_stays_there() {
             let data = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
             data.base.counted
         };
-        assert_eq!(counted(&app), Counted::StillFilling);
+        assert_eq!(counted(&app), Counted::Again("Loading... • ListenBrainz"));
         let again = page(&app, ListensAim::Again(day), listens(10, 60), false);
         let _ = app.update(again);
         assert_eq!(app.history.plays.len(), held, "fails: {fails}");
@@ -1101,6 +1161,31 @@ fn an_empty_search_says_what_it_searched() {
         "{}",
         empty_text(&app)
     );
+}
+
+/// While listens are read again or a day is jumped to, the toolbar says so in
+/// the room its count has: a button that moved under a resting pointer took the
+/// second click of a double one.
+#[test]
+fn a_refresh_leaves_the_counts_room_alone() {
+    let mut app = showing();
+    let count = |app: &Nokkvi| {
+        let data = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+        let config = app.history_page.toolbar_config(&data);
+        let widths = crate::widgets::view_header::strip_widths(&config);
+        (data.base.counted, widths.count)
+    };
+    let (counted, room) = count(&app);
+    assert_eq!(counted, Counted::Whole);
+    let loading = Counted::Again("Loading... • ListenBrainz");
+    let _ = app.handle_load_history();
+    app.history.load = HistoryLoad::Loading;
+    assert_eq!(count(&app), (loading, room));
+    app.history.load = HistoryLoad::Ready;
+    app.history.filling = true;
+    assert_eq!(count(&app), (loading, room), "a jump");
+    // The first page has no count to keep the room of.
+    assert_eq!(count(&picked()).0, Counted::StillFilling);
 }
 
 /// A star set while one log is on show is there in the other too, and a play

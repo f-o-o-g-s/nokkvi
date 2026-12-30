@@ -165,20 +165,16 @@ impl ListensClient {
         self.page(Way::Newer, Some(min_ts), count).await
     }
 
-    /// Every listen from the second `from` up to, and not with, `to`, newest
-    /// first: a calendar's month. One request for each thousand, one a second.
-    pub async fn span(&self, from: i64, to: i64) -> Result<Vec<Play>, ListensError> {
-        let mut plays: Vec<Play> = Vec::new();
-        let mut before = to;
-        loop {
-            let page = self.before(Some(before), MAX_LISTENS_PER_PAGE).await?;
-            let oldest = page.plays.last().map(|play| play.at);
-            plays.extend(page.plays.into_iter().take_while(|play| play.at >= from));
-            match oldest {
-                Some(at) if at >= from && !page.reached_end => before = at,
-                _ => return Ok(plays),
-            }
-        }
+    /// The listens from the second `from` up to, and not with, `to`, newest
+    /// first: a calendar's month. One request, a thousand at the most; with them
+    /// the `to` to go on with where there are more.
+    pub async fn span(&self, from: i64, to: i64) -> Result<(Vec<Play>, Option<i64>), ListensError> {
+        let page = self.before(Some(to), MAX_LISTENS_PER_PAGE).await?;
+        let oldest = page.plays.last().map(|play| play.at);
+        let rest = oldest.filter(|at| *at >= from && !page.reached_end);
+        let mut plays = page.plays;
+        plays.retain(|play| play.at >= from);
+        Ok((plays, rest))
     }
 
     /// How many listens the user has.
@@ -250,9 +246,12 @@ impl ListensClient {
             .await
     }
 
-    /// A 429 is waited out and asked once more when the wait is short.
+    /// A 429 is waited out and asked once more when the wait is short. So is an
+    /// answer that can't be read, two turns later: every 25th or so is a page of
+    /// the gateway's instead of listens (2026-12-30), and the next is fine.
     async fn fetch<T: DeserializeOwned>(&self, url: reqwest::Url) -> Result<T, ListensError> {
         let mut asked_again = false;
+        let mut garbled = false;
         loop {
             let turn = self.pace.turn().await?;
             let response = self
@@ -275,9 +274,15 @@ impl ListensClient {
             // Not `unwrap_or_default`: half a page must not read as none.
             let body = response.text().await.map_err(offline)?;
             return match status {
-                status if status.is_success() => {
-                    serde_json::from_str(&body).map_err(|e| unreadable(&e, &body))
-                }
+                status if status.is_success() => match serde_json::from_str(&body) {
+                    Err(_) if !garbled => {
+                        garbled = true;
+                        tracing::debug!("ListenBrainz sent an answer nokkvi can't read: once more");
+                        tokio::time::sleep(self.pace.gap * 2).await;
+                        continue;
+                    }
+                    read => read.map_err(|e| unreadable(&e, &body)),
+                },
                 StatusCode::UNAUTHORIZED => Err(ListensError::TokenRefused),
                 StatusCode::NOT_FOUND => Err(ListensError::UnknownUser),
                 status if status.is_server_error() => {
@@ -881,8 +886,8 @@ mod tests {
     #[tokio::test]
     async fn a_span_has_its_first_second_and_not_its_last() {
         let server = ScriptedServer::start(|r| listens_api(WITH_TIES.to_vec(), r)).await;
-        let plays = client(&server).span(200, 500).await.expect("a span");
-        assert_eq!(names(&plays).join(""), "fgebcd");
+        let (plays, rest) = client(&server).span(200, 500).await.expect("a span");
+        assert_eq!((names(&plays).join("").as_str(), rest), ("fgebcd", None));
         assert_eq!(server.requests().len(), 1);
     }
 
@@ -893,10 +898,15 @@ mod tests {
         let server =
             ScriptedServer::start(|r| listens_api((1..=1500).map(|at| (at, "x")).collect(), r))
                 .await;
-        let plays = client(&server).span(100, 2000).await.expect("a span");
+        let client = client(&server);
+        let (mut plays, rest) = client.span(100, 2000).await.expect("a span");
+        assert_eq!(server.requests().len(), 1, "a part at a time");
+        let rest = rest.expect("more to come");
+        let (more, end) = client.span(100, rest).await.expect("the rest");
+        plays.extend(more);
         let times: Vec<_> = plays.iter().map(|play| play.at).collect();
         assert_eq!(times, (100..=1500).rev().collect::<Vec<_>>());
-        assert_eq!(server.requests().len(), 2);
+        assert_eq!((server.requests().len(), end), (2, None));
     }
 
     #[tokio::test]
@@ -1028,6 +1038,7 @@ mod tests {
             matches!(&error, ListensError::Unreadable(why) if why.contains("Back soon")),
             "{error:?}"
         );
+        assert_eq!(server.requests().len(), 2, "asked once more");
 
         let mut gone = client(&server);
         // Nothing listens on the discard port of this machine.
@@ -1035,6 +1046,23 @@ mod tests {
         let error = gone.total().await.expect_err("nobody there");
         assert!(matches!(error, ListensError::Offline(_)), "{error:?}");
         assert!(!error.to_string().contains("some"), "{error}");
+    }
+
+    /// A page of the gateway's in the place of the listens is gone with the next
+    /// request.
+    #[tokio::test]
+    async fn a_garbled_answer_is_asked_for_once_more() {
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let server = ScriptedServer::start(move |r| {
+            match asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => (200, "<html>Back soon".to_owned()),
+                _ => listens_api(WITH_TIES.to_vec(), r),
+            }
+        })
+        .await;
+        let page = client(&server).before(None, 50).await.expect("a page");
+        assert_eq!(page.plays.len(), WITH_TIES.len());
+        assert_eq!(server.requests().len(), 2);
     }
 
     /// The UI looks for these words in an error that crossed a `Message` as

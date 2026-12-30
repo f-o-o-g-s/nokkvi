@@ -11,10 +11,10 @@ use std::{
 
 use iced::Task;
 use nokkvi_data::{
-    backend::listens::{ListensRead, month_span},
+    backend::listens::{ListensRead, MonthCount, month_span},
     services::listenbrainz_history::ListensError,
     types::{
-        day_picker::{DayPickerMessage, Month, MonthPlays},
+        day_picker::{DayPickerMessage, Month},
         history::{Day, DaySpan, HistorySource, day_of},
     },
 };
@@ -325,11 +325,7 @@ impl Nokkvi {
     /// Have `month` counted if the calendar is still on it, or go on to the one
     /// it is on by now.
     pub(super) fn count_rested_month(&mut self, month: Month) -> Task<Message> {
-        let waits = matches!(
-            &self.open_menu,
-            Some(OpenMenu::Days { days, .. }) if days.picker.waits_for(month)
-        );
-        if !waits {
+        if !self.calendar_waits_for(month) {
             return self.handle_day_picker(DayPickerMessage::Passed(month));
         }
         if !self.asks_for_listens_of(month) {
@@ -344,11 +340,25 @@ impl Nokkvi {
             // In short steps, to hear when the calendar goes on.
             return self.rest_on_month(month);
         }
-        months.ask(month);
+        self.ask_for_month(month)
+    }
+
+    /// Whether the calendar is on `month` and has no count of it.
+    fn calendar_waits_for(&self, month: Month) -> bool {
+        matches!(
+            &self.open_menu,
+            Some(OpenMenu::Days { days, .. }) if days.picker.waits_for(month)
+        )
+    }
+
+    /// Have ListenBrainz count `month`, or what is left of it, as far as one
+    /// request goes.
+    fn ask_for_month(&mut self, month: Month) -> Task<Message> {
+        let so_far = self.history.listens.months.ask(month);
         debug!(" [HISTORY] Asking ListenBrainz for a month's listens");
         let token = self.history.listens_token;
         self.shell_task(
-            move |shell| async move { shell.count_listens(month).await },
+            move |shell| async move { shell.count_listens(month, so_far).await },
             move |result| {
                 Message::HistoryLoader(HistoryLoaderMessage::Month {
                     token,
@@ -360,22 +370,24 @@ impl Nokkvi {
     }
 
     /// Keep the count of `month`, and give it to the calendar that waits for it.
-    /// One opened under a search has the days found, and asked for nothing.
+    /// One opened under a search has the days found, and asked for nothing. Where
+    /// only a part of the month is counted the rest is asked for while the
+    /// calendar is on it; else the month it is on by now goes first.
     pub(super) fn month_counted(
         &mut self,
         token: Option<u64>,
         month: Month,
-        result: Result<MonthPlays, ListensError>,
+        result: Result<MonthCount, ListensError>,
     ) -> Task<Message> {
         if token != self.history.listens_token {
             return Task::none();
         }
         let mut again = false;
         let months = self.history.listens_held().map(|held| &mut held.months);
-        let plays = match (result, months) {
-            (Ok(plays), Some(months)) => {
-                months.take(month, plays);
-                Some(plays)
+        let count = match (result, months) {
+            (Ok(count), Some(months)) => {
+                months.take(month, count);
+                Some(count)
             }
             (Err(e), Some(months)) => {
                 let says = listens_trouble(&e);
@@ -392,6 +404,14 @@ impl Nokkvi {
             // The calendar goes on saying that it loads.
             return self.rest_on_month(month);
         }
+        if count.is_some_and(|count| count.rest.is_some()) {
+            return if self.calendar_waits_for(month) {
+                self.ask_for_month(month)
+            } else {
+                self.handle_day_picker(DayPickerMessage::Passed(month))
+            };
+        }
+        let plays = count.map(|count| count.plays);
         self.handle_day_picker(DayPickerMessage::Counted(month, plays))
     }
 
