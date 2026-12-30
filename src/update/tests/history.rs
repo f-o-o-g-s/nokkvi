@@ -1870,6 +1870,19 @@ fn a_run_says_what_it_holds() {
     assert_eq!(said.count, "3 songs in a row");
 }
 
+/// Everything ticked, then a row for each run: a look through all rows for each
+/// of the plays that lost theirs held the window for a third of a second.
+#[test]
+fn ticks_that_lose_their_rows_are_not_searched_for() {
+    let mut app = app_with_a_run();
+    let _ = app.update(slot(SlotListPageMessage::SelectAllToggle));
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    let ticked = &app.history_page.common.slot_list.selected_indices;
+    assert_eq!(*ticked, [1, 4, 5].into(), "the plays outside the run");
+    let searches = app.history.searches.get();
+    assert!(searches <= 1, "{searches} searches, for the cursor alone");
+}
+
 /// A run is an album's, so it names the album's artist, and links only one whose
 /// id is known: the first song's, where they are the same.
 #[test]

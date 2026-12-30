@@ -66,14 +66,14 @@ pub struct PanelText {
 /// What a [`PanelText`] was worked out for: the rows' revision, the row, today.
 type PanelFor = (u64, Option<usize>, Day);
 
-/// Where rows went when others were laid out: old numbers to new ones. A row
-/// that is gone is in neither.
+/// Where rows went when others were laid out, by their old numbers.
 #[derive(Debug, Default)]
 pub struct Moved {
     /// The very same row.
     pub same: HashMap<usize, usize>,
-    /// The row that stands for it now ([`HistoryState::row_near`]).
-    pub near: HashMap<usize, usize>,
+    /// Those without a row any more. What stands for one is looked for only
+    /// when asked ([`HistoryState::place_now`]).
+    lost: HashMap<usize, RowId>,
 }
 
 /// A row by what it is, to find it again among other rows.
@@ -170,6 +170,9 @@ pub struct HistoryState {
     /// still on its way, and the next starts beside it.
     check: StaleDropGen,
     panel: Option<(PanelFor, Option<PanelText>)>,
+    /// How often [`Self::row_near`] went through the rows.
+    #[cfg(test)]
+    pub searches: std::cell::Cell<usize>,
 }
 
 impl HistoryState {
@@ -487,20 +490,29 @@ impl HistoryState {
             .filter(|(id, _)| wanted.contains(id))
             .collect();
         let mut moved = Moved::default();
-        for (place, id) in &held {
-            if let Some(row) = now.get(id) {
-                moved.same.insert(*place, *row);
-            } else if let Some(row) = self.row_near(id) {
-                moved.near.insert(*place, row);
+        for (place, id) in held {
+            if let Some(row) = now.get(&id) {
+                moved.same.insert(place, *row);
+            } else {
+                moved.lost.insert(place, id);
             }
         }
         moved
+    }
+
+    /// Where the row at `place` is after `moved`, or the one that stands for it.
+    /// For a cursor's few places: the second goes through all rows, and with
+    /// everything ticked that held the window up.
+    pub fn place_now(&self, moved: &Moved, place: usize) -> Option<usize> {
+        (moved.same.get(&place).copied()).or_else(|| self.row_near(moved.lost.get(&place)?))
     }
 
     /// The row that stands for a play without a row of its own: the closed run
     /// or the folded day it went into. For a run that is none any more, that of
     /// its oldest play.
     fn row_near(&self, id: &RowId) -> Option<usize> {
+        #[cfg(test)]
+        self.searches.set(self.searches.get() + 1);
         let (RowId::Play(play) | RowId::Run(play)) = id else {
             return None;
         };

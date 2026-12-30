@@ -541,10 +541,7 @@ impl Nokkvi {
             if place == 0 && from_top {
                 return 0;
             }
-            (moved.same.get(&place))
-                .or_else(|| moved.near.get(&place))
-                .copied()
-                .unwrap_or_else(|| place.min(last))
+            (history.place_now(&moved, place)).unwrap_or_else(|| place.min(last))
         };
         common.slot_list.renumber_all(cursor, |place| {
             if ticked {
@@ -697,9 +694,7 @@ impl Nokkvi {
         }
         let common = &mut self.history_page.common;
         let moved = (self.history).rebuild_following(&common.search_query, [on]);
-        let row = (moved.same.get(&on))
-            .or_else(|| moved.near.get(&on))
-            .map_or(0, |row| *row);
+        let row = self.history.place_now(&moved, on).unwrap_or(0);
         common.clear_selection_for_refresh();
         common.handle_centre_offset(row, self.history.rows.len());
         self.history_covers()
