@@ -499,7 +499,7 @@ mod tests {
                 title: "Far Away".to_owned(),
                 artist: "Nobody Here".to_owned(),
                 album: album.map(str::to_owned),
-                recording_mbid: None,
+                ..ListenText::default()
             }),
         };
         let plays = [listen(Some("Lost Tapes")), listen(None)];

@@ -19,6 +19,7 @@ pub mod genre;
 pub mod history;
 pub mod history_facts;
 pub mod history_match;
+mod history_names;
 pub mod history_rows;
 pub mod hotkey_config;
 pub mod image_info;

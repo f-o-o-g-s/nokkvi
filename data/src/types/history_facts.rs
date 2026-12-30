@@ -132,7 +132,7 @@ mod tests {
                 title: title.to_owned(),
                 artist: artist.to_owned(),
                 album: album.map(str::to_owned),
-                recording_mbid: None,
+                ..ListenText::default()
             })
         };
         log[0].track = words("Tea", "Sample Trio", Some("Cups"));

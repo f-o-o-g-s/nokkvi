@@ -333,10 +333,16 @@ impl SongsApiService {
     /// or album: the server's own search, so a caller compares the names.
     ///
     /// Navidrome takes several texts in a request since 0.66; an older one
-    /// answers a list with a server error, and is asked for one at a time.
-    pub async fn search_songs_by_texts(&self, texts: &[String]) -> Result<Vec<HistorySong>> {
+    /// answers a list with a server error, and is asked for one at a time. `more`
+    /// are searched for too where that costs a request at most.
+    pub async fn search_songs_by_texts(
+        &self,
+        texts: &[String],
+        more: &[String],
+    ) -> Result<Vec<HistorySong>> {
+        let all = [texts, more].concat();
         // The first request alone says which kind of server this is.
-        let (first, rest) = texts.split_at(texts.len().min(TEXTS_PER_REQUEST));
+        let (first, rest) = all.split_at(all.len().min(TEXTS_PER_REQUEST));
         match self.look_up("title", first, TEXTS_PER_REQUEST).await {
             Ok(mut songs) => {
                 songs.extend(self.look_up("title", rest, TEXTS_PER_REQUEST).await?);
@@ -675,11 +681,13 @@ mod tests {
             })
             .await;
             let texts: Vec<String> = (0..30).map(|i| format!("text {i}")).collect();
+            let more: Vec<String> = (0..5).map(|i| format!("more {i}")).collect();
             let found = api(&server)
-                .search_songs_by_texts(&texts)
+                .search_songs_by_texts(&texts, &more)
                 .await
                 .expect("searches");
-            assert_eq!(found.len(), 30);
+            // One at a time, more texts would cost a request each.
+            assert_eq!(found.len(), if lists { 35 } else { 30 });
             let requests = server.requests().len();
             assert_eq!(requests, if lists { 2 } else { 31 });
         }
@@ -691,7 +699,7 @@ mod tests {
         let server = ScriptedServer::start(|_| (401, String::new())).await;
         let texts = ["one".to_owned(), "two".to_owned()];
         let error = api(&server)
-            .search_songs_by_texts(&texts)
+            .search_songs_by_texts(&texts, &[])
             .await
             .expect_err("a 401");
         assert!(NokkviError::is_unauthorized(&error));

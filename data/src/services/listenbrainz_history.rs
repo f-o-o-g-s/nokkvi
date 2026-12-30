@@ -509,10 +509,44 @@ struct TrackMetadata {
     release_name: Option<String>,
     /// What the client that submitted the listen said about it.
     #[serde(default)]
-    additional_info: Option<Recording>,
+    additional_info: Option<Additional>,
     /// What ListenBrainz took the listen for; absent when for nothing.
     #[serde(default)]
     mbid_mapping: Option<Recording>,
+}
+
+#[derive(Default, Deserialize)]
+struct Additional {
+    #[serde(default, deserialize_with = "text")]
+    recording_mbid: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    media_player: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    submission_client: Option<String>,
+    #[serde(default, deserialize_with = "number")]
+    duration_ms: Option<u64>,
+    /// Seconds, for clients that send no milliseconds.
+    #[serde(default, deserialize_with = "number")]
+    duration: Option<u64>,
+}
+
+impl Additional {
+    /// Whether a player sent this, with the ids of the file it played. A listen
+    /// imported from Last.fm names neither player nor client, and its id is
+    /// what Last.fm took it for.
+    fn is_from_player(&self) -> bool {
+        self.media_player.is_some()
+            || (self.submission_client.as_deref())
+                .is_some_and(|client| !client.to_lowercase().contains("import"))
+    }
+
+    fn length(&self) -> Option<u32> {
+        let seconds = match self.duration_ms {
+            Some(ms) => ms.saturating_add(500) / 1000,
+            None => self.duration?,
+        };
+        u32::try_from(seconds).ok().filter(|seconds| *seconds > 0)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -530,10 +564,25 @@ fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D:
     })
 }
 
+/// A number, also one sent as text, or `None` for anything else.
+fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(text) => text.trim().parse().ok(),
+        value => value.as_u64(),
+    })
+}
+
 impl Listen {
     fn play(self) -> Play {
         let meta = self.track_metadata;
-        let recording = |from: Option<Recording>| from.and_then(|r| r.recording_mbid);
+        let info = meta.additional_info.unwrap_or_default();
+        let length = info.length();
+        let mapped = meta.mbid_mapping.and_then(|mapping| mapping.recording_mbid);
+        let (sent, guessed) = if info.is_from_player() {
+            (info.recording_mbid, mapped)
+        } else {
+            (None, info.recording_mbid.or(mapped))
+        };
         Play {
             id: PlayId::Listen {
                 at: self.listened_at,
@@ -544,8 +593,9 @@ impl Listen {
                 title: meta.track_name.unwrap_or_default(),
                 artist: meta.artist_name.unwrap_or_default(),
                 album: meta.release_name,
-                recording_mbid: recording(meta.additional_info)
-                    .or_else(|| recording(meta.mbid_mapping)),
+                recording_mbid: sent,
+                guessed_mbid: guessed,
+                length,
             }),
         }
     }
@@ -555,7 +605,7 @@ impl Listen {
 
 /// Finds the library songs of listens, and remembers them. It asks the server
 /// only for what no song at hand answers, never for the whole library: about
-/// eight requests by recording id and ten by name for a thousand listens. One
+/// eight requests by recording id and fifteen by name for a thousand listens. One
 /// per Navidrome session, as its songs are one server's; clones share it.
 #[derive(Debug, Clone, Default)]
 pub struct ListenMatcher {
@@ -629,12 +679,19 @@ impl ListenMatcher {
         }
         found.extend(by_id(answer));
 
-        let texts = self.index.lock().wanted_texts(listens(plays));
-        let answer = songs.search_songs_by_texts(&texts).await?;
+        let (texts, more) = {
+            let index = self.index.lock();
+            (
+                index.wanted_texts(listens(plays)),
+                index.wanted_more(listens(plays)),
+            )
+        };
+        let answer = songs.search_songs_by_texts(&texts, &more).await?;
         {
             let mut index = self.index.lock();
             index.extend(&answer);
             index.asked_texts(texts);
+            index.asked_texts(more);
         }
         found.extend(by_id(answer));
         Ok(())
@@ -850,23 +907,25 @@ mod tests {
     }
 
     /// What clients submit varies: a missing album, an empty id, a list or a
-    /// null where text belongs. The recording id comes from the submitter
-    /// first, then from ListenBrainz's own mapping.
+    /// null where text belongs, a length in one unit or the other.
     #[tokio::test]
     async fn a_listen_is_read_with_whatever_it_lacks() {
         let server = ScriptedServer::start(|_| {
             let rows = json!([
                 {"listened_at": 9, "recording_msid": "m1", "inserted_at": 10, "track_metadata": {
                     "artist_name": "A", "track_name": "T", "release_name": "R",
-                    "additional_info": {"recording_mbid": "sent", "tracknumber": 3},
+                    "additional_info": {"recording_mbid": "sent", "tracknumber": 3,
+                        "submission_client": "a player", "duration_ms": 99_600},
                     "mbid_mapping": {"recording_mbid": "mapped", "artists": []}}},
                 {"listened_at": 8, "recording_msid": "m2", "track_metadata": {
                     "artist_name": "B", "track_name": "U", "release_name": "",
-                    "additional_info": {"recording_mbid": ""},
+                    "additional_info": {"recording_mbid": "", "media_player": "a player",
+                        "duration": "185"},
                     "mbid_mapping": {"recording_mbid": "mapped"}}},
                 {"listened_at": 7, "recording_msid": "m3", "track_metadata": {
                     "artist_name": "C", "track_name": "V", "release_name": null,
-                    "additional_info": {"recording_mbid": ["one", "two"]},
+                    "additional_info": {"recording_mbid": ["one", "two"], "duration_ms": 0,
+                        "duration": -4.5},
                     "mbid_mapping": null}},
                 {"listened_at": 6, "recording_msid": "m4", "track_metadata": {
                     "artist_name": "D", "track_name": 1999}},
@@ -879,25 +938,57 @@ mod tests {
             page.reached_end,
             "a short page with no named end is the last"
         );
-        let texts: Vec<_> = listens(&page.plays)
-            .map(|l| {
-                (
-                    l.artist.as_str(),
-                    l.title.as_str(),
-                    l.album.as_deref(),
-                    l.recording_mbid.as_deref(),
-                )
-            })
-            .collect();
+        let text = |artist: &str, title: &str| ListenText {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            ..ListenText::default()
+        };
         assert_eq!(
-            texts,
+            listens(&page.plays).cloned().collect::<Vec<_>>(),
             [
-                ("A", "T", Some("R"), Some("sent")),
-                ("B", "U", None, Some("mapped")),
-                ("C", "V", None, None),
-                ("D", "", None, None),
+                ListenText {
+                    album: Some("R".to_owned()),
+                    recording_mbid: Some("sent".to_owned()),
+                    guessed_mbid: Some("mapped".to_owned()),
+                    length: Some(100),
+                    ..text("A", "T")
+                },
+                ListenText {
+                    guessed_mbid: Some("mapped".to_owned()),
+                    length: Some(185),
+                    ..text("B", "U")
+                },
+                text("C", "V"),
+                text("D", ""),
             ]
         );
+    }
+
+    /// Last.fm's ids are its own guesses, and a listen imported from there has
+    /// no word of a player.
+    #[tokio::test]
+    async fn an_imported_listens_id_is_a_guess() {
+        let server = ScriptedServer::start(|_| {
+            let row = |at: i64, info: Value| {
+                json!({"listened_at": at, "track_metadata": {"artist_name": "A",
+                    "track_name": "T", "additional_info": info,
+                    "mbid_mapping": {"recording_mbid": "mapped"}}})
+            };
+            let rows = [
+                row(9, json!({"recording_mbid": "lastfm"})),
+                row(
+                    8,
+                    json!({"recording_mbid": "lastfm", "submission_client": "Some Importer"}),
+                ),
+            ];
+            (200, json!({"payload": {"listens": rows}}).to_string())
+        })
+        .await;
+        let page = client(&server).before(None, 50).await.expect("a page");
+        let ids: Vec<_> = listens(&page.plays)
+            .map(|l| (l.recording_mbid.as_deref(), l.guessed_mbid.as_deref()))
+            .collect();
+        assert_eq!(ids, [(None, Some("lastfm")); 2]);
     }
 
     #[tokio::test]
@@ -1114,6 +1205,7 @@ mod tests {
                 artist: artist.to_owned(),
                 album: None,
                 recording_mbid: mbid.map(str::to_owned),
+                ..ListenText::default()
             }),
         }
     }
@@ -1172,6 +1264,29 @@ mod tests {
         matcher.forget_misses();
         matcher.resolve(&api, listens).await;
         assert_eq!(server.requests().len(), asked + 1, "only the one it lacks");
+    }
+
+    /// The library writes the title another way, so only whose mix it is finds
+    /// it, in the same request as the listen's own words.
+    #[tokio::test]
+    async fn a_song_written_another_way_is_found_without_a_request_more() {
+        let server = ScriptedServer::start(|r| {
+            let rows = if r.query.contains("harbour+a") || r.query.contains("harbour%20a") {
+                json!([{"id": "mix", "artist": "A", "title": "Day Night (Harbour mix)", "duration": 100}])
+            } else {
+                json!([])
+            };
+            (200, rows.to_string())
+        })
+        .await;
+        let mut play = said("A", "Day/Night Song (Harbour Mix)", None);
+        if let PlayTrack::Unmatched(listen) = &mut play.track {
+            listen.length = Some(100);
+        }
+        let matcher = ListenMatcher::default();
+        let matched = matcher.resolve(&songs_api(&server), vec![play]).await;
+        assert_eq!(matched.plays[0].track.song_id(), Some("mix"));
+        assert_eq!(server.requests().len(), 1);
     }
 
     /// The listens still show, and the next ask tries again.

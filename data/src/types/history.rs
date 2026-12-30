@@ -82,7 +82,13 @@ pub struct ListenText {
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
+    /// The MusicBrainz recording id the player sent, from the file it played.
     pub recording_mbid: Option<String>,
+    /// The recording Last.fm or ListenBrainz took the listen for by its words,
+    /// which can be another version of the song.
+    pub guessed_mbid: Option<String>,
+    /// The song's length in seconds, when the player sent it.
+    pub length: Option<u32>,
 }
 
 /// A library song as the history keeps it: once, however often it was played.
