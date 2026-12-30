@@ -25,7 +25,7 @@ use super::{
         song_cover_key,
     },
     HistoryColumn, HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
-    list::{DrawnFrom, day_line, missing_tag, row_with_menu, run_tail},
+    list::{DrawnFrom, day_line, missing_tag, row_with_menu, run_tail, run_tail_width},
 };
 use crate::{
     View,
@@ -360,7 +360,8 @@ impl HistoryPage {
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
         };
-        if rows.is_empty() {
+        let beside_nothing = data.history.cover_song(None).is_none();
+        if rows.is_empty() && beside_nothing {
             return widgets::base_slot_list_empty_state(header, self.empty_text(&data), &layout);
         }
 
@@ -368,6 +369,8 @@ impl HistoryPage {
             SlotListConfig::with_dynamic_slots(data.chrome.pane_height, data.chrome.effective())
                 .with_modifiers(data.modifiers);
         let content = match (data.columns, self.common.slot_list.list()) {
+            // The song Show Plays was asked for stands beside the words.
+            _ if rows.is_empty() => widgets::base_slot_list_empty_content(self.empty_text(&data)),
             (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
             _ => self.slots(&data, &config),
         };
@@ -533,10 +536,7 @@ impl HistoryPage {
         shape: PanelShape,
     ) -> ArtworkPanelParts<'a, HistoryMessage> {
         let history = data.history;
-        let song = self
-            .common
-            .get_center_item_index(history.rows.len())
-            .and_then(|index| history.cover_song_at(index));
+        let song = history.cover_song(self.common.get_center_item_index(history.rows.len()));
         let key = song.and_then(song_cover_key);
         let cover = key.and_then(|key| {
             crate::views::panel_cover(data.large_artwork, data.album_art, data.placeholders, key)
@@ -573,6 +573,18 @@ fn run_slot<'a>(
     let columns = slot_line.columns(width);
     let m = ctx.metrics;
     let style = ctx.slot_style(false, false, 0);
+    let sizes = &slot_line.sizes;
+    // The name needs its room first: the tail stands where the columns do in a
+    // play's row, and is wider than those that are left in a narrow one. The
+    // artist is on a line of its own, so the name takes less than in a list.
+    let lead: f32 = [columns.index, columns.lead]
+        .into_iter()
+        .flatten()
+        .map(|cell| cell + 6.0)
+        .sum();
+    let around = SLOT_LIST_SLOT_PADDING + lead + 6.0 + 4.0;
+    let name = width - around - run_tail_width(&said, sizes, ctx);
+    let until = columns.whole && name >= RowSizes::title_least_beside_sorted(sizes.title);
     let mut line = Row::<Element<'a, HistoryMessage>>::new()
         .spacing(6.0)
         .align_y(Alignment::Center);
@@ -614,7 +626,7 @@ fn run_slot<'a>(
         100,
     ));
     let content = line
-        .push(run_tail(&said, open, columns.whole, ctx))
+        .push(run_tail(&said, open, until, ctx))
         .padding(iced::Padding {
             left: SLOT_LIST_SLOT_PADDING,
             right: 4.0,

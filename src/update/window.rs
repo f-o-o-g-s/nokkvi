@@ -335,9 +335,8 @@ impl Nokkvi {
                 ))))
             }
             View::History => {
-                let row =
-                    (self.history_page.common).get_center_item_index(self.history.rows.len())?;
-                let key = self.history.cover_song_at(row)?.cover_key(mode)?.to_owned();
+                let row = (self.history_page.common).get_center_item_index(self.history.rows.len());
+                let key = self.history.cover_song(row)?.cover_key(mode)?.to_owned();
                 if self.artwork.large_artwork.peek(&key).is_some() {
                     return None;
                 }

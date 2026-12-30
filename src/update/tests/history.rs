@@ -589,6 +589,106 @@ fn a_log_without_its_songs_yet_is_loading() {
     assert!(all_loading, "{said:?}");
 }
 
+/// The same for Show Plays over the log kept on disk, which can lack the song
+/// until the server's is read.
+#[test]
+fn show_plays_says_loading_until_the_log_is_read() {
+    let mut app = app_with(&TWO_DAYS);
+    let text = |app: &Nokkvi| {
+        let data = app.build_history_view_data(true, Default::default());
+        app.history_page.empty_text(&data)
+    };
+    let _ = app.show_plays_of(plays_of("s9"));
+    for (load, says) in [
+        (HistoryLoad::Idle, "Loading..."),
+        (HistoryLoad::Loading, "Loading..."),
+        (
+            HistoryLoad::Ready,
+            "No plays of \"Song s9\" in the server's log.",
+        ),
+    ] {
+        app.history.load = load;
+        assert_eq!(text(&app), says, "{load:?}");
+    }
+}
+
+/// Show Plays of a song never played has the song's own cover and words beside
+/// it: it is read for that, being in no log.
+#[test]
+fn show_plays_of_a_song_never_played_shows_the_song() {
+    use crate::app_message::ArtworkMessage;
+    for as_list in [true, false] {
+        let mut session = Session::answering(|request| {
+            if request.path == "/api/song" && request.query.contains("id=s9") {
+                let song = serde_json::json!([{
+                    "id": "s9", "title": "Song s9", "artist": "Band", "album": "Record",
+                    "albumId": "of-s9", "year": 1998, "duration": 100,
+                }]);
+                return Some(song.to_string());
+            }
+            logged(request)
+        });
+        session.app.window.width = 1600.0;
+        session.app.window.height = 900.0;
+        (session.app.settings.library_lists).set(LibraryList::History, as_list);
+        session.app.current_view = View::History;
+        load(&mut session);
+        let mut next = session.run(|app| app.show_plays_of(plays_of("s9")));
+        next.extend(session.send(Message::NoOp));
+        let mut asked = Vec::new();
+        while let Some(message) = next.pop() {
+            match message {
+                Message::HistoryLoader(_) => next.extend(session.send(message)),
+                Message::Artwork(ArtworkMessage::LoadLarge(key)) => asked.push(key),
+                _ => {}
+            }
+        }
+        let app = &session.app;
+        assert!(app.history.rows.is_empty());
+        let words = panel(app);
+        assert_eq!((&*words.title, &*words.subtitle), ("Song s9", "Band"));
+        assert_eq!(words.facts, ["Record • 1998 • 1:40"]);
+        assert_eq!(asked, ["of-s9"], "as a list: {as_list}");
+        let _ = session.run(|app| app.show_all_plays());
+        let _ = session.send(Message::NoOp);
+        assert_ne!(panel(&session.app).title, "Song s9");
+    }
+}
+
+/// A play of a song the server doesn't know has no row, and the song is asked
+/// for once, not at every look at the log; a scan that brings it is another
+/// matter.
+#[test]
+fn a_song_the_server_does_not_know_is_asked_for_once() {
+    use crate::services::navidrome_sse::LibraryChange;
+    let asked = |session: &Session| {
+        let requests = session.server.requests().into_iter();
+        (requests.filter(|r| r.path == "/api/song" && r.query.contains("id=s2"))).count()
+    };
+    let mut session = Session::answering(|request| match request.path.as_str() {
+        "/api/song" => {
+            let known = r#"[{"id": "s0", "title": "Song s0"}, {"id": "s1", "title": "Song s1"}]"#;
+            Some(known.to_owned())
+        }
+        _ => logged(request),
+    });
+    session.app.current_view = View::History;
+    load(&mut session);
+    assert_eq!(rows(&session.app.history), ["9", "s0", "s1", "8", "s0"]);
+    assert_eq!(asked(&session), 1);
+    for _ in 0..3 {
+        settle(&mut session, scrobbled("s0"));
+    }
+    assert_eq!(asked(&session), 1);
+    let scanned = LibraryChange {
+        song_ids: vec!["s2".to_owned()],
+        album_ids: vec!["a1".to_owned()],
+        ..LibraryChange::default()
+    };
+    settle(&mut session, Message::LibraryChanged(scanned));
+    assert_eq!(asked(&session), 2);
+}
+
 /// Opened while the first load fills the log, the calendar says so and gives no
 /// day a number, and counts by itself once all is here.
 #[test]
@@ -631,7 +731,11 @@ fn a_failed_load_ends_the_calendars_wait() {
     assert_eq!(open_calendar(&mut app).1, [None, None]);
     let generation = app.history.generation.current();
     let result = Err(HistoryReadError::Other("gone".to_owned()));
-    let failed = HistoryLoaderMessage::Songs { generation, result };
+    let failed = HistoryLoaderMessage::Songs {
+        generation,
+        asked: Vec::new(),
+        result,
+    };
     let mut next = ready(app.handle_history_loader(failed));
     while let Some(message) = next.pop() {
         next.extend(ready(app.update(message)));
@@ -1720,6 +1824,91 @@ fn album_runs_are_a_choice_in_the_menu() {
     assert_eq!(app.history_page.common.slot_list.cursor(), 4);
 }
 
+/// The switch deep in a list, both ways: what was in sight still is, with the
+/// ring and without it. Runs of many lengths move the rows by as many amounts.
+#[test]
+fn the_runs_switch_keeps_what_is_in_sight() {
+    // Runs of 3 to 12 plays, a lone one between them, eight days of 80.
+    let mut plays = Vec::new();
+    let mut length = 3;
+    while plays.len() < 640 {
+        let day = 28 - plays.len() as i64 / 80;
+        plays.extend((0..length).map(|_| ("run", day)));
+        plays.push(("lone", day));
+        length = if length == 12 { 3 } else { length + 1 };
+    }
+    let show = |runs| Message::History(HistoryMessage::ShowRuns(runs));
+    // The plays of the rows that show, in the order they stand.
+    let in_sight = |app: &Nokkvi| -> Vec<usize> {
+        let view = app.history_page.common.slot_list.list().expect("a list");
+        let rows = view.viewport().visible_items();
+        rows.flat_map(|row| {
+            let ticked = app.history.plays_for([row]);
+            ticked.collect::<Vec<_>>()
+        })
+        .collect()
+    };
+    let mut lost = Vec::new();
+    for ring in [false, true] {
+        for notches in [3, 9, 20, 31] {
+            let mut app = app_with(&plays);
+            for id in ["run", "lone"] {
+                (app.history).update_song(id, |song| song.album_id = Some(id.to_owned()));
+            }
+            app.settings.library_lists.set(LibraryList::History, true);
+            app.resync_slot_counts();
+            let _ = app.update(show(true));
+            let slots = &mut app.history_page.common.slot_list;
+            slots.scroll_list_by(40.0 * notches as f32);
+            if ring {
+                let list = app.history_page.common.slot_list.list().expect("a list");
+                let row = list.viewport().visible_items().start + 6;
+                app.history_page.common.slot_list.renumber_cursor(row);
+            }
+            for runs in [false, true, false] {
+                let before = in_sight(&app);
+                let top = before.first().copied();
+                let _ = app.update(show(runs));
+                app.resync_slot_counts();
+                let after = in_sight(&app);
+                let slots = &app.history_page.common.slot_list;
+                let kept = if ring {
+                    slots.cursor_on_show().is_some()
+                } else {
+                    after.iter().any(|play| Some(*play) == top)
+                };
+                if !kept {
+                    lost.push(format!("ring {ring}, {notches} notches, runs {runs}"));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// Ticks mean the same plays after the switch: a ticked run's are ticked one by
+/// one, a run with all of them ticked is ticked, and one with some stays open.
+#[test]
+fn ticks_stay_on_their_plays_through_the_runs_switch() {
+    let show = |runs| Message::History(HistoryMessage::ShowRuns(runs));
+    let ticks = |app: &Nokkvi| app.history_page.common.slot_list.selected_indices.clone();
+    let mut app = app_with_a_run();
+    let _ = app.update(show(true));
+    // Rows: 9, s4, the run, 8, s1, s2.
+    app.history_page.common.slot_list.selected_indices = [2, 5].into();
+    let _ = app.update(show(false));
+    assert_eq!(ticks(&app), [2, 3, 4, 7].into());
+    let _ = app.update(show(true));
+    assert_eq!(ticks(&app), [2, 5].into());
+
+    let _ = app.update(show(false));
+    app.history_page.common.slot_list.selected_indices = [3, 6].into();
+    let _ = app.update(show(true));
+    let open = ["9", "s4", "open 3", "s1", "s2", "s1", "8", "s1", "s2"];
+    assert_eq!(rows(&app.history), open);
+    assert_eq!(ticks(&app), [4, 7].into());
+}
+
 /// Shift+Enter and the arrow open a run in place and close it, from any of its
 /// rows; a search has none.
 #[test]
@@ -1870,15 +2059,16 @@ fn a_run_says_what_it_holds() {
     assert_eq!(said.count, "3 songs in a row");
 }
 
-/// Everything ticked, then a row for each run: a look through all rows for each
-/// of the plays that lost theirs held the window for a third of a second.
+/// Everything ticked, then a row for each run, which is ticked for its plays: a
+/// look through all rows for each of them held the window for a third of a
+/// second.
 #[test]
 fn ticks_that_lose_their_rows_are_not_searched_for() {
     let mut app = app_with_a_run();
     let _ = app.update(slot(SlotListPageMessage::SelectAllToggle));
     let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
     let ticked = &app.history_page.common.slot_list.selected_indices;
-    assert_eq!(*ticked, [1, 4, 5].into(), "the plays outside the run");
+    assert_eq!(*ticked, [1, 2, 4, 5].into(), "the run and the rest");
     let searches = app.history.searches.get();
     assert!(searches <= 1, "{searches} searches, for the cursor alone");
 }
@@ -1986,6 +2176,13 @@ fn random_moves_never_leave_the_history_broken() {
 // ============================================================================
 
 const SHOW_PLAYS: LibraryContextEntry = LibraryContextEntry::ShowPlays;
+
+fn plays_of(song: &str) -> crate::views::row_menu::PlaysOf {
+    crate::views::row_menu::PlaysOf {
+        song_id: song.to_owned(),
+        title: format!("Song {song}"),
+    }
+}
 
 /// Pick Show Plays on `row` of the History.
 fn show_plays(app: &mut Nokkvi, row: usize) {
@@ -2170,6 +2367,34 @@ async fn narrow_slots_cut_no_figures() {
         }
     }
     assert!(cut.is_empty(), "{cut:#?}");
+}
+
+/// In a narrow pane a run's "until" goes before its name is cut to a few
+/// letters.
+#[tokio::test]
+async fn a_narrow_runs_name_keeps_its_room() {
+    const ALBUM: &str = "The Longest Album Name There Is on This Server";
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut said = Vec::new();
+    for width in [420, 564, 1000] {
+        let mut app = app_with_a_run();
+        (app.history).update_song("s1", |song| song.album = ALBUM.to_owned());
+        let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+        app.window.width = width as f32;
+        app.resync_slot_counts();
+        let data = app.build_history_view_data(true, Default::default());
+        let view = app.history_page.view(data, None);
+        let texts = crate::views::header_row::shown::texts(view, width as f32, 500.0, &renderer);
+        let room = |what: &str| {
+            let text = texts.iter().find(|(text, _)| text.contains(what));
+            text.map(|(_, bounds)| bounds.width)
+        };
+        assert!(room("3 plays in a row").is_some(), "{texts:?}");
+        said.push((width, room("until").is_some()));
+        let name = room(ALBUM).expect("the run's name");
+        assert!(name >= 100.0, "at {width}: {name}");
+    }
+    assert_eq!(said, [(420, false), (564, true), (1000, true)]);
 }
 
 /// A server without a play log has no Show Plays anywhere, and neither has a

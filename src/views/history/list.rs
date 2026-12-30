@@ -20,7 +20,7 @@ use super::{
         library_cells::SongCells,
         library_list::{ChildRows, LibraryListView, ListLines, RowPress},
         library_row::{LibraryRow, Longest, RowForm, RowNames, RowTicks},
-        one_line_row::{NameLink, RowCover, RowLead},
+        one_line_row::{NameLink, RowCover, RowLead, RowSizes},
         song_cover_key,
     },
     HistoryMessage, HistoryPage, HistoryViewData,
@@ -173,6 +173,18 @@ fn chevron<'a>(
     .on_press(HistoryMessage::ToggleSection(ctx.item_index))
     .interaction(iced::mouse::Interaction::Pointer)
     .boxed()
+}
+
+/// The width of a whole [`run_tail`].
+pub(super) fn run_tail_width(
+    said: &RunSaid<'_>,
+    sizes: &RowSizes,
+    ctx: &SlotListRowContext,
+) -> f32 {
+    let glyph = (ctx.metrics.metadata_size * 1.2).round();
+    let arrow = ctx.metrics.title_size.round() + 12.0;
+    let words = sizes.figures(&said.count) + 8.0 + sizes.figures("until 00:00");
+    glyph + words + arrow + 3.0 * 5.0
 }
 
 /// What a run says in the place of the columns: how many plays it is, when the

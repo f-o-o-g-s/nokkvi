@@ -1877,6 +1877,7 @@ pub enum HistoryLoaderMessage {
     /// Some of the songs it names.
     Songs {
         generation: u64,
+        asked: Vec<String>,
         result: Result<
             std::collections::HashMap<
                 String,

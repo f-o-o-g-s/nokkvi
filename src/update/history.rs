@@ -117,6 +117,20 @@ impl ListTarget for HistoryTarget {
     }
 }
 
+/// Which row of a list stays where it is on screen while others are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Held {
+    /// Whichever most of the rows in sight agree on; at its very top the list
+    /// stays there, and what is new shows.
+    ByShift,
+    /// The first in sight, at the very top too: rows came in above it without
+    /// being new.
+    First,
+    /// The cursor's, or the first in sight where the list was scrolled away from
+    /// it: the rows move by different amounts, and most agree on nothing.
+    InSight,
+}
+
 /// A read's error, told apart by what the view does about it.
 fn read_error(e: &anyhow::Error) -> HistoryReadError {
     if NokkviError::is_unauthorized(e) {
@@ -217,9 +231,9 @@ impl Nokkvi {
                 }
                 Err(e) => self.history_read_failed(e),
             },
-            HistoryLoaderMessage::Songs { result, .. } => match result {
+            HistoryLoaderMessage::Songs { asked, result, .. } => match result {
                 Ok(songs) => {
-                    self.history.take_songs(songs);
+                    self.history.take_asked_songs(asked, songs);
                     let covers = self.history_rows_changed();
                     Task::batch([covers, self.read_history_songs(generation)])
                 }
@@ -395,12 +409,17 @@ impl Nokkvi {
             return Task::batch([calendar, self.keep_history_task()]);
         }
         debug!(" [HISTORY] Asking for {} songs", wanted.len());
+        let asked = wanted.clone();
         self.shell_task(
             move |shell| async move {
                 (shell.history_songs(&wanted).await).map_err(|e| read_error(&e))
             },
             move |result| {
-                Message::HistoryLoader(HistoryLoaderMessage::Songs { generation, result })
+                Message::HistoryLoader(HistoryLoaderMessage::Songs {
+                    generation,
+                    asked,
+                    result,
+                })
             },
         )
     }
@@ -500,13 +519,13 @@ impl Nokkvi {
     /// The plays, their songs or how they are listed changed: work the rows out
     /// again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
-        self.lay_history_out(true)
+        self.lay_history_out(Held::ByShift, None)
     }
 
-    /// [`Self::history_rows_changed`]; where rows came in above the first one
-    /// without being new, `from_top` is false, and a view at its top stays on
-    /// the rows it has.
-    pub(super) fn lay_history_out(&mut self, from_top: bool) -> Task<Message> {
+    /// [`Self::history_rows_changed`] with a say in what stays in place. The
+    /// plays `ticked`, by their place in the log, are ticked again whatever rows
+    /// they are in now.
+    pub(super) fn lay_history_out(&mut self, held: Held, ticked: Option<&[bool]>) -> Task<Message> {
         let menu_on = self.history_menu_row();
         let common = &mut self.history_page.common;
         let history = &mut self.history;
@@ -516,38 +535,55 @@ impl Nokkvi {
             .then_some(self.cross_pane_drag.pressed_item)
             .flatten();
         places.extend(dragged);
-        // A list at its very top doesn't hold its picture by itself.
-        let top_row = (common.slot_list.list())
-            .filter(|_| !from_top)
-            .map(|list| list.viewport().visible_items().start);
-        places.extend(top_row);
-        let ticked = common.activation_batch().is_some();
+        let first = common.slot_list.list().map(|list| {
+            let view = list.viewport();
+            let mut shown = view.visible_items();
+            shown.find(|row| view.shows_song(*row)).unwrap_or(0)
+        });
+        let held_row = match held {
+            Held::ByShift => None,
+            Held::First => first,
+            Held::InSight => common.slot_list.cursor_on_show().or(first),
+        };
+        places.extend(held_row);
+        // A run at the top opens downwards, from its newest play.
+        let newest_of_run = held_row
+            .filter(|row| Some(*row) == first)
+            .and_then(|row| history.newest_of_run(row));
+        let any_ticked = common.activation_batch().is_some();
         let total = history.rows.len();
         let menu_slot = menu_on.and_then(|row| {
             let slots = &common.slot_list;
             (0..slots.slot_count).find(|slot| slots.slot_to_item_index(*slot, total) == Some(row))
         });
-        let moved = history.rebuild_following(&common.search_query, places);
+        let moved = history.rebuild_following(&common.search_query, places, ticked);
         let last = history.rows.len().saturating_sub(1);
+        let held_now = held_row.and_then(|row| {
+            let now = newest_of_run.and_then(|play| history.row_with(&play));
+            Some((row, now.or_else(|| history.place_now(&moved, row))?))
+        });
         let cursor = |place: usize| {
             // At the top it stays there, and what is new shows.
-            if place == 0 && from_top {
+            if place == 0 && held != Held::First {
                 return 0;
             }
-            (history.place_now(&moved, place)).unwrap_or_else(|| place.min(last))
+            (history.place_now(&moved, place))
+                .or_else(|| held_now.map(|(_, now)| now))
+                .unwrap_or_else(|| place.min(last))
         };
         common.slot_list.renumber_all(cursor, |place| {
-            if ticked {
+            if any_ticked {
                 moved.same.get(&place).copied()
             } else {
                 // A click's marker, which goes with the cursor.
                 Some(cursor(place))
             }
         });
-        if let Some(row) = top_row
-            && let Some(now) = moved.same.get(&row)
-        {
-            common.slot_list.hold_row(row, *now);
+        if let Some(ticked) = ticked {
+            common.slot_list.selected_indices = history.rows_ticked(ticked);
+        }
+        if let Some((row, now)) = held_now {
+            common.slot_list.hold_row(row, now);
         }
         // So do a drag and a row's menu, which name their row by number.
         if let Some(row) = dragged {
@@ -649,13 +685,16 @@ impl Nokkvi {
     }
 
     /// Take the choice between a row per play and one for an album's plays in
-    /// a row, picked in the menu or read with the settings.
+    /// a row, picked in the menu or read with the settings. The plays in sight
+    /// stay there, and those ticked stay ticked.
     pub(crate) fn sync_history_runs(&mut self) -> Task<Message> {
         let show = self.history_page.column_visibility.runs;
         if std::mem::replace(&mut self.history.shows_runs, show) == show {
             return Task::none();
         }
-        self.history_rows_changed()
+        let ticked = self.history_page.common.activation_batch();
+        let ticked = ticked.map(|rows| self.history.plays_ticked(rows));
+        self.lay_history_out(Held::InSight, ticked.as_deref())
     }
 
     /// Show Plays: the History view with the plays of one song alone, the
@@ -665,6 +704,8 @@ impl Nokkvi {
         self.history_page.common.search_query.clear();
         let covers =
             (self.settle_history_source()).unwrap_or_else(|| self.history_search_changed());
+        // One never played is in no log: read for its cover and its words.
+        self.history.news_due = true;
         if self.current_view == View::History {
             // Asked for again, a view that stands over the panes would go.
             return Task::batch([self.exit_theater(), covers]);
@@ -686,7 +727,7 @@ impl Nokkvi {
             return back;
         }
         let common = &mut self.history_page.common;
-        let moved = (self.history).rebuild_following(&common.search_query, [on]);
+        let moved = (self.history).rebuild_following(&common.search_query, [on], None);
         let row = self.history.place_now(&moved, on).unwrap_or(0);
         common.clear_selection_for_refresh();
         common.handle_centre_offset(row, self.history.rows.len());

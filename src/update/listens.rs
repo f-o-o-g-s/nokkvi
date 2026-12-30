@@ -24,6 +24,7 @@ use crate::{
     Nokkvi, View,
     app_message::{ContextMenuId, HistoryLoaderMessage, Message, OpenMenu},
     state::{DragSource, HistoryLoad, ListensAim},
+    update::history::Held,
     views::history::listens_trouble,
 };
 
@@ -234,7 +235,14 @@ impl Nokkvi {
         let mut tasks = vec![if other_rows {
             self.history_search_changed()
         } else {
-            self.lay_history_out(aim != ListensAim::Newer)
+            self.lay_history_out(
+                if aim == ListensAim::Newer {
+                    Held::First
+                } else {
+                    Held::ByShift
+                },
+                None,
+            )
         }];
         if let ListensAim::Day(day) = aim {
             tasks.push(self.jump_to_history_day(day));

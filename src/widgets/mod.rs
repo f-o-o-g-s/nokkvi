@@ -201,7 +201,7 @@ pub(crate) fn count_with_commas(n: usize, noun: nokkvi_data::utils::noun::Noun) 
 
 /// Build the centered empty-state message element that occupies the slot-list
 /// slot area. Shared by the plain and hover-capable empty-state helpers.
-fn base_slot_list_empty_content<'a, M: 'a>(
+pub(crate) fn base_slot_list_empty_content<'a, M: 'a>(
     message: impl iced::widget::text::IntoFragment<'a>,
 ) -> iced::Element<'a, M> {
     use iced::{

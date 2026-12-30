@@ -8,7 +8,7 @@
 //! every day is open until it is folded.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
     time::Instant,
 };
@@ -150,6 +150,9 @@ pub struct HistoryState {
     counts: HashMap<String, u32>,
     /// Songs still to ask for, those of the newest plays first.
     wanted: Vec<String>,
+    /// Songs the server was asked for and doesn't know. Not asked for again,
+    /// unless it says that they changed.
+    unknown: HashSet<String>,
     /// The kept copy on disk is behind what is held here.
     pub unsaved: bool,
     /// The log may have new plays: looked at once the view is on screen and
@@ -332,7 +335,8 @@ impl HistoryState {
     /// Whether the view has nothing to show but that it is loading.
     pub fn shows_loading(&self) -> bool {
         // The log comes first, and no play has a row before its song is here.
-        let nothing_yet = self.plays.is_empty() || (self.filling && self.known == 0);
+        // Nor does the log kept on disk say that a song was never played.
+        let nothing_yet = self.plays.is_empty() || self.known == 0;
         nothing_yet && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
     }
 
@@ -363,14 +367,15 @@ impl HistoryState {
 
     /// Note the songs the log names that are not held, worked out anew at every
     /// look at the log: [`Self::next_songs`] forgets those it hands out,
-    /// whatever becomes of the read.
+    /// whatever becomes of the read. The song of Show Plays is one of them,
+    /// played or not.
     pub fn want_missing_songs(&mut self) {
         let mut seen = HashSet::new();
-        self.wanted = self
-            .plays
-            .iter()
-            .filter_map(|play| play.track.song_id())
-            .filter(|id| !self.songs.contains_key(*id) && seen.insert(*id))
+        let one = self.one_song.iter().map(|of| of.song_id.as_str());
+        self.wanted = one
+            .chain(self.plays.iter().filter_map(|play| play.track.song_id()))
+            .filter(|id| !self.songs.contains_key(*id) && !self.unknown.contains(*id))
+            .filter(|id| seen.insert(*id))
             .map(str::to_owned)
             .collect();
     }
@@ -384,6 +389,18 @@ impl HistoryState {
         };
         let rest = self.wanted.split_off(chunk.min(self.wanted.len()));
         std::mem::replace(&mut self.wanted, rest)
+    }
+
+    /// The server's answer for the songs `asked`; it leaves out those it
+    /// doesn't know.
+    pub fn take_asked_songs(
+        &mut self,
+        asked: Vec<String>,
+        songs: HashMap<String, Arc<HistorySong>>,
+    ) {
+        let lacking = asked.into_iter().filter(|id| !songs.contains_key(id));
+        self.unknown.extend(lacking);
+        self.take_songs(songs);
     }
 
     pub fn take_songs(&mut self, songs: HashMap<String, Arc<HistorySong>>) {
@@ -466,11 +483,13 @@ impl HistoryState {
                 for id in ids {
                     self.checked.remove(id);
                     self.checking.remove(id);
+                    self.unknown.remove(id);
                 }
             }
             None => {
                 self.checked.clear();
                 self.checking.clear();
+                self.unknown.clear();
             }
         }
         self.songs_due = true;
@@ -507,17 +526,23 @@ impl HistoryState {
         );
     }
 
-    /// [`Self::rebuild`], and where the rows at `places` went.
+    /// [`Self::rebuild`], and where the rows at `places` went. A run with some of
+    /// its plays `ticked` and not all is open after it: a closed one would lose
+    /// their ticks.
     pub fn rebuild_following(
         &mut self,
         query: &str,
         places: impl IntoIterator<Item = usize>,
+        ticked: Option<&[bool]>,
     ) -> Moved {
         let held: Vec<(usize, RowId)> = places
             .into_iter()
             .filter_map(|place| Some((place, self.row_id(self.rows.get(place)?)?)))
             .collect();
         self.rebuild(query);
+        if ticked.is_some_and(|ticked| self.open_part_ticked(ticked)) {
+            self.rebuild(query);
+        }
         let wanted: HashSet<&RowId> = held.iter().map(|(_, id)| id).collect();
         let now: HashMap<RowId, usize> = (self.rows.iter().enumerate())
             .filter_map(|(place, row)| Some((self.row_id(row)?, place)))
@@ -532,6 +557,60 @@ impl HistoryState {
             }
         }
         moved
+    }
+
+    /// Which plays the rows at `rows` stand for, by their place in the log.
+    pub fn plays_ticked(&self, rows: impl IntoIterator<Item = usize>) -> Vec<bool> {
+        let mut ticked = vec![false; self.plays.len()];
+        for play in self.plays_for(rows) {
+            if let Some(tick) = ticked.get_mut(play) {
+                *tick = true;
+            }
+        }
+        ticked
+    }
+
+    /// How many of the plays of `row` are among `ticked`, and whether that is
+    /// all of them.
+    fn ticks_of(&self, row: &HistoryRow, ticked: &[bool]) -> (usize, bool) {
+        let plays = self.plays_of_row(row);
+        let count = (plays.iter())
+            .filter(|play| ticked.get(**play).is_some_and(|tick| *tick))
+            .count();
+        (count, count > 0 && count == plays.len())
+    }
+
+    /// The rows that take a tick and have all their plays among `ticked`.
+    pub fn rows_ticked(&self, ticked: &[bool]) -> BTreeSet<usize> {
+        (self.rows.iter().enumerate())
+            .filter(|(_, row)| row.takes_tick() && self.ticks_of(row, ticked).1)
+            .map(|(place, _)| place)
+            .collect()
+    }
+
+    /// Open the closed runs with only some of their plays among `ticked`.
+    /// Whether there were any.
+    fn open_part_ticked(&mut self, ticked: &[bool]) -> bool {
+        let split: Vec<PlayId> = (self.rows.iter())
+            .filter(|row| matches!(row, HistoryRow::Run { open: false, .. }))
+            .filter(|row| matches!(self.ticks_of(row, ticked), (1.., false)))
+            .filter_map(|row| Some(self.oldest_play(row)?.id.clone()))
+            .collect();
+        let any = !split.is_empty();
+        self.open_runs.extend(split);
+        any
+    }
+
+    /// The newest play of the run at `row`; `None` for any other row.
+    pub fn newest_of_run(&self, row: usize) -> Option<PlayId> {
+        let row = self.rows.get(row)?;
+        let newest = self.laid_out.get(*self.plays_of_row(row).first()?)?;
+        matches!(row, HistoryRow::Run { .. }).then(|| newest.id.clone())
+    }
+
+    /// The row of `play`, or of the closed run or folded day it is in.
+    pub fn row_with(&self, play: &PlayId) -> Option<usize> {
+        self.row_near(&RowId::Play(play.clone()))
     }
 
     /// Where the row at `place` is after `moved`, or the one that stands for it.
@@ -791,6 +870,18 @@ impl HistoryState {
         }
     }
 
+    /// The song whose cover stands beside the rows while the cursor is on `row`.
+    /// Where Show Plays found no play it is the song it was asked for.
+    pub fn cover_song(&self, row: Option<usize>) -> Option<&Song> {
+        (row.and_then(|row| self.cover_song_at(row))).or_else(|| self.never_played())
+    }
+
+    /// The song of Show Plays while the log has no play of it.
+    fn never_played(&self) -> Option<&Song> {
+        let of = self.one_song.as_ref().filter(|_| self.known == 0)?;
+        self.songs.get(&of.song_id).map(|kept| &kept.song)
+    }
+
     /// Work out what the cover pane says for the row at the cursor, unless it
     /// is known. The whole log is gone through for it, so never in a draw.
     pub fn settle_panel(&mut self, row: Option<usize>, today: Day) {
@@ -798,7 +889,8 @@ impl HistoryState {
         if self.panel.as_ref().is_some_and(|(held, _)| *held == wanted) {
             return;
         }
-        let text = row.and_then(|row| self.panel_text(row, today));
+        let text = (row.and_then(|row| self.panel_text(row, today)))
+            .or_else(|| self.never_played().map(song_text));
         self.panel = Some((wanted, text));
     }
 
@@ -825,30 +917,21 @@ impl HistoryState {
             HistoryRow::Play(place) | HistoryRow::InRun(place) => *place,
         };
         let play = self.plays.get(place)?;
-        let mut of_the_album = Vec::new();
-        let (title, subtitle) = match &play.track {
-            PlayTrack::Library(id) => {
-                let song = &self.songs.get(id)?.song;
-                of_the_album.push(song.album.clone());
-                of_the_album.extend(song.year.map(|year| year.to_string()));
-                of_the_album.push(format_time(song.duration));
-                (song.title.clone(), song.artist.clone())
-            }
-            PlayTrack::Unmatched(text) => {
-                of_the_album.extend(text.album.clone());
-                (text.title.clone(), text.artist.clone())
-            }
+        let mut text = match &play.track {
+            PlayTrack::Library(id) => song_text(&self.songs.get(id)?.song),
+            PlayTrack::Unmatched(text) => PanelText {
+                title: text.title.clone(),
+                subtitle: text.artist.clone(),
+                facts: (text.album.iter())
+                    .filter(|album| !album.is_empty())
+                    .cloned()
+                    .collect(),
+                before: None,
+            },
         };
-        of_the_album.retain(|part| !part.is_empty());
         if !self.has_whole_log() {
             // Counted among some of the plays, every figure would be too low.
-            let facts = (!of_the_album.is_empty()).then(|| of_the_album.join(" • "));
-            return Some(PanelText {
-                title,
-                subtitle,
-                facts: facts.into_iter().collect(),
-                before: None,
-            });
+            return Some(text);
         }
 
         let known = play_facts(&self.plays, place)?;
@@ -862,14 +945,9 @@ impl HistoryState {
             .iter()
             .map(|at| moment_text(*at, today))
             .collect();
-        let mut facts = vec![of_the_album.join(" • "), count];
-        facts.retain(|line| !line.is_empty());
-        Some(PanelText {
-            title,
-            subtitle,
-            facts,
-            before: (!before.is_empty()).then(|| format!("Before this: {}", before.join(" • "))),
-        })
+        text.facts.push(count);
+        text.before = (!before.is_empty()).then(|| format!("Before this: {}", before.join(" • ")));
+        Some(text)
     }
 
     /// A run: its album, and from when to when it played.
@@ -903,7 +981,10 @@ impl HistoryState {
 
     /// The plays the rows at `indices` stand for, as places in the log, those
     /// of a day or a run in the order they were played.
-    fn plays_for(&self, indices: impl IntoIterator<Item = usize>) -> impl Iterator<Item = usize> {
+    pub(crate) fn plays_for(
+        &self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> impl Iterator<Item = usize> {
         indices
             .into_iter()
             .filter_map(|index| self.rows.get(index))
@@ -1027,6 +1108,21 @@ impl HistoryState {
             self.checking.remove(id);
             self.checked.insert(id.to_owned());
         }
+    }
+}
+
+/// What the cover pane says of a song by itself: its names, and its album, year
+/// and length.
+fn song_text(song: &Song) -> PanelText {
+    let mut of_the_album = vec![song.album.clone()];
+    of_the_album.extend(song.year.map(|year| year.to_string()));
+    of_the_album.push(format_time(song.duration));
+    of_the_album.retain(|part| !part.is_empty());
+    PanelText {
+        title: song.title.clone(),
+        subtitle: song.artist.clone(),
+        facts: vec![of_the_album.join(" • ")],
+        before: None,
     }
 }
 

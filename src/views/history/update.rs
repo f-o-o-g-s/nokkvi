@@ -182,10 +182,9 @@ impl HistoryPage {
     }
 
     fn cover_at_the_cursor(&self, history: &HistoryState) -> HistoryAction {
-        let cover = self
-            .common
-            .get_center_item_index(history.rows.len())
-            .and_then(|index| history.cover_song_at(index))
+        let row = self.common.get_center_item_index(history.rows.len());
+        let cover = history
+            .cover_song(row)
             .and_then(super::super::song_cover_key);
         HistoryAction::CursorMoved(cover.map(str::to_owned))
     }
