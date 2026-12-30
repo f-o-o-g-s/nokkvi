@@ -18,7 +18,12 @@ use nokkvi_data::{
 };
 
 use super::{
-    super::{list_menu::ListMenuTitle as _, song_cover_key},
+    super::{
+        line_columns::LineColumns,
+        list_menu::ListMenuTitle as _,
+        one_line_row::{HEART_PADDING, RowSizes, SongCell, SongFigures, SongTicks, song_columns},
+        song_cover_key,
+    },
     HistoryColumn, HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
     list::{DrawnFrom, day_line, missing_tag, row_with_menu, run_tail},
 };
@@ -38,11 +43,12 @@ use crate::{
         link_text::LinkText,
         month_menu::DayMenu,
         slot_list::{
-            FavoriteIconKind, SLOT_LIST_SLOT_PADDING, SlotHoverCallback, SlotListConfig,
-            SlotListRowContext, SlotTextColumn, beside_select_column, primary_slot_button,
-            slot_list_artwork_column, slot_list_background_container, slot_list_clock_column,
-            slot_list_favorite_icon, slot_list_star_rating, slot_list_text,
-            slot_list_text_column_tagged, slot_list_view_with_scroll, wrap_with_select_column_for,
+            FavoriteIconKind, RowChrome, SLOT_LIST_INDEX_WIDTH, SLOT_LIST_SLOT_PADDING,
+            SlotHoverCallback, SlotListConfig, SlotListRowContext, SlotTextColumn,
+            beside_select_column, primary_slot_button, slot_list_artwork_column,
+            slot_list_background_container, slot_list_clock_column, slot_list_favorite_icon,
+            slot_list_star_rating, slot_list_text, slot_list_text_column_tagged,
+            slot_list_view_with_scroll, wrap_with_select_column_for,
         },
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
@@ -56,6 +62,34 @@ const STARS_PORTION: u16 = 11;
 const PLAYS_PORTION: u16 = 13;
 const DURATION_PORTION: u16 = 10;
 const LOVE_PORTION: u16 = 5;
+
+/// What the slots would show and the room it takes, the same for every row on
+/// screen so that their columns line up.
+#[derive(Debug, Clone, Copy)]
+struct SlotLine {
+    ticks: SongTicks,
+    /// What the album's column holds: the album over the genre, or one alone.
+    album: bool,
+    genre: bool,
+    sizes: RowSizes,
+    figures: SongFigures,
+}
+
+impl SlotLine {
+    /// The columns of a row `width` px wide: in a narrow one they leave for the
+    /// title in the list's order.
+    fn columns(&self, width: f32) -> LineColumns<SongCell> {
+        song_columns(width, &self.sizes, &self.figures, self.ticks, None)
+    }
+}
+
+/// `content` for a row's own width, which the select column, the scrollbar and
+/// a card's margin have taken their part of.
+fn by_width<'a>(
+    content: impl Fn(f32) -> Element<'a, HistoryMessage> + 'a,
+) -> Element<'a, HistoryMessage> {
+    iced::widget::responsive(move |size| content(size.width)).boxed()
+}
 
 /// The bar over the rows while they are one song's plays: its name on a button
 /// that shows everything again.
@@ -402,6 +436,7 @@ impl HistoryPage {
     ) -> Element<'a, HistoryMessage> {
         let from = DrawnFrom::new(data);
         let rows = &data.history.rows[..];
+        let line = self.slot_line(from, config);
         let select = data.chrome.select_visible;
         let stable_viewport = data.stable_viewport;
         let list = slot_list_view_with_scroll(
@@ -417,9 +452,18 @@ impl HistoryPage {
                     HistoryRow::Day {
                         day, plays, folded, ..
                     } => day_line(*day, *plays, *folded, from, &ctx),
-                    HistoryRow::Run { open, .. } => self.run_slot(row, *open, from, &ctx),
-                    HistoryRow::Play(play) => self.play_slot(*play, 0, from, &ctx),
-                    HistoryRow::InRun(play) => self.play_slot(*play, 1, from, &ctx),
+                    HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_) => {
+                        let row = *row;
+                        by_width(move |width| match row {
+                            HistoryRow::Run { open, .. } => {
+                                run_slot(&row, open, from, &line, width, &ctx)
+                            }
+                            HistoryRow::Play(play) => play_slot(play, 0, from, &line, width, &ctx),
+                            HistoryRow::InRun(play) => play_slot(play, 1, from, &line, width, &ctx),
+                            // Drawn above.
+                            HistoryRow::Day { .. } => Space::new().boxed(),
+                        })
+                    }
                 };
                 let button =
                     primary_slot_button(content, &ctx, stable_viewport, HistoryMessage::SlotList);
@@ -433,275 +477,52 @@ impl HistoryPage {
         slot_list_background_container(list)
     }
 
-    /// A run of an album: when it began, the album, and [`run_tail`].
-    fn run_slot<'a>(
-        &self,
-        row: &HistoryRow,
-        open: bool,
-        from: DrawnFrom<'a>,
-        ctx: &SlotListRowContext,
-    ) -> Element<'a, HistoryMessage> {
-        let Some(said) = from.history.run_said(row) else {
-            return Space::new().boxed();
-        };
-        let song = SongUIViewData::from(said.song.clone());
+    /// The columns ticked, sized by the songs near those on screen.
+    fn slot_line(&self, from: DrawnFrom<'_>, config: &SlotListConfig) -> SlotLine {
+        let history = from.history;
         let vis = self.column_visibility;
-        let m = ctx.metrics;
-        let style = ctx.slot_style(false, false, 0);
-        let mut line = Row::<Element<'a, HistoryMessage>>::new()
-            .spacing(6.0)
-            .align_y(Alignment::Center);
-        if vis.time {
-            line = line.push(slot_list_clock_column(
-                clock_text(said.from),
-                m.metadata_size,
-                style,
-                ctx.opacity,
-            ));
-        }
-        if vis.thumbnail {
-            line = line.push(slot_list_artwork_column(
-                song_cover_key(&song).and_then(|key| from.covers.get(key)),
-                m.artwork_size,
-                ctx.is_center,
-                false,
-                ctx.opacity,
-            ));
-        }
-        line = line.push(slot_list_text_column_tagged(
-            SlotTextColumn {
-                title: song.album.clone(),
-                title_on_press: song
-                    .album_id
-                    .clone()
-                    .map(HistoryMessage::NavigateAndExpandAlbum),
-                title_size: m.title_size_lg,
-                subtitle: said.artist.to_owned(),
-                subtitle_on_press: said
-                    .artist_id
-                    .map(|id| HistoryMessage::NavigateAndExpandArtist(id.to_owned())),
-                subtitle_size: m.subtitle_size,
-                is_bold: ctx.is_center,
-            },
-            Vec::new(),
-            style,
-            100,
-        ));
-        let content = line
-            .push(run_tail(&said, open, true, ctx))
-            .padding(iced::Padding {
-                left: SLOT_LIST_SLOT_PADDING,
-                right: 4.0,
-                top: 4.0,
-                bottom: 4.0,
-            })
-            .height(Length::Fill);
-        container(content)
-            .style(move |_theme| style.to_container_style())
-            .width(Length::Fill)
-            .boxed()
-    }
-
-    fn play_slot<'a>(
-        &self,
-        play: usize,
-        depth: u8,
-        from: DrawnFrom<'a>,
-        ctx: &SlotListRowContext,
-    ) -> Element<'a, HistoryMessage> {
-        let Some(played) = from.history.plays.get(play) else {
-            return Space::new().boxed();
+        let m = RowChrome::new(config, config.row_height()).metrics;
+        let sizes = RowSizes {
+            title: m.title_size_lg,
+            artist: m.subtitle_size,
+            small: m.metadata_size,
+            star: m.title_size,
+            heart: m.star_size,
+            cover: m.artwork_size,
         };
-        // A listen the library has no song for says its own words, and its
-        // cells stay empty.
-        let (song, missing, known) = match &played.track {
-            PlayTrack::Unmatched(text) => (
-                SongUIViewData::from(nokkvi_data::types::song::Song {
-                    title: text.title.clone(),
-                    artist: text.artist.clone(),
-                    album: text.album.clone().unwrap_or_default(),
-                    ..Default::default()
-                }),
-                false,
-                false,
-            ),
-            PlayTrack::Library(_) => match from.history.song_of(play) {
-                Some(song) => (from.row_song(song), song.file_missing, true),
-                None => return Space::new().boxed(),
+        let plays = vis.plays && !history.is_listens();
+        let near = (self.common.slot_list).prefetch_indices(history.rows.len());
+        let (longest, most) =
+            near.filter_map(|row| history.song_at(row))
+                .fold((600, 10), |(longest, most), song| {
+                    let count = if plays {
+                        history.plays_of(&song.song.id)
+                    } else {
+                        0
+                    };
+                    (song.song.duration.max(longest), count.max(most))
+                });
+        SlotLine {
+            ticks: SongTicks {
+                index: vis.time,
+                cover: vis.thumbnail,
+                album: vis.album || vis.genre,
+                genre: false,
+                stars: vis.stars,
+                time: vis.duration,
+                plays,
+                heart: vis.love,
             },
-        };
-        let mut vis = self.column_visibility;
-        vis.plays &= !from.history.is_listens();
-        let index = ctx.item_index;
-        let m = ctx.metrics;
-        let style = ctx.slot_style(false, false, depth);
-        let figures = |figures: String, portion: u16| {
-            container(slot_list_text(
-                figures,
-                m.metadata_size,
-                style.subtext_color,
-            ))
-            .width(Length::FillPortion(portion))
-            .height(Length::Fill)
-            .align_x(Alignment::End)
-            .align_y(Alignment::Center)
-            .boxed()
-        };
-        let consumed: u16 = [
-            (vis.album || vis.genre, ALBUM_PORTION),
-            (vis.stars, STARS_PORTION),
-            (vis.plays, PLAYS_PORTION),
-            (vis.duration, DURATION_PORTION),
-            (vis.love, LOVE_PORTION),
-        ]
-        .into_iter()
-        .filter_map(|(shown, portion)| shown.then_some(portion))
-        .sum();
-
-        let mut row = Row::<Element<'a, HistoryMessage>>::new()
-            .spacing(6.0)
-            .align_y(Alignment::Center);
-        if vis.time {
-            row = row.push(slot_list_clock_column(
-                clock_text(played.at),
-                m.metadata_size,
-                style,
-                ctx.opacity,
-            ));
-        }
-        if vis.thumbnail {
-            row = row.push(slot_list_artwork_column(
-                song_cover_key(&song).and_then(|key| from.covers.get(key)),
-                m.artwork_size,
-                ctx.is_center,
-                false,
-                ctx.opacity,
-            ));
-        }
-        row = row.push(slot_list_text_column_tagged(
-            SlotTextColumn {
-                title: song.title.clone(),
-                title_on_press: known.then_some(HistoryMessage::ContextMenuAction(
-                    index,
-                    LibraryContextEntry::GetInfo,
-                )),
-                title_size: m.title_size_lg,
-                subtitle: song.artist.clone(),
-                subtitle_on_press: song
-                    .artist_id
-                    .clone()
-                    .map(HistoryMessage::NavigateAndExpandArtist),
-                subtitle_size: m.subtitle_size,
-                is_bold: ctx.is_center,
+            album: vis.album,
+            genre: vis.genre,
+            sizes,
+            figures: SongFigures {
+                index: sizes.figures("00:00").max(SLOT_LIST_INDEX_WIDTH),
+                number: None,
+                time: sizes.figures(&formatters::format_time(longest)),
+                plays: sizes.figures(&Noun::PLAY.count(most)),
             },
-            missing.then(missing_tag).into_iter().collect(),
-            style,
-            100_u16.saturating_sub(consumed).max(20),
-        ));
-        if vis.album || vis.genre {
-            let links = theme::is_slot_text_links();
-            let link = |label: String, size: f32, press: Option<HistoryMessage>| {
-                LinkText::new(label)
-                    .size(size)
-                    .color(style.subtext_color)
-                    .hover_color(style.hover_text_color)
-                    .font(theme::ui_font())
-                    .on_press(press.filter(|_| links))
-                    .boxed()
-            };
-            let genre = song.genre.clone().filter(|genre| !genre.is_empty());
-            let album = vis.album.then(|| {
-                let press = song
-                    .album_id
-                    .clone()
-                    .map(HistoryMessage::NavigateAndExpandAlbum);
-                link(song.album.clone(), m.metadata_size, press)
-            });
-            let genre = vis.genre.then(|| {
-                let size = if vis.album {
-                    m.genre_stack_size
-                } else {
-                    m.metadata_size
-                };
-                let name = genre.clone().unwrap_or_else(|| "Unknown".to_owned());
-                link(
-                    name,
-                    size,
-                    genre.map(HistoryMessage::NavigateAndExpandGenre),
-                )
-            });
-            let names = iced::widget::Column::<Element<'a, HistoryMessage>>::new()
-                .extend(album.into_iter().chain(genre))
-                .spacing(widgets::slot_list::SLOT_LIST_STACK_SPACING);
-            row = row.push(
-                container(names)
-                    .width(Length::FillPortion(ALBUM_PORTION))
-                    .height(Length::Fill)
-                    .clip(true)
-                    .align_y(Alignment::Center)
-                    .boxed(),
-            );
         }
-        if vis.stars {
-            row = row.push(slot_list_star_rating(
-                song.rating.unwrap_or(0).min(5) as usize,
-                m.title_size,
-                style,
-                Some(STARS_PORTION),
-                known.then_some(move |star: usize| HistoryMessage::ClickSetRating(index, star)),
-            ));
-        }
-        if vis.plays {
-            let plays = Noun::PLAY.count(song.play_count.unwrap_or(0));
-            row = row.push(figures(
-                if known { plays } else { String::new() },
-                PLAYS_PORTION,
-            ));
-        }
-        if vis.duration {
-            let time = formatters::format_time(song.duration);
-            row = row.push(figures(
-                if known { time } else { String::new() },
-                DURATION_PORTION,
-            ));
-        }
-        if vis.love {
-            let heart = if known {
-                slot_list_favorite_icon(
-                    song.is_starred,
-                    style,
-                    m.star_size,
-                    FavoriteIconKind::Heart,
-                    Some(HistoryMessage::ClickToggleStar(index)),
-                )
-            } else {
-                Space::new().boxed()
-            };
-            row = row.push(
-                container(heart)
-                    .width(Length::FillPortion(LOVE_PORTION))
-                    .padding(iced::Padding {
-                        left: 4.0,
-                        right: 4.0,
-                        ..Default::default()
-                    })
-                    .align_x(Alignment::Center)
-                    .align_y(Alignment::Center)
-                    .boxed(),
-            );
-        }
-        let content = row
-            .padding(iced::Padding {
-                left: SLOT_LIST_SLOT_PADDING,
-                right: 4.0,
-                top: 4.0,
-                bottom: 4.0,
-            })
-            .height(Length::Fill);
-        container(content)
-            .style(move |_theme| style.to_container_style())
-            .width(Length::Fill)
-            .boxed()
     }
 
     /// The cover of the play at the cursor over what the log says of it; on a
@@ -734,6 +555,285 @@ impl HistoryPage {
             menu,
         }
     }
+}
+
+/// A run of an album: when it began, the album, and [`run_tail`].
+fn run_slot<'a>(
+    row: &HistoryRow,
+    open: bool,
+    from: DrawnFrom<'a>,
+    slot_line: &SlotLine,
+    width: f32,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let Some(said) = from.history.run_said(row) else {
+        return Space::new().boxed();
+    };
+    let song = SongUIViewData::from(said.song.clone());
+    let columns = slot_line.columns(width);
+    let m = ctx.metrics;
+    let style = ctx.slot_style(false, false, 0);
+    let mut line = Row::<Element<'a, HistoryMessage>>::new()
+        .spacing(6.0)
+        .align_y(Alignment::Center);
+    if let Some(clock) = columns.index {
+        line = line.push(slot_list_clock_column(
+            clock_text(said.from),
+            clock,
+            m.metadata_size,
+            style,
+            ctx.opacity,
+        ));
+    }
+    if columns.cover {
+        line = line.push(slot_list_artwork_column(
+            song_cover_key(&song).and_then(|key| from.covers.get(key)),
+            m.artwork_size,
+            ctx.is_center,
+            false,
+            ctx.opacity,
+        ));
+    }
+    line = line.push(slot_list_text_column_tagged(
+        SlotTextColumn {
+            title: song.album.clone(),
+            title_on_press: song
+                .album_id
+                .clone()
+                .map(HistoryMessage::NavigateAndExpandAlbum),
+            title_size: m.title_size_lg,
+            subtitle: said.artist.to_owned(),
+            subtitle_on_press: said
+                .artist_id
+                .map(|id| HistoryMessage::NavigateAndExpandArtist(id.to_owned())),
+            subtitle_size: m.subtitle_size,
+            is_bold: ctx.is_center,
+        },
+        Vec::new(),
+        style,
+        100,
+    ));
+    let content = line
+        .push(run_tail(&said, open, columns.whole, ctx))
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            right: 4.0,
+            top: 4.0,
+            bottom: 4.0,
+        })
+        .height(Length::Fill);
+    container(content)
+        .style(move |_theme| style.to_container_style())
+        .width(Length::Fill)
+        .boxed()
+}
+
+fn play_slot<'a>(
+    play: usize,
+    depth: u8,
+    from: DrawnFrom<'a>,
+    slot_line: &SlotLine,
+    width: f32,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let Some(played) = from.history.plays.get(play) else {
+        return Space::new().boxed();
+    };
+    // A listen the library has no song for says its own words, and its
+    // cells stay empty.
+    let (song, missing, known) = match &played.track {
+        PlayTrack::Unmatched(text) => (
+            SongUIViewData::from(nokkvi_data::types::song::Song {
+                title: text.title.clone(),
+                artist: text.artist.clone(),
+                album: text.album.clone().unwrap_or_default(),
+                ..Default::default()
+            }),
+            false,
+            false,
+        ),
+        PlayTrack::Library(_) => match from.history.song_of(play) {
+            Some(song) => (from.row_song(song), song.file_missing, true),
+            None => return Space::new().boxed(),
+        },
+    };
+    let columns = slot_line.columns(width);
+    let shows = |cell| columns.shows(cell);
+    let sizes = &slot_line.sizes;
+    let index = ctx.item_index;
+    let m = ctx.metrics;
+    let style = ctx.slot_style(false, false, depth);
+    // A share of the row, but never less than its figures need.
+    let figures = |figures: String, portion: u16, least: f32| {
+        container(slot_list_text(
+            figures,
+            m.metadata_size,
+            style.subtext_color,
+        ))
+        .width(Length::FillPortion(portion).min(least))
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::Center)
+        .boxed()
+    };
+    let consumed: u16 = [
+        (shows(SongCell::Album), ALBUM_PORTION),
+        (shows(SongCell::Stars), STARS_PORTION),
+        (shows(SongCell::Plays), PLAYS_PORTION),
+        (shows(SongCell::Time), DURATION_PORTION),
+        (shows(SongCell::Heart), LOVE_PORTION),
+    ]
+    .into_iter()
+    .filter_map(|(shown, portion)| shown.then_some(portion))
+    .sum();
+
+    let mut row = Row::<Element<'a, HistoryMessage>>::new()
+        .spacing(6.0)
+        .align_y(Alignment::Center);
+    if let Some(clock) = columns.index {
+        row = row.push(slot_list_clock_column(
+            clock_text(played.at),
+            clock,
+            m.metadata_size,
+            style,
+            ctx.opacity,
+        ));
+    }
+    if columns.cover {
+        row = row.push(slot_list_artwork_column(
+            song_cover_key(&song).and_then(|key| from.covers.get(key)),
+            m.artwork_size,
+            ctx.is_center,
+            false,
+            ctx.opacity,
+        ));
+    }
+    row = row.push(slot_list_text_column_tagged(
+        SlotTextColumn {
+            title: song.title.clone(),
+            title_on_press: known.then_some(HistoryMessage::ContextMenuAction(
+                index,
+                LibraryContextEntry::GetInfo,
+            )),
+            title_size: m.title_size_lg,
+            subtitle: song.artist.clone(),
+            subtitle_on_press: song
+                .artist_id
+                .clone()
+                .map(HistoryMessage::NavigateAndExpandArtist),
+            subtitle_size: m.subtitle_size,
+            is_bold: ctx.is_center,
+        },
+        missing.then(missing_tag).into_iter().collect(),
+        style,
+        100_u16.saturating_sub(consumed).max(20),
+    ));
+    if shows(SongCell::Album) {
+        let links = theme::is_slot_text_links();
+        let link = |label: String, size: f32, press: Option<HistoryMessage>| {
+            LinkText::new(label)
+                .size(size)
+                .color(style.subtext_color)
+                .hover_color(style.hover_text_color)
+                .font(theme::ui_font())
+                .on_press(press.filter(|_| links))
+                .boxed()
+        };
+        let genre = song.genre.clone().filter(|genre| !genre.is_empty());
+        let album = slot_line.album.then(|| {
+            let press = song
+                .album_id
+                .clone()
+                .map(HistoryMessage::NavigateAndExpandAlbum);
+            link(song.album.clone(), m.metadata_size, press)
+        });
+        let genre = slot_line.genre.then(|| {
+            let size = if slot_line.album {
+                m.genre_stack_size
+            } else {
+                m.metadata_size
+            };
+            let name = genre.clone().unwrap_or_else(|| "Unknown".to_owned());
+            link(
+                name,
+                size,
+                genre.map(HistoryMessage::NavigateAndExpandGenre),
+            )
+        });
+        let names = iced::widget::Column::<Element<'a, HistoryMessage>>::new()
+            .extend(album.into_iter().chain(genre))
+            .spacing(widgets::slot_list::SLOT_LIST_STACK_SPACING);
+        row = row.push(
+            container(names)
+                .width(Length::FillPortion(ALBUM_PORTION))
+                .height(Length::Fill)
+                .clip(true)
+                .align_y(Alignment::Center)
+                .boxed(),
+        );
+    }
+    if shows(SongCell::Stars) {
+        row = row.push(slot_list_star_rating(
+            song.rating.unwrap_or(0).min(5) as usize,
+            m.title_size,
+            style,
+            Some(STARS_PORTION),
+            known.then_some(move |star: usize| HistoryMessage::ClickSetRating(index, star)),
+        ));
+    }
+    if shows(SongCell::Plays) {
+        let plays = Noun::PLAY.count(song.play_count.unwrap_or(0));
+        row = row.push(figures(
+            if known { plays } else { String::new() },
+            PLAYS_PORTION,
+            slot_line.figures.plays,
+        ));
+    }
+    if shows(SongCell::Time) {
+        let time = formatters::format_time(song.duration);
+        row = row.push(figures(
+            if known { time } else { String::new() },
+            DURATION_PORTION,
+            slot_line.figures.time,
+        ));
+    }
+    if shows(SongCell::Heart) {
+        let heart = if known {
+            slot_list_favorite_icon(
+                song.is_starred,
+                style,
+                m.star_size,
+                FavoriteIconKind::Heart,
+                Some(HistoryMessage::ClickToggleStar(index)),
+            )
+        } else {
+            Space::new().boxed()
+        };
+        row = row.push(
+            container(heart)
+                .width(Length::FillPortion(LOVE_PORTION).min(sizes.heart + 2.0 * HEART_PADDING))
+                .padding(iced::Padding {
+                    left: HEART_PADDING,
+                    right: HEART_PADDING,
+                    ..Default::default()
+                })
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .boxed(),
+        );
+    }
+    let content = row
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            right: 4.0,
+            top: 4.0,
+            bottom: 4.0,
+        })
+        .height(Length::Fill);
+    container(content)
+        .style(move |_theme| style.to_container_style())
+        .width(Length::Fill)
+        .boxed()
 }
 
 /// The words under the cover, each line cut short where the panel ends.

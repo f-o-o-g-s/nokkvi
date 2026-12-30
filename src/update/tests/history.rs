@@ -2092,6 +2092,73 @@ fn show_plays_from_theater_keeps_the_history_over_the_panes() {
     assert_eq!(rows(&app.history), ["8", "s2"]);
 }
 
+/// The slots of `app`, `width` px wide.
+fn drawn(renderer: &mut iced::Renderer, app: &mut Nokkvi, width: u32) -> Vec<u8> {
+    app.window.width = width as f32;
+    app.resync_slot_counts();
+    let data = app.build_history_view_data(true, Default::default());
+    let view = app.history_page.view(data, None);
+    crate::test_helpers::picture(renderer, view, iced::Size::new(width, 500))
+}
+
+/// In a narrow pane columns leave the slots, and those that stay show whole:
+/// "5…" for a length, "10:…" for a time or a dot for a heart says nothing.
+#[tokio::test]
+async fn narrow_slots_cut_no_figures() {
+    use nokkvi_data::types::{player_settings::SlotRowHeight, song::Song};
+    let mut renderer = crate::test_helpers::software_renderer().await;
+    let across = |width: u32, a: &[u8], b: &[u8]| {
+        let changed: Vec<u32> = (0_u32..)
+            .zip(a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0))
+            .filter(|(_, (a, b))| a != b)
+            .map(|(at, _)| at % width)
+            .collect();
+        let edges = changed.iter().min().zip(changed.iter().max());
+        edges.map_or(0, |(left, right)| right - left + 1)
+    };
+    let mut cut = Vec::new();
+    for (scale, height) in [(1, SlotRowHeight::Compact), (2, SlotRowHeight::Spacious)] {
+        crate::theme::set_slot_row_height(height);
+        let mut row = |width: u32, change: fn(&mut Song), later: i64| {
+            let mut app = app_with(&[("s0", 9)]);
+            app.history.update_song("s0", |song| {
+                song.duration = 12 * 60 + 41;
+                song.title = "Moon over water".to_owned();
+                change(song);
+            });
+            let mut plays = app.history.plays.to_vec();
+            plays[0].at += later;
+            app.history.take_log(Arc::new(plays));
+            app.history.rebuild("");
+            drawn(&mut renderer, &mut app, width)
+        };
+        let whole = across(
+            1000,
+            &row(1000, |_| {}, 0),
+            &row(1000, |s| s.starred = true, 0),
+        );
+        for width in [330, 420, 516, 564] {
+            let first = row(width, |_| {}, 0);
+            let heart = across(width, &first, &row(width, |s| s.starred = true, 0));
+            for (what, is_cut) in [
+                ("heart", heart + 1 < whole),
+                ("length", first == row(width, |s| s.duration += 6, 0)),
+                // In a sliver the time leaves too, for the title.
+                ("time", width > 400 && first == row(width, |_| {}, 60)),
+                (
+                    "title",
+                    first == row(width, |s| s.title = "Main over water".to_owned(), 0),
+                ),
+            ] {
+                if is_cut {
+                    cut.push(format!("{what}: x{scale} at {width}"));
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{cut:#?}");
+}
+
 /// A server without a play log has no Show Plays anywhere, and neither has a
 /// station.
 #[test]
