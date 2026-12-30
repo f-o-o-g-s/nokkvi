@@ -241,6 +241,11 @@ impl SettingsService {
         crate::types::name_set::NameSet
     );
     delegate_setter!(
+        /// Set whose log of plays the History view shows
+        set_history_source,
+        crate::types::history::HistorySource
+    );
+    delegate_setter!(
         /// Set the nav items the bars leave out (tab keys, `harbour`,
         /// `libraries`)
         set_nav_hidden_items,

@@ -124,6 +124,7 @@ genres_list_columns = ["albumcount", "songcount"]
 playlists_list_columns = ["thumbnail", "songcount", "duration"]
 similar_list_columns = ["thumbnail", "artist", "duration", "love"]
 history_list_columns = ["time", "thumbnail", "stars", "artist", "duration", "love"]
+history_source = "server"
 icon_set = "phosphor"
 nav_tab_order = []
 nav_hidden_items = []

@@ -1048,6 +1048,14 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_history_source(
+        &mut self,
+        source: crate::types::history::HistorySource,
+    ) -> Result<()> {
+        self.settings.player.history_source = source;
+        self.save()
+    }
+
     pub fn set_library_lists(&mut self, lists: crate::types::name_set::NameSet) -> Result<()> {
         self.settings.player.library_lists = lists;
         self.save()
@@ -2307,12 +2315,13 @@ mod sentinel_roundtrip_tests {
             playlists_list_columns: own_columns(&["updatedat"]),
             similar_list_columns: own_columns(&["artist"]),
             history_list_columns: own_columns(&["time", "album"]),
-            icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
-            nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
+            history_source: crate::types::history::HistorySource::ListenBrainz, // default Server
+            icon_set: crate::types::player_settings::IconSet::Lucide,           // default Phosphor
+            nav_tab_order: vec!["radio".to_string(), "queue".to_string()],      // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
             player_bar_menu_modes: vec!["lyrics".to_string(), "sfx".to_string()], // default empty
-            player_bar_show_active_modes: true,                       // default false
-            player_bar_over_cover: true,                              // default false
+            player_bar_show_active_modes: true,                                 // default false
+            player_bar_over_cover: true,                                        // default false
             player_bar_over_cover_style: crate::types::player_settings::OverCoverStyle::Bar, // default Card
             player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Tinted
             player_bar_card_corners: crate::types::player_settings::CoverCardCorners::Square, // default Match App
@@ -3525,6 +3534,7 @@ q = 2
             "interface.playlists_list_columns",
             "interface.similar_list_columns",
             "interface.history_list_columns",
+            "interface.history_source",
             "interface.player_bar_menu_modes",
             "interface.player_bar_card",
             "interface.pane_layout",
@@ -3648,6 +3658,10 @@ q = 2
         assert_eq!(
             out.history_list_columns, src.history_list_columns,
             "history_list_columns residual"
+        );
+        assert_eq!(
+            out.history_source, src.history_source,
+            "history_source residual"
         );
         // player_bar_menu_modes (Vec<String>, Interface).
         assert_eq!(

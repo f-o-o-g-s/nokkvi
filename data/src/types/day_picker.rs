@@ -52,7 +52,7 @@ impl Month {
         calendar::month_grid(self.year, self.month)
     }
 
-    fn stepped(self, forward: bool) -> Self {
+    pub(crate) fn stepped(self, forward: bool) -> Self {
         let (year, month) = calendar::shift_month(self.year, self.month, forward);
         Self::new(year, month)
     }

@@ -86,6 +86,9 @@ pub struct ListensPage {
     /// There is nothing further in the direction asked: nothing older for
     /// [`ListensClient::before`], nothing newer for [`ListensClient::after`].
     pub reached_end: bool,
+    /// When the oldest and the newest of all the user's listens were, on this
+    /// page or not.
+    pub whole: Option<(i64, i64)>,
 }
 
 /// Reads one user's listens.
@@ -99,6 +102,31 @@ pub struct ListensClient {
 }
 
 impl ListensClient {
+    /// The reader of the listens of whoever `token` belongs to, which
+    /// ListenBrainz is asked for.
+    pub async fn for_token(
+        http: Arc<reqwest::Client>,
+        token: impl Into<String>,
+    ) -> Result<Self, ListensError> {
+        Self::new(http, token, "").owned().await
+    }
+
+    async fn owned(mut self) -> Result<Self, ListensError> {
+        let owner: Owner = self.fetch(self.address(&["validate-token"], &[])?).await?;
+        if !owner.valid {
+            return Err(ListensError::TokenRefused);
+        }
+        self.user = (owner.user_name)
+            .filter(|name| !name.is_empty())
+            .ok_or(ListensError::UnknownUser)?;
+        Ok(self)
+    }
+
+    /// Whether it reads with `token`: another one can be another user's.
+    pub fn uses(&self, token: &str) -> bool {
+        self.token == token
+    }
+
     /// Every client shares one [`Pace`], as the limit is ListenBrainz's for
     /// all of them.
     pub fn new(
@@ -171,6 +199,7 @@ impl ListensClient {
             query.extend(bound.map(|at| (way.param(), at.to_string())));
             let answer: Answer<ListensPayload> = self.get("listens", &query).await?;
             let payload = answer.payload;
+            let whole = payload.oldest_listen_ts.zip(payload.latest_listen_ts);
             let cut = payload.listens.len() >= count as usize;
             let mut plays: Vec<Play> = payload.listens.into_iter().map(Listen::play).collect();
             // Listens of one second come in no fixed order.
@@ -185,12 +214,17 @@ impl ListensClient {
                     Way::Older => payload.oldest_listen_ts.is_none_or(|end| last.at <= end),
                     Way::Newer => payload.latest_listen_ts.is_none_or(|end| last.at >= end),
                 });
-                return Ok(ListensPage { plays, reached_end });
+                return Ok(ListensPage {
+                    plays,
+                    reached_end,
+                    whole,
+                });
             }
             if way.leave_out_cut_second(&mut plays) {
                 return Ok(ListensPage {
                     plays,
                     reached_end: false,
+                    whole,
                 });
             }
             // One second fills the page: ask for all of it.
@@ -199,20 +233,25 @@ impl ListensClient {
                 return Ok(ListensPage {
                     plays,
                     reached_end: false,
+                    whole,
                 });
             }
             count = MAX_LISTENS_PER_PAGE;
         }
     }
 
-    /// `GET /1/user/{user}/{what}`. A 429 is waited out and asked once more
-    /// when the wait is short.
+    /// `GET /1/user/{user}/{what}`.
     async fn get<T: DeserializeOwned>(
         &self,
         what: &str,
         query: &[(&str, String)],
     ) -> Result<T, ListensError> {
-        let url = self.url(what, query)?;
+        self.fetch(self.address(&["user", &self.user, what], query)?)
+            .await
+    }
+
+    /// A 429 is waited out and asked once more when the wait is short.
+    async fn fetch<T: DeserializeOwned>(&self, url: reqwest::Url) -> Result<T, ListensError> {
         let mut asked_again = false;
         loop {
             let turn = self.pace.turn().await?;
@@ -252,13 +291,17 @@ impl ListensClient {
         }
     }
 
-    fn url(&self, what: &str, query: &[(&str, String)]) -> Result<reqwest::Url, ListensError> {
+    /// `/1/{path}` with `query`.
+    fn address(
+        &self,
+        path: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<reqwest::Url, ListensError> {
         let mut url = reqwest::Url::parse(&self.api_url)
             .map_err(|e| ListensError::Unreadable(e.to_string()))?;
         // Segment by segment, so any user name stays one segment.
-        if let Ok(mut path) = url.path_segments_mut() {
-            path.pop_if_empty()
-                .extend(["1", "user", self.user.as_str(), what]);
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.pop_if_empty().push("1").extend(path);
         }
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
@@ -330,7 +373,9 @@ impl Way {
 /// page holds): `held` is then the page alone, and older pages load as after a
 /// first page.
 pub fn splice_newest(held: &mut Vec<Play>, page: ListensPage) -> bool {
-    let ListensPage { plays, reached_end } = page;
+    let ListensPage {
+        plays, reached_end, ..
+    } = page;
     let oldest = plays.last().map(|play| play.at);
     let newest_held = held.first().map(|play| play.at);
     match (oldest, newest_held) {
@@ -421,6 +466,14 @@ impl Turn<'_> {
 #[derive(Deserialize)]
 struct Answer<T> {
     payload: T,
+}
+
+/// What `validate-token` says of a token.
+#[derive(Deserialize)]
+struct Owner {
+    valid: bool,
+    #[serde(default)]
+    user_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -732,6 +785,42 @@ mod tests {
         );
     }
 
+    /// The token names the user; one ListenBrainz doesn't know is answered with
+    /// HTTP 200 all the same.
+    #[tokio::test]
+    async fn a_tokens_owner_is_whose_listens_are_read() {
+        for (says, reads) in [
+            (
+                json!({"valid": true, "user_name": "made up"}),
+                Ok("made up"),
+            ),
+            (
+                json!({"valid": false, "message": "Token invalid."}),
+                Err(ListensError::TokenRefused),
+            ),
+            (
+                json!({"valid": true, "user_name": ""}),
+                Err(ListensError::UnknownUser),
+            ),
+        ] {
+            let server = ScriptedServer::start(move |_| (200, says.to_string())).await;
+            let owned = client(&server).owned().await;
+            assert_eq!(owned.map(|c| c.user), reads.map(str::to_owned));
+            assert_eq!(server.requests()[0].path, "/1/validate-token");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_names_both_ends_of_the_whole_history() {
+        let server = ScriptedServer::start(|r| listens_api(WITH_TIES.to_vec(), r)).await;
+        for page in [
+            client(&server).before(Some(500), 2).await,
+            client(&server).after(100, 50).await,
+        ] {
+            assert_eq!(page.expect("a page").whole, Some((100, 600)));
+        }
+    }
+
     #[tokio::test]
     async fn a_span_has_its_first_second_and_not_its_last() {
         let server = ScriptedServer::start(|r| listens_api(WITH_TIES.to_vec(), r)).await;
@@ -975,6 +1064,7 @@ mod tests {
         let page = |listens: &[(i64, &str)], reached_end| ListensPage {
             plays: plays(listens),
             reached_end,
+            whole: None,
         };
 
         // One new, one late in the middle, "d" deleted, the tie at 200 whole.

@@ -11,46 +11,29 @@
 //! change breaks.
 
 use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveDateTime, TimeDelta};
+use serde::{Deserialize, Serialize};
 
-use crate::types::{accessors::Named, song::Song};
+use crate::types::song::Song;
 
 /// Plays stamped earlier than this are left out of the view: a client with no
 /// clock submits 1969 or 1970. 2000-01-01T00:00:00Z.
 pub const EARLIEST_PLAY: i64 = 946_684_800;
 
-/// Where a log of plays comes from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum HistorySource {
-    /// Navidrome's play log (`GET /api/scrobble`, 0.64 and newer).
-    #[default]
-    Server,
-    ListenBrainz,
+crate::define_labeled_enum! {
+    /// Where the plays in the History view come from.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub enum HistorySource {
+        /// Navidrome's play log (`GET /api/scrobble`, 0.64 and newer).
+        #[default]
+        #[serde(rename = "server")]
+        Server { label: "Server", wire: "server" },
+        #[serde(rename = "listenbrainz")]
+        ListenBrainz { label: "ListenBrainz", wire: "listenbrainz" },
+    }
 }
 
 impl HistorySource {
     pub const ALL: [Self; 2] = [Self::Server, Self::ListenBrainz];
-
-    /// The name saved for this source.
-    pub fn as_wire_str(self) -> &'static str {
-        match self {
-            Self::Server => "server",
-            Self::ListenBrainz => "listenbrainz",
-        }
-    }
-
-    /// The source saved under `name`; `None` for a name this build lacks.
-    pub fn from_wire_str(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.as_wire_str() == name)
-    }
-}
-
-impl Named for HistorySource {
-    fn display_name(&self) -> &str {
-        match self {
-            Self::Server => "Server",
-            Self::ListenBrainz => "ListenBrainz",
-        }
-    }
 }
 
 /// What tells one play from every other play of its source.
@@ -207,6 +190,16 @@ pub struct DaySpan {
 }
 
 impl DaySpan {
+    /// The seconds of `day`; `None` for a date no calendar has.
+    pub fn of(day: Day) -> Option<Self> {
+        let date = day.date()?;
+        Some(Self {
+            day,
+            from: first_second(date)?,
+            to: first_second(date.succ_opt()?)?,
+        })
+    }
+
     /// The day `at` falls on.
     pub fn around(at: i64) -> Option<Self> {
         let date = local(at)?.date_naive();
@@ -357,15 +350,18 @@ mod tests {
         }
     }
 
+    /// The names in config.toml and app.redb.
     #[test]
     fn a_source_is_saved_by_a_name_of_its_own() {
-        for source in HistorySource::ALL {
+        let saved = HistorySource::ALL.map(|source| serde_json::json!(source));
+        assert_eq!(saved, ["server", "listenbrainz"]);
+        for (source, name) in HistorySource::ALL.into_iter().zip(saved) {
+            assert_eq!(source.to_string(), name);
             assert_eq!(
-                HistorySource::from_wire_str(source.as_wire_str()),
+                serde_json::from_value::<HistorySource>(name).ok(),
                 Some(source)
             );
         }
-        assert_eq!(HistorySource::from_wire_str("last.fm"), None);
     }
 
     #[test]

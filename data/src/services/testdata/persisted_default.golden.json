@@ -83,6 +83,7 @@
     "duration",
     "love"
   ],
+  "history_source": "server",
   "icon_set": "phosphor",
   "nav_tab_order": [],
   "nav_hidden_items": [],

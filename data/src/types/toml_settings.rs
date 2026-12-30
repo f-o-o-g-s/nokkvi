@@ -173,6 +173,8 @@ pub struct TomlSettings {
     pub playlists_list_columns: NameSet,
     pub similar_list_columns: NameSet,
     pub history_list_columns: NameSet,
+    /// Whose log of plays the History view shows.
+    pub history_source: crate::types::history::HistorySource,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -571,6 +573,7 @@ impl Default for TomlSettings {
             playlists_list_columns: PlaylistsListColumn::starting(),
             similar_list_columns: SimilarListColumn::starting(),
             history_list_columns: HistoryListColumn::starting(),
+            history_source: crate::types::history::HistorySource::Server,
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),

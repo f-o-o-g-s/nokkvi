@@ -61,6 +61,7 @@
     "time",
     "album"
   ],
+  "history_source": "listenbrainz",
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",

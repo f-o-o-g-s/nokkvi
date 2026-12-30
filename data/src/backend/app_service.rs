@@ -129,6 +129,9 @@ pub struct AppService {
     /// The signed-in account's kept play log, once it was asked for. Every
     /// clone shares the one store, so its "closed" flag reaches them all.
     history_store: Arc<tokio::sync::OnceCell<Arc<crate::services::history_store::HistoryStore>>>,
+    /// The reader of the token owner's ListenBrainz listens, once ListenBrainz
+    /// has said who that is ([`AppService::own_listens_client`]).
+    listens_client: Arc<Mutex<Option<crate::services::listenbrainz_history::ListensClient>>>,
 }
 
 impl std::fmt::Debug for AppService {
@@ -275,6 +278,7 @@ impl AppService {
             waveforms,
             autoeq: Arc::new(crate::services::autoeq::AutoEqService::new()),
             history_store: Arc::default(),
+            listens_client: Arc::default(),
         })
     }
 
@@ -1566,19 +1570,24 @@ impl AppService {
         self.radio_credentials().listenbrainz_token
     }
 
-    /// A reader of `user`'s ListenBrainz listens, or `None` when no token is
-    /// set. `user` is the token's owner
-    /// ([`Self::validate_listenbrainz_token_to_name`]).
-    pub fn listens_client(
+    /// The reader of the listens of the token's owner. ListenBrainz is asked
+    /// whose the token is once, and again for another token; without one it is
+    /// refused like a wrong one.
+    pub(crate) async fn own_listens_client(
         &self,
-        user: &str,
-    ) -> Option<crate::services::listenbrainz_history::ListensClient> {
-        let token = self.listenbrainz_token()?;
-        Some(crate::services::listenbrainz_history::ListensClient::new(
-            self.radio_scrobble_http.clone(),
-            token,
-            user,
-        ))
+    ) -> std::result::Result<
+        crate::services::listenbrainz_history::ListensClient,
+        crate::services::listenbrainz_history::ListensError,
+    > {
+        use crate::services::listenbrainz_history::{ListensClient, ListensError};
+        let token = (self.listenbrainz_token()).ok_or(ListensError::TokenRefused)?;
+        let mut held = self.listens_client.lock().await;
+        if let Some(client) = held.as_ref().filter(|client| client.uses(&token)) {
+            return Ok(client.clone());
+        }
+        let client = ListensClient::for_token(self.radio_scrobble_http.clone(), token).await?;
+        *held = Some(client.clone());
+        Ok(client)
     }
 
     /// Persist (or clear, with an empty string) the ListenBrainz token to

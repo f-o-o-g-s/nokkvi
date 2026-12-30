@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     audio::eq::{EQ_BAND_COUNT, EqBand, EqMode},
     types::{
+        history::HistorySource,
         hotkey_config::HotkeyConfig,
         library_lists::LibraryList,
         list_columns::{
@@ -174,6 +175,9 @@ crate::player_settings_schema! {
     same similar_list_columns: NameSet = SimilarListColumn::shipped(),
     #[serde(default = "HistoryListColumn::starting")]
     same history_list_columns: NameSet = HistoryListColumn::shipped(),
+    /// Whose log of plays the History view shows.
+    #[serde(default)]
+    same history_source: HistorySource = HistorySource::Server,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

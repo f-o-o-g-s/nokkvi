@@ -1100,6 +1100,13 @@ define_settings! {
             read: |src, out| out.history_list_columns = src.history_list_columns.clone(),
             write: |ps, ts| ts.history_list_columns = ps.history_list_columns.clone(),
         },
+        // Persists from the choice in the History view's columns menu.
+        HistorySourcePick {
+            key: "interface.history_source",
+            toml_apply: |ts, p| p.history_source = ts.history_source,
+            read: |src, out| out.history_source = src.history_source,
+            write: |ps, ts| ts.history_source = ps.history_source,
+        },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
         // handles itself, like the nav's.
