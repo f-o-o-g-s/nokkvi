@@ -813,6 +813,9 @@ pub struct ServerCaps {
     /// an older server skips an unknown id on `star` and has no annotation
     /// columns to sort by. ≥0.64.0.
     pub playlist_annotations: bool,
+    /// The server keeps a log of every counted play and lists it
+    /// (`GET /api/scrobble`), which the History view shows. ≥0.64.0.
+    pub play_log: bool,
     /// `inPlaylist` / `notInPlaylist` also take a playlist file's `path`
     /// (`criteria_sql.go` `inList`). ≥0.64.1.
     pub playlist_path_refs: bool,
@@ -846,6 +849,7 @@ impl ServerCaps {
             put_nils_evaluated_at: v >= (0, 64, 0),
             per_playlist_refresh_delay: v >= (0, 64, 0),
             playlist_annotations: v >= (0, 64, 0),
+            play_log: v >= (0, 64, 0),
             playlist_path_refs: v >= (0, 64, 1),
             tag_ranges: v >= (0, 66, 0),
             timestamps_are_instants: v >= (0, 66, 0),

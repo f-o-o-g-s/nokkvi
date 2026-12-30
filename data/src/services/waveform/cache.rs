@@ -14,7 +14,6 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use md5::{Digest, Md5};
 
 use crate::types::waveform::Waveform;
 
@@ -60,14 +59,16 @@ impl WaveformCache {
     /// ([`server_key`](crate::services::queue::slots::server_key)), so a
     /// re-typed URL shares the cache.
     pub(super) fn for_server(root: &Path, server_url: &str) -> Self {
-        let key = hex_md5(&crate::services::queue::slots::server_key(server_url));
+        let key =
+            crate::utils::hash::hex_md5(&crate::services::queue::slots::server_key(server_url));
         Self {
             dir: root.join(&key[..16]),
         }
     }
 
     fn path(&self, song_id: &str) -> PathBuf {
-        self.dir.join(format!("{}.wf", hex_md5(song_id)))
+        self.dir
+            .join(format!("{}.wf", crate::utils::hash::hex_md5(song_id)))
     }
 
     /// The cached envelope for `id`, or `None` for a missing, unreadable,
@@ -109,13 +110,6 @@ impl WaveformCache {
         }
         std::fs::rename(&tmp, &path).with_context(|| format!("rename to {}", path.display()))
     }
-}
-
-fn hex_md5(s: &str) -> String {
-    Md5::digest(s.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn encode(id: &WaveformIdentity, waveform: &Waveform) -> Vec<u8> {

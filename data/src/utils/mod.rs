@@ -9,6 +9,7 @@ pub mod cycle;
 pub mod dedupe;
 pub mod formatters;
 pub mod fuzzy;
+pub(crate) mod hash;
 pub mod html;
 pub mod http;
 pub mod noun;
