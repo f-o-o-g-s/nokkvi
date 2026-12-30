@@ -1913,9 +1913,11 @@ pub enum HistoryLoaderMessage {
             nokkvi_data::services::listenbrainz_history::ListensError,
         >,
     },
-    /// Kept songs on show, as the server has them now.
+    /// Kept songs on show, as the server has them now. `check` is that of
+    /// `HistoryState::songs_to_check`.
     Checked {
         generation: u64,
+        check: u64,
         result: Result<
             std::collections::HashMap<
                 String,

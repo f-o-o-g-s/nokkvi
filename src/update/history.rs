@@ -250,6 +250,9 @@ impl Nokkvi {
             },
             // Taken above.
             HistoryLoaderMessage::Rested(_) | HistoryLoaderMessage::Month { .. } => Task::none(),
+            HistoryLoaderMessage::Checked { check, .. } if !self.history.accepts_check(check) => {
+                Task::none()
+            }
             HistoryLoaderMessage::Checked { result, .. } => match result {
                 Ok(songs) => {
                     if self.history.take_checked(songs) {
@@ -322,10 +325,7 @@ impl Nokkvi {
             .common
             .slot_list
             .prefetch_indices(self.history.rows.len());
-        let ids = self.history.songs_to_check(rows);
-        if ids.is_empty() {
-            return None;
-        }
+        let (check, ids) = self.history.songs_to_check(rows)?;
         debug!(" [HISTORY] Reading {} songs on show again", ids.len());
         let generation = self.history.generation.current();
         Some(
@@ -334,7 +334,11 @@ impl Nokkvi {
                     (shell.history_songs(&ids).await).map_err(|e| read_error(&e))
                 },
                 move |result| {
-                    Message::HistoryLoader(HistoryLoaderMessage::Checked { generation, result })
+                    Message::HistoryLoader(HistoryLoaderMessage::Checked {
+                        generation,
+                        check,
+                        result,
+                    })
                 },
             ),
         )

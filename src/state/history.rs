@@ -163,6 +163,9 @@ pub struct HistoryState {
     /// Songs being read again. One that changes meanwhile leaves, or the
     /// answer would put back what it was.
     checking: HashSet<String>,
+    /// Which read of those is the newest: the last song can leave one that is
+    /// still on its way, and the next starts beside it.
+    check: StaleDropGen,
     panel: Option<(PanelFor, Option<PanelText>)>,
 }
 
@@ -171,6 +174,7 @@ impl HistoryState {
     pub fn reset_for_session(&mut self) {
         *self = Self {
             generation: self.generation.carried_forward(),
+            check: self.check.carried_forward(),
             ..Self::default()
         };
     }
@@ -207,6 +211,7 @@ impl HistoryState {
         );
         next.generation = self.generation;
         next.generation.bump();
+        next.check = self.check;
         next.listens_token = self.listens_token;
         next.shows_runs = self.shows_runs;
         next.one_song = self.one_song.take();
@@ -349,10 +354,14 @@ impl HistoryState {
     }
 
     /// The songs in `rows` to read again: held ones the server was not asked
-    /// about in this session. None while others are being read.
-    pub fn songs_to_check(&mut self, rows: impl Iterator<Item = usize>) -> Vec<String> {
-        if !self.checking.is_empty() {
-            return Vec::new();
+    /// about in this session, and the number of this check. None while others
+    /// are being read.
+    pub fn songs_to_check(
+        &mut self,
+        rows: impl Iterator<Item = usize>,
+    ) -> Option<(u64, Vec<String>)> {
+        if self.is_checking_songs() {
+            return None;
         }
         let wanted: HashSet<String> = rows
             .filter_map(|row| self.song_at(row))
@@ -360,8 +369,17 @@ impl HistoryState {
             .filter(|id| !self.checked.contains(*id))
             .map(str::to_owned)
             .collect();
+        if wanted.is_empty() {
+            return None;
+        }
         self.checking.clone_from(&wanted);
-        wanted.into_iter().collect()
+        Some((self.check.bump(), wanted.into_iter().collect()))
+    }
+
+    /// Whether `check` is the newest: an older one's answer is of songs that
+    /// changed since, and the newer one asks for them.
+    pub fn accepts_check(&self, check: u64) -> bool {
+        self.check.accepts(check)
     }
 
     pub fn is_checking_songs(&self) -> bool {

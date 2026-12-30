@@ -454,14 +454,6 @@ impl Nokkvi {
     /// server. Reached only from `star_result_message`'s Ok arm, so a love
     /// the server refused never rates.
     pub(crate) fn handle_song_loved(&mut self, song_id: String) -> Task<Message> {
-        // The star's own replay, which `star_result_message` sends for every
-        // other confirmed star.
-        let star_replay = Task::done(Message::LibraryChanged(
-            crate::services::navidrome_sse::LibraryChange::for_annotation(
-                ItemKind::Song,
-                song_id.clone(),
-            ),
-        ));
         let local = self.handle_song_rating_updated(song_id.clone(), 5);
         let sid = song_id.clone();
         let write = self.shell_task(
@@ -481,24 +473,26 @@ impl Nokkvi {
                 )
                 .await
             },
-            move |result| match result {
-                // Replay the setRating event our tagged request no longer
-                // echoes, as `rating_result_message` does.
-                Ok(()) => Message::LibraryChanged(
+            // One replay for the two events our tagged requests no longer
+            // echo, the star's and the rating's. It waits for the second
+            // write: whoever reads the song again at the star's would get the
+            // rating from before it. The star holds where the rating failed.
+            move |result| {
+                if let Err(e) = result {
+                    if let Some(expired) = crate::update::components::session_expired_message(&e) {
+                        return expired;
+                    }
+                    error!("⭐ Failed to set 5-star rating on loved song: {}", e);
+                }
+                Message::LibraryChanged(
                     crate::services::navidrome_sse::LibraryChange::for_annotation(
                         ItemKind::Song,
                         song_id,
                     ),
-                ),
-                Err(e) => {
-                    crate::update::components::session_expired_message(&e).unwrap_or_else(|| {
-                        error!("⭐ Failed to set 5-star rating on loved song: {}", e);
-                        Message::NoOp
-                    })
-                }
+                )
             },
         );
-        Task::batch([star_replay, local, write])
+        Task::batch([local, write])
     }
 
     pub(crate) fn handle_album_starred_status_updated(

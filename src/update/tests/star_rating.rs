@@ -648,3 +648,26 @@ fn a_click_on_the_heart_of_an_open_albums_song_reaches_the_server() {
         assert_eq!(asked[0].param("id").as_deref(), Some("s7"), "{call}");
     }
 }
+
+/// A love writes the star, then five stars. What listens for changes hears of
+/// the song once, after both: told of the star alone, the History read the old
+/// rating back over the new one.
+#[test]
+fn a_loved_song_is_told_of_once_its_rating_is_written() {
+    use crate::app_message::{HotkeyMessage, Message};
+    for written in [true, false] {
+        let mut session = crate::test_session::Session::answering(move |request| {
+            let ok = r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#;
+            let body = if written { ok } else { "no" };
+            request.path.ends_with("setRating").then(|| body.to_owned())
+        });
+        let sent = session.send(Message::Hotkey(HotkeyMessage::SongLoved("s1".into())));
+        let told: Vec<_> = (sent.iter())
+            .filter_map(|message| match message {
+                Message::LibraryChanged(change) => Some(change.song_ids.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [["s1".to_owned()]], "written: {written}");
+    }
+}

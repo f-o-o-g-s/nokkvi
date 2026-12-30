@@ -1210,6 +1210,53 @@ fn kept_songs_on_show_are_read_again_once() {
     assert_eq!(song_reads(&session), 1);
 }
 
+/// A song server whose answers name what `now` counts as title and rating.
+fn counting(now: &Arc<std::sync::atomic::AtomicI64>) -> Session {
+    let now = Arc::clone(now);
+    let mut session = Session::answering(move |request| {
+        let read = now.load(std::sync::atomic::Ordering::SeqCst);
+        (request.path == "/api/song").then(|| {
+            let rows: Vec<_> = (request.query.split('&'))
+                .filter_map(|pair| pair.strip_prefix("id="))
+                .map(|id| serde_json::json!({"id": id, "title": format!("Read {read}"), "rating": read}))
+                .collect();
+            serde_json::Value::from(rows).to_string()
+        })
+    });
+    session.app.current_view = View::History;
+    session
+}
+
+/// Two checks of one song on their way: the newer one's answer is taken, in
+/// whichever order they come.
+#[test]
+fn the_older_of_two_checks_never_wins() {
+    use crate::services::navidrome_sse::LibraryChange;
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(3));
+    let mut session = counting(&now);
+    session.app.history = history_of(&[("s1", 9)]);
+    session.app.history.songs_due = true;
+    let older = session.send(Message::NoOp);
+    let rate = HotkeyMessage::SongRatingUpdated("s1".into(), 5);
+    let _ = session.send(Message::Hotkey(rate));
+    now.store(5, std::sync::atomic::Ordering::SeqCst);
+    let change = LibraryChange {
+        song_ids: vec!["s1".to_owned()],
+        ..LibraryChange::default()
+    };
+    let newer = session.send(Message::LibraryChanged(change));
+    assert_eq!(song_reads(&session), 2);
+    let checked = |message: &Message| matches!(message, Message::HistoryLoader(_));
+    for (answer, title) in [(older, "Song s1"), (newer, "Read 5")] {
+        assert!(answer.iter().any(checked));
+        for message in answer.into_iter().filter(checked) {
+            let _ = session.send(message);
+        }
+        let song = &session.app.history.songs["s1"].song;
+        assert_eq!((song.title.as_str(), song.rating), (title, Some(5)));
+    }
+}
+
 // --- The cover pane ---------------------------------------------------------
 
 fn panel(app: &Nokkvi) -> crate::state::PanelText {
