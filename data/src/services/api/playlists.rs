@@ -97,10 +97,8 @@ impl PlaylistsApiService {
     /// browse endpoints but intentionally NOT forwarded — Navidrome's
     /// `/api/playlist` filter map registers only `q` + `smart`
     /// (`reference-navidrome/persistence/playlist_repository.go:48-60`),
-    /// so an unrecognized `library_id` filter would either be silently
-    /// ignored or surface as a `LIKE 'playlist.library_id ...'` error
-    /// (the `playlist` table has no `library_id` column). User-accessible
-    /// library auto-scoping already filters this list server-side.
+    /// so it ignores a `library_id` filter. The list is every playlist the
+    /// user may see, whatever libraries are switched on.
     ///
     /// Errors like the paged album, artist and song loaders: a request the
     /// server rejects or fails (a 401 is `NokkviError::Unauthorized`) or a
@@ -112,10 +110,7 @@ impl PlaylistsApiService {
         search_query: Option<&str>,
         library_ids: &[i32],
     ) -> Result<(Vec<Playlist>, u32)> {
-        // Touch the param so callers passing a non-empty set in good faith
-        // don't trip `unused_variables`. We make a no-op consume here
-        // rather than wiring through a fake param, since Navidrome would
-        // reject the wire form.
+        // Left out of the request: Navidrome ignores it here (see above).
         let _ = library_ids;
         // For random view, we load by name and shuffle client-side
         let (is_random, actual_sort_mode) = sort::resolve_random_sort_mode(sort_mode);
@@ -160,6 +155,16 @@ impl PlaylistsApiService {
         debug!(" PlaylistsService: Loaded {} playlists", total_count);
 
         Ok((playlists, total_count))
+    }
+
+    /// Every playlist the user may see, by name: what a name check, a picker
+    /// or a lookup by id reads. The Playlists view's own rows won't do, since
+    /// a search narrows them.
+    pub async fn load_all_playlists(&self) -> Result<Vec<Playlist>> {
+        let (playlists, _) = self
+            .load_playlists_with_libraries("name", "ASC", None, &[])
+            .await?;
+        Ok(playlists)
     }
 
     /// The RAW (unfiltered) list — the orphan sweep's loader: it must SEE
@@ -574,7 +579,59 @@ impl PlaylistsApiService {
         Ok((songs, total))
     }
 
-    /// Remove ONE track from a playlist by 1-based position.
+    /// Remove the song shown as the `shown`th (1-based) of a playlist's
+    /// songs. `false` when that place holds another song by now: the playlist
+    /// changed, and nothing was removed.
+    ///
+    /// The place in the list nokkvi shows is not the position the server
+    /// removes by: `getPlaylist` leaves out songs whose file is missing, and
+    /// the stored positions count them. So the row is read natively first,
+    /// under the same filter (`missing=false`), and removed by the position
+    /// it carries. Navidrome's own fix for this (its #6461, in 0.65) covers only the
+    /// Subsonic `updatePlaylist`.
+    pub async fn remove_shown_playlist_song(
+        &self,
+        playlist_id: &str,
+        song_id: &str,
+        shown: u32,
+    ) -> Result<bool> {
+        let (start, end) = (shown.saturating_sub(1).to_string(), shown.to_string());
+        let (body, _total) = self
+            .client
+            .get_with_headers(
+                &format!("/api/playlist/{playlist_id}/tracks"),
+                &[
+                    ("_start", start.as_str()),
+                    ("_end", end.as_str()),
+                    ("_sort", "id"),
+                    ("_order", "ASC"),
+                    ("missing", "false"),
+                ],
+            )
+            .await?;
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&body).context("Failed to parse the playlist track to remove")?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(false);
+        };
+        let row = NativePlaylistTrackRow::remap(row)?;
+        if row.song.id != song_id {
+            return Ok(false);
+        }
+        match self
+            .remove_playlist_track_at(playlist_id, row.position)
+            .await
+        {
+            Ok(()) => Ok(true),
+            // The server's answer to a position that is gone, not a failure.
+            Err(e) if format!("{e:#}").contains("status 404") => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Remove ONE track from a playlist by its stored 1-based position (a
+    /// native track row's `id`), never by its place in a list on show: see
+    /// [`Self::remove_shown_playlist_song`].
     ///
     /// The position id goes in the `id` QUERY parameter of
     /// `DELETE /api/playlist/:playlistId/tracks` — the per-id PATH form
@@ -584,7 +641,7 @@ impl PlaylistsApiService {
     /// (`server/nativeapi/playlists.go` deleteFromPlaylist) and 404s
     /// instead of deleting silently. A 200 whose echoed id is
     /// missing/mismatched is treated as failure.
-    pub async fn remove_playlist_track_at(&self, playlist_id: &str, position: u32) -> Result<()> {
+    async fn remove_playlist_track_at(&self, playlist_id: &str, position: u32) -> Result<()> {
         let (endpoint, position_str) = remove_track_params(playlist_id, position);
         let body = self
             .client
@@ -649,19 +706,6 @@ impl PlaylistsApiService {
 /// [`DraftMarker::parse`]: crate::types::playlist::DraftMarker::parse
 fn filter_draft_rows(playlists: Vec<Playlist>) -> Vec<Playlist> {
     playlists.into_iter().filter(|p| !p.is_draft()).collect()
-}
-
-/// Project the non-smart playlists to `(id, name)` pairs — the ONE shared
-/// source for every add-target picker (the D4 gating rule: the server
-/// rejects track mutations on smart playlists with error 50/403, so no
-/// picker may offer one). All four add-target fetch sites route through
-/// this helper so the filter cannot drift per-site.
-pub fn non_smart_name_pairs(playlists: &[Playlist]) -> Vec<(String, String)> {
-    playlists
-        .iter()
-        .filter(|p| !p.is_smart())
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .collect()
 }
 
 /// The quick-add-site variant: `(id, name, is_smart)` triples over the FULL
@@ -1497,26 +1541,6 @@ mod tests {
         assert_eq!(ids, vec!["p1", "p3", "p4"]);
     }
 
-    /// The ONE shared add-target projection: smart rows excluded, order
-    /// preserved. All four add-target fetch sites call this helper, so the
-    /// batch Add-to-Playlist dialog cannot re-admit smart rows without
-    /// failing this test.
-    #[test]
-    fn non_smart_name_pairs_filters_smart_rows() {
-        let rows = vec![
-            fixture_playlist("p1", "Road Trip", "", false),
-            fixture_playlist("sp1", "Never Played", "", true),
-            fixture_playlist("p2", "Evening", "", false),
-        ];
-        assert_eq!(
-            non_smart_name_pairs(&rows),
-            vec![
-                ("p1".to_owned(), "Road Trip".to_owned()),
-                ("p2".to_owned(), "Evening".to_owned()),
-            ]
-        );
-    }
-
     /// The quick-add variant keeps smart rows visible (flagged): Quick
     /// Add must SEE a smart default to refuse it with the right toast.
     #[test]
@@ -1859,6 +1883,61 @@ mod tests {
             let sent = server.requests();
             assert!(sent[0].is("DELETE", "/api/playlist/pl1/tracks"));
             assert_eq!(sent[0].param("id").as_deref(), Some("3"));
+        }
+    }
+
+    /// A song whose file is missing is left out of the list on show, but the
+    /// server still counts it: the second song shown can be stored third.
+    #[tokio::test]
+    async fn a_song_is_removed_by_the_position_the_server_stores() {
+        let server = ScriptedServer::start(|request| {
+            let body = if request.method == "GET" {
+                json!([{ "id": "3", "mediaFileId": "c", "title": "C" }])
+            } else {
+                json!({ "id": "3" })
+            };
+            (200, body.to_string())
+        })
+        .await;
+        let removed = service_at(&server.base_url)
+            .remove_shown_playlist_song("pl1", "c", 2)
+            .await
+            .expect("removed");
+        assert!(removed);
+
+        let sent = server.requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].is("GET", "/api/playlist/pl1/tracks"));
+        for (key, value) in [
+            ("_start", "1"),
+            ("_end", "2"),
+            ("_sort", "id"),
+            ("_order", "ASC"),
+            ("missing", "false"),
+        ] {
+            assert_eq!(sent[0].param(key).as_deref(), Some(value), "{key}");
+        }
+        assert!(sent[1].is("DELETE", "/api/playlist/pl1/tracks"));
+        assert_eq!(sent[1].param("id").as_deref(), Some("3"));
+    }
+
+    /// Another song in that place, or none: the playlist changed since it
+    /// was shown, so nothing is removed.
+    #[tokio::test]
+    async fn a_song_that_moved_is_not_removed() {
+        for rows in [
+            json!([{ "id": "2", "mediaFileId": "b", "title": "B" }]),
+            json!([]),
+        ] {
+            let body = rows.to_string();
+            let server = ScriptedServer::start(move |_| (200, body.clone())).await;
+            let removed = service_at(&server.base_url)
+                .remove_shown_playlist_song("pl1", "c", 2)
+                .await
+                .expect("an answer");
+            assert!(!removed, "{rows}");
+            let sent = server.requests();
+            assert!(sent.iter().all(|r| r.method == "GET"), "{sent:?}");
         }
     }
 

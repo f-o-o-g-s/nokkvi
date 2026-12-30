@@ -1,10 +1,22 @@
 //! Progressive queue append handler — chains paginated song fetches into the queue.
 
+use std::time::Duration;
+
+use anyhow::Context as _;
 use iced::Task;
 use nokkvi_data::types::library_query::LibraryQuery;
 use tracing::debug;
 
-use crate::{Nokkvi, app_message::Message};
+use crate::{
+    Nokkvi,
+    app_message::Message,
+    update::components::{error_toast_then, session_expired_message},
+};
+
+/// How long one page may take. A server that takes the request and never
+/// answers otherwise left the queue "still loading" for good, which keeps it
+/// from being saved.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Nokkvi {
     /// Chain-load songs page by page into the queue.
@@ -47,23 +59,22 @@ impl Nokkvi {
         let filter_c = filter.clone();
         let page_size = self.settings.library_page_size.to_usize();
         let chain_generation = self.library.progressive_queue_generation.clone();
+        let failed_generation = chain_generation.clone();
         let fetch_task = self.shell_task(
             move |shell| async move {
                 let library_ids = shell.active_library_ids_vec();
-                let songs = shell
-                    .songs()
-                    .load_raw_songs_page_with_libraries(
-                        &LibraryQuery {
-                            sort_mode: &sort_m,
-                            sort_order: &sort_o,
-                            search_query: search_q.as_deref(),
-                            filter: filter_c.as_ref(),
-                            library_ids: &library_ids,
-                        },
-                        offset,
-                        page_size,
-                    )
-                    .await?;
+                let query = LibraryQuery {
+                    sort_mode: &sort_m,
+                    sort_order: &sort_o,
+                    search_query: search_q.as_deref(),
+                    filter: filter_c.as_ref(),
+                    library_ids: &library_ids,
+                };
+                let songs = shell.songs();
+                let page = songs.load_raw_songs_page_with_libraries(&query, offset, page_size);
+                let songs = tokio::time::timeout(PAGE_TIMEOUT, page)
+                    .await
+                    .context("the server did not answer in time")??;
                 // A queue replacement during the fetch bumped the shared
                 // generation: this page belongs to the replaced queue.
                 if !chain_generation.is_current(generation) {
@@ -106,9 +117,20 @@ impl Nokkvi {
                     }
                 }
                 Err(e) => {
-                    tracing::error!(" Progressive queue failed: {}", e);
+                    tracing::error!(" Progressive queue failed: {e:#}");
+                    if let Some(expired) = session_expired_message(&e) {
+                        return expired;
+                    }
                     // Clear target and refresh what we have
-                    Message::ProgressiveQueueDone { generation }
+                    let done = Message::ProgressiveQueueDone { generation };
+                    if !failed_generation.is_current(generation) {
+                        return done;
+                    }
+                    // Said, because the queue looks whole from here on.
+                    error_toast_then(
+                        format!("Only {offset} of {total_count} songs came into the queue: {e:#}"),
+                        done,
+                    )
                 }
             },
         );

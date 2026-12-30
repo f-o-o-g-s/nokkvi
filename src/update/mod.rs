@@ -474,6 +474,9 @@ impl Nokkvi {
             Message::LoadPlaylists => self.handle_load_playlists(),
             Message::LoadRadioStations => self.handle_load_radio_stations(),
             Message::NspImportPicked(result) => self.handle_nsp_import_picked(result),
+            Message::NspImportListed { payload, playlists } => {
+                self.handle_nsp_import_listed(*payload, &playlists)
+            }
             Message::PlaylistMutated(mutation) => {
                 // When creating/overwriting a playlist from the queue, set the
                 // playlist context header so the queue shows the same header bar
@@ -592,15 +595,8 @@ impl Nokkvi {
                         }
                     }
                 }
-                // Dialog rows = the filtered projection of the triples (smart
-                // rows are never offered as add targets).
-                let pairs: Vec<(String, String)> = playlists
-                    .iter()
-                    .filter(|(_, _, is_smart)| !is_smart)
-                    .map(|(id, name, _)| (id.clone(), name.clone()))
-                    .collect();
                 self.text_input_dialog
-                    .open_add_to_playlist(&pairs, song_ids);
+                    .open_add_to_playlist(&playlists, song_ids);
                 Task::none()
             }
 

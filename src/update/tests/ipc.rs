@@ -1549,6 +1549,29 @@ fn app_with_queue_sync_capability() -> crate::Nokkvi {
     app
 }
 
+/// A push replaces the server's copy of the queue, so it waits for the
+/// whole one, from the CLI as from the button.
+#[test]
+fn a_queue_still_loading_is_not_pushed() {
+    let mut app = app_with_queue_sync_capability();
+    app.library
+        .queue_songs
+        .push(crate::test_helpers::make_queue_song(
+            "s1", "Song", "Artist", "Album",
+        ));
+    app.library.start_progressive_queue_load(500);
+
+    let (incoming, rx) = make_incoming("queue-push");
+    let _ = app.update(Message::Ipc(Box::new(incoming)));
+    let resp = rx.blocking_recv().expect("responder must fire");
+    let err = resp.error.expect("refused");
+    assert_eq!(err.code, "unavailable");
+
+    let _ = app.update(Message::Queue(crate::views::QueueMessage::PushQueue));
+    let toast = app.toast.toasts.back().expect("said");
+    assert!(toast.message.contains("still loading"), "{}", toast.message);
+}
+
 /// An empty queue push is refused — an empty save would CLEAR the server's
 /// stored queue (owner default: block).
 #[test]

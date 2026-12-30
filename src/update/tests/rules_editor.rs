@@ -1291,7 +1291,7 @@ async fn only_a_deleted_library_warns_not_a_switched_off_one() {
         song_count: None,
     };
     shell.apply_library_refresh(vec![library(1), library(9)]);
-    shell.toggle_library(1);
+    shell.toggle_library(9);
     assert_eq!(shell.active_library_ids_vec(), [1], "9 is switched off");
 
     let mut row = smart_row("sp1", "Unrated", "user-9");
@@ -1342,23 +1342,92 @@ fn nsp_payload(name: &str) -> crate::update::nsp_import::NspPickResult {
     ))
 }
 
-/// Unclaimed name: no dialog opens, and the playlist is created as the file
-/// has it.
-#[test]
-fn nsp_import_no_collision_skips_dialog() {
+/// The parsed file `name`, with every playlist the server has.
+fn nsp_listed(
+    name: &str,
+    playlists: Vec<nokkvi_data::backend::playlists::PlaylistUIViewData>,
+) -> Message {
+    let crate::update::nsp_import::NspPickResult::Parsed(payload) = nsp_payload(name) else {
+        panic!("a parsed file");
+    };
+    Message::NspImportListed { payload, playlists }
+}
+
+/// A session on a server that holds one smart playlist, "Loved".
+fn session_with_loved(caps: CapsState) -> crate::test_session::Session {
     let mut session = crate::test_session::Session::answering(|request| {
-        request
-            .is("POST", "/api/playlist")
-            .then(|| r#"{"id":"new"}"#.to_owned())
+        if request.is("GET", "/api/playlist") {
+            Some(
+                serde_json::json!([{
+                    "id": "sp1", "name": "Loved", "ownerId": "user-9",
+                    "rules": { "all": [ { "is": { "loved": true } } ] }
+                }])
+                .to_string(),
+            )
+        } else if request.is("POST", "/api/playlist") {
+            Some(r#"{"id":"new"}"#.to_owned())
+        } else {
+            None
+        }
     });
-    session.app.rules_editor.caps_state = capable_app().rules_editor.caps_state;
+    session.app.rules_editor.caps_state = caps;
+    session.app.session_user_id = "user-9".into();
+    session
+}
+
+/// The name check asks the server: a search on the Playlists view hides the
+/// playlist of that name, and the import made a second one without a word.
+#[test]
+fn nsp_import_finds_a_name_the_playlists_search_hides() {
+    let mut session = session_with_loved(capable_app().rules_editor.caps_state);
     session
         .app
         .library
         .playlists
-        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
+        .append_page(vec![smart_row("sp2", "Road Trip", "user-9")], 1);
+    session.app.playlists_page.common.search_query = "road".into();
 
-    session.send(Message::NspImportPicked(nsp_payload("Fresh Name")));
+    let sent = session.send(Message::NspImportPicked(nsp_payload("Loved")));
+    let listed = sent
+        .into_iter()
+        .find(|m| matches!(m, Message::NspImportListed { .. }))
+        .expect("the whole list, for the check");
+    session.send(listed);
+
+    assert!(session.app.text_input_dialog.visible, "asks first");
+    let requests = session.server.requests();
+    assert!(requests.iter().all(|r| r.method != "POST"), "{requests:#?}");
+}
+
+/// No list, no check: nothing is made, and the failure is said.
+#[test]
+fn nsp_import_without_the_list_creates_nothing() {
+    let mut session = crate::test_session::Session::answering(|request| {
+        request
+            .is("GET", "/api/playlist")
+            .then(|| "not a list".to_owned())
+    });
+    session.app.rules_editor.caps_state = capable_app().rules_editor.caps_state;
+    session.follow(Message::NspImportPicked(nsp_payload("Loved")));
+
+    assert!(!session.app.text_input_dialog.visible);
+    let requests = session.server.requests();
+    assert!(requests.iter().all(|r| r.method != "POST"), "{requests:#?}");
+    let toast = session
+        .app
+        .toast
+        .toasts
+        .back()
+        .expect("the failure is said");
+    assert_eq!(toast.level, ToastLevel::Error);
+}
+
+/// Unclaimed name: no dialog opens, and the playlist is created as the file
+/// has it.
+#[test]
+fn nsp_import_no_collision_skips_dialog() {
+    let mut session = session_with_loved(capable_app().rules_editor.caps_state);
+    session.follow(Message::NspImportPicked(nsp_payload("Fresh Name")));
 
     assert!(
         !session.app.text_input_dialog.visible,
@@ -1381,10 +1450,10 @@ fn nsp_import_no_collision_skips_dialog() {
 #[test]
 fn nsp_import_owned_smart_collision_opens_three_way() {
     let mut app = capable_app();
-    app.library
-        .playlists
-        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(nsp_listed(
+        "Loved",
+        vec![smart_row("sp1", "Loved", "user-9")],
+    ));
     assert!(app.text_input_dialog.visible);
     assert_eq!(app.text_input_dialog.value, "Loved");
     assert!(!app.text_input_dialog.public, "seeded from the file");
@@ -1427,10 +1496,10 @@ fn nsp_import_create_new_without_a_name_keeps_both_buttons() {
     };
 
     let mut app = capable_app();
-    app.library
-        .playlists
-        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(nsp_listed(
+        "Loved",
+        vec![smart_row("sp1", "Loved", "user-9")],
+    ));
     let _ = app.update(Message::TextInputDialog(D::ValueChanged(" ".into())));
     let _ = app.update(Message::TextInputDialog(D::SubmitExtra));
 
@@ -1456,8 +1525,7 @@ fn nsp_import_detach_sync_gated_on_caps() {
     let mut row = smart_row("sp1", "Loved", "user-9");
     row.is_file_backed = true;
     row.sync = true;
-    app.library.playlists.append_page(vec![row.clone()], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(nsp_listed("Loved", vec![row.clone()]));
     assert!(matches!(
         app.text_input_dialog.action,
         Some(
@@ -1479,8 +1547,7 @@ fn nsp_import_detach_sync_gated_on_caps() {
     // states the scan re-sync instead.
     let mut app61 = capable_app();
     app61.rules_editor.caps_state = CapsState::Fetched(ServerCaps::from_version_str("0.61.0"));
-    app61.library.playlists.append_page(vec![row], 1);
-    let _ = app61.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app61.update(nsp_listed("Loved", vec![row]));
     assert!(matches!(
         app61.text_input_dialog.action,
         Some(
@@ -1504,10 +1571,10 @@ fn nsp_import_detach_sync_gated_on_caps() {
 #[test]
 fn nsp_import_unowned_collision_creates_only() {
     let mut app = capable_app();
-    app.library
-        .playlists
-        .append_page(vec![smart_row("sp9", "Loved", "someone-else")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(nsp_listed(
+        "Loved",
+        vec![smart_row("sp9", "Loved", "someone-else")],
+    ));
     assert!(app.text_input_dialog.visible);
     assert!(matches!(
         app.text_input_dialog.action,
@@ -1534,8 +1601,7 @@ fn nsp_import_owned_regular_collision_creates_only() {
     let mut row = smart_row("p1", "Loved", "user-9");
     row.is_smart = false;
     row.rules = None;
-    app.library.playlists.append_page(vec![row], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload("Loved")));
+    let _ = app.update(nsp_listed("Loved", vec![row]));
     assert!(matches!(
         app.text_input_dialog.action,
         Some(crate::widgets::text_input_dialog::TextInputDialogAction::ImportNspCreate { .. })
@@ -1571,9 +1637,6 @@ fn nsp_payload_with_delay(
 fn nsp_import_refuses_an_invalid_refresh_delay() {
     for delay in [serde_json::json!("soon"), serde_json::json!(90)] {
         let mut app = capable_app_064();
-        app.library
-            .playlists
-            .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
         let _ = app.update(Message::NspImportPicked(nsp_payload_with_delay(
             "Loved",
             delay.clone(),
@@ -1591,35 +1654,29 @@ fn nsp_import_refuses_an_invalid_refresh_delay() {
 /// A valid delay on 0.64 imports as before, with nothing to say.
 #[test]
 fn nsp_import_accepts_a_valid_refresh_delay() {
-    let mut app = capable_app_064();
-    app.library
-        .playlists
-        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload_with_delay(
+    let mut session = session_with_loved(capable_app_064().rules_editor.caps_state);
+    session.follow(Message::NspImportPicked(nsp_payload_with_delay(
         "Loved",
         serde_json::json!("12h"),
     )));
     assert!(
-        app.text_input_dialog.visible,
+        session.app.text_input_dialog.visible,
         "routes to the collision dialog"
     );
-    assert!(app.toast.toasts.is_empty());
+    assert!(session.app.toast.toasts.is_empty());
 }
 
 /// A server older than 0.64 drops the delay, so the import goes ahead and
 /// says so, whatever the delay reads.
 #[test]
 fn nsp_import_warns_that_an_older_server_drops_the_delay() {
-    let mut app = capable_app();
-    app.library
-        .playlists
-        .append_page(vec![smart_row("sp1", "Loved", "user-9")], 1);
-    let _ = app.update(Message::NspImportPicked(nsp_payload_with_delay(
+    let mut session = session_with_loved(capable_app().rules_editor.caps_state);
+    session.follow(Message::NspImportPicked(nsp_payload_with_delay(
         "Loved",
         serde_json::json!("soon"),
     )));
-    assert!(app.text_input_dialog.visible, "still imports");
-    let toast = app.toast.toasts.back().expect("warning toast");
+    assert!(session.app.text_input_dialog.visible, "still imports");
+    let toast = session.app.toast.toasts.back().expect("warning toast");
     assert_eq!(toast.level, ToastLevel::Warning);
     assert!(toast.message.contains("0.64"), "{}", toast.message);
 }

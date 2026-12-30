@@ -226,11 +226,7 @@ impl Nokkvi {
         // `library.playlists` can be unpopulated) and tag discovery.
         let list_fetch = self.shell_task(
             |shell| async move {
-                let service = shell.playlists_api().await?;
-                let library_ids = shell.active_library_ids_vec();
-                let (playlists, _) = service
-                    .load_playlists_with_libraries("name", "ASC", None, &library_ids)
-                    .await?;
+                let playlists = shell.playlists_api().await?.load_all_playlists().await?;
                 Ok(playlists
                     .into_iter()
                     .map(|p| (p.id, p.name))

@@ -2284,6 +2284,14 @@ impl AppService {
         }
     }
 
+    /// The song ids in the queue, in its own order: what a save of the queue
+    /// writes. The Queue view's rows come after a reload, so while one is on
+    /// its way they can miss songs.
+    pub async fn queue_song_ids(&self) -> Vec<String> {
+        let qm = self.queue_service.queue_manager();
+        qm.lock().await.song_ids_snapshot()
+    }
+
     /// Append an instant mix for `seeds` to the queue, leaving out the songs
     /// the queue holds when the resolve starts (the ladder tops up past
     /// them). Only adds. Returns how many songs were added.
@@ -2291,11 +2299,7 @@ impl AppService {
         &self,
         seeds: Vec<crate::types::song::Song>,
     ) -> Result<usize> {
-        let queued: HashSet<String> = {
-            let qm = self.queue_service.queue_manager();
-            let ids = qm.lock().await.song_ids_snapshot();
-            ids.into_iter().collect()
-        };
+        let queued: HashSet<String> = self.queue_song_ids().await.into_iter().collect();
         let songs = self.resolve_seed_mix(seeds, &queued).await?;
         self.dispatch_counted(
             SongSource::Preloaded(songs),
@@ -2754,24 +2758,29 @@ impl AppService {
         self.all_libraries.read().len()
     }
 
-    /// Toggle the membership of a library ID in the active selection,
-    /// persisting the new set to redb. Returns the *next* membership
-    /// state (`true` == library is now active, `false` == removed).
+    /// Switch a library on or off, persisting the new set to redb. Returns
+    /// whether it is on now.
+    ///
+    /// The empty set is "every library", drawn as every box checked, so a
+    /// click there switches that one library off and leaves the others on.
+    /// Switching the last missing one back on is "every library" again, which
+    /// takes in one added to the server later.
     ///
     /// Persistence is a best-effort sync write — a failure is logged
     /// at `warn!` and the in-memory state still reflects the toggle so
     /// the UI doesn't appear to swallow the click. The next successful
     /// toggle will re-attempt persistence with the latest snapshot.
     pub fn toggle_library(&self, id: i32) -> bool {
+        let all: HashSet<i32> = self.all_libraries.read().iter().map(|l| l.id).collect();
         let (snapshot, now_active) = {
             let mut guard = self.active_library_ids.write();
-            let now_active = if guard.contains(&id) {
-                guard.remove(&id);
-                false
-            } else {
+            if guard.is_empty() && all.len() > 1 && all.contains(&id) {
+                guard.extend(all.iter().copied().filter(|other| *other != id));
+            } else if !guard.remove(&id) {
                 guard.insert(id);
-                true
-            };
+                clear_when_all(&mut guard, &all);
+            }
+            let now_active = guard.contains(&id) || (guard.is_empty() && all.contains(&id));
             (guard.clone(), now_active)
         };
 
@@ -2797,8 +2806,9 @@ impl AppService {
     }
 
     /// Apply a refreshed library list to the in-memory caches, pruning
-    /// `active_library_ids` of any IDs no longer present and persisting
-    /// the pruned set when the delta is non-empty. Factored out of
+    /// `active_library_ids` of any IDs no longer present (what is left can
+    /// be every library, stored empty) and persisting the pruned set when
+    /// the delta is non-empty. Factored out of
     /// [`Self::refresh_libraries`] so the pruning logic can be exercised by
     /// unit tests that don't have a live server.
     pub fn apply_library_refresh(&self, libraries: Vec<Library>) {
@@ -2810,6 +2820,7 @@ impl AppService {
             let mut guard = self.active_library_ids.write();
             let before = guard.len();
             guard.retain(|id| valid_ids.contains(id));
+            clear_when_all(&mut guard, &valid_ids);
             let after = guard.len();
             if after < before {
                 Some(guard.clone())
@@ -2829,6 +2840,14 @@ impl AppService {
         }
 
         *self.all_libraries.write() = libraries;
+    }
+}
+
+/// Every one of several libraries picked is no filter, stored as the empty
+/// set: one added to the server later is on then, as its box says.
+fn clear_when_all(active: &mut HashSet<i32>, all: &HashSet<i32>) {
+    if all.len() > 1 && active == all {
+        active.clear();
     }
 }
 
@@ -3419,8 +3438,8 @@ mod tests {
                 app.toggle_library(id);
             }
 
-            // Refresh with a server list that only contains IDs 1, 2 —
-            // ID 3 (the "deleted" library) must be pruned.
+            // Refresh with a server list without ID 3 —
+            // the "deleted" library must be pruned.
             app.apply_library_refresh(vec![
                 Library {
                     id: 1,
@@ -3430,6 +3449,12 @@ mod tests {
                 Library {
                     id: 2,
                     name: "Audiobooks".to_string(),
+                    song_count: None,
+                },
+                // Off, so what is left is not every library.
+                Library {
+                    id: 4,
+                    name: "Podcasts".to_string(),
                     song_count: None,
                 },
             ]);
@@ -3442,7 +3467,7 @@ mod tests {
                 "ID 3 (no longer in server list) must be pruned"
             );
             assert_eq!(active.len(), 2);
-            assert_eq!(app.all_libraries().len(), 2);
+            assert_eq!(app.all_libraries().len(), 3);
             drop(app);
         }
 
@@ -3462,6 +3487,26 @@ mod tests {
             assert_eq!(restored.len(), 2);
             drop(app);
         }
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// The library that was off is deleted: the ones left are all there are,
+    /// so there is no filter, and one added later is on.
+    #[tokio::test]
+    async fn deleting_the_library_that_is_off_leaves_no_filter() {
+        let (app, db_path) = test_app().await;
+        let library = |id: i32| Library {
+            id,
+            name: format!("Library {id}"),
+            song_count: None,
+        };
+        app.apply_library_refresh(vec![library(1), library(2), library(9)]);
+        assert!(!app.toggle_library(9));
+        assert_eq!(app.active_library_ids_vec(), [1, 2]);
+
+        app.apply_library_refresh(vec![library(1), library(2)]);
+        assert!(app.active_library_ids().is_empty());
 
         let _ = std::fs::remove_file(&db_path);
     }

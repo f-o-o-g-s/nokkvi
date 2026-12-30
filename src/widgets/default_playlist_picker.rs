@@ -57,6 +57,9 @@ impl PickerEntry {
 #[derive(Debug, Clone)]
 pub struct DefaultPlaylistPickerState {
     pub(crate) list: PickerList<PickerEntry>,
+    /// The playlists are still on their way, so "Clear default" stands alone:
+    /// Enter does nothing, or a name typed ahead would clear the default.
+    pub(crate) awaits_list: bool,
 }
 
 impl DefaultPlaylistPickerState {
@@ -76,6 +79,7 @@ impl DefaultPlaylistPickerState {
         }
         Self {
             list: PickerList::new(all_entries),
+            awaits_list: false,
         }
     }
 
@@ -95,8 +99,11 @@ impl DefaultPlaylistPickerState {
 /// Picker messages — opened from a chip click, closed on Escape/select.
 #[derive(Debug, Clone)]
 pub enum DefaultPlaylistPickerMessage {
-    /// Open the picker. The dispatcher reads the playlists list from app state.
+    /// Open the picker. The dispatcher reads the playlists list from app
+    /// state, or asks the server while the Playlists view is searched.
     Open,
+    /// Every playlist on the server, for a picker opened over a search.
+    Listed(Vec<PlaylistUIViewData>),
     /// Close the picker without selecting (Escape, backdrop click, X).
     Close,
     /// Search input changed.

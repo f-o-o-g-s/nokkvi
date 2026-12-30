@@ -200,6 +200,42 @@ async fn toggle_library_adds_id_when_absent() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+/// Nothing picked is every library on, and the picker draws every box
+/// checked: a click there takes that one off. It left only that one on.
+#[tokio::test]
+async fn unchecking_a_library_from_all_leaves_the_others_on() {
+    let (mut app, db_path) = test_app_with_shell().await;
+    let shell = app.app_service.as_ref().expect("shell").clone();
+    let library = |id: i32| nokkvi_data::types::library::Library {
+        id,
+        name: format!("Library {id}"),
+        song_count: None,
+    };
+    shell.apply_library_refresh(vec![library(1), library(2), library(9)]);
+    let active = || {
+        let mut ids = shell.active_library_ids_vec();
+        ids.sort_unstable();
+        ids
+    };
+
+    let _ = app.handle_library_message(LibraryMessage::Toggle(9));
+    assert_eq!(active(), [1, 2], "9 off, the others on");
+    let _ = app.handle_library_message(LibraryMessage::Toggle(9));
+    assert!(
+        active().is_empty(),
+        "all on is no filter, so a library added later is in it"
+    );
+
+    // Down to one, and that one off: no filter again.
+    for id in [1, 2, 9] {
+        let _ = app.handle_library_message(LibraryMessage::Toggle(id));
+    }
+    assert!(active().is_empty());
+
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 /// `Toggle(id)` on a previously-present id must remove it from the active set.
 #[tokio::test]
 async fn toggle_library_removes_id_when_present() {
@@ -338,8 +374,13 @@ async fn loaded_prunes_deleted_library_ids() {
     }
     assert_eq!(shell.active_library_ids().len(), 3);
 
-    // Server reports only 1 and 2 — id 3 has been deleted.
-    let libs = vec![library(1, "Music"), library(2, "Audiobooks")];
+    // The server no longer has id 3. Id 4 is off, so what is left is still
+    // a filter.
+    let libs = vec![
+        library(1, "Music"),
+        library(2, "Audiobooks"),
+        library(4, "Podcasts"),
+    ];
     let _ = app.handle_library_message(LibraryMessage::Loaded(libs));
 
     let active = shell.active_library_ids();

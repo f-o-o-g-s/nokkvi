@@ -227,28 +227,21 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_save_queue_as_playlist(&mut self) -> Task<Message> {
-        debug!(" SaveQueueAsPlaylist (Ctrl+S) hotkey pressed");
+        debug!(" Saving the queue as a playlist: opening the dialog");
 
         if self.library.queue_songs.is_empty() {
             self.toast_warn("Queue is empty");
             return Task::none();
         }
 
-        // Fetch all playlists from server before opening the dialog. Smart
-        // rows are filtered by the shared helper — an overwrite target must
-        // be track-editable (the server rejects with error 50/403).
+        // The dialog lists every playlist on the server, not the Playlists
+        // view's rows: that list may be searched, or not loaded yet.
         self.shell_task(
             |shell| async move {
-                let service = shell.playlists_api().await?;
-                let library_ids = shell.active_library_ids_vec();
-                let (playlists, _) = service
-                    .load_playlists_with_libraries("name", "ASC", None, &library_ids)
-                    .await?;
-                Ok(nokkvi_data::services::api::playlists::non_smart_name_pairs(
-                    &playlists,
-                ))
+                let playlists = shell.playlists_api().await?.load_all_playlists().await?;
+                Ok(nokkvi_data::services::api::playlists::playlist_add_target_triples(&playlists))
             },
-            |result: Result<Vec<(String, String)>, anyhow::Error>| match result {
+            |result: Result<Vec<(String, String, bool)>, anyhow::Error>| match result {
                 Ok(playlists) => Message::PlaylistsFetchedForDialog(playlists),
                 Err(e) => crate::update::components::playlists_fetch_failed_message(
                     &e,

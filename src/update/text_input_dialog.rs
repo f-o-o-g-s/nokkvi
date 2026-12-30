@@ -32,14 +32,15 @@ impl Nokkvi {
                             | TextInputDialogAction::CreatePlaylistWithSongs(_)
                     )
                 ) {
+                    let dialog = &mut self.text_input_dialog;
                     let dup = nokkvi_data::services::api::playlists::duplicate_playlist_name(
-                        &self.text_input_dialog.value,
-                        self.library.playlists.iter().map(|p| p.name.as_str()),
+                        &dialog.value,
+                        dialog.taken_names.iter().map(String::as_str),
                     );
-                    self.text_input_dialog.note = dup.map(|i| {
+                    dialog.note = dup.map(|i| {
                         format!(
                             "A playlist named \"{}\" already exists",
-                            self.library.playlists[i].name
+                            dialog.taken_names[i]
                         )
                     });
                 }
@@ -147,6 +148,18 @@ impl Nokkvi {
         Task::none()
     }
 
+    /// A large list comes into the queue a page at a time. Saved before the
+    /// last one, a playlist would hold the first songs only, and an
+    /// overwritten one lose the rest, as the server's copy of the queue would:
+    /// says so, and the caller leaves it at that.
+    pub(super) fn queue_still_loading(&mut self) -> bool {
+        let loading = self.library.queue_loading_total().is_some();
+        if loading {
+            self.toast_warn("The queue is still loading — try again when it's done");
+        }
+        loading
+    }
+
     /// Handle text input dialog submission — dispatch based on the current action.
     fn handle_text_input_submit(&mut self) -> Task<Message> {
         // Every arm either closes the dialog or puts its action back: one left
@@ -185,12 +198,17 @@ impl Nokkvi {
                     self.toast_warn("Name cannot be empty");
                     return Task::none();
                 }
+                if self.queue_still_loading() {
+                    self.text_input_dialog.action =
+                        Some(TextInputDialogAction::CreatePlaylistFromQueue);
+                    return Task::none();
+                }
                 let public = self.text_input_dialog.public;
                 self.text_input_dialog.close();
-                let song_ids = self.queue_song_ids();
                 let name = value.clone();
                 self.shell_task(
                     move |shell| async move {
+                        let song_ids = shell.queue_song_ids().await;
                         let service = shell.playlists_api().await?;
                         let playlist_id = service
                             .create_playlist(&name, "", &song_ids, public)
@@ -215,6 +233,12 @@ impl Nokkvi {
                 )
             }
             Some(TextInputDialogAction::OverwritePlaylistFromQueue(playlist_id)) => {
+                if self.queue_still_loading() {
+                    self.text_input_dialog.action = Some(
+                        TextInputDialogAction::OverwritePlaylistFromQueue(playlist_id),
+                    );
+                    return Task::none();
+                }
                 // Get the playlist name for the toast
                 let playlist_name = self
                     .text_input_dialog
@@ -226,10 +250,10 @@ impl Nokkvi {
                     })
                     .unwrap_or_default();
                 self.text_input_dialog.close();
-                let song_ids = self.queue_song_ids();
                 let id_for_msg = playlist_id.clone();
                 self.shell_action_task(
                     move |shell| async move {
+                        let song_ids = shell.queue_song_ids().await;
                         let service = shell.playlists_api().await?;
                         service
                             .replace_playlist_tracks(&playlist_id, &song_ids)

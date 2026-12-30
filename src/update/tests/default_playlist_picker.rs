@@ -205,6 +205,40 @@ fn picker_repopulates_when_playlists_load_after_open() {
     }
 }
 
+/// Opened while the Playlists view is searched, the picker offers every
+/// playlist, and the search's own answers don't narrow it again.
+#[test]
+fn a_searched_playlists_view_does_not_narrow_the_picker() {
+    use crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage as M;
+
+    let mut session = crate::test_session::Session::answering(|request| {
+        request
+            .is("GET", "/api/playlist")
+            .then(|| r#"[{"id":"p1","name":"Workout"},{"id":"p2","name":"Chill"}]"#.to_owned())
+    });
+    seed_playlists(&mut session.app, vec![("p1", "Workout")]);
+    session.app.playlists_page.common.search_query = "work".to_owned();
+    session.app.settings.default_playlist_id = Some("p2".to_owned());
+    // Enter before the list is here: only "Clear default" stands there.
+    let _ = session.app.handle_default_playlist_picker(M::Open);
+    let _ = session
+        .app
+        .handle_default_playlist_picker(M::ActivateCenter);
+    assert_eq!(
+        session.app.settings.default_playlist_id.as_deref(),
+        Some("p2")
+    );
+    session.follow(crate::Message::DefaultPlaylistPicker(M::Open));
+    let offered = |session: &crate::test_session::Session| {
+        let picker = session.app.default_playlist_picker.as_ref();
+        picker.expect("open").list.all.len()
+    };
+    assert_eq!(offered(&session), 3, "Clear and both playlists");
+
+    session.app.refresh_default_playlist_picker_after_load();
+    assert_eq!(offered(&session), 3, "after the search's answer too");
+}
+
 #[test]
 fn queue_show_default_playlist_setting_default_is_off() {
     let app = test_app();
@@ -254,7 +288,7 @@ fn text_input_dialog_combo_round_trip_preserves_public_off() {
 
     let mut app = test_app();
     app.text_input_dialog
-        .open_save_playlist(&[("p1".into(), "Existing".into())]);
+        .open_save_playlist(&[("p1".into(), "Existing".into(), false)]);
 
     // User unchecks Public.
     let _ = app.update(Message::TextInputDialog(

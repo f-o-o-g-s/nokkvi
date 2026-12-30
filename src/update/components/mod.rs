@@ -91,8 +91,8 @@ pub(crate) fn songs_inserted_text(count: usize, at: usize) -> String {
 }
 
 /// An error toast, then `next`: a failed write that also has to undo its
-/// optimistic update.
-fn error_toast_then(text: String, next: Message) -> Message {
+/// optimistic update, or a load that ended short.
+pub(crate) fn error_toast_then(text: String, next: Message) -> Message {
     Message::Toast(crate::app_message::ToastMessage::PushThen(
         nokkvi_data::types::toast::Toast::new(text, nokkvi_data::types::toast::ToastLevel::Error),
         Box::new(next),
@@ -1119,11 +1119,7 @@ impl Nokkvi {
         self.shell_task(
             move |shell| async move {
                 let song_ids = resolve_fn(shell.clone()).await?;
-                let service = shell.playlists_api().await?;
-                let library_ids = shell.active_library_ids_vec();
-                let (playlists, _) = service
-                    .load_playlists_with_libraries("name", "ASC", None, &library_ids)
-                    .await?;
+                let playlists = shell.playlists_api().await?.load_all_playlists().await?;
                 // PRE-filter triples: Quick Add must see smart rows (flagged)
                 // to refuse a smart default playlist.
                 let triples =

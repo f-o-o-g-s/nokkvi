@@ -623,33 +623,17 @@ impl Nokkvi {
                 song_id,
                 position,
             } => {
-                // Defensively built (the silent-no-op class): (i) verify-read
-                // confirms the song at the 1-based position, narrowing the
-                // reorder TOCTOU window; (ii) single-id DELETE — a stale
-                // position 404s server-side instead of deleting silently;
-                // (iii) the echoed-id check inside remove_playlist_track_at
-                // treats a no-op 200 as failure; (iv) the settle handler
-                // refreshes unconditionally, bounding any residual race.
+                // `position` is the song's place in the list on show. The
+                // service turns it into the server's own, checks that the
+                // song is still there and that the server says it removed it;
+                // the settle handler refreshes either way.
                 let pid = playlist_id.clone();
                 return self.shell_task(
                     move |shell| async move {
                         let service = shell.playlists_api().await?;
-                        let (songs, _attrs) = service.load_playlist_songs(&playlist_id).await?;
-                        let at = songs.get(position.saturating_sub(1) as usize);
-                        if at.map(|s| s.id.as_str()) != Some(song_id.as_str()) {
-                            return Ok(false); // playlist changed under us
-                        }
-                        match service
-                            .remove_playlist_track_at(&playlist_id, position)
+                        service
+                            .remove_shown_playlist_song(&playlist_id, &song_id, position)
                             .await
-                        {
-                            Ok(()) => Ok(true),
-                            // A 404 is the stale-position lane (the server's
-                            // len(ids)==1 ErrNotFound branch), not a hard
-                            // failure — same "changed" recovery.
-                            Err(e) if format!("{e:#}").contains("status 404") => Ok(false),
-                            Err(e) => Err(e),
-                        }
                     },
                     move |result: Result<bool, anyhow::Error>| match result {
                         Ok(removed) => Message::Playlists(PlaylistsMessage::TrackRemovalSettled {

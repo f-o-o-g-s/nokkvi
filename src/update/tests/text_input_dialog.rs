@@ -170,8 +170,10 @@ fn a_name_typed_after_an_empty_enter_is_taken() {
 fn an_empty_enter_does_not_turn_an_add_into_an_overwrite() {
     let mut app = test_app();
     let songs = vec!["s1".to_string()];
-    app.text_input_dialog
-        .open_add_to_playlist(&[("pl1".to_string(), "Mix".to_string())], songs.clone());
+    app.text_input_dialog.open_add_to_playlist(
+        &[("pl1".to_string(), "Mix".to_string(), false)],
+        songs.clone(),
+    );
 
     send(&mut app, D::Submit);
     send(
@@ -286,7 +288,7 @@ async fn a_dialog_takes_the_keyboard_from_the_search_behind_it() {
         (row(PlaylistContextEntry::Rename), Some(DIALOG_INPUT_ID)),
         (add, Some(DIALOG_INPUT_ID)),
         (
-            Message::PlaylistsFetchedForDialog(vec![("pl1".to_owned(), "Diary".to_owned())]),
+            Message::PlaylistsFetchedForDialog(vec![("pl1".to_owned(), "Diary".to_owned(), false)]),
             Some(DIALOG_INPUT_ID),
         ),
         (station, Some(DIALOG_INPUT_ID)),
@@ -330,4 +332,104 @@ async fn a_dialog_takes_the_keyboard_from_the_search_behind_it() {
         let (holder, _) = keyboard_after(&app, Some(search), typed).await;
         assert_eq!(holder, Some(search.into()), "{name}");
     }
+}
+
+/// Both ways to save the queue send the songs that are in it, so while a
+/// large list still comes in they wait: an overwritten playlist kept the
+/// first page only.
+#[test]
+fn a_queue_still_loading_is_not_saved() {
+    for action in [
+        A::CreatePlaylistFromQueue,
+        A::OverwritePlaylistFromQueue("pl1".to_owned()),
+    ] {
+        let mut session = Session::start();
+        session.queue(3, 0);
+        session.app.text_input_dialog.open_save_playlist(&[(
+            "pl1".to_owned(),
+            "Mix".to_owned(),
+            false,
+        )]);
+        session.app.text_input_dialog.value = "Big".to_owned();
+        session.app.text_input_dialog.action = Some(action.clone());
+        session.app.library.start_progressive_queue_load(500);
+
+        let written = |session: &Session| {
+            let requests = session.server.requests();
+            let writes = requests
+                .iter()
+                .filter(|r| r.is("POST", "/api/playlist") || r.path == "/rest/createPlaylist");
+            writes.count()
+        };
+
+        session.send(Message::TextInputDialog(D::Submit));
+        assert_eq!(written(&session), 0, "{action:?}");
+        let dialog = &session.app.text_input_dialog;
+        assert!(dialog.visible, "{action:?}: still there to try again");
+        let kept = format!("{:?}", dialog.action);
+        assert_eq!(kept, format!("{:?}", Some(&action)));
+
+        session.app.library.queue_loading_target = None;
+        session.send(Message::TextInputDialog(D::Submit));
+        assert_eq!(written(&session), 1, "{action:?}");
+    }
+}
+
+/// The "already exists" note goes by the server's playlists, smart ones too,
+/// not by what the Playlists view has loaded.
+#[test]
+fn a_taken_name_is_noted_whatever_the_playlists_view_shows() {
+    let mut app = test_app();
+    app.library
+        .playlists
+        .append_page(vec![make_playlist("old", "Gone By Now")], 1);
+    app.text_input_dialog
+        .open_save_playlist(&[("sp1".to_owned(), "Unrated".to_owned(), true)]);
+    for (name, noted) in [("unrated ", true), ("Gone By Now", false)] {
+        send(&mut app, D::ValueChanged(name.to_owned()));
+        assert_eq!(app.text_input_dialog.note.is_some(), noted, "{name:?}");
+    }
+}
+
+/// The Queue's rows come after a reload. A save made before it lands writes
+/// the songs that are in the queue, not the rows.
+#[test]
+fn a_saved_queue_has_every_song_before_its_rows_are_reloaded() {
+    let mut session = Session::start();
+    session.queue(3, 0);
+    let _ = session.app.library.queue_songs.pop();
+    session.app.text_input_dialog.open_save_playlist(&[]);
+    session.app.text_input_dialog.action = Some(A::OverwritePlaylistFromQueue("pl1".to_owned()));
+    session.send(Message::TextInputDialog(D::Submit));
+
+    let requests = session.asked("createPlaylist");
+    let sent = requests[0].body.split('&');
+    let songs: Vec<&str> = sent.filter_map(|p| p.strip_prefix("songId=")).collect();
+    assert_eq!(songs, ["s0", "s1", "s2"]);
+}
+
+/// A page that fails ends the load short. It is said: from then on the queue
+/// looks whole, and can be saved.
+#[test]
+fn a_songs_load_that_fails_says_how_many_came() {
+    let mut session = Session::answering(|request| {
+        (request.path == "/api/song").then(|| "not a list".to_owned())
+    });
+    let generation = session.app.library.start_progressive_queue_load(500);
+    let last = session.follow(Message::ProgressiveQueueAppendPage {
+        sort_mode: "title".to_owned(),
+        sort_order: "ASC".to_owned(),
+        search_query: None,
+        filter: None,
+        offset: 100,
+        total_count: 500,
+        generation,
+    });
+    for message in last {
+        session.send(message);
+    }
+    assert_eq!(session.app.library.queue_loading_total(), None);
+    let toast = session.app.toast.toasts.back().expect("said");
+    assert_eq!(toast.level, ToastLevel::Error);
+    assert!(toast.message.contains("100 of 500"), "{}", toast.message);
 }

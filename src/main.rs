@@ -1214,7 +1214,9 @@ impl Nokkvi {
         )
     }
 
-    /// Collect song IDs from the current queue (for dirty detection, save, etc.)
+    /// The song ids of the Queue's rows. A save reads the queue itself
+    /// (`AppService::queue_song_ids`), since the rows lag behind it.
+    #[cfg(test)]
     pub fn queue_song_ids(&self) -> Vec<String> {
         self.library
             .queue_songs

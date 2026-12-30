@@ -6,6 +6,7 @@
 //! (`shell.settings().set_default_playlist`).
 
 use iced::Task;
+use nokkvi_data::backend::playlists::PlaylistUIViewData;
 use tracing::{debug, info};
 
 use crate::{
@@ -25,6 +26,10 @@ impl Nokkvi {
     ) -> Task<Message> {
         match msg {
             DefaultPlaylistPickerMessage::Open => self.open_default_playlist_picker(),
+            DefaultPlaylistPickerMessage::Listed(playlists) => {
+                self.refill_default_playlist_picker(&playlists);
+                Task::none()
+            }
             DefaultPlaylistPickerMessage::Close => {
                 self.default_playlist_picker = None;
                 Task::none()
@@ -56,7 +61,8 @@ impl Nokkvi {
             }
             DefaultPlaylistPickerMessage::ClickItem(index) => self.select_picker_index(index),
             DefaultPlaylistPickerMessage::ActivateCenter => {
-                let center_index = self.default_playlist_picker.as_ref().and_then(|s| {
+                let picker = self.default_playlist_picker.as_ref();
+                let center_index = picker.filter(|s| !s.awaits_list).and_then(|s| {
                     s.list
                         .slot_list
                         .get_effective_center_index(s.list.filtered.len())
@@ -71,10 +77,32 @@ impl Nokkvi {
     }
 
     fn open_default_playlist_picker(&mut self) -> Task<Message> {
+        let mut tasks = vec![crate::widgets::focus_text_input(PICKER_SEARCH_INPUT_ID)];
+
+        // Under a search the view's rows are only its matches: ask for all.
+        if self.playlists_are_searched() {
+            self.default_playlist_picker = Some(DefaultPlaylistPickerState {
+                awaits_list: true,
+                ..DefaultPlaylistPickerState::new(&[])
+            });
+            tasks.push(self.shell_task(
+                |shell| async move { shell.playlists_api().await?.load_all_playlists().await },
+                |result| match result {
+                    Ok(playlists) => {
+                        Message::DefaultPlaylistPicker(DefaultPlaylistPickerMessage::Listed(
+                            playlists.into_iter().map(Into::into).collect(),
+                        ))
+                    }
+                    Err(e) => super::components::playlists_fetch_failed_message(
+                        &e,
+                        "for the default-playlist picker",
+                    ),
+                },
+            ));
+            return Task::batch(tasks);
+        }
         self.default_playlist_picker =
             Some(DefaultPlaylistPickerState::new(&self.library.playlists));
-
-        let mut tasks = vec![crate::widgets::focus_text_input(PICKER_SEARCH_INPUT_ID)];
 
         // Playlists are loaded lazily on first navigation to the Playlists
         // view. If the user opens the picker from elsewhere (e.g. the queue
@@ -88,19 +116,31 @@ impl Nokkvi {
         Task::batch(tasks)
     }
 
-    /// Rebuild the picker's entry list from the current library playlists,
-    /// preserving the user's search query and scroll position.
-    ///
+    /// Whether the Playlists view's rows are only what its search matches.
+    fn playlists_are_searched(&self) -> bool {
+        !self.playlists_page.common.search_query.is_empty()
+    }
+
     /// Called from `handle_playlists_loaded` so a picker opened before the
-    /// library was loaded refreshes seamlessly when the data arrives.
+    /// library was loaded refreshes seamlessly when the data arrives. A
+    /// search's matches are not all of them, so those leave it alone.
     pub(crate) fn refresh_default_playlist_picker_after_load(&mut self) {
+        if !self.playlists_are_searched() {
+            let playlists = self.library.playlists.to_vec();
+            self.refill_default_playlist_picker(&playlists);
+        }
+    }
+
+    /// Rebuild the picker's entry list, preserving the user's search query
+    /// and scroll position.
+    fn refill_default_playlist_picker(&mut self, playlists: &[PlaylistUIViewData]) {
         let Some(picker) = self.default_playlist_picker.as_mut() else {
             return;
         };
         let saved_query = std::mem::take(&mut picker.list.search_query);
         let saved_offset = picker.list.slot_list.viewport_offset;
 
-        let mut rebuilt = DefaultPlaylistPickerState::new(&self.library.playlists);
+        let mut rebuilt = DefaultPlaylistPickerState::new(playlists);
         rebuilt.list.search_query = saved_query;
         rebuilt.refilter();
         let total = rebuilt.list.filtered.len();

@@ -16,8 +16,11 @@
 //! parse refuses the file, and an older server's drop of the key is a warning.
 
 use iced::Task;
-use nokkvi_data::types::smart_criteria::{
-    NSP_MAX_BYTES, Severity, SmartRules, parse_nsp_envelope, refresh_delay_diagnostic,
+use nokkvi_data::{
+    backend::playlists::PlaylistUIViewData,
+    types::smart_criteria::{
+        NSP_MAX_BYTES, Severity, SmartRules, parse_nsp_envelope, refresh_delay_diagnostic,
+    },
 };
 
 use crate::{Nokkvi, app_message::Message, widgets::text_input_dialog::TextInputDialogAction};
@@ -121,11 +124,9 @@ impl Nokkvi {
         Task::perform(pick_nsp_file(), Message::NspImportPicked)
     }
 
-    /// Route the parsed file: no name collision → direct create; collision
-    /// with an OWNED SMART row → three-way dialog (Update / Create new /
-    /// Cancel); any other collision (unowned, or an owned ordinary
-    /// playlist whose rules a PUT would silently convert) → create-only
-    /// dialog with a dimmed honesty note.
+    /// Check the parsed file, then ask for every playlist there is: the
+    /// Playlists view's rows are only what its search matches, or not here
+    /// yet, and a name missed there made a second playlist of that name.
     pub(crate) fn handle_nsp_import_picked(&mut self, result: NspPickResult) -> Task<Message> {
         let payload = match result {
             NspPickResult::Cancelled => return Task::none(),
@@ -153,15 +154,40 @@ impl Nokkvi {
             None => {}
         }
 
+        self.shell_task(
+            |shell| async move { shell.playlists_api().await?.load_all_playlists().await },
+            move |result| match result {
+                Ok(playlists) => Message::NspImportListed {
+                    payload,
+                    playlists: playlists.into_iter().map(Into::into).collect(),
+                },
+                Err(e) => crate::update::components::playlists_fetch_failed_message(
+                    &e,
+                    "for the import's name check",
+                ),
+            },
+        )
+    }
+
+    /// Route the checked file: no name collision → direct create; collision
+    /// with an OWNED SMART row → three-way dialog (Update / Create new /
+    /// Cancel); any other collision (unowned, or an owned ordinary
+    /// playlist whose rules a PUT would silently convert) → create-only
+    /// dialog with a dimmed honesty note.
+    pub(crate) fn handle_nsp_import_listed(
+        &mut self,
+        payload: NspImportPayload,
+        playlists: &[PlaylistUIViewData],
+    ) -> Task<Message> {
         let collision = nokkvi_data::services::api::playlists::duplicate_playlist_name(
             &payload.name,
-            self.library.playlists.iter().map(|p| p.name.as_str()),
+            playlists.iter().map(|p| p.name.as_str()),
         )
-        .map(|i| &self.library.playlists[i]);
+        .map(|i| &playlists[i]);
 
         let Some(row) = collision else {
             // Unclaimed name — create directly, no dialog.
-            return self.import_create_task(*payload);
+            return self.import_create_task(payload);
         };
 
         let owned =

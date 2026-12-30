@@ -147,6 +147,9 @@ pub struct TextInputDialogState {
     /// Optional dimmed note rendered under the input/message — honesty copy
     /// for file-backed playlists (resurrect-on-scan, rules re-sync).
     pub note: Option<String>,
+    /// The names of the playlists on the server, for the note that a new
+    /// one's name is taken.
+    pub taken_names: Vec<String>,
     /// Optional THIRD button `(label, action)` rendered between Cancel and
     /// the primary Submit — the .nsp-import collision dialog's "Create new"
     /// alternative. `SubmitExtra` swaps it in and submits.
@@ -175,6 +178,7 @@ impl Default for TextInputDialogState {
             secondary_placeholder: String::new(),
             secure: false,
             note: None,
+            taken_names: Vec::new(),
             extra_action: None,
             skip_duplicates: true,
         }
@@ -201,6 +205,7 @@ impl TextInputDialogState {
         self.secondary_placeholder.clear();
         self.secure = false;
         self.note = None;
+        self.taken_names.clear();
         self.extra_action = None;
         self.skip_duplicates = true;
     }
@@ -245,48 +250,53 @@ impl TextInputDialogState {
         self.action = Some(action);
     }
 
-    /// Open the "Save Queue as Playlist" dialog with existing playlist choices.
-    ///
-    /// `playlists` is a slice of `(id, name)` tuples for existing playlists.
-    pub fn open_save_playlist(&mut self, playlists: &[(String, String)]) {
-        self.reset_fields();
-        self.title = "Save Queue as Playlist".to_string();
-        self.placeholder = "Playlist name...".to_string();
-        self.action = Some(TextInputDialogAction::CreatePlaylistFromQueue);
-
-        // Build options: NewPlaylist first, then existing playlists (sorted by name)
-        let mut options = Vec::with_capacity(playlists.len() + 1);
-        options.push(PlaylistOption::NewPlaylist);
-        for (id, name) in playlists {
-            options.push(PlaylistOption::Existing {
-                id: id.clone(),
-                name: name.clone(),
-            });
-        }
-        self.playlist_combo_state = combo_box::State::new(options);
-        self.selected_playlist = Some(PlaylistOption::NewPlaylist);
-        self.save_playlist_mode = true;
+    /// Open the "Save Queue as Playlist" dialog. `playlists`: see
+    /// [`Self::open_playlist_choice`].
+    pub fn open_save_playlist(&mut self, playlists: &[(String, String, bool)]) {
+        self.open_playlist_choice(
+            "Save Queue as Playlist",
+            TextInputDialogAction::CreatePlaylistFromQueue,
+            playlists,
+        );
     }
 
-    /// Open the "Add to Playlist" dialog with existing playlist choices.
-    ///
-    /// `playlists` is a slice of `(id, name)` tuples for existing playlists.
-    /// `song_ids` are the pre-resolved song IDs to add.
-    pub fn open_add_to_playlist(&mut self, playlists: &[(String, String)], song_ids: Vec<String>) {
-        self.reset_fields();
-        self.title = "Add to Playlist".to_string();
-        self.placeholder = "Playlist name...".to_string();
-        self.action = Some(TextInputDialogAction::CreatePlaylistWithSongs(song_ids));
+    /// Open the "Add to Playlist" dialog for the pre-resolved `song_ids`.
+    /// `playlists`: see [`Self::open_playlist_choice`].
+    pub fn open_add_to_playlist(
+        &mut self,
+        playlists: &[(String, String, bool)],
+        song_ids: Vec<String>,
+    ) {
+        self.open_playlist_choice(
+            "Add to Playlist",
+            TextInputDialogAction::CreatePlaylistWithSongs(song_ids),
+            playlists,
+        );
+    }
 
-        // Build options: NewPlaylist first, then existing playlists (sorted by name)
-        let mut options = Vec::with_capacity(playlists.len() + 1);
-        options.push(PlaylistOption::NewPlaylist);
-        for (id, name) in playlists {
-            options.push(PlaylistOption::Existing {
+    /// A new playlist or one of those there are. `playlists` is every one on
+    /// the server as `(id, name, is_smart)`, by name: each name is taken
+    /// ([`Self::taken_names`]), but a smart playlist can't be picked, since
+    /// its songs are not the user's to set.
+    fn open_playlist_choice(
+        &mut self,
+        title: &str,
+        action: TextInputDialogAction,
+        playlists: &[(String, String, bool)],
+    ) {
+        self.reset_fields();
+        self.title = title.to_owned();
+        self.placeholder = "Playlist name...".to_string();
+        self.action = Some(action);
+        self.taken_names = playlists.iter().map(|(_, name, _)| name.clone()).collect();
+
+        let mut options = vec![PlaylistOption::NewPlaylist];
+        options.extend(playlists.iter().filter(|(_, _, is_smart)| !is_smart).map(
+            |(id, name, _)| PlaylistOption::Existing {
                 id: id.clone(),
                 name: name.clone(),
-            });
-        }
+            },
+        ));
         self.playlist_combo_state = combo_box::State::new(options);
         self.selected_playlist = Some(PlaylistOption::NewPlaylist);
         self.save_playlist_mode = true;
@@ -1107,6 +1117,32 @@ mod tests {
         assert_eq!(sent(A::WriteListenBrainzToken, "abc", false), "[Submit]");
         let cleared = r#"[ValueChanged("")]"#;
         assert_eq!(sent(A::WriteListenBrainzToken, " ", false), cleared);
+    }
+
+    /// The server rejects a change to a smart playlist's songs, so none is
+    /// offered; its name is taken all the same.
+    #[test]
+    fn a_smart_playlist_is_not_offered_but_its_name_is_taken() {
+        let playlists = [
+            ("p1".to_owned(), "Road Trip".to_owned(), false),
+            ("sp1".to_owned(), "Never Played".to_owned(), true),
+        ];
+        for state in [
+            opened(|s| s.open_save_playlist(&playlists)),
+            opened(|s| s.open_add_to_playlist(&playlists, vec!["s1".into()])),
+        ] {
+            assert_eq!(
+                state.playlist_combo_state.options(),
+                [
+                    PlaylistOption::NewPlaylist,
+                    PlaylistOption::Existing {
+                        id: "p1".into(),
+                        name: "Road Trip".into()
+                    }
+                ]
+            );
+            assert_eq!(state.taken_names, ["Road Trip", "Never Played"]);
+        }
     }
 
     /// Every input dialog: its label, and never the destructive red.

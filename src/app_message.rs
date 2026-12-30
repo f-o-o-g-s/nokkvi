@@ -2325,10 +2325,17 @@ pub enum Message {
     /// The header-dropdown .nsp import's pick+parse resolved — route into
     /// the collision dialog / direct create (M6).
     NspImportPicked(crate::update::nsp_import::NspPickResult),
+    /// Every playlist on the server, fetched for the picked file's name
+    /// check: the Playlists view may hold only what its search matches.
+    NspImportListed {
+        payload: Box<crate::update::nsp_import::NspImportPayload>,
+        playlists: Vec<nokkvi_data::backend::playlists::PlaylistUIViewData>,
+    },
     /// Playlists fetched on-demand for Save Queue as Playlist dialog.
-    /// Producers pre-filter smart rows via `non_smart_name_pairs` — an
-    /// overwrite target must be track-editable (D4).
-    PlaylistsFetchedForDialog(Vec<(String, String)>), // (id, name) pairs
+    /// PRE-filter `(id, name, is_smart)` triples: every name is taken for the
+    /// "already exists" note, and only the ordinary playlists are offered,
+    /// since an overwrite target must be track-editable (D4).
+    PlaylistsFetchedForDialog(Vec<(String, String, bool)>),
     /// Playlists fetched for Add to Playlist dialog (PRE-filter
     /// `(id, name, is_smart)` triples + pre-resolved song_ids). With a
     /// `quick_add` the songs go to that playlist and no dialog opens. It must

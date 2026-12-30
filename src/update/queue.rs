@@ -939,34 +939,7 @@ impl Nokkvi {
             }
             QueueAction::Row(action) => return self.handle_row_action(action),
             QueueAction::SaveAsPlaylist => {
-                if self.library.queue_songs.is_empty() {
-                    self.toast_warn("Queue is empty");
-                } else {
-                    // Fetch all playlists from server before opening the dialog.
-                    // library.playlists may not be populated if the user hasn't
-                    // visited the Playlists view yet.
-                    return self.shell_task(
-                        |shell| async move {
-                            let service = shell.playlists_api().await?;
-                            let library_ids = shell.active_library_ids_vec();
-                            let (playlists, _) = service
-                                .load_playlists_with_libraries("name", "ASC", None, &library_ids)
-                                .await?;
-                            // Smart rows filtered by the shared helper — an
-                            // overwrite target must be track-editable (D4).
-                            Ok(nokkvi_data::services::api::playlists::non_smart_name_pairs(
-                                &playlists,
-                            ))
-                        },
-                        |result: Result<Vec<(String, String)>, anyhow::Error>| match result {
-                            Ok(playlists) => Message::PlaylistsFetchedForDialog(playlists),
-                            Err(e) => crate::update::components::playlists_fetch_failed_message(
-                                &e,
-                                "for the save dialog",
-                            ),
-                        },
-                    );
-                }
+                return self.handle_save_queue_as_playlist();
             }
             QueueAction::EditPlaylist => {
                 // Enter edit mode for the currently-playing playlist —
@@ -1129,6 +1102,9 @@ impl Nokkvi {
                 // carries its own structured-error guard.
                 if self.library.queue_songs.is_empty() {
                     self.toast_warn("Queue is empty — nothing to push");
+                    return Task::none();
+                }
+                if self.queue_still_loading() {
                     return Task::none();
                 }
                 return self.push_queue_task();

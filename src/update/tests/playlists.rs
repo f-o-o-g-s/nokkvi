@@ -592,13 +592,8 @@ fn playlist_child_entries_gate_remove_on_smart_parent() {
 #[test]
 fn create_dialog_warns_on_duplicate_name() {
     let mut app = test_app();
-    seed_playlists(&mut app, vec![("pl1", "Road Trip", false)]);
-    app.text_input_dialog.open(
-        "New Playlist",
-        "",
-        "Playlist name...",
-        crate::widgets::text_input_dialog::TextInputDialogAction::CreatePlaylistFromQueue,
-    );
+    app.text_input_dialog
+        .open_save_playlist(&[("pl1".to_owned(), "Road Trip".to_owned(), false)]);
 
     let _ = app.update(Message::TextInputDialog(
         crate::widgets::text_input_dialog::TextInputDialogMessage::ValueChanged(
@@ -962,7 +957,7 @@ fn the_picker_add_waits_behind_a_running_quick_add() {
         .expect("in flight");
 
     app.text_input_dialog.open_add_to_playlist(
-        &[("pl1".to_owned(), "Road Trip".to_owned())],
+        &[("pl1".to_owned(), "Road Trip".to_owned(), false)],
         vec!["song1".into()],
     );
     let _ = app.update(Message::TextInputDialog(
@@ -1098,24 +1093,42 @@ fn a_quick_add_landing_after_logout_starts_nothing() {
 
 /// Remove from Playlist takes out the song that was clicked. When the songs
 /// moved on the server since, another one stands at that place: nothing is
-/// removed.
+/// removed. A song whose file is missing isn't on show, but the server counts
+/// it: the third song shown is stored fourth, and the one before it went.
 #[test]
 fn remove_from_playlist_takes_no_other_song_than_the_one_clicked() {
-    use nokkvi_data::services::api::test_server::subsonic_ok;
-
     use crate::test_session::Session;
 
-    for (on_the_server, stands) in [(["s1", "s2", "s3"], true), (["s3", "s1", "s2"], false)] {
+    const GONE: &str = "gone";
+    for (stored, removes) in [
+        (vec!["s1", "s2", "s3"], Some("3")),
+        (vec!["s3", "s1", "s2"], None),
+        (vec![GONE, "s1", "s2", "s3"], Some("4")),
+        (vec!["s1", "s2"], None),
+    ] {
+        let rows = stored.clone();
         let mut session = Session::answering(move |request| {
-            if request.path == "/rest/getPlaylist" {
-                let songs = on_the_server
-                    .map(|id| format!(r#"{{"id":"{id}","title":"{id}","duration":100}}"#))
-                    .join(",");
-                let playlist = format!(r#""playlist":{{"id":"pl1","name":"P","entry":[{songs}]}}"#);
-                return Some(subsonic_ok(&playlist));
+            if request.is("GET", "/api/playlist/pl1/tracks") {
+                assert_eq!(request.param("missing").as_deref(), Some("false"));
+                let at = |key| request.param(key).and_then(|v| v.parse::<usize>().ok());
+                let (start, end) = (at("_start").unwrap(), at("_end").unwrap());
+                let shown: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, id)| **id != GONE)
+                    .skip(start)
+                    .take(end - start)
+                    .map(|(i, id)| {
+                        serde_json::json!({
+                            "id": (i + 1).to_string(), "mediaFileId": id, "title": id
+                        })
+                    })
+                    .collect();
+                return Some(serde_json::json!(shown).to_string());
             }
             // Navidrome echoes the position it removed.
-            (request.method == "DELETE").then(|| r#"{"id":"3"}"#.to_owned())
+            (request.method == "DELETE")
+                .then(|| serde_json::json!({ "id": request.param("id") }).to_string())
         });
         seed_expanded_playlist(&mut session.app, false);
 
@@ -1130,7 +1143,7 @@ fn remove_from_playlist_takes_no_other_song_than_the_one_clicked() {
             }) => Some(*removed),
             _ => None,
         });
-        assert_eq!(removed, Some(stands), "{on_the_server:?}: {sent:?}");
+        assert_eq!(removed, Some(removes.is_some()), "{stored:?}: {sent:?}");
         let deleted: Vec<_> = session
             .server
             .requests()
@@ -1138,8 +1151,10 @@ fn remove_from_playlist_takes_no_other_song_than_the_one_clicked() {
             .filter(|request| request.method == "DELETE")
             .map(|request| (request.path.clone(), request.param("id")))
             .collect();
-        let the_third = ("/api/playlist/pl1/tracks".to_owned(), Some("3".to_owned()));
-        let expected = if stands { vec![the_third] } else { Vec::new() };
-        assert_eq!(deleted, expected, "{on_the_server:?}");
+        let expected: Vec<_> = removes
+            .map(|at| ("/api/playlist/pl1/tracks".to_owned(), Some(at.to_owned())))
+            .into_iter()
+            .collect();
+        assert_eq!(deleted, expected, "{stored:?}");
     }
 }

@@ -878,6 +878,9 @@ panels (pane layouts)");
         if app.library.queue_songs.is_empty() {
             return Err(("empty_queue", "queue is empty — nothing to push".to_string()));
         }
+        if app.library.queue_loading_total().is_some() {
+            return Err(("unavailable", "the queue is still loading".to_string()));
+        }
         let tracks = app.library.queue_songs.len();
         let task = app.push_queue_task();
         Ok((task, json!({ "dispatched": "push", "tracks": tracks })))
