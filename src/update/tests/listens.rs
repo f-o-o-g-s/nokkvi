@@ -7,8 +7,9 @@ use nokkvi_data::{
     backend::listens::ListensRead,
     services::listenbrainz_history::{ListensError, ListensPage},
     types::{
-        day_picker::{DayPicker, DayPickerMessage, Month, MonthPlays},
+        day_picker::{DayPicker, DayPickerMessage, Month, MonthPlays, MonthState},
         history::{Day, HistorySource, ListenText, Play, PlayId, PlayTrack},
+        history_rows::HistoryRow,
         library_lists::LibraryList,
     },
     utils::noun::Noun,
@@ -20,10 +21,12 @@ use crate::{
     state::{HistoryLoad, ListensAim},
     test_helpers::{history_day, history_of, history_time, home_app},
     test_session::{Session, ready},
-    views::{HistoryAction, HistoryMessage, RowAction, history::listens_trouble},
+    views::{HistoryAction, HistoryMessage, history::listens_trouble},
     widgets::{
-        SlotListPageMessage, context_menu::LibraryContextEntry, month_menu::DayMenu,
-        view_header::ToolbarRoom,
+        SlotListPageMessage,
+        context_menu::LibraryContextEntry,
+        month_menu::DayMenu,
+        view_header::{Counted, ToolbarRoom},
     },
 };
 
@@ -254,7 +257,8 @@ fn listens_are_not_kept_as_the_servers_log() {
 #[test]
 fn the_list_reads_on_as_it_runs_out() {
     let mut app = showing();
-    let rows = app.history.rows.len();
+    // The day, and its plays.
+    let rows = 1 + app.history.plays.len();
     assert_eq!(app.history.listens.reading, None, "100 are enough up here");
     let search = |text: &str| slot(SlotListPageMessage::SearchQueryChanged(text.to_owned()));
     let _ = app.update(search("28.9"));
@@ -495,7 +499,7 @@ fn a_month_is_counted_once_for_every_calendar() {
     // Refresh has all of them counted anew.
     let mut app = showing();
     app.history.listens.months.ask(month);
-    (app.history.listens.months).take(month, Some(MonthPlays::default()));
+    (app.history.listens.months).take(month, MonthPlays::default());
     let _ = app.update(Message::LoadHistory);
     assert_eq!(app.history.listens.months.get(month), None);
 }
@@ -615,22 +619,299 @@ async fn a_view_that_could_not_load_shows_no_count() {
     assert_eq!(counts(&app), ["1 play", "1 play"]);
 }
 
-/// Far down the years a Refresh after a failed page tries that page again: the
-/// view stays where it is.
+fn jump(app: &mut Nokkvi, day: Day) {
+    let _ = app.update(Message::History(HistoryMessage::JumpToDay(day)));
+}
+
+/// Far down the years a Refresh reads the day on show again: the view stays on
+/// its rows and keeps all that was read, after a failed page too. The count says
+/// that it loads.
 #[test]
-fn a_refresh_after_a_failed_page_stays_there() {
+fn a_refresh_far_down_the_years_stays_there() {
+    for (as_list, fails) in [(false, false), (true, false), (true, true)] {
+        let mut app = showing();
+        (app.settings.library_lists).set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let day = history_day(10);
+        jump(&mut app, day);
+        let far = page(&app, ListensAim::Day(day), listens(10, 100), false);
+        let _ = app.update(far);
+        let newer = if fails {
+            answer(&app, ListensAim::Newer, Err(ListensError::ServerDown(502)))
+        } else {
+            page(&app, ListensAim::Newer, listens(11, 100), false)
+        };
+        let _ = app.update(newer);
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.listens.reading, None, "precondition: at rest");
+        let (held, top) = (app.history.plays.len(), first_row(&app));
+        let on = top.and_then(|row| title(&app, row + 1));
+
+        let _ = app.update(Message::LoadHistory);
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Again(day)));
+        let counted = |app: &Nokkvi| {
+            let data = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+            data.base.counted
+        };
+        assert_eq!(counted(&app), Counted::StillFilling);
+        let again = page(&app, ListensAim::Again(day), listens(10, 60), false);
+        let _ = app.update(again);
+        assert_eq!(app.history.plays.len(), held, "fails: {fails}");
+        assert_eq!(first_row(&app), top, "as a list: {as_list}");
+        assert_eq!(top.and_then(|row| title(&app, row + 1)), on);
+        assert_eq!(app.history.load, HistoryLoad::Ready);
+        assert_eq!(counted(&app), Counted::Whole);
+        assert_eq!(app.history.listens.trouble, None);
+    }
+}
+
+/// "Refresh to try again" after a jump that failed is that jump.
+#[test]
+fn a_refresh_repeats_a_jump_that_failed() {
     let mut app = showing();
     let day = history_day(10);
-    let _ = app.update(Message::History(HistoryMessage::JumpToDay(day)));
+    jump(&mut app, day);
+    let failed = answer(
+        &app,
+        ListensAim::Day(day),
+        Err(ListensError::ServerDown(502)),
+    );
+    let _ = app.update(failed);
+    assert_eq!(app.history.plays.len(), 100, "the rows stay");
+    let _ = app.update(Message::LoadHistory);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Day(day)));
     let far = page(&app, ListensAim::Day(day), listens(10, 100), false);
     let _ = app.update(far);
-    let failed = answer(&app, ListensAim::Newer, Err(ListensError::ServerDown(502)));
-    let _ = app.update(failed);
+    assert_eq!(title(&app, 1).as_deref(), Some("10.0"));
+    // It came: the next Refresh is an ordinary one.
     let _ = app.update(Message::NoOp);
-    assert_eq!(app.history.listens.reading, None, "it rests");
+    let newer = page(&app, ListensAim::Newer, Vec::new(), true);
+    let _ = app.update(newer);
     let _ = app.update(Message::LoadHistory);
-    assert_eq!(app.history.listens.reading, Some(ListensAim::Newer));
-    assert_eq!(app.history.load, HistoryLoad::Ready);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+}
+
+/// More new listens than a page holds, to a reader further down: the rows are
+/// others, and the view starts at their top.
+#[test]
+fn a_page_that_does_not_reach_the_others_starts_at_the_top() {
+    for as_list in [false, true] {
+        let mut app = picked();
+        (app.settings.library_lists).set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let first = page(&app, ListensAim::Newest, listens(20, 200), false);
+        let _ = app.update(first);
+        aim(&mut app, 90);
+        app.history.news_due = true;
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+        let news = page(&app, ListensAim::Newest, listens(28, 100), false);
+        let _ = app.update(news);
+        assert_eq!(app.history.plays.len(), 100);
+        let slots = &app.history_page.common.slot_list;
+        assert_eq!(slots.cursor(), 0, "as a list: {as_list}");
+        assert_eq!(app.history.listens.reading, None, "no walk down");
+    }
+}
+
+/// A day picked while songs are checked drops that check's answer, not all
+/// checks after it.
+#[test]
+fn a_jump_leaves_the_songs_to_be_checked() {
+    let mut app = picked();
+    let mut plays = listens(28, 100);
+    plays[0].track = PlayTrack::Library("s0".to_owned());
+    let first = page(&app, ListensAim::Newest, plays, false);
+    let _ = app.update(first);
+    let known = app.history.songs_to_check(0..5);
+    assert!(known.is_some(), "precondition: s0 is checked");
+    app.history.songs_due = false;
+    jump(&mut app, history_day(10));
+    assert!(!app.history.is_checking_songs());
+    assert!(app.history.songs_due);
+}
+
+/// The page under the reader's eyes comes before a look at what is new, one
+/// already on its way too; that look is taken after it.
+#[test]
+fn the_page_the_reader_waits_for_goes_first() {
+    for look_first in [true, false] {
+        let mut app = showing();
+        app.history.news_due = true;
+        if look_first {
+            let _ = app.update(Message::NoOp);
+            assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+        }
+        let late = page(&app, ListensAim::Newest, listens(27, 3), false);
+        aim(&mut app, 95);
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Older));
+        assert!(app.history.news_due, "look first: {look_first}");
+        if look_first {
+            let _ = app.update(late);
+            assert_eq!(app.history.plays.len(), 100, "nobody waits for it");
+        }
+        let older = page(&app, ListensAim::Older, listens(27, 200), false);
+        let _ = app.update(older);
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+        assert_eq!(app.history.plays.len(), 300);
+    }
+}
+
+/// A read that nobody waits for is given up, not left in the line for its turn:
+/// after a switch to the server's log, and for a day that was picked.
+#[test]
+fn a_read_nobody_waits_for_is_given_up() {
+    let mut session = showing_with_a_backend();
+    let read = |sent: &[Message]| {
+        let listens = sent.iter().filter(|message| {
+            let aim = match message {
+                Message::HistoryLoader(HistoryLoaderMessage::Listens { aim, .. }) => aim,
+                _ => return false,
+            };
+            *aim == ListensAim::Newest
+        });
+        listens.count()
+    };
+    let sent = session.run(|app| app.load_listens());
+    assert_eq!(read(&sent), 1, "precondition: it is read to its end");
+
+    for leave in [
+        pick(HistorySource::Server),
+        Message::History(HistoryMessage::JumpToDay(history_day(10))),
+    ] {
+        let mut session = showing_with_a_backend();
+        let what = format!("{leave:?}");
+        let sent = session.run(|app| {
+            let newest = app.load_listens();
+            let _ = app.update(leave);
+            newest
+        });
+        assert_eq!(read(&sent), 0, "{what}");
+    }
+}
+
+/// While older plays are to come the last line says so, or that they didn't. A
+/// cursor on it stays where it is as they come in, or the view would run on
+/// down the years by itself.
+#[tokio::test]
+async fn the_last_line_says_that_there_is_more() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let is_more = |app: &Nokkvi, row: usize| app.history.rows.get(row) == Some(&HistoryRow::More);
+    for as_list in [false, true] {
+        let mut app = showing();
+        (app.settings.library_lists).set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let last = app.history.rows.len() - 1;
+        assert!(is_more(&app, last), "a day, its 100 plays and the line");
+        assert_eq!(last, 101);
+        aim(&mut app, last);
+        let _ = app.update(Message::NoOp);
+        let says = |app: &Nokkvi| {
+            let data = app.build_history_view_data(true, Default::default());
+            let view = app.history_page.view(data, None);
+            crate::views::header_row::shown::texts(view, 1000.0, 800.0, &renderer)
+                .into_iter()
+                .map(|(text, _)| text)
+                .find(|text| text.starts_with("Loading") || text.starts_with("Couldn't"))
+        };
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Older));
+        assert_eq!(says(&app).as_deref(), Some("Loading..."), "{as_list}");
+        let failed = answer(&app, ListensAim::Older, Err(ListensError::ServerDown(502)));
+        let _ = app.update(failed);
+        let couldnt = "Couldn't load more. Refresh to try again.";
+        assert_eq!(says(&app).as_deref(), Some(couldnt), "{as_list}");
+
+        // Enter and an add do nothing there.
+        let toasts = said(&app).len();
+        for message in [
+            SlotListPageMessage::ActivateCenter(false),
+            SlotListPageMessage::AddCenterToQueue,
+        ] {
+            let _ = app.update(slot(message));
+        }
+        assert_eq!(said(&app).len(), toasts);
+
+        let older = page(&app, ListensAim::Older, listens(27, 200), false);
+        let _ = app.update(older);
+        assert_eq!(app.history_page.common.slot_list.cursor(), last);
+        assert!(!is_more(&app, last) && is_more(&app, app.history.rows.len() - 1));
+        assert_eq!(app.history.listens.reading, None, "no walk down");
+
+        let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged("28.9".into())));
+        assert!(!app.history.rows.contains(&HistoryRow::More), "a search");
+        let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged(String::new())));
+        let oldest = page(&app, ListensAim::Older, listens(26, 5), true);
+        let _ = app.update(oldest);
+        assert!(!app.history.rows.contains(&HistoryRow::More), "all is read");
+    }
+}
+
+/// A month that failed once is asked for again by itself, while the calendar
+/// goes on loading; the second failure is said. The next visit starts over.
+#[test]
+fn the_calendar_asks_twice_for_a_month() {
+    let mut session = showing_with_a_backend();
+    let month = Month::of(history_day(1));
+    let failed = || month_answer(Some(1), month, Err(ListensError::ServerDown(502)));
+    let state = |session: &Session| match &session.app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => days.picker.plays(),
+        other => panic!("no calendar: {other:?}"),
+    };
+    open_calendar(&mut session.app);
+    if let Some(OpenMenu::Days { days, .. }) = &mut session.app.open_menu {
+        let _ = days.picker.ask();
+    }
+    session.app.history.listens.months.ask(month);
+    assert_eq!(
+        calendar_work(&mut session, failed()),
+        [("rested", month)],
+        "it waits"
+    );
+    assert_eq!(state(&session), MonthState::Loading);
+    assert_eq!(
+        calendar_work(&mut session, rested(month)),
+        [("rested", month)],
+        "not yet"
+    );
+    assert_eq!(calendar_work(&mut session, failed()), []);
+    assert_eq!(state(&session), MonthState::Failed);
+    session.app.history.listens.months.ask(month);
+    assert_eq!(
+        calendar_work(&mut session, failed()),
+        [("rested", month)],
+        "the next visit"
+    );
+}
+
+/// Opened while the first page is on its way, the calendar then reaches over
+/// all the listens there are.
+#[test]
+fn a_calendar_opened_during_the_first_page_gets_its_days() {
+    let mut app = picked();
+    let opened = {
+        let toolbar = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+        let menu = crate::views::history::calendar(&toolbar);
+        (menu.on_open_change)(Some(iced::Rectangle::default()))
+    };
+    let run = |app: &mut Nokkvi, message: Message| {
+        let mut next = vec![message];
+        while let Some(message) = next.pop() {
+            next.extend(ready(app.update(message)));
+        }
+    };
+    run(&mut app, Message::History(opened));
+    let first = page(&app, ListensAim::Newest, listens(28, 100), false);
+    run(&mut app, first);
+    match &app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => {
+            assert_eq!(days.picker.cursor(), history_day(28), "the last day");
+            let mut picker = days.picker.clone();
+            let _ = picker.update(DayPickerMessage::Move(-60));
+            assert_eq!(picker.cursor(), history_day(1), "the first one");
+        }
+        other => panic!("no calendar: {other:?}"),
+    }
 }
 
 /// Each failure has words of its own, which name neither the user nor a song.
@@ -707,7 +988,7 @@ fn a_day_plays_what_the_library_has_of_it() {
         HistoryMessage::ContextMenuAction(0, LibraryContextEntry::AddToQueue),
         &app.history,
     );
-    let HistoryAction::Row(RowAction::AddToQueue(payload)) = action else {
+    let HistoryAction::Row(crate::views::RowAction::AddToQueue(payload)) = action else {
         panic!("{action:?}");
     };
     assert_eq!(payload.items.len(), 1, "{payload:?}");

@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use nokkvi_data::{
@@ -23,6 +23,25 @@ use nokkvi_data::{
 /// How near its end the rows on show come before more are read.
 const NEAR: usize = 60;
 
+/// How long nothing is asked again by itself after `failures` in a row, the last
+/// of them `error`: twice as long after each, five minutes at the most. `None`
+/// where another try would answer the same.
+fn rest_after(error: &ListensError, failures: u32) -> Option<Duration> {
+    const FIRST: Duration = Duration::from_secs(15);
+    const LONGEST: Duration = Duration::from_secs(300);
+    let doubled = 1 << failures.saturating_sub(1).min(8);
+    let rest = (FIRST * doubled).min(LONGEST);
+    match error {
+        ListensError::RateLimited { retry_in } => Some(rest.max(*retry_in)),
+        ListensError::Offline(_) | ListensError::ServerDown(_) | ListensError::Unreadable(_) => {
+            Some(rest)
+        }
+        ListensError::TokenRefused | ListensError::UnknownUser | ListensError::Refused { .. } => {
+            None
+        }
+    }
+}
+
 /// Which listens a read is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListensAim {
@@ -30,6 +49,8 @@ pub enum ListensAim {
     Newest,
     /// Those from the end of a day down, in the place of what is held.
     Day(Day),
+    /// The same for a day that is held, at a Refresh: in with the others.
+    Again(Day),
     /// On from the oldest held.
     Older,
     /// Up from the newest held.
@@ -43,6 +64,8 @@ pub struct MonthCounts {
     known: HashMap<Month, MonthPlays>,
     /// Asked for, with the answer still to come.
     on_their_way: HashSet<Month>,
+    /// Failed once, and when each is asked for again.
+    second_try: HashMap<Month, Instant>,
 }
 
 impl MonthCounts {
@@ -58,12 +81,28 @@ impl MonthCounts {
         self.on_their_way.insert(month);
     }
 
-    /// The answer for `month`; `None`: it failed. One asked for before a
-    /// [`Self::forget`] is not kept.
-    pub fn take(&mut self, month: Month, plays: Option<MonthPlays>) {
-        if let (true, Some(plays)) = (self.on_their_way.remove(&month), plays) {
+    /// The answer for `month`. One asked for before a [`Self::forget`] is not
+    /// kept.
+    pub fn take(&mut self, month: Month, plays: MonthPlays) {
+        self.second_try.remove(&month);
+        if self.on_their_way.remove(&month) {
             self.known.insert(month, plays);
         }
+    }
+
+    /// `month` couldn't be counted. Whether it is asked for once more by itself:
+    /// after a first failure, where another try can end better.
+    pub fn failed(&mut self, month: Month, error: &ListensError, now: Instant) -> bool {
+        self.on_their_way.remove(&month);
+        let first = self.second_try.remove(&month).is_none();
+        let rest = rest_after(error, 1).filter(|_| first);
+        self.second_try.extend(rest.map(|rest| (month, now + rest)));
+        rest.is_some()
+    }
+
+    /// Whether `month` waits for its second try.
+    pub fn rests(&self, month: Month, now: Instant) -> bool {
+        self.second_try.get(&month).is_some_and(|at| now < *at)
     }
 
     /// Have the months from `first` on counted anew, or every one.
@@ -71,6 +110,7 @@ impl MonthCounts {
         let stays = |month: &Month| first.is_some_and(|first| *month < first);
         self.known.retain(|month, _| stays(month));
         self.on_their_way.retain(stays);
+        self.second_try.retain(|month, _| stays(month));
     }
 }
 
@@ -85,17 +125,49 @@ pub struct Listens {
     /// When the oldest and the newest of all the user's listens were.
     whole: Option<(i64, i64)>,
     pub reading: Option<ListensAim>,
+    /// The read on its way, which ends with this: one that nobody waits for any
+    /// more would hold up the next, at one request a second.
+    task: Option<iced::task::Handle>,
     /// Why the last read failed, until one lands.
     pub trouble: Option<ListensError>,
     /// When a failed read may be tried again without being asked to; `None`
     /// where another try would answer the same.
     again_at: Option<Instant>,
+    /// Failures since a read last landed.
+    failures: u32,
+    /// The day of a jump that failed, for Refresh to try again.
+    failed_jump: Option<Day>,
     pub months: MonthCounts,
     /// Finds the library songs. Its ids are one server's.
     pub matcher: ListenMatcher,
 }
 
 impl Listens {
+    /// A read for `aim` is on its way, in the place of any other.
+    pub fn reads(&mut self, aim: ListensAim, task: iced::task::Handle) {
+        self.reading = Some(aim);
+        self.task = Some(task.abort_on_drop());
+    }
+
+    /// Nobody waits for the read on its way any more.
+    pub fn stop_reading(&mut self) {
+        self.reading = None;
+        self.task = None;
+    }
+
+    /// The user asks for another try: nothing rests. The day of a jump that
+    /// failed, which is to be tried again.
+    pub fn try_again(&mut self) -> Option<Day> {
+        self.trouble = None;
+        self.failures = 0;
+        self.failed_jump.take()
+    }
+
+    /// There is none older than those held.
+    pub fn reaches_oldest(&self) -> bool {
+        self.reached_oldest
+    }
+
     /// The newest listens are among those held.
     pub fn holds_newest(&self) -> bool {
         self.until.is_none()
@@ -130,10 +202,11 @@ impl Listens {
     }
 
     /// What to read on with when `shown` of `rows` rows are on screen or near
-    /// it.
+    /// it. A look at what is new gives way to it.
     pub fn wants(&self, shown: &Range<usize>, rows: usize, now: Instant) -> Option<ListensAim> {
         let waits = self.trouble.is_some() && self.again_at.is_none_or(|again| now < again);
-        if self.reading.is_some() || rows == 0 || waits {
+        let reads = self.reading.is_some_and(|aim| aim != ListensAim::Newest);
+        if reads || rows == 0 || waits {
             return None;
         }
         if !self.reached_oldest && shown.end + NEAR >= rows {
@@ -150,14 +223,17 @@ impl Listens {
     pub fn ask(&self, aim: ListensAim, plays: &[Play]) -> Option<ListensAsk> {
         Some(match aim {
             ListensAim::Newest => ListensAsk::Newest,
-            ListensAim::Day(day) => ListensAsk::Before(DaySpan::of(day)?.to),
+            ListensAim::Day(day) | ListensAim::Again(day) => {
+                ListensAsk::Before(DaySpan::of(day)?.to)
+            }
             ListensAim::Older => ListensAsk::Before(plays.last()?.at),
             ListensAim::Newer => ListensAsk::After(self.until? - 1),
         })
     }
 
-    /// Put the `page` read for `aim` to the plays `held`.
-    pub fn join(&mut self, aim: ListensAim, held: &mut Vec<Play>, page: ListensPage) {
+    /// Put the `page` read for `aim` to the plays `held`. Whether they are still
+    /// there; the page alone is held otherwise.
+    pub fn join(&mut self, aim: ListensAim, held: &mut Vec<Play>, page: ListensPage) -> bool {
         let newest = |whole: Option<(i64, i64)>| whole.map(|(_, newest)| newest);
         let was = newest(self.whole);
         self.whole = page.whole.or(self.whole);
@@ -165,25 +241,55 @@ impl Listens {
             // The new listens are in the month of the newest one before, or later.
             self.months.forget(day_of(was).map(Month::of));
         }
-        self.trouble = None;
+        self.try_again();
+        let newest = newest(self.whole);
+        // Where the stretch ends that has every listen of `day`.
+        let end_of = |day: Day| {
+            (DaySpan::of(day).map(|span| span.to))
+                .filter(|until| newest.is_none_or(|newest| newest >= *until))
+        };
         let end = page.reached_end;
         match aim {
             ListensAim::Newest if self.holds_newest() => {
                 let joined = splice_newest(held, page);
                 self.reached_oldest = end || (joined && self.reached_oldest);
+                return joined;
             }
             ListensAim::Newest => {
                 *held = page.plays;
                 self.until = None;
                 self.reached_oldest = end;
+                return false;
             }
             ListensAim::Day(day) => {
                 *held = page.plays;
-                let newest = self.whole.map(|(_, newest)| newest);
-                self.until = DaySpan::of(day)
-                    .map(|span| span.to)
-                    .filter(|until| newest.is_none_or(|newest| newest >= *until));
+                self.until = end_of(day);
                 self.reached_oldest = end;
+                return false;
+            }
+            ListensAim::Again(day) => {
+                let until = end_of(day);
+                let top = until.unwrap_or(i64::MAX);
+                let oldest = page.plays.last().map(|play| play.at);
+                let meets = oldest.is_some_and(|at| self.reaches(at + 1));
+                if held.is_empty() || !(end || meets) {
+                    *held = page.plays;
+                    self.until = until;
+                    self.reached_oldest = end;
+                    return false;
+                }
+                // Those of the page's oldest second can go on below it.
+                let newer = held.partition_point(|play| play.at >= top);
+                let older = if end {
+                    held.len()
+                } else {
+                    held.partition_point(|play| oldest.is_none_or(|oldest| play.at >= oldest))
+                };
+                held.splice(newer..older.max(newer), page.plays);
+                if !self.reaches(top) {
+                    self.until = until;
+                }
+                self.reached_oldest |= end;
             }
             ListensAim::Older => {
                 held.extend(page.plays);
@@ -198,23 +304,18 @@ impl Listens {
                 held.splice(..0, page.plays);
             }
         }
+        true
     }
 
-    /// The read failed. Whether that is news: one tried again by itself fails
-    /// quietly.
-    pub fn failed(&mut self, error: ListensError, now: Instant) -> bool {
-        /// Between two tries nobody asked for.
-        const REST: std::time::Duration = std::time::Duration::from_secs(15);
-        self.reading = None;
-        self.again_at = match &error {
-            ListensError::RateLimited { retry_in } => Some(now + REST.max(*retry_in)),
-            ListensError::Offline(_)
-            | ListensError::ServerDown(_)
-            | ListensError::Unreadable(_) => Some(now + REST),
-            ListensError::TokenRefused
-            | ListensError::UnknownUser
-            | ListensError::Refused { .. } => None,
-        };
+    /// The read for `aim` failed. Whether that is news: one tried again by itself
+    /// fails quietly.
+    pub fn failed(&mut self, aim: ListensAim, error: ListensError, now: Instant) -> bool {
+        self.stop_reading();
+        self.failures += 1;
+        self.again_at = rest_after(&error, self.failures).map(|rest| now + rest);
+        if let ListensAim::Day(day) = aim {
+            self.failed_jump = Some(day);
+        }
         self.trouble.replace(error).is_none()
     }
 }
@@ -315,7 +416,7 @@ mod tests {
         let count = |stretch: &mut Listens, month| {
             stretch.months.ask(month);
             assert!(stretch.months.is_on_its_way(month));
-            stretch.months.take(month, Some(MonthPlays::default()));
+            stretch.months.take(month, MonthPlays::default());
             assert!(!stretch.months.is_on_its_way(month));
         };
         for month in [this, before] {
@@ -331,7 +432,7 @@ mod tests {
         stretch.months.ask(this);
         stretch.join(ListensAim::Newest, &mut held, news);
         assert_eq!(counted(&stretch), [false, true]);
-        stretch.months.take(this, Some(MonthPlays::default()));
+        stretch.months.take(this, MonthPlays::default());
         assert_eq!(counted(&stretch), [false, true], "it may lack the new one");
         count(&mut stretch, this);
         stretch.months.forget(None);
@@ -379,11 +480,82 @@ mod tests {
                 reading: Some(ListensAim::Older),
                 ..Listens::default()
             };
-            assert!(stretch.failed(error.clone(), now), "the first is news");
-            assert!(!stretch.failed(error.clone(), now));
+            let older = ListensAim::Older;
+            assert!(
+                stretch.failed(older, error.clone(), now),
+                "the first is news"
+            );
             let wants = |at| stretch.wants(&(0..4), 4, at).is_some();
             assert!(!wants(later(tries_at.unwrap_or(9_999) - 1)), "{error}");
             assert_eq!(wants(later(tries_at.unwrap_or(9_999))), tries_at.is_some());
+            assert!(!stretch.failed(older, error, now));
         }
+    }
+
+    /// While ListenBrainz stays down the tries grow apart, up to five minutes. A
+    /// page that lands, and a Refresh, start over.
+    #[test]
+    fn the_rests_grow_while_listenbrainz_is_down() {
+        let now = Instant::now();
+        let mut stretch = Listens::default();
+        let rest = |stretch: &mut Listens| {
+            let _ = stretch.failed(ListensAim::Older, ListensError::ServerDown(502), now);
+            let waits = |seconds: &u64| {
+                let at = now + Duration::from_secs(*seconds);
+                stretch.wants(&(0..4), 4, at).is_none()
+            };
+            (0..=1_000).take_while(waits).count()
+        };
+        let rests: Vec<_> = (0..7).map(|_| rest(&mut stretch)).collect();
+        assert_eq!(rests, [15, 30, 60, 120, 240, 300, 300]);
+        let _ = stretch.try_again();
+        assert_eq!(rest(&mut stretch), 15, "after a Refresh");
+        let _ = rest(&mut stretch);
+        stretch.join(ListensAim::Older, &mut Vec::new(), page(&[1], false));
+        assert_eq!(rest(&mut stretch), 15, "after a page");
+    }
+
+    /// A day read again takes the place of its listens and leaves those around
+    /// it; a page that doesn't reach the others is held alone.
+    #[test]
+    fn a_day_read_again_goes_in_with_the_others() {
+        let stretch = || {
+            let (mut held, mut stretch) = (Vec::new(), Listens::default());
+            stretch.join(
+                ListensAim::Day(day(20)),
+                &mut held,
+                page(&[20, 19, 18, 17], false),
+            );
+            stretch.join(ListensAim::Newer, &mut held, page(&[22, 21], false));
+            (held, stretch)
+        };
+        let again = |read, plays: &[i64], end| {
+            let (mut held, mut stretch) = stretch();
+            let joined = stretch.join(ListensAim::Again(day(read)), &mut held, page(plays, end));
+            let days: Vec<_> = held
+                .iter()
+                .filter_map(|play| Some(day_of(play.at)?.day))
+                .collect();
+            let first = day(1).day;
+            let days: Vec<_> = days.into_iter().map(|of| of + 1 - first).collect();
+            (joined, days, stretch)
+        };
+        let (joined, days, stretch) = again(19, &[19, 19, 18], false);
+        assert!(joined);
+        assert_eq!(days, [22, 21, 20, 19, 19, 18, 17]);
+        assert!(!stretch.holds_newest() && !stretch.reaches_oldest());
+
+        let (joined, days, stretch) = again(19, &[19], true);
+        assert_eq!(
+            (joined, days),
+            (true, vec![22, 21, 20, 19]),
+            "the oldest is gone"
+        );
+        assert!(stretch.reaches_oldest());
+
+        // The first day held can have more than a page above what is held of it.
+        let (joined, days, stretch) = again(27, &[27, 26], false);
+        assert_eq!((joined, days), (false, vec![27, 26]));
+        assert!(!stretch.holds_newest());
     }
 }

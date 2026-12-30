@@ -38,6 +38,9 @@ pub enum HistoryRow {
     },
     /// The play at this place in the log, under its open run.
     InRun(usize),
+    /// The last line of a log that goes on: older plays are still to be read.
+    /// [`build_rows`] makes none, not knowing of any.
+    More,
 }
 
 impl HistoryRow {
@@ -45,7 +48,7 @@ impl HistoryRow {
     pub fn play(&self) -> Option<usize> {
         match self {
             Self::Play(play) | Self::InRun(play) => Some(*play),
-            Self::Day { .. } | Self::Run { .. } => None,
+            Self::Day { .. } | Self::Run { .. } | Self::More => None,
         }
     }
 
@@ -56,7 +59,7 @@ impl HistoryRow {
             Self::Day { first, plays, .. } | Self::Run { first, plays, .. } => {
                 Some(*first..first + plays)
             }
-            Self::Play(_) | Self::InRun(_) => None,
+            Self::Play(_) | Self::InRun(_) | Self::More => None,
         }
     }
 }
@@ -67,7 +70,7 @@ impl HistoryRow {
     /// them. A closed run is ticked for all of its plays.
     pub fn takes_tick(&self) -> bool {
         match self {
-            Self::Day { .. } | Self::Run { open: true, .. } => false,
+            Self::Day { .. } | Self::Run { open: true, .. } | Self::More => false,
             Self::Run { open: false, .. } | Self::Play(_) | Self::InRun(_) => true,
         }
     }
@@ -442,7 +445,10 @@ mod tests {
                 .iter()
                 .filter_map(|row| match row {
                     Row(index) => Some(*index),
-                    HistoryRow::Day { .. } | HistoryRow::Run { .. } | HistoryRow::InRun(_) => None,
+                    HistoryRow::Day { .. }
+                    | HistoryRow::Run { .. }
+                    | HistoryRow::InRun(_)
+                    | HistoryRow::More => None,
                 })
                 .collect();
             assert_eq!(found, shown, "{query}");
@@ -481,7 +487,7 @@ mod tests {
             .into_iter()
             .filter_map(|row| match row {
                 HistoryRow::Day { day, .. } => Some((day.year, day.month, day.day)),
-                Row(_) | HistoryRow::Run { .. } | HistoryRow::InRun(_) => None,
+                Row(_) | HistoryRow::Run { .. } | HistoryRow::InRun(_) | HistoryRow::More => None,
             })
             .collect();
         assert_eq!(days, [(2027, 1, 1), (2026, 12, 31), (2025, 12, 31)]);

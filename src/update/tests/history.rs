@@ -67,6 +67,7 @@ fn rows(history: &HistoryState) -> Vec<String> {
                     .expect("a song")
                     .to_owned()
             }
+            HistoryRow::More => "more".to_owned(),
         })
         .collect()
 }

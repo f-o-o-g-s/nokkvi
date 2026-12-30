@@ -110,6 +110,7 @@ impl HistoryPage {
                 HistoryRow::Day {
                     day, plays, folded, ..
                 } => day_line(*day, *plays, *folded, from, ctx),
+                HistoryRow::More => more_line(from, ctx),
                 HistoryRow::Run { open, .. } => run_row(row, *open, from, lines, ctx),
                 HistoryRow::Play(play) => play_row(*play, RowForm::Closed, from, lines, ctx),
                 HistoryRow::InRun(play) => play_row(*play, RowForm::Child, from, lines, ctx),
@@ -128,6 +129,7 @@ pub(super) fn row_with_menu<'a>(
     from: DrawnFrom<'a>,
 ) -> Element<'a, HistoryMessage> {
     let entries = match row {
+        HistoryRow::More => return button,
         _ if from.history.words_at(index).is_some() => listen_entries(),
         HistoryRow::Day { .. } | HistoryRow::Run { .. } => day_entries(),
         HistoryRow::Play(_) | HistoryRow::InRun(_) => song_entries_with_folder(),
@@ -260,6 +262,32 @@ fn run_row<'a>(
     };
     let tail = run_tail(&said, open, lines.columns.whole, ctx);
     (lines.rows.on_the_clock()).row_ending_in(row, &lines.columns, tail, ctx)
+}
+
+/// The line under the plays read so far while there are older ones.
+pub(super) fn more_line<'a>(
+    from: DrawnFrom<'_>,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let listens = &from.history.listens;
+    let failed = listens.trouble.is_some() && listens.reading.is_none();
+    let says = if failed {
+        "Couldn't load more. Refresh to try again."
+    } else {
+        "Loading..."
+    };
+    let style = ctx.slot_style(false, false, 0);
+    let dim = slot_list_static_icon_color(style, theme::fg4(), 1.0);
+    let line = slot_list_text(says.to_owned(), ctx.metrics.metadata_size, dim);
+    container(line)
+        .style(move |_theme| container::Style {
+            background: None,
+            ..style.to_container_style()
+        })
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .clip(true)
+        .boxed()
 }
 
 /// The line over a day's plays: a row like them, with a cursor, a menu and an

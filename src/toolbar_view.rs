@@ -97,7 +97,10 @@ impl Nokkvi {
         let history = &self.history;
         views::HistoryToolbarData {
             base: ToolbarData {
-                counted: if history.filling {
+                // The server's whole log is read in a moment.
+                counted: if history.filling
+                    || (history.is_listens() && history.load == crate::state::HistoryLoad::Loading)
+                {
                     Counted::StillFilling
                 } else if history.shows_failure() {
                     Counted::Failed

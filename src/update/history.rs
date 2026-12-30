@@ -83,6 +83,12 @@ impl ListTarget for HistoryTarget {
                     kind: RowKind::Day,
                     ..ListItem::default()
                 },
+                HistoryRow::More => ListItem {
+                    // Another one with every page: the picture holds on to plays.
+                    key: RowKeys::key_of(("more", history.plays.len())),
+                    kind: RowKind::Day,
+                    ..ListItem::default()
+                },
                 // Its name can be a play's too: the row it opens to.
                 HistoryRow::Run { .. } => ListItem {
                     key: RowKeys::key_of(("run", history.oldest_id(row))),

@@ -246,9 +246,15 @@ impl HistoryState {
         }
         self.filling = false;
         self.news_due |= std::mem::take(&mut self.news_running);
+        self.drop_check();
+        self.listens.stop_reading();
+    }
+
+    /// The answer to the check of songs on its way won't be taken: they are due
+    /// again. Left in `checking`, they would end all checks.
+    pub fn drop_check(&mut self) {
         self.songs_due |= !self.checking.is_empty();
         self.checking.clear();
-        self.listens.reading = None;
     }
 
     /// The server may have logged a play. ListenBrainz hears of it later, if at
@@ -269,6 +275,11 @@ impl HistoryState {
         } else {
             self.aside.as_mut().map(|aside| &mut aside.listens)
         }
+    }
+
+    /// Whether older plays follow those on show, for a scroll to read.
+    fn goes_on(&self) -> bool {
+        self.is_listens() && !self.narrowed && !self.listens.reaches_oldest()
     }
 
     /// Whether the log on show is all there is of it.
@@ -310,18 +321,19 @@ impl HistoryState {
         };
     }
 
-    /// Take the listens read for `aim`.
+    /// Take the listens read for `aim`. Whether the others held are still there.
     pub fn take_listens(
         &mut self,
         aim: ListensAim,
         page: nokkvi_data::services::listenbrainz_history::ListensPage,
         songs: HashMap<String, Arc<HistorySong>>,
-    ) {
+    ) -> bool {
         self.take_songs(songs);
         let mut held = Vec::clone(&self.plays);
-        self.listens.join(aim, &mut held, page);
+        let joined = self.listens.join(aim, &mut held, page);
         self.listens.matcher.match_known(&mut held);
         self.take_log(Arc::new(held));
+        joined
     }
 
     /// The listens held that no library song was found for.
@@ -415,7 +427,7 @@ impl HistoryState {
         self.filling = self.plays.is_empty();
         self.news_due = false;
         self.news_running = false;
-        self.checking.clear();
+        self.drop_check();
         self.generation.bump()
     }
 
@@ -513,7 +525,11 @@ impl HistoryState {
                 song: self.one_song.as_ref().map(|of| of.song_id.as_str()),
             },
         );
-        self.rows = built.rows.into();
+        let mut rows = built.rows;
+        if self.goes_on() && !rows.is_empty() {
+            rows.push(HistoryRow::More);
+        }
+        self.rows = rows.into();
         self.laid_out = Arc::clone(&self.plays);
         self.shown = built.shown;
         self.known = built.known;
@@ -631,7 +647,7 @@ impl HistoryState {
         };
         let own = RowId::Play(play.clone());
         let is = |row: &HistoryRow| match row {
-            HistoryRow::Day { folded: false, .. } => false,
+            HistoryRow::Day { folded: false, .. } | HistoryRow::More => false,
             HistoryRow::Day { .. } | HistoryRow::Run { open: false, .. } => {
                 (self.plays_of_row(row).iter())
                     .any(|held| (self.laid_out.get(*held)).is_some_and(|held| held.id == *play))
@@ -650,6 +666,8 @@ impl HistoryState {
             HistoryRow::Play(play) | HistoryRow::InRun(play) => {
                 RowId::Play(self.laid_out.get(*play)?.id.clone())
             }
+            // The rows that come in take its place: whoever was on it stays there.
+            HistoryRow::More => return None,
         })
     }
 
@@ -661,6 +679,7 @@ impl HistoryState {
                 .and_then(|plays| self.shown.get(plays))
                 .unwrap_or_default(),
             HistoryRow::Play(play) | HistoryRow::InRun(play) => std::slice::from_ref(play),
+            HistoryRow::More => &[],
         }
     }
 
@@ -753,7 +772,10 @@ impl HistoryState {
     pub fn days(&self) -> impl DoubleEndedIterator<Item = (Day, usize)> + '_ {
         self.rows.iter().filter_map(|row| match row {
             HistoryRow::Day { day, plays, .. } => Some((*day, *plays)),
-            HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_) => None,
+            HistoryRow::Run { .. }
+            | HistoryRow::Play(_)
+            | HistoryRow::InRun(_)
+            | HistoryRow::More => None,
         })
     }
 
@@ -867,6 +889,8 @@ impl HistoryState {
                 .filter_map(|play| self.song_of(*play))
                 .map(|song| &song.song)
                 .find(|song| song_cover_key(*song).is_some()),
+            // The last one read stays on show under it.
+            HistoryRow::More => self.cover_song_at(index.checked_sub(1)?),
         }
     }
 
@@ -915,6 +939,7 @@ impl HistoryState {
             }
             row @ HistoryRow::Run { .. } => return self.run_panel_text(row, today),
             HistoryRow::Play(place) | HistoryRow::InRun(place) => *place,
+            HistoryRow::More => return self.panel_text(row.checked_sub(1)?, today),
         };
         let play = self.plays.get(place)?;
         let mut text = match &play.track {

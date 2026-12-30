@@ -146,7 +146,7 @@ impl HistoryPage {
                 self.common.slot_list.flash_center();
                 HistoryAction::PlayFrom(index, force)
             }
-            None => HistoryAction::None,
+            Some(HistoryRow::More) | None => HistoryAction::None,
         }
     }
 
@@ -209,7 +209,7 @@ impl HistoryPage {
                     None => return nothing_to_take(history, vec![clicked]),
                 }
             }
-            None => return HistoryAction::None,
+            Some(HistoryRow::More) | None => return HistoryAction::None,
         };
         let songs = played_rows(history, targets.iter().copied());
         if entry.takes_selection() && songs.is_empty() {

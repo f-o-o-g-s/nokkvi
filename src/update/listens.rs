@@ -15,7 +15,7 @@ use nokkvi_data::{
     services::listenbrainz_history::ListensError,
     types::{
         day_picker::{DayPickerMessage, Month, MonthPlays},
-        history::{Day, DaySpan, HistorySource},
+        history::{Day, DaySpan, HistorySource, day_of},
     },
 };
 use tracing::{debug, warn};
@@ -147,26 +147,34 @@ impl Nokkvi {
         }
     }
 
-    /// Read the newest listens: the first time, and at every Refresh.
+    /// Read the newest listens: the first time, and at a Refresh, which stays
+    /// where the reader is.
     pub(super) fn load_listens(&mut self) -> Task<Message> {
         if self.history.load == HistoryLoad::Loading {
             return Task::none();
         }
-        self.history.listens.matcher.forget_misses();
-        let failed = self.history.listens.trouble.take().is_some();
-        if failed && !self.history.listens.holds_newest() {
-            // Far down the years Refresh tries the page again that didn't come
-            // (`read_more_listens`), and stays there.
-            return Task::none();
+        let shown = self.history_day_shown();
+        let history = &mut self.history;
+        history.listens.matcher.forget_misses();
+        history.listens.months.forget(None);
+        let failed_jump = history.listens.try_again();
+        if let Some(day) = failed_jump.filter(|_| !history.is_narrowed()) {
+            return (self.jump_to_listens_of(day)).unwrap_or_else(|| self.jump_to_history_day(day));
         }
-        self.history.listens.months.forget(None);
-        self.history.start_load();
-        self.read_listens(ListensAim::Newest)
+        // Far down the years the newest would take the place of all that was read,
+        // and of the reader's: the day on show is read again.
+        let shown = shown.or_else(|| day_of(history.plays.last()?.at));
+        let aim = shown
+            .filter(|_| !history.listens.holds_newest())
+            .map_or(ListensAim::Newest, ListensAim::Again);
+        history.start_load();
+        self.read_listens(aim)
     }
 
     /// A look at what is new on top, once the view is entered.
     pub(super) fn check_new_listens(&mut self) -> Option<Task<Message>> {
-        if self.history.listens.reading.is_some() {
+        // The page the reader waits for goes first.
+        if self.history.listens.reading.is_some() || self.listens_wanted().is_some() {
             return None;
         }
         self.history.news_due = false;
@@ -177,14 +185,25 @@ impl Nokkvi {
     /// Read on where the rows on show come near an end of those held. Not
     /// under a search, which would walk through the years for a few hits.
     pub(super) fn read_more_listens(&mut self) -> Option<Task<Message>> {
+        let aim = self.listens_wanted()?;
+        let history = &mut self.history;
+        if history.listens.reading.is_some() {
+            // A look at what is new, which can wait for the next turn.
+            history.generation.bump();
+            history.drop_check();
+            history.news_due = true;
+        }
+        Some(self.read_listens(aim))
+    }
+
+    fn listens_wanted(&self) -> Option<ListensAim> {
         let history = &self.history;
         if !history.is_listens() || history.is_narrowed() || history.load != HistoryLoad::Ready {
             return None;
         }
         let rows = history.rows.len();
         let shown = (self.history_page.common.slot_list).prefetch_indices(rows);
-        let aim = history.listens.wants(&shown, rows, Instant::now())?;
-        Some(self.read_listens(aim))
+        history.listens.wants(&shown, rows, Instant::now())
     }
 
     fn read_listens(&mut self, aim: ListensAim) -> Task<Message> {
@@ -192,7 +211,6 @@ impl Nokkvi {
         let Some(ask) = history.listens.ask(aim, &history.plays) else {
             return Task::none();
         };
-        history.listens.reading = Some(aim);
         let generation = history.generation.current();
         let matcher = history.listens.matcher.clone();
         // The server's songs, before anything was matched.
@@ -206,7 +224,7 @@ impl Nokkvi {
         } else {
             Vec::new()
         };
-        self.shell_task(
+        let read = self.shell_task(
             move |shell| async move { shell.read_listens(ask, matcher, known, unmatched).await },
             move |result| {
                 Message::HistoryLoader(HistoryLoaderMessage::Listens {
@@ -215,7 +233,10 @@ impl Nokkvi {
                     result,
                 })
             },
-        )
+        );
+        let (read, handle) = read.abortable();
+        self.history.listens.reads(aim, handle);
+        read
     }
 
     pub(super) fn listens_landed(&mut self, aim: ListensAim, read: ListensRead) -> Task<Message> {
@@ -225,26 +246,19 @@ impl Nokkvi {
             session_ended,
         } = read;
         debug!(" [HISTORY] {} listens read", page.plays.len());
-        let other_rows = match aim {
-            ListensAim::Newest => !self.history.listens.holds_newest(),
-            ListensAim::Day(_) => true,
-            ListensAim::Older | ListensAim::Newer => false,
-        };
-        self.history.listens.reading = None;
-        self.history.take_listens(aim, page, songs);
-        let mut tasks = vec![if other_rows {
-            self.history_search_changed()
+        self.history.listens.stop_reading();
+        let joined = self.history.take_listens(aim, page, songs);
+        let mut tasks = vec![if joined {
+            let held = match aim {
+                ListensAim::Newer | ListensAim::Again(_) => Held::First,
+                ListensAim::Newest | ListensAim::Day(_) | ListensAim::Older => Held::ByShift,
+            };
+            self.lay_history_out(held, None)
         } else {
-            self.lay_history_out(
-                if aim == ListensAim::Newer {
-                    Held::First
-                } else {
-                    Held::ByShift
-                },
-                None,
-            )
+            // Other rows, with nothing to stay on.
+            self.history_search_changed()
         }];
-        if let ListensAim::Day(day) = aim {
+        if let (false, ListensAim::Day(day) | ListensAim::Again(day)) = (joined, aim) {
             tasks.push(self.jump_to_history_day(day));
         }
         // Songs the matcher had at hand and the view has not.
@@ -264,14 +278,14 @@ impl Nokkvi {
         let asked_for = aim != ListensAim::Newest || history.load == HistoryLoad::Loading;
         history.filling = false;
         if history.plays.is_empty() {
-            history.listens.failed(error, Instant::now());
+            history.listens.failed(aim, error, Instant::now());
             history.load = HistoryLoad::Failed;
             return Task::none();
         }
         history.load = HistoryLoad::Ready;
         if !asked_for {
-            history.listens.reading = None;
-        } else if history.listens.failed(error, Instant::now()) {
+            history.listens.stop_reading();
+        } else if history.listens.failed(aim, error, Instant::now()) {
             self.toast_warn(says);
         }
         Task::none()
@@ -326,6 +340,10 @@ impl Nokkvi {
         if months.is_on_its_way(month) {
             return Task::none();
         }
+        if months.rests(month, Instant::now()) {
+            // In short steps, to hear when the calendar goes on.
+            return self.rest_on_month(month);
+        }
         months.ask(month);
         debug!(" [HISTORY] Asking ListenBrainz for a month's listens");
         let token = self.history.listens_token;
@@ -352,18 +370,27 @@ impl Nokkvi {
         if token != self.history.listens_token {
             return Task::none();
         }
-        if let Err(e) = &result {
-            warn!(
-                " [HISTORY] A month can't be counted: {}",
-                listens_trouble(e)
-            );
-        }
-        let plays = result.ok();
-        if let Some(held) = self.history.listens_held() {
-            held.months.take(month, plays);
-        }
+        let mut again = false;
+        let months = self.history.listens_held().map(|held| &mut held.months);
+        let plays = match (result, months) {
+            (Ok(plays), Some(months)) => {
+                months.take(month, plays);
+                Some(plays)
+            }
+            (Err(e), Some(months)) => {
+                let says = listens_trouble(&e);
+                warn!(" [HISTORY] A month can't be counted: {says}");
+                again = months.failed(month, &e, Instant::now());
+                None
+            }
+            (_, None) => return Task::none(),
+        };
         if !self.history.is_listens() || self.history.is_narrowed() {
             return Task::none();
+        }
+        if again {
+            // The calendar goes on saying that it loads.
+            return self.rest_on_month(month);
         }
         self.handle_day_picker(DayPickerMessage::Counted(month, plays))
     }
@@ -379,6 +406,7 @@ impl Nokkvi {
             return None;
         }
         history.generation.bump();
+        history.drop_check();
         // The rows stay until the others are here; the count says why.
         history.filling = true;
         Some(self.read_listens(ListensAim::Day(day)))

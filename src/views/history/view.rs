@@ -25,7 +25,7 @@ use super::{
         song_cover_key,
     },
     HistoryColumn, HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
-    list::{DrawnFrom, day_line, missing_tag, row_with_menu, run_tail, run_tail_width},
+    list::{DrawnFrom, day_line, missing_tag, more_line, row_with_menu, run_tail, run_tail_width},
 };
 use crate::{
     View,
@@ -455,6 +455,7 @@ impl HistoryPage {
                     HistoryRow::Day {
                         day, plays, folded, ..
                     } => day_line(*day, *plays, *folded, from, &ctx),
+                    HistoryRow::More => more_line(from, &ctx),
                     HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_) => {
                         let row = *row;
                         by_width(move |width| match row {
@@ -464,7 +465,7 @@ impl HistoryPage {
                             HistoryRow::Play(play) => play_slot(play, 0, from, &line, width, &ctx),
                             HistoryRow::InRun(play) => play_slot(play, 1, from, &line, width, &ctx),
                             // Drawn above.
-                            HistoryRow::Day { .. } => Space::new().boxed(),
+                            HistoryRow::Day { .. } | HistoryRow::More => Space::new().boxed(),
                         })
                     }
                 };
