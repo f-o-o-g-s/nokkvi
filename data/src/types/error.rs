@@ -27,6 +27,20 @@ pub enum NokkviError {
     NotFound(String),
 }
 
+/// HTTP 5xx from the Navidrome native API: the server answered, so the request
+/// reached it. A plain failure to everyone else, hence no [`NokkviError`], whose
+/// variants the UI acts on; its text is the generic arm's.
+#[derive(Debug, Error)]
+#[error("{0}")]
+pub struct ServerTrouble(pub String);
+
+impl ServerTrouble {
+    /// Whether it is the typed cause of an `anyhow` chain.
+    pub fn is(e: &anyhow::Error) -> bool {
+        e.downcast_ref::<Self>().is_some()
+    }
+}
+
 impl NokkviError {
     /// Whether an `anyhow` chain is a rejected session: its typed cause is
     /// [`NokkviError::Unauthorized`] (set at the client.rs / subsonic.rs

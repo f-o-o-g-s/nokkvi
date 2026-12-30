@@ -13,7 +13,7 @@ use crate::{
         sort::{self, SortDomain},
     },
     types::{
-        error::NokkviError, filter::LibraryFilter, genre::GenreRef, history::HistorySong,
+        error::ServerTrouble, filter::LibraryFilter, genre::GenreRef, history::HistorySong,
         library_query::LibraryQuery, song::Song,
     },
 };
@@ -310,10 +310,14 @@ impl SongsApiService {
             .get("/api/song", params)
             .await
             .context("Failed to look up the songs of the play log")?;
-        let songs = Self::parse_song_response(&body)?;
+        // The parsers' own words quote the answer, which is what was played.
+        let unreadable = |_: anyhow::Error| {
+            let length = body.len();
+            anyhow::anyhow!("The songs of the play log came unreadable ({length} bytes)")
+        };
+        let songs = Self::parse_song_response(&body).map_err(unreadable)?;
         // The same rows again, lined up by position as `mark_own_covers` does.
-        let beside: Vec<Beside> =
-            serde_json::from_str(&body).context("Failed to parse the songs of the play log")?;
+        let beside: Vec<Beside> = serde_json::from_str(&body).map_err(|e| unreadable(e.into()))?;
         Ok(songs
             .into_iter()
             .zip(beside)
@@ -333,8 +337,9 @@ impl SongsApiService {
     /// or album: the server's own search, so a caller compares the names.
     ///
     /// Navidrome takes several texts in a request since 0.66; an older one
-    /// answers a list with a server error, and is asked for one at a time. `more`
-    /// are searched for too where that costs a request at most.
+    /// answers a list with a server error, and is asked for one at a time. After
+    /// any other failure that would be the same one again, many times over.
+    /// `more` are searched for too where that costs a request at most.
     pub async fn search_songs_by_texts(
         &self,
         texts: &[String],
@@ -348,8 +353,8 @@ impl SongsApiService {
                 songs.extend(self.look_up("title", rest, TEXTS_PER_REQUEST).await?);
                 Ok(songs)
             }
-            Err(e) if first.len() > 1 && !NokkviError::is_unauthorized(&e) => {
-                tracing::debug!("Searching for listens one at a time: {e:#}");
+            Err(e) if first.len() > 1 && ServerTrouble::is(&e) => {
+                tracing::debug!("The server takes no list of texts: searching one at a time");
                 self.look_up("title", texts, 1).await
             }
             Err(e) => Err(e),
@@ -693,6 +698,33 @@ mod tests {
         }
     }
 
+    /// A search that breaks off is not sent again text by text, and neither its
+    /// error nor that of an answer nobody can read has the titles or the address:
+    /// it can end up in the log.
+    #[tokio::test]
+    async fn a_failed_search_says_nothing_of_what_was_searched() {
+        let texts = ["made up title".to_owned(), "second song".to_owned()];
+        // Nobody listens there any more.
+        let gone = ScriptedServer::start(|_| (200, "[]".to_owned())).await;
+        let (nobody, address) = (api(&gone), gone.base_url.clone());
+        drop(gone);
+        tokio::task::yield_now().await;
+        let garbled = ScriptedServer::start(|_| {
+            let row = r#"[{"id": "s1", "title": "made up title", "duration": "long"}]"#;
+            (200, row.to_owned())
+        })
+        .await;
+        for (api, address) in [(nobody, &address), (api(&garbled), &garbled.base_url)] {
+            let error = api.search_songs_by_texts(&texts, &[]).await;
+            let error = format!("{:#}", error.expect_err("no answer"));
+            let address = address.trim_start_matches("http://");
+            for secret in ["made", "second", address] {
+                assert!(!error.contains(secret), "{error}");
+            }
+        }
+        assert_eq!(garbled.requests().len(), 1, "sent again one by one");
+    }
+
     /// A rejected session is told at once, and not asked thirty times more.
     #[tokio::test]
     async fn a_rejected_session_ends_the_search() {
@@ -702,7 +734,7 @@ mod tests {
             .search_songs_by_texts(&texts, &[])
             .await
             .expect_err("a 401");
-        assert!(NokkviError::is_unauthorized(&error));
+        assert!(crate::types::error::NokkviError::is_unauthorized(&error));
         assert_eq!(server.requests().len(), 1);
     }
 

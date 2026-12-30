@@ -6,7 +6,7 @@ use reqwest::{Client, Method, StatusCode};
 use tracing::{debug, warn};
 use url::Url;
 
-use crate::types::error::NokkviError;
+use crate::types::error::{NokkviError, ServerTrouble};
 
 /// Callback invoked when a refreshed JWT is received from the server.
 /// Called with the new token string so callers can persist it to redb.
@@ -418,7 +418,8 @@ impl ApiClient {
     /// downcast depends on it), 403 routes to [`NokkviError::Forbidden`]
     /// (permission failures like artwork-upload-disabled map to friendly
     /// toasts), 404 routes to [`NokkviError::NotFound`] (same text as the
-    /// generic arm), anything else becomes a descriptive error.
+    /// generic arm), a 5xx to [`ServerTrouble`] (the same text
+    /// too), anything else becomes a descriptive error.
     ///
     /// Pure (no I/O) so it can be unit-tested without an HTTP server —
     /// mirrors `check_subsonic_response_status` in
@@ -435,6 +436,9 @@ impl ApiClient {
         } else if status == StatusCode::NOT_FOUND {
             // Same text as the generic arm, typed for a downcast.
             Err(NokkviError::NotFound(format!("{ctx} failed with status {status}: {body}")).into())
+        } else if status.is_server_error() {
+            let detail = format!("{ctx} failed with status {status}: {body}");
+            Err(ServerTrouble(detail).into())
         } else {
             Err(anyhow!("{ctx} failed with status {status}: {body}"))
         }
@@ -455,6 +459,9 @@ impl ApiClient {
     /// must not stop on error-heavy sessions), snapshot the `X-Total-Count`
     /// header before the body read consumes the response, then apply the
     /// status policy.
+    ///
+    /// A request's address stays out of its errors, which end up in the log: it
+    /// has the server's name and what was searched for. `ctx` says which it was.
     async fn execute(
         &self,
         request: reqwest::RequestBuilder,
@@ -464,6 +471,7 @@ impl ApiClient {
         let response = request
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("Failed to send {ctx} request"))?;
 
         // Intercept refreshed JWT from response header
@@ -478,7 +486,9 @@ impl ApiClient {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u32>().ok());
 
-        let body = Self::resolve_body(body_policy, response.text().await.map_err(Into::into))?;
+        let read = response.text().await;
+        let read = read.map_err(|e| e.without_url().into());
+        let body = Self::resolve_body(body_policy, read)?;
 
         Ok((Self::finish_status(status, body, ctx)?, total_count))
     }
