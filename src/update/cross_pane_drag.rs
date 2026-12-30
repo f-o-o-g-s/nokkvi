@@ -20,13 +20,21 @@
 use std::collections::HashMap;
 
 use iced::{Task, Widget as _};
-use nokkvi_data::{backend::queue::QueueSongUIViewData, types::song::SongCover, utils::noun::Noun};
+use nokkvi_data::{
+    backend::queue::QueueSongUIViewData,
+    types::{
+        history::{Day, day_label},
+        history_rows::HistoryRow,
+        song::SongCover,
+    },
+    utils::noun::Noun,
+};
 use tracing::debug;
 
 use crate::{
     Nokkvi,
     app_message::{CrossPaneDragMessage, Message},
-    state::{CrossPaneDragState, DropPlace},
+    state::{CrossPaneDragState, DragSource, DropPlace},
     views,
     widgets::{HoveredSlot, SlotListPageState, list_layout::ListLayout},
 };
@@ -160,59 +168,59 @@ impl Nokkvi {
         }
     }
     /// The slot-list state of a list rows are dragged from.
-    fn drag_source_common(
-        &self,
-        source: views::BrowsingView,
-    ) -> &crate::widgets::SlotListPageState {
+    fn drag_source_common(&self, source: DragSource) -> &crate::widgets::SlotListPageState {
         match source {
-            views::BrowsingView::Albums => &self.albums_page.common,
-            views::BrowsingView::Songs => &self.songs_page.common,
-            views::BrowsingView::Artists => &self.artists_page.common,
-            views::BrowsingView::Genres => &self.genres_page.common,
-            views::BrowsingView::Similar => &self.similar_page.common,
+            DragSource::Browsing(views::BrowsingView::Albums) => &self.albums_page.common,
+            DragSource::Browsing(views::BrowsingView::Songs) => &self.songs_page.common,
+            DragSource::Browsing(views::BrowsingView::Artists) => &self.artists_page.common,
+            DragSource::Browsing(views::BrowsingView::Genres) => &self.genres_page.common,
+            DragSource::Browsing(views::BrowsingView::Similar) => &self.similar_page.common,
+            DragSource::History => &self.history_page.common,
         }
     }
 
     /// The rows a drag can take from `source`: its loaded ones, an open row's
     /// own included.
-    fn drag_source_len(&self, source: views::BrowsingView) -> usize {
+    fn drag_source_len(&self, source: DragSource) -> usize {
         let library = &self.library;
         match source {
-            views::BrowsingView::Albums => {
+            DragSource::Browsing(views::BrowsingView::Albums) => {
                 self.albums_page.expansion.flattened_len(&library.albums)
             }
-            views::BrowsingView::Songs => library.songs.len(),
-            views::BrowsingView::Artists => {
+            DragSource::Browsing(views::BrowsingView::Songs) => library.songs.len(),
+            DragSource::Browsing(views::BrowsingView::Artists) => {
                 self.artists_page.expansion.flattened_len(&library.artists)
             }
-            views::BrowsingView::Genres => {
+            DragSource::Browsing(views::BrowsingView::Genres) => {
                 self.genres_page.expansion.flattened_len(&library.genres)
             }
-            views::BrowsingView::Similar => {
+            DragSource::Browsing(views::BrowsingView::Similar) => {
                 self.similar_songs.as_ref().map_or(0, |s| s.songs.len())
             }
+            DragSource::History => self.history.rows.len(),
         }
     }
 
     /// Mutable twin of [`Self::drag_source_common`].
     fn drag_source_common_mut(
         &mut self,
-        source: views::BrowsingView,
+        source: DragSource,
     ) -> &mut crate::widgets::SlotListPageState {
         match source {
-            views::BrowsingView::Albums => &mut self.albums_page.common,
-            views::BrowsingView::Songs => &mut self.songs_page.common,
-            views::BrowsingView::Artists => &mut self.artists_page.common,
-            views::BrowsingView::Genres => &mut self.genres_page.common,
-            views::BrowsingView::Similar => &mut self.similar_page.common,
+            DragSource::Browsing(views::BrowsingView::Albums) => &mut self.albums_page.common,
+            DragSource::Browsing(views::BrowsingView::Songs) => &mut self.songs_page.common,
+            DragSource::Browsing(views::BrowsingView::Artists) => &mut self.artists_page.common,
+            DragSource::Browsing(views::BrowsingView::Genres) => &mut self.genres_page.common,
+            DragSource::Browsing(views::BrowsingView::Similar) => &mut self.similar_page.common,
+            DragSource::History => &mut self.history_page.common,
         }
     }
 
     /// The library panes of the pane layout a row can be dragged out of into
-    /// the queue: Songs, Albums, Artists and Genres, wherever one is on
+    /// the queue: Songs, Albums, Artists, Genres and History, wherever one is on
     /// screen beside the queue. Empty without panes, or with the queue
     /// nowhere on screen to drop on.
-    fn library_pane_drag_sources(&self) -> Vec<views::BrowsingView> {
+    fn library_pane_drag_sources(&self) -> Vec<DragSource> {
         if !self.layout_active() || !self.view_on_screen(crate::View::Queue) {
             return Vec::new();
         }
@@ -220,6 +228,8 @@ impl Nokkvi {
             .iter()
             .copied()
             .filter(|tab| tab.view().is_some_and(|view| self.view_on_screen(view)))
+            .map(DragSource::Browsing)
+            .chain((self.view_on_screen(crate::View::History)).then_some(DragSource::History))
             .collect()
     }
 
@@ -227,8 +237,9 @@ impl Nokkvi {
     /// the slot hovered there: the browsing panel's active tab, or a library
     /// pane of the layout. `None` over chrome, gaps, an empty area or the
     /// queue itself.
-    fn hovered_drag_source(&self) -> Option<(views::BrowsingView, HoveredSlot)> {
+    fn hovered_drag_source(&self) -> Option<(DragSource, HoveredSlot)> {
         self.browsing_tab_drawn()
+            .map(DragSource::Browsing)
             .into_iter()
             .chain(self.library_pane_drag_sources())
             .find_map(|source| {
@@ -241,10 +252,12 @@ impl Nokkvi {
 
     /// The list the drag in progress picks its rows from: the one its press
     /// recorded, else the browsing panel's active tab.
-    fn drag_source(&self) -> Option<views::BrowsingView> {
-        self.cross_pane_drag
-            .source
-            .or_else(|| self.browsing_panel.as_ref().map(|panel| panel.active_view))
+    fn drag_source(&self) -> Option<DragSource> {
+        self.cross_pane_drag.source.or_else(|| {
+            Some(DragSource::Browsing(
+                self.browsing_panel.as_ref()?.active_view,
+            ))
+        })
     }
 
     /// Mouse pressed — record origin for threshold detection.
@@ -501,19 +514,32 @@ impl Nokkvi {
         };
 
         let msg = match source {
-            views::BrowsingView::Albums => Message::Albums(views::AlbumsMessage::SlotList(
-                crate::widgets::SlotListPageMessage::AddCenterToQueue,
-            )),
-            views::BrowsingView::Songs => Message::Songs(views::SongsMessage::SlotList(
-                crate::widgets::SlotListPageMessage::AddCenterToQueue,
-            )),
-            views::BrowsingView::Artists => Message::Artists(views::ArtistsMessage::SlotList(
-                crate::widgets::SlotListPageMessage::AddCenterToQueue,
-            )),
-            views::BrowsingView::Genres => Message::Genres(views::GenresMessage::SlotList(
-                crate::widgets::SlotListPageMessage::AddCenterToQueue,
-            )),
-            views::BrowsingView::Similar => Message::Similar(views::SimilarMessage::SlotList(
+            DragSource::Browsing(views::BrowsingView::Albums) => {
+                Message::Albums(views::AlbumsMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::AddCenterToQueue,
+                ))
+            }
+            DragSource::Browsing(views::BrowsingView::Songs) => {
+                Message::Songs(views::SongsMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::AddCenterToQueue,
+                ))
+            }
+            DragSource::Browsing(views::BrowsingView::Artists) => {
+                Message::Artists(views::ArtistsMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::AddCenterToQueue,
+                ))
+            }
+            DragSource::Browsing(views::BrowsingView::Genres) => {
+                Message::Genres(views::GenresMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::AddCenterToQueue,
+                ))
+            }
+            DragSource::Browsing(views::BrowsingView::Similar) => {
+                Message::Similar(views::SimilarMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::AddCenterToQueue,
+                ))
+            }
+            DragSource::History => Message::History(views::HistoryMessage::SlotList(
                 crate::widgets::SlotListPageMessage::AddCenterToQueue,
             )),
         };
@@ -563,7 +589,7 @@ impl Nokkvi {
         };
 
         match source {
-            views::BrowsingView::Albums => {
+            DragSource::Browsing(views::BrowsingView::Albums) => {
                 let albums = &self.library.albums;
                 let entry = self
                     .albums_page
@@ -574,8 +600,10 @@ impl Nokkvi {
                     SlotListEntry::Child(song, _) => song_row(song),
                 })
             }
-            views::BrowsingView::Songs => self.library.songs.get(idx).map(song_row),
-            views::BrowsingView::Artists => {
+            DragSource::Browsing(views::BrowsingView::Songs) => {
+                self.library.songs.get(idx).map(song_row)
+            }
+            DragSource::Browsing(views::BrowsingView::Artists) => {
                 let artists = &self.library.artists;
                 let entry = self
                     .artists_page
@@ -605,7 +633,7 @@ impl Nokkvi {
                     }
                 })
             }
-            views::BrowsingView::Genres => {
+            DragSource::Browsing(views::BrowsingView::Genres) => {
                 let genres = &self.library.genres;
                 let entry = self
                     .genres_page
@@ -621,7 +649,7 @@ impl Nokkvi {
                     SlotListEntry::Child(album, _) => album_row(album),
                 })
             }
-            views::BrowsingView::Similar => self
+            DragSource::Browsing(views::BrowsingView::Similar) => self
                 .similar_songs
                 .as_ref()
                 .and_then(|state| state.songs.get(idx))
@@ -631,6 +659,27 @@ impl Nokkvi {
                     subtitle: s.artist.clone(),
                     meta: s.album.clone(),
                 }),
+            DragSource::History => {
+                let song = self.history.cover_song_at(idx)?;
+                let artwork = song.cover_key(mode).and_then(|key| minis.get(key));
+                Some(match self.history.rows.get(idx)? {
+                    HistoryRow::Day { day, plays, .. } => {
+                        let (title, subtitle) = day_label(*day, Day::today());
+                        DragPreviewRow {
+                            artwork,
+                            title,
+                            subtitle,
+                            meta: Noun::PLAY.count(*plays),
+                        }
+                    }
+                    HistoryRow::Play(_) => DragPreviewRow {
+                        artwork,
+                        title: song.title.clone(),
+                        subtitle: song.artist.clone(),
+                        meta: song.album.clone(),
+                    },
+                })
+            }
         }
     }
 

@@ -4402,10 +4402,11 @@ impl Nokkvi {
     /// playing cover at full size and the playing song's lyrics, which only
     /// a surface that draws them asks for.
     fn screen_change_task(&mut self, change: &ScreenChange) -> Task<Message> {
+        let mut tasks = Vec::new();
         if change.left {
             self.stop_work_on_hidden_lists();
+            tasks.push(self.history_left_task());
         }
-        let mut tasks = Vec::new();
         for view in &change.came {
             tasks.push(self.view_entered_task(*view));
         }

@@ -8,7 +8,7 @@ use iced::{
 use nokkvi_data::{
     backend::songs::SongUIViewData,
     types::{
-        history::{Day, ListenText, PlayTrack, clock_text, day_label},
+        history::{Day, HistorySong, ListenText, PlayTrack, clock_text, day_label},
         history_rows::HistoryRow,
     },
     utils::noun::Noun,
@@ -28,6 +28,7 @@ use super::{
 use crate::{
     View, theme,
     widgets::{
+        self,
         context_menu::{
             LibraryContextEntry, RowMenus, day_entries, song_entries_with_folder, wrap_library_row,
         },
@@ -66,6 +67,15 @@ impl<'a> DrawnFrom<'a> {
             menus: data.menus,
             today: Day::today(),
         }
+    }
+}
+
+impl DrawnFrom<'_> {
+    /// `song` as a row draws it, counted by the log shown.
+    pub(super) fn row_song(&self, song: &HistorySong) -> SongUIViewData {
+        let mut row = SongUIViewData::from(song.song.clone());
+        row.play_count = Some(self.history.plays_of(&song.song.id));
+        row
     }
 }
 
@@ -162,7 +172,7 @@ pub(super) fn day_line<'a>(
     .interaction(iced::mouse::Interaction::Pointer);
 
     let (title, date) = day_label(day, today);
-    let mut note = Noun::PLAY.count(plays);
+    let mut note = widgets::count_with_commas(plays, Noun::PLAY);
     if !date.is_empty() {
         note = format!("{date} · {note}");
     }
@@ -200,7 +210,7 @@ fn play_row<'a>(
     let (song, missing) = match &played.track {
         PlayTrack::Unmatched(text) => return listen_row(text, time, lines, ctx),
         PlayTrack::Library(_) => match from.history.song_of(play) {
-            Some(song) => (SongUIViewData::from(song.song.clone()), song.file_missing),
+            Some(song) => (from.row_song(song), song.file_missing),
             None => return Space::new().boxed(),
         },
     };

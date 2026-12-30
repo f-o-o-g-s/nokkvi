@@ -298,6 +298,7 @@ impl RadiosPage {
             filtered_count: data.shown,
             total_count: data.total,
             item_type: Noun::STATION,
+            still_filling: false,
             search_input_id: crate::views::RADIOS_SEARCH_ID,
             on_view_selected: Box::new(|m| {
                 RadiosMessage::SlotList(SlotListPageMessage::SortModeSelected(m))

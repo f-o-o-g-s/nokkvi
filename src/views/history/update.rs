@@ -169,13 +169,12 @@ impl HistoryPage {
     }
 
     fn cover_at_the_cursor(&self, history: &HistoryState) -> HistoryAction {
-        self.common
+        let cover = self
+            .common
             .get_center_item_index(history.rows.len())
-            .and_then(|index| history.song_at(index))
-            .and_then(|song| super::super::song_cover_key(&song.song))
-            .map_or(HistoryAction::None, |key| {
-                HistoryAction::LoadLargeArtwork(key.to_owned())
-            })
+            .and_then(|index| history.cover_song_at(index))
+            .and_then(super::super::song_cover_key);
+        HistoryAction::CursorMoved(cover.map(str::to_owned))
     }
 
     fn context_menu_action(

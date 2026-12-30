@@ -332,6 +332,7 @@ impl SimilarPage {
             filtered_count: data.songs.len(),
             total_count: data.songs.len(),
             item_type: Noun::SONG,
+            still_filling: false,
             search_input_id: crate::views::SIMILAR_SEARCH_ID,
             on_view_selected: Box::new(|_| SimilarMessage::NoOp),
             show_search: false, // Hide search

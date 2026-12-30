@@ -193,6 +193,12 @@ pub(crate) fn format_count_with_commas(n: u32) -> String {
     out
 }
 
+/// A long log's count, with separators: "24,680 plays", "1 play".
+pub(crate) fn count_with_commas(n: usize, noun: nokkvi_data::utils::noun::Noun) -> String {
+    let figures = format_count_with_commas(u32::try_from(n).unwrap_or(u32::MAX));
+    format!("{figures} {}", noun.word(n))
+}
+
 /// Build the centered empty-state message element that occupies the slot-list
 /// slot area. Shared by the plain and hover-capable empty-state helpers.
 fn base_slot_list_empty_content<'a, M: 'a>(

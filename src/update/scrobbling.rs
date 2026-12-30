@@ -302,6 +302,7 @@ impl Nokkvi {
                 // up to date, which no local field edit can do for a
                 // server-sorted paged list. The local bump below still covers
                 // the queue and the other song rows the reload doesn't touch.
+                self.history.news_due = true;
                 let refresh = self.handle_library_changed(change);
                 Task::batch([
                     Task::done(Message::Hotkey(HotkeyMessage::SongPlayCountIncremented(

@@ -5,6 +5,9 @@
 //! it names that are not held, the newest plays' first. The rows are worked
 //! out again after each, so the newest days show long before the last song is
 //! here.
+//!
+//! After that the log is only checked for news, and the kept songs on show are
+//! read again once ([`Nokkvi::settle_history`]).
 
 use std::sync::Arc;
 
@@ -26,10 +29,11 @@ use tracing::{debug, info, warn};
 use crate::{
     Nokkvi, View,
     app_message::{
-        ArtworkMessage, HistoryLoaderMessage, HistoryReadError, HotkeyMessage, Message,
-        NavigationMessage,
+        ArtworkMessage, ContextMenuId, HistoryLoaderMessage, HistoryReadError, HotkeyMessage,
+        Message, NavigationMessage, OpenMenu,
     },
-    state::HistoryLoad,
+    services::navidrome_sse::LibraryChange,
+    state::{DragSource, HistoryLoad},
     update::{
         components::{ArtworkGate, ReplaceWith, RowItems, song_cover_entry, song_cover_tasks},
         list_target::{ListTarget, RowKeys},
@@ -88,7 +92,7 @@ impl ListTarget for HistoryTarget {
                             .and_then(|song| song.album_id.as_deref())
                             .unwrap_or_default(),
                         seconds: song.map_or(0, |song| song.duration),
-                        plays: song.and_then(|song| song.play_count).unwrap_or(0),
+                        plays: song.map_or(0, |song| history.plays_of(&song.id)),
                         ..ListItem::default()
                     }
                 }
@@ -119,8 +123,7 @@ impl Nokkvi {
             return Task::none();
         }
         let first = self.history.plays.is_empty();
-        self.history.load = HistoryLoad::Loading;
-        let generation = self.history.generation.bump();
+        let generation = self.history.start_load();
         if !first {
             return self.read_play_log(generation);
         }
@@ -151,7 +154,9 @@ impl Nokkvi {
     pub(crate) fn handle_history_loader(&mut self, message: HistoryLoaderMessage) -> Task<Message> {
         let (HistoryLoaderMessage::Kept { generation, .. }
         | HistoryLoaderMessage::Log { generation, .. }
-        | HistoryLoaderMessage::Songs { generation, .. }) = message;
+        | HistoryLoaderMessage::Songs { generation, .. }
+        | HistoryLoaderMessage::News { generation, .. }
+        | HistoryLoaderMessage::Checked { generation, .. }) = message;
         if !self.history.generation.accepts(generation) {
             return Task::none();
         }
@@ -163,6 +168,7 @@ impl Nokkvi {
                     self.history.songs = songs;
                     self.history.take_log(plays);
                     self.history.unsaved = false;
+                    self.history.filling = false;
                     covers = self.history_rows_changed();
                 }
                 Task::batch([covers, self.read_play_log(generation)])
@@ -184,6 +190,127 @@ impl Nokkvi {
                 }
                 Err(e) => self.history_read_failed(e),
             },
+            HistoryLoaderMessage::News { result, .. } => match result {
+                Ok(Some(plays)) => {
+                    self.history.take_log(plays);
+                    let covers = self.history_rows_changed();
+                    Task::batch([covers, self.read_history_songs(generation)])
+                }
+                Ok(None) => {
+                    self.history.news_running = false;
+                    Task::none()
+                }
+                Err(e) => self.history_read_failed(e),
+            },
+            HistoryLoaderMessage::Checked { result, .. } => match result {
+                Ok(songs) => {
+                    if self.history.take_checked(songs) {
+                        self.history_rows_changed()
+                    } else {
+                        Task::none()
+                    }
+                }
+                Err(e) => {
+                    self.history.checking_failed();
+                    self.small_history_read_failed(e)
+                }
+            },
+        }
+    }
+
+    /// After every message while the view is drawn: the cover pane's words for
+    /// the row at the cursor, and the small reads that are due.
+    pub(super) fn settle_history(&mut self) -> Option<Task<Message>> {
+        if !self.view_on_screen(View::History) {
+            return None;
+        }
+        if self.view_artwork_shown(View::History) {
+            let row = (self.history_page.common).get_center_item_index(self.history.rows.len());
+            self.history.settle_panel(row, Day::today());
+        }
+        let news = self.check_history_news();
+        let songs = self.check_history_songs();
+        match (news, songs) {
+            (None, None) => None,
+            (news, songs) => Some(Task::batch(news.into_iter().chain(songs))),
+        }
+    }
+
+    /// Ask for the plays since the log was read, when there may be some.
+    fn check_history_news(&mut self) -> Option<Task<Message>> {
+        if !self.history.news_due
+            || self.history.news_running
+            || self.history.load != HistoryLoad::Ready
+        {
+            return None;
+        }
+        self.app_service.as_ref()?;
+        self.history.news_due = false;
+        self.history.news_running = true;
+        let generation = self.history.generation.current();
+        let held = Arc::clone(&self.history.plays);
+        Some(self.shell_task(
+            move |shell| async move {
+                let plays = shell.play_log_news(&held).await;
+                (plays.map(|plays| plays.map(Arc::new))).map_err(|e| read_error(&e))
+            },
+            move |result| Message::HistoryLoader(HistoryLoaderMessage::News { generation, result }),
+        ))
+    }
+
+    /// Ask again for the songs on show that came off the disk: their stars,
+    /// hearts and titles may have changed in another app.
+    fn check_history_songs(&mut self) -> Option<Task<Message>> {
+        if !self.history.songs_due || self.history.is_checking_songs() {
+            return None;
+        }
+        self.app_service.as_ref()?;
+        self.history.songs_due = false;
+        let rows = self
+            .history_page
+            .common
+            .slot_list
+            .prefetch_indices(self.history.rows.len());
+        let ids = self.history.songs_to_check(rows);
+        if ids.is_empty() {
+            return None;
+        }
+        debug!(" [HISTORY] Reading {} songs on show again", ids.len());
+        let generation = self.history.generation.current();
+        Some(
+            self.shell_task(
+                move |shell| async move {
+                    (shell.history_songs(&ids).await).map_err(|e| read_error(&e))
+                },
+                move |result| {
+                    Message::HistoryLoader(HistoryLoaderMessage::Checked { generation, result })
+                },
+            ),
+        )
+    }
+
+    /// What a server event means for the log. It names a play's song, album
+    /// and artist together; a star or a rating names the song alone.
+    pub(crate) fn history_hears(&mut self, change: &LibraryChange) {
+        if change.is_wildcard {
+            self.history.songs_changed(None);
+            self.history.news_due = true;
+        } else if !change.song_ids.is_empty() {
+            self.history.songs_changed(Some(&change.song_ids));
+            self.history.news_due |= !change.album_ids.is_empty();
+        }
+    }
+
+    /// A read the view can do without failed: what is held stays, and the next
+    /// one catches up.
+    fn small_history_read_failed(&mut self, error: HistoryReadError) -> Task<Message> {
+        match error {
+            HistoryReadError::SessionEnded => self.handle_session_expired(),
+            HistoryReadError::ServerTooOld => Task::none(),
+            HistoryReadError::Other(e) => {
+                warn!(" [HISTORY] Can't check for changes: {e}");
+                Task::none()
+            }
         }
     }
 
@@ -191,7 +318,13 @@ impl Nokkvi {
     fn read_history_songs(&mut self, generation: u64) -> Task<Message> {
         let wanted = self.history.next_songs();
         if wanted.is_empty() {
+            if std::mem::take(&mut self.history.news_running) {
+                // Kept on disk when the view is left: the file is written
+                // whole, megabytes of it, and a play comes every few minutes.
+                return Task::none();
+            }
             self.history.load = HistoryLoad::Ready;
+            self.history.filling = false;
             return self.keep_history_task();
         }
         debug!(" [HISTORY] Asking for {} songs", wanted.len());
@@ -207,7 +340,11 @@ impl Nokkvi {
 
     /// What is held stays on screen: only an empty view says why.
     fn history_read_failed(&mut self, error: HistoryReadError) -> Task<Message> {
+        if std::mem::take(&mut self.history.news_running) {
+            return self.small_history_read_failed(error);
+        }
         self.history.load = HistoryLoad::Failed;
+        self.history.filling = false;
         match error {
             HistoryReadError::SessionEnded => return self.handle_session_expired(),
             HistoryReadError::ServerTooOld => self.history.load = HistoryLoad::ServerTooOld,
@@ -220,6 +357,15 @@ impl Nokkvi {
         }
         // What came before the failure is worth keeping.
         self.keep_history_task()
+    }
+
+    /// Other views took the History's place: write what came since the load.
+    pub(super) fn history_left_task(&mut self) -> Task<Message> {
+        if self.history.load == HistoryLoad::Ready && !self.view_on_screen(View::History) {
+            self.keep_history_task()
+        } else {
+            Task::none()
+        }
     }
 
     /// Write what is held to disk, when it is more than the file has.
@@ -255,17 +401,62 @@ impl Nokkvi {
         )
     }
 
-    /// The plays, their songs or the folded days changed: work the rows out
-    /// again, with the cursor on the row it was on.
+    /// The plays or their songs changed: work the rows out again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
         let common = &mut self.history_page.common;
-        let cursor = common.slot_list.cursor();
-        let row = self.history.rebuild_keeping(&common.search_query, cursor);
-        common.clear_selection_for_refresh();
-        // At the top it stays there, and what is new shows.
-        common
-            .slot_list
-            .renumber_cursor(if cursor == 0 { 0 } else { row });
+        let history = &mut self.history;
+        let mut places = common.slot_list.places_on_record();
+        let menu_on = match self.open_menu {
+            Some(OpenMenu::Context {
+                id:
+                    ContextMenuId::LibraryRow {
+                        view: View::History,
+                        item_index,
+                    },
+                ..
+            }) => Some(item_index),
+            _ => None,
+        };
+        places.extend(menu_on);
+        let dragged = (self.cross_pane_drag.source == Some(DragSource::History))
+            .then_some(self.cross_pane_drag.pressed_item)
+            .flatten();
+        places.extend(dragged);
+        let ticked = common.activation_batch().is_some();
+        let moved = history.rebuild_following(&common.search_query, places);
+        let last = history.rows.len().saturating_sub(1);
+        let cursor = |place: usize| {
+            // At the top it stays there, and what is new shows.
+            if place == 0 {
+                return 0;
+            }
+            moved
+                .get(&place)
+                .copied()
+                .unwrap_or_else(|| place.min(last))
+        };
+        common.slot_list.renumber_all(cursor, |place| {
+            if ticked {
+                moved.get(&place).copied()
+            } else {
+                // A click's marker, which goes with the cursor.
+                Some(cursor(place))
+            }
+        });
+        // So do a drag and a row's menu, which name their row by number.
+        if let Some(row) = dragged {
+            let row = moved.get(&row).copied();
+            self.cross_pane_drag.pressed_item = row;
+            if let Some(drag) = &mut self.cross_pane_drag.active {
+                drag.center_index = row;
+            }
+            if row.is_none() {
+                self.cancel_cross_pane_drag();
+            }
+        }
+        if menu_on.is_some_and(|row| moved.get(&row) != Some(&row)) {
+            self.open_menu = None;
+        }
         self.history_covers_for_slots()
     }
 
@@ -309,6 +500,7 @@ impl Nokkvi {
 
     /// The thumbnails of the plays on show and around them.
     pub(crate) fn prefetch_history_covers(&mut self) -> Task<Message> {
+        self.history.songs_due = true;
         let Some(shell) = &self.app_service else {
             return Task::none();
         };
@@ -426,10 +618,13 @@ impl Nokkvi {
                 let current = (self.history.songs.get(&id)).and_then(|song| song.song.rating);
                 self.set_item_rating_task(id, ItemKind::Song, rating, current.unwrap_or(0))
             }
-            HistoryAction::LoadLargeArtwork(key) => {
-                let large =
-                    self.panel_art_step(Some(View::History), crate::state::PanelArt::Album(key));
-                Task::batch([large, self.prefetch_history_covers()])
+            HistoryAction::CursorMoved(cover) => {
+                let large = cover.map(|key| {
+                    let cover = crate::state::PanelArt::Album(key);
+                    self.panel_art_step(Some(View::History), cover)
+                });
+                let rows = self.prefetch_history_covers();
+                Task::batch(large.into_iter().chain([rows]))
             }
             HistoryAction::RefreshArtwork(key) => {
                 self.update(Message::Artwork(ArtworkMessage::RefreshAlbumArtwork(key)))

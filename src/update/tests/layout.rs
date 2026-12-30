@@ -1933,7 +1933,10 @@ fn a_press_on_a_row_of_a_library_pane_beside_the_queue_arms_a_drag() {
 
     let _ = app.handle_cross_pane_drag_pressed();
 
-    assert_eq!(app.cross_pane_drag.source, Some(BrowsingView::Albums));
+    assert_eq!(
+        app.cross_pane_drag.source,
+        Some(crate::state::DragSource::Browsing(BrowsingView::Albums))
+    );
     assert_eq!(app.cross_pane_drag.pressed_item, Some(2));
     assert!(app.cross_pane_drag.press_origin.is_some());
 }
@@ -1970,7 +1973,10 @@ fn each_press_names_its_own_list() {
     seed_albums(&mut app, albums_indexed(5));
     app.albums_page.common.slot_list.hovered_slot = Some(hover(2, 5));
     let _ = app.handle_cross_pane_drag_pressed();
-    assert_eq!(app.cross_pane_drag.source, Some(BrowsingView::Albums));
+    assert_eq!(
+        app.cross_pane_drag.source,
+        Some(crate::state::DragSource::Browsing(BrowsingView::Albums))
+    );
 
     // The next press lands on no row: the last drag's list is forgotten.
     app.albums_page.common.slot_list.hovered_slot = None;

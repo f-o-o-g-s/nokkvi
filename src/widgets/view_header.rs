@@ -11,6 +11,7 @@ use nokkvi_data::{types::player_settings::QueueLayout, utils::noun::Noun};
 
 use super::{
     checkbox_dropdown::HeaderMenu,
+    count_with_commas, format_count_with_commas,
     hover_overlay::HoverOverlay,
     library_filter_trigger::{LibraryCell, toolbar_library_trigger},
 };
@@ -178,6 +179,8 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     pub filtered_count: usize,
     pub total_count: usize,
     pub item_type: Noun,
+    /// The count is not the whole yet, and says so: the first load still runs.
+    pub still_filling: bool,
     /// Unique ID for this view's search input (must be `'static`).
     pub search_input_id: &'static str,
     pub on_view_selected: Box<dyn Fn(V) -> Message + 'a>,
@@ -598,6 +601,7 @@ pub(crate) fn view_header_with_identity<
         filtered_count,
         total_count,
         item_type,
+        still_filling,
         search_input_id,
         on_view_selected,
         show_search,
@@ -863,11 +867,14 @@ pub(crate) fn view_header_with_identity<
         None
     };
 
-    let count_text = count_label(
-        filtered_count,
-        total_count,
-        item_type,
-        !search_query.is_empty(),
+    let count_text = filling_label(
+        still_filling,
+        count_label(
+            filtered_count,
+            total_count,
+            item_type,
+            !search_query.is_empty(),
+        ),
     );
 
     let count_cell: Element<'a, Message> = container(
@@ -1770,11 +1777,14 @@ impl CountStripParts {
         let duration = config.total_duration_secs.filter(|secs| *secs > 0);
         // The count keeps its noun everywhere, on the line shared with the
         // tabs too: "500 of 1703 · 19d 1h" read as two unclear numbers.
-        let count = count_label(
-            config.filtered_count,
-            config.total_count,
-            config.item_type,
-            !config.search_query.is_empty(),
+        let count = filling_label(
+            config.still_filling,
+            count_label(
+                config.filtered_count,
+                config.total_count,
+                config.item_type,
+                !config.search_query.is_empty(),
+            ),
         );
         // Append a total-duration stat ("12 songs · 47m") when the view
         // supplies one (song / album / playlist lists).
@@ -1840,11 +1850,21 @@ fn collapsed_separator<'a, Message: 'a>() -> Element<'a, Message> {
         .boxed()
 }
 
+/// `count` under a list whose first load still runs ([`ViewHeaderConfig::still_filling`]).
+fn filling_label(still_filling: bool, count: String) -> String {
+    if still_filling {
+        format!("Loading... {count}")
+    } else {
+        count
+    }
+}
+
 /// Item-count label shared by the full header and the CountStrip collapsed
 /// appearance: `"{filtered} of {total} {noun}"` while a search narrows
 /// the list, plain `"{total} {noun}"` otherwise. The noun agrees with the total.
 /// A `searching` list that matches nothing counts `0 of {total}`: it read as
 /// the whole list beside "No radio stations found".
+/// Plays alone have thousands separators: a play log runs to six figures.
 pub(crate) fn count_label(
     filtered: usize,
     total: usize,
@@ -1852,7 +1872,17 @@ pub(crate) fn count_label(
     searching: bool,
 ) -> String {
     // Nothing shown and no search is a list still loading.
-    if (filtered > 0 || searching) && filtered < total {
+    let narrowed = (filtered > 0 || searching) && filtered < total;
+    if item_type == Noun::PLAY {
+        let all = count_with_commas(total, item_type);
+        return if narrowed {
+            let some = u32::try_from(filtered).unwrap_or(u32::MAX);
+            format!("{} of {all}", format_count_with_commas(some))
+        } else {
+            all
+        };
+    }
+    if narrowed {
         format!("{filtered} of {}", item_type.count(total))
     } else {
         item_type.count(total)
@@ -2002,6 +2032,20 @@ mod tests {
         // A search that finds nothing counts nothing, beside the list's
         // "nothing found" ("21 stations" over an empty list before).
         assert_eq!(count_label(0, 21, Noun::STATION, true), "0 of 21 stations");
+        // A play log's thousands are set apart, other lists' are not.
+        for (filtered, says) in [(1_204, "1,204 of 24,680 plays"), (24_680, "24,680 plays")] {
+            assert_eq!(count_label(filtered, 24_680, Noun::PLAY, true), says);
+        }
+        assert_eq!(count_label(0, 4_210, Noun::SONG, false), "4210 songs");
+    }
+
+    #[test]
+    fn a_list_that_is_still_filling_says_so() {
+        assert_eq!(
+            filling_label(true, "435 plays".into()),
+            "Loading... 435 plays"
+        );
+        assert_eq!(filling_label(false, "435 plays".into()), "435 plays");
     }
 
     #[test]
@@ -2089,6 +2133,7 @@ mod tests {
             filtered_count: 12,
             total_count: 59,
             item_type: Noun::SONG,
+            still_filling: false,
             search_input_id: "view_header_test_search",
             on_view_selected: Box::new(str::to_string),
             show_search: true,
@@ -2430,6 +2475,7 @@ mod tests {
             filtered_count: 59,
             total_count: 59,
             item_type: Noun::SONG,
+            still_filling: false,
             search_input_id: "view_header_test_search",
             on_view_selected: Box::new(str::to_string),
             show_search,

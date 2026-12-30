@@ -130,6 +130,11 @@ fn scrobble_reads(session: &Session) -> usize {
     requests.filter(|r| r.path == "/api/scrobble").count()
 }
 
+fn song_reads(session: &Session) -> usize {
+    let requests = session.server.requests().into_iter();
+    requests.filter(|r| r.path == "/api/song").count()
+}
+
 #[test]
 fn a_load_lays_the_servers_log_out_under_its_days() {
     let mut session = session();
@@ -150,22 +155,32 @@ fn a_later_start_shows_the_kept_log_first() {
     let mut session = session();
     load(&mut session);
     session.app.history = HistoryState::default();
-    let songs_read = |session: &Session| {
-        let requests = session.server.requests().into_iter();
-        requests.filter(|r| r.path == "/api/song").count()
-    };
-    let read = songs_read(&session);
+    let read = song_reads(&session);
 
     let kept = session.send(Message::LoadHistory);
-    let _ = session.send(kept.into_iter().next().expect("the kept log"));
+    let mut next = session.send(kept.into_iter().next().expect("the kept log"));
     assert_eq!(rows(&session.app.history).len(), 6);
     assert_eq!(session.app.history.load, HistoryLoad::Loading);
-    assert_eq!(songs_read(&session), read);
+    // On to the end of the load, which is where songs are asked for. The ones
+    // on show are read once more for what changed (`Checked`): answers left
+    // unsent here, since they are not the load's.
+    let asked_again = song_reads(&session) - read;
+    while let Some(message) = next.pop() {
+        if matches!(
+            message,
+            Message::HistoryLoader(HistoryLoaderMessage::Log { .. })
+        ) {
+            next.extend(session.send(message));
+        }
+    }
+    assert_eq!(session.app.history.load, HistoryLoad::Ready);
+    assert_eq!(song_reads(&session) - read, asked_again);
 }
 
-/// Entering the view reads the log once a session; Refresh reads it again.
+/// Entering the view reads the log whole once a session, and asks for the
+/// newest rows after that; Refresh reads it all again.
 #[test]
-fn entering_the_view_reads_the_log_once() {
+fn entering_the_view_reads_the_whole_log_once() {
     let mut session = session();
     session.app.current_view = View::Albums;
     let open = Message::Navigation(NavigationMessage::SwitchView(View::History));
@@ -181,10 +196,14 @@ fn entering_the_view_reads_the_log_once() {
         }
     }
     assert_eq!(scrobble_reads(&session), 1);
-    let _ = session.send(open);
-    assert_eq!(scrobble_reads(&session), 1);
+    settle(&mut session, open);
     let _ = session.follow(slot(SlotListPageMessage::RefreshViewData));
-    assert_eq!(scrobble_reads(&session), 2);
+    let requests = session.server.requests().into_iter();
+    let ends: Vec<_> = requests
+        .filter(|r| r.path == "/api/scrobble")
+        .filter_map(|r| r.param("_end"))
+        .collect();
+    assert_eq!(ends, ["5000", "100", "5000"]);
 }
 
 /// Why the view is empty, in its own words.
@@ -771,4 +790,437 @@ fn an_action_on_songs_without_their_files_says_so() {
             assert_eq!(said, [says], "by key: {by_key}");
         }
     }
+}
+
+// --- Plays that come while the view is open ---------------------------------
+
+/// A server that has logged the first `plays` of a list that goes on: rows
+/// `n0`, `n1`.. on the 9th after [`TWO_DAYS`].
+fn growing(plays: &Arc<std::sync::atomic::AtomicI64>) -> Session {
+    let plays = Arc::clone(plays);
+    let mut session = Session::answering(move |request| {
+        if request.path != "/api/scrobble" {
+            let ids = (request.query.split('&'))
+                .filter_map(|pair| pair.strip_prefix("id="))
+                .map(|id| serde_json::json!({"id": id, "title": format!("Song {id}")}))
+                .collect::<Vec<_>>();
+            return (request.path == "/api/song").then(|| serde_json::Value::from(ids).to_string());
+        }
+        let row = |id: i64, song: String, at: i64| serde_json::json!({"id": id, "mediaFileId": song, "submissionTime": at});
+        let new = plays.load(std::sync::atomic::Ordering::SeqCst);
+        let rows: Vec<_> = (0..new)
+            .rev()
+            .map(|n| row(5 + n, format!("n{n}"), history_time(9) + 60 * (n + 1)))
+            .chain(
+                (TWO_DAYS.iter().zip([4, 3, 2, 1]))
+                    .map(|((song, day), id)| row(id, (*song).to_owned(), history_time(*day) + id)),
+            )
+            .collect();
+        Some(serde_json::Value::from(rows).to_string())
+    });
+    session.app.current_view = View::History;
+    load(&mut session);
+    session
+}
+
+/// Send `message` and hand the app every answer of the history's reads.
+fn settle(session: &mut Session, message: Message) {
+    let mut next = session.send(message);
+    while let Some(message) = next.pop() {
+        if matches!(message, Message::HistoryLoader(_)) {
+            next.extend(session.send(message));
+        }
+    }
+}
+
+fn scrobbled(song: &str) -> Message {
+    let scrobbled = crate::app_message::ScrobbledSong {
+        song_id: song.to_owned(),
+        album_id: None,
+        artist_id: None,
+    };
+    Message::Scrobble(crate::app_message::ScrobbleMessage::SubmissionResult {
+        play: 0,
+        result: Ok(scrobbled),
+    })
+}
+
+/// A play lands on top while the user is further down, by each way it is
+/// heard of: the cursor and the ticks stay on their plays.
+#[test]
+fn a_new_play_shows_and_moves_nobody_elses_row() {
+    use crate::services::navidrome_sse::LibraryChange;
+    let elsewhere = LibraryChange {
+        song_ids: vec!["n0".to_owned()],
+        album_ids: vec!["a1".to_owned()],
+        ..LibraryChange::default()
+    };
+    for heard in [
+        scrobbled("n0"),
+        Message::LibraryChanged(elsewhere),
+        slot(SlotListPageMessage::RefreshViewData),
+    ] {
+        let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let mut session = growing(&plays);
+        aim(&mut session.app, 4);
+        let list = &mut session.app.history_page.common.slot_list;
+        list.selected_indices = [2, 5].into();
+        list.anchor_index = Some(5);
+        plays.store(1, std::sync::atomic::Ordering::SeqCst);
+
+        let how = format!("{heard:?}");
+        settle(&mut session, heard);
+        let app = &session.app;
+        assert_eq!(
+            rows(&app.history),
+            ["9", "n0", "s0", "s1", "8", "s0", "s2"],
+            "{how}"
+        );
+        assert_eq!(app.history_page.common.slot_list.cursor(), 5, "{how}");
+        let list = &app.history_page.common.slot_list;
+        assert_eq!(list.selected_indices, [3, 6].into(), "{how}");
+        assert_eq!(list.anchor_index, Some(6), "{how}");
+    }
+}
+
+/// A star elsewhere names the song and nothing more: no look at the log.
+#[test]
+fn a_star_elsewhere_is_no_new_play() {
+    use crate::services::navidrome_sse::LibraryChange;
+    let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let mut session = growing(&plays);
+    let (logs, songs) = (scrobble_reads(&session), song_reads(&session));
+    let change = LibraryChange {
+        song_ids: vec!["s1".to_owned()],
+        ..LibraryChange::default()
+    };
+    settle(&mut session, Message::LibraryChanged(change));
+    assert_eq!(scrobble_reads(&session), logs);
+    assert_eq!(song_reads(&session), songs + 1, "s1 is read again");
+}
+
+/// At the very top the view stays there: the new play shows.
+#[test]
+fn at_the_top_a_new_play_shows() {
+    let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let mut session = growing(&plays);
+    plays.store(1, std::sync::atomic::Ordering::SeqCst);
+    settle(&mut session, scrobbled("n0"));
+    assert_eq!(session.app.history_page.common.slot_list.cursor(), 0);
+    assert_eq!(rows(&session.app.history)[1], "n0");
+
+    // The first play of a new day brings its day's line, which is on top now.
+    let mut app = app_with(&TWO_DAYS);
+    let mut plays = (*history_of(&[("s1", 10)]).plays).clone();
+    plays[0].id = nokkvi_data::types::history::PlayId::Server(500);
+    plays.extend(app.history.plays.iter().cloned());
+    let generation = app.history.generation.current();
+    let result = Ok(Some(Arc::new(plays)));
+    let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+    assert_eq!(rows(&app.history)[..3], ["10", "s1", "9"]);
+    assert_eq!(app.history_page.common.slot_list.cursor(), 0);
+}
+
+/// Away from the view nothing is asked; coming back asks once, and what came
+/// is written to disk when the view is left.
+#[test]
+fn plays_are_looked_for_on_coming_back() {
+    let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let mut session = growing(&plays);
+    let switch = |view| Message::Navigation(NavigationMessage::SwitchView(view));
+    let _ = session.follow(switch(View::Albums));
+    let read = scrobble_reads(&session);
+    plays.store(1, std::sync::atomic::Ordering::SeqCst);
+    settle(&mut session, scrobbled("n0"));
+    assert_eq!(scrobble_reads(&session), read, "nobody is looking");
+
+    settle(&mut session, switch(View::History));
+    assert_eq!(scrobble_reads(&session), read + 1);
+    assert_eq!(rows(&session.app.history)[1], "n0");
+    let kept = |session: &Session| {
+        let kept = session.ask(async |shell| shell.kept_history().await);
+        kept.expect("a store").expect("a kept log").scrobbles.len()
+    };
+    assert_eq!(kept(&session), 4, "not written at every play");
+    let _ = session.follow(switch(View::Albums));
+    assert_eq!(kept(&session), 5);
+}
+
+/// In slots a click marks a row without scrolling, and rows that come in leave
+/// both the slots and the marked row where they are.
+#[test]
+fn rows_that_come_in_leave_the_slots_and_the_marked_row() {
+    let days: Vec<(String, i64)> = (0..60).map(|n| (format!("s{n}"), 9)).collect();
+    let days: Vec<(&str, i64)> = days
+        .iter()
+        .map(|(song, day)| (song.as_str(), *day))
+        .collect();
+    let mut app = app_with(&days);
+    aim(&mut app, 30);
+    let click = SlotListPageMessage::SetOffset(33, iced::keyboard::Modifiers::default());
+    let _ = app.update(slot(click));
+    assert_eq!(cursor(&app).as_deref(), Some("s32"));
+    let list = &app.history_page.common.slot_list;
+    let centre = rows(&app.history)[list.viewport_offset].clone();
+    assert_eq!(centre, "s29", "the click scrolled nothing");
+
+    let mut log = history_of(&[("s99", 9)]);
+    let mut plays = (*log.plays).clone();
+    plays[0].id = nokkvi_data::types::history::PlayId::Server(500);
+    plays.extend(app.history.plays.iter().cloned());
+    app.history.songs.extend(log.songs.drain());
+    let generation = app.history.generation.current();
+    let result = Ok(Some(Arc::new(plays)));
+    let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+    let list = &app.history_page.common.slot_list;
+    assert_eq!(rows(&app.history)[list.viewport_offset], centre);
+    assert_eq!(cursor(&app).as_deref(), Some("s32"));
+    assert!(app.history_page.common.activation_batch().is_none());
+}
+
+/// A row's menu names its row by number: it closes when another row took it.
+#[test]
+fn a_row_menu_closes_when_its_row_moves() {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+    let menu = |item_index| {
+        Some(OpenMenu::Context {
+            id: ContextMenuId::LibraryRow {
+                view: View::History,
+                item_index,
+            },
+            position: iced::Point::ORIGIN,
+        })
+    };
+    for (row, stays) in [(1, true), (2, true), (3, false), (4, false)] {
+        let mut app = app_with(&[("s0", 9), ("s1", 9), ("s2", 9), ("s0", 8), ("s2", 8)]);
+        app.open_menu = menu(row);
+        let mut plays = (*app.history.plays).clone();
+        // The third play of the 9th is gone.
+        plays.remove(2);
+        let generation = app.history.generation.current();
+        let result = Ok(Some(Arc::new(plays)));
+        let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+        assert_eq!(app.open_menu.is_some(), stays, "row {row}");
+    }
+}
+
+/// A song kept from an earlier run is read again once, when it shows, and what
+/// changed here meanwhile is not taken back.
+#[test]
+fn kept_songs_on_show_are_read_again_once() {
+    let mut session = Session::answering(|request| {
+        (request.path == "/api/song").then(|| {
+            let rows: Vec<_> = ["s0", "s1", "s2"]
+                .iter()
+                .filter(|id| request.query.contains(&format!("id={id}")))
+                .map(|id| serde_json::json!({"id": id, "title": "Renamed", "rating": 4}))
+                .collect();
+            serde_json::Value::from(rows).to_string()
+        })
+    });
+    session.app.current_view = View::History;
+    session.app.history = history_of(&TWO_DAYS);
+    session.app.history.songs_due = true;
+    let answer = session.send(Message::NoOp);
+    assert_eq!(song_reads(&session), 1);
+    let rate = HotkeyMessage::SongRatingUpdated("s1".into(), 2);
+    let _ = session.send(Message::Hotkey(rate));
+    for message in answer {
+        let _ = session.send(message);
+    }
+    let song = |id: &str| {
+        let song = &session.app.history.songs[id].song;
+        (song.title.clone(), song.rating)
+    };
+    assert_eq!(song("s0"), ("Renamed".to_owned(), Some(4)));
+    assert_eq!(song("s1"), ("Song s1".to_owned(), Some(2)));
+    session.app.history.songs_due = true;
+    let _ = session.send(Message::NoOp);
+    assert_eq!(song_reads(&session), 1);
+}
+
+// --- The cover pane ---------------------------------------------------------
+
+fn panel(app: &Nokkvi) -> crate::state::PanelText {
+    app.history.panel().expect("words").clone()
+}
+
+/// The pane says what the log knows of the play at the cursor, and follows it.
+#[test]
+fn the_cover_pane_tells_a_plays_story() {
+    use nokkvi_data::types::history_facts::{date_text, moment_text};
+    let mut app = app_with(&[("s0", 9), ("s1", 9), ("s0", 8), ("s0", 7)]);
+    app.history.update_song("s0", |song| {
+        song.album = "Record".into();
+        song.year = Some(1999);
+        song.duration = 230;
+    });
+    aim(&mut app, 1);
+    let _ = app.update(Message::NoOp);
+    let (old, first) = (app.history.plays[2].at, app.history.plays[3].at);
+    let today = nokkvi_data::types::history::Day::today();
+    let words = panel(&app);
+    assert_eq!(
+        (words.title.as_str(), words.subtitle.as_str()),
+        ("Song s0", "Band")
+    );
+    assert_eq!(
+        words.facts,
+        [
+            "Record • 1999 • 3:50".to_owned(),
+            format!("3 plays • First: {}", date_text(first)),
+        ]
+    );
+    let before = [old, first].map(|at| moment_text(at, today)).join(" • ");
+    assert_eq!(words.before, Some(format!("Before this: {before}")));
+
+    // An only play has no other to tell of.
+    let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+    let words = panel(&app);
+    assert_eq!(words.title, "Song s1");
+    assert_eq!(words.facts.last().map(String::as_str), Some("1 play"));
+    assert_eq!(words.before, None);
+}
+
+/// A day shows its newest play's cover, or the newest that has one, under its
+/// own name.
+#[test]
+fn the_cover_pane_names_a_day() {
+    let mut app = app_with(&TWO_DAYS);
+    let cover = |app: &mut Nokkvi, id: &str| {
+        app.history
+            .update_song(id, |song| song.album_id = Some(format!("of-{id}")));
+    };
+    for id in ["s0", "s1", "s2"] {
+        app.history.update_song(id, |song| song.album_id = None);
+    }
+    cover(&mut app, "s1");
+    let _ = app.update(Message::NoOp);
+    let words = panel(&app);
+    assert_eq!(words.facts, ["2 plays"]);
+    assert_eq!((words.subtitle.as_str(), words.before), ("", None));
+    let shown = |app: &Nokkvi| app.history.cover_song_at(0).map(|song| song.id.clone());
+    assert_eq!(shown(&app).as_deref(), Some("s1"));
+    cover(&mut app, "s0");
+    assert_eq!(shown(&app).as_deref(), Some("s0"));
+}
+
+/// Every move of the slots asks for the covers now on show, also where the
+/// cursor rests on a row that has none of its own.
+#[test]
+fn a_move_onto_a_row_without_a_cover_still_asks_for_the_others() {
+    let mut app = app_with(&TWO_DAYS);
+    app.history.update_song("s0", |song| song.album_id = None);
+    let down = HistoryMessage::SlotList(SlotListPageMessage::NavigateDown);
+    let action = app.history_page.update(down, &app.history);
+    assert!(
+        matches!(action, HistoryAction::CursorMoved(None)),
+        "{action:?}"
+    );
+}
+
+/// The Plays column counts the log, like the pane beside it, not the server's
+/// own count, which also has the plays from before there was a log.
+#[tokio::test]
+async fn the_plays_column_counts_the_log() {
+    let mut app = app_with(&TWO_DAYS);
+    app.history
+        .update_song("s0", |song| song.play_count = Some(77));
+    app.settings.library_lists.set(LibraryList::History, true);
+    use crate::update::list_target::ListTarget as _;
+    let items = crate::update::history::HistoryTarget::items(&app);
+    assert_eq!(
+        items.iter().map(|item| item.plays).collect::<Vec<_>>(),
+        [0, 2, 1, 0, 2, 1]
+    );
+}
+
+/// While the first load fills the log its count is not the whole.
+#[test]
+fn the_count_says_that_the_first_load_still_runs() {
+    use crate::widgets::view_header::ToolbarRoom;
+    let says = |app: &Nokkvi| {
+        let room = ToolbarRoom::header(400.0, false);
+        app.history_toolbar_data(room).base.still_filling
+    };
+    let mut session = session();
+    let kept = session.send(Message::LoadHistory);
+    let log = session.send(kept.into_iter().next().expect("nothing kept"));
+    assert!(says(&session.app));
+    let mut next = log;
+    while let Some(message) = next.pop() {
+        if matches!(message, Message::HistoryLoader(_)) {
+            next.extend(session.send(message));
+        }
+    }
+    assert!(!says(&session.app));
+    // A later one replaces rows that are all there.
+    let _ = session.send(Message::LoadHistory);
+    assert!(!says(&session.app));
+}
+
+// --- Dragging into the queue ------------------------------------------------
+
+/// A play dragged from a History pane lands in the queue, a day's line brings
+/// its plays, and rows that come in under the drag don't change what is held.
+#[test]
+fn a_play_and_a_day_drag_into_the_queue() {
+    use crate::{app_message::CrossPaneDragMessage as Drag, widgets::HoveredSlot};
+    for (row, moves, lands) in [
+        (2, false, &["s1"][..]),
+        (3, false, &["s2", "s0"]),
+        (2, true, &["s1"]),
+    ] {
+        let mut session = Session::start();
+        session.queue(2, 0);
+        let before = session.queued();
+        let app = &mut session.app;
+        app.window.width = 1600.0;
+        app.window.height = 900.0;
+        two_panes(app);
+        app.history = history_of(&TWO_DAYS);
+        app.resync_slot_counts();
+        let over = |item_index, items_len| {
+            Some(HoveredSlot::Item {
+                slot_index: 0,
+                item_index,
+                items_len,
+            })
+        };
+        app.history_page.common.slot_list.hovered_slot = over(row, 6);
+        let drag = |message| Message::CrossPaneDrag(message);
+        let _ = session.send(drag(Drag::Moved(iced::Point::new(10.0, 10.0))));
+        let _ = session.send(drag(Drag::Pressed));
+        let _ = session.send(drag(Drag::Moved(iced::Point::new(60.0, 10.0))));
+        assert!(session.app.cross_pane_drag.active.is_some(), "row {row}");
+        if moves {
+            let mut log = history_of(&[("s9", 9)]);
+            let mut plays = (*log.plays).clone();
+            plays[0].id = nokkvi_data::types::history::PlayId::Server(500);
+            plays.extend(session.app.history.plays.iter().cloned());
+            session.app.history.songs.extend(log.songs.drain());
+            let generation = session.app.history.generation.current();
+            let result = Ok(Some(Arc::new(plays)));
+            let _ = session.send(Message::HistoryLoader(HistoryLoaderMessage::News {
+                generation,
+                result,
+            }));
+            assert_eq!(session.app.history.rows.len(), 7);
+        }
+        let ghost = session.app.drag_preview_row().expect("a ghost").title;
+        assert_eq!(ghost == "Song s1", row == 2, "{ghost}");
+        session.app.history_page.common.slot_list.hovered_slot = None;
+        session.app.queue_page.common.slot_list.hovered_slot = over(1, before.len());
+        let _ = session.follow(drag(Drag::Released));
+        let mut wanted = before;
+        wanted.splice(1..1, lands.iter().map(|id| (*id).to_owned()));
+        assert_eq!(session.queued(), wanted, "row {row}, moves {moves}");
+    }
+}
+
+/// The History beside the queue.
+fn two_panes(app: &mut Nokkvi) {
+    let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, history, queue)");
+    app.layout.set_layout(&layout.expect("a layout"));
+    app.current_view = View::History;
 }

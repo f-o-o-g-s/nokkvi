@@ -422,6 +422,36 @@ impl SlotListView {
         self.viewport_offset = row;
     }
 
+    /// The rows whose places are on record: the cursor, its marker, the ticks
+    /// and their anchor.
+    pub fn places_on_record(&self) -> std::collections::BTreeSet<usize> {
+        let mut places = self.selected_indices.clone();
+        places.insert(self.viewport_offset);
+        places.extend(self.selected_offset);
+        places.extend(self.anchor_index);
+        places
+    }
+
+    /// Other rows took the place of the ones there were, none of them started
+    /// over: the cursor and its marker go where `cursor` says, the ticks where
+    /// `tick` does, and a tick it knows no place for is dropped. Nothing
+    /// scrolls.
+    pub fn renumber_all(
+        &mut self,
+        cursor: impl Fn(usize) -> usize,
+        tick: impl Fn(usize) -> Option<usize>,
+    ) {
+        self.viewport_offset = cursor(self.viewport_offset);
+        self.selected_offset = self.selected_offset.map(cursor);
+        self.selected_indices = self
+            .selected_indices
+            .iter()
+            .copied()
+            .filter_map(&tick)
+            .collect();
+        self.anchor_index = self.anchor_index.and_then(tick);
+    }
+
     /// The rows of `parent` landed: show some of them.
     pub fn show_opened(&mut self, parent: usize) {
         self.reveal(ListReveal::Opened(parent));

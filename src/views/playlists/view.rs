@@ -307,6 +307,7 @@ impl PlaylistsPage {
             filtered_count: data.base.shown,
             total_count: data.base.total,
             item_type: Noun::PLAYLIST,
+            still_filling: false,
             search_input_id: crate::views::PLAYLISTS_SEARCH_ID,
             on_view_selected: Box::new(PlaylistsMessage::SortModeSelected),
             show_search: true,

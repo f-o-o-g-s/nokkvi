@@ -74,6 +74,7 @@ impl GenresPage {
             filtered_count: data.shown,
             total_count: data.total,
             item_type: Noun::GENRE,
+            still_filling: false,
             search_input_id: crate::views::GENRES_SEARCH_ID,
             on_view_selected: Box::new(GenresMessage::SortModeSelected),
             show_search: true,

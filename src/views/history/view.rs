@@ -22,7 +22,7 @@ use super::{
 use crate::{
     View,
     app_message::Message,
-    state::HistoryLoad,
+    state::{HistoryLoad, PanelText},
     theme,
     widgets::{
         self, SlotListPageMessage,
@@ -113,6 +113,7 @@ impl HistoryPage {
             filtered_count: data.shown,
             total_count: data.total,
             item_type: Noun::PLAY,
+            still_filling: data.still_filling,
             search_input_id: crate::views::HISTORY_SEARCH_ID,
             // Never sent: there is nothing to pick.
             on_view_selected: Box::new(|_| HistoryMessage::SetOpenMenu(None)),
@@ -286,11 +287,7 @@ impl HistoryPage {
                 false,
             ),
             PlayTrack::Library(_) => match from.history.song_of(play) {
-                Some(song) => (
-                    SongUIViewData::from(song.song.clone()),
-                    song.file_missing,
-                    true,
-                ),
+                Some(song) => (from.row_song(song), song.file_missing, true),
                 None => return Space::new().boxed(),
             },
         };
@@ -467,7 +464,8 @@ impl HistoryPage {
             .boxed()
     }
 
-    /// The cover of the play at the cursor, with its title and artist.
+    /// The cover of the play at the cursor over what the log says of it; on a
+    /// day's heading the day's newest.
     pub(crate) fn artwork_panel<'a>(
         &'a self,
         data: &HistoryViewData<'a>,
@@ -477,8 +475,7 @@ impl HistoryPage {
         let song = self
             .common
             .get_center_item_index(history.rows.len())
-            .and_then(|index| history.song_at(index))
-            .map(|song| &song.song);
+            .and_then(|index| history.cover_song_at(index));
         let key = song.and_then(song_cover_key);
         let cover = key.and_then(|key| {
             crate::views::panel_cover(data.large_artwork, data.album_art, data.placeholders, key)
@@ -489,24 +486,37 @@ impl HistoryPage {
             })
             .into_iter()
             .collect();
-        let pill = song.filter(|_| theme::songs_artwork_overlay()).map(|song| {
-            column![
-                text(song.title.clone())
-                    .size(20)
-                    .font(theme::weighted_ui_font(iced::font::Weight::Bold))
-                    .color(theme::fg0()),
-                text(song.artist.clone())
-                    .size(16)
-                    .color(theme::fg1())
-                    .font(theme::ui_font()),
-            ]
-            .spacing(4)
-            .align_x(Alignment::Center)
-            .boxed()
-        });
+        let pill = (history.panel())
+            .filter(|_| theme::songs_artwork_overlay())
+            .map(panel_text);
         ArtworkPanelParts {
             panel: single_artwork_panel_pilled(cover, shape, pill),
             menu,
         }
     }
+}
+
+/// The words under the cover, each line cut short where the panel ends.
+fn panel_text(words: &PanelText) -> Element<'_, HistoryMessage> {
+    let line = |words: &str, size: f32, color: iced::Color| {
+        text(words.to_owned())
+            .size(size)
+            .font(theme::ui_font())
+            .color(color)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+    };
+    let title = line(&words.title, 20.0, theme::fg0())
+        .font(theme::weighted_ui_font(iced::font::Weight::Bold));
+    let subtitle =
+        (!words.subtitle.is_empty()).then(|| line(&words.subtitle, 16.0, theme::fg1()).boxed());
+    let facts = (words.facts.iter()).map(|fact| line(fact, 13.0, theme::fg2()).boxed());
+    let before = (words.before.iter()).map(|before| line(before, 13.0, theme::fg4()).boxed());
+    column![title]
+        .extend(subtitle)
+        .extend(facts)
+        .extend(before)
+        .spacing(4)
+        .align_x(Alignment::Center)
+        .boxed()
 }

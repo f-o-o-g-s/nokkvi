@@ -82,6 +82,7 @@ impl Nokkvi {
             room,
             shown,
             total,
+            still_filling: false,
             duration_secs: None,
             in_browsing_panel: false,
             columns_at: self.columns_menu_at(view),
@@ -96,7 +97,10 @@ impl Nokkvi {
         let history = &self.history;
         let mut days = history.days().map(|(day, _)| day);
         views::HistoryToolbarData {
-            base: self.page_toolbar_data(room, View::History, history.shown.len(), history.known),
+            base: ToolbarData {
+                still_filling: history.filling,
+                ..self.page_toolbar_data(room, View::History, history.shown.len(), history.known)
+            },
             open_menu: self.open_menu.as_ref(),
             days: days
                 .next()

@@ -1885,6 +1885,25 @@ pub enum HistoryLoaderMessage {
             HistoryReadError,
         >,
     },
+    /// The log with the plays that came since it was read; `None`: as held.
+    News {
+        generation: u64,
+        result: Result<
+            Option<std::sync::Arc<Vec<nokkvi_data::types::history::Play>>>,
+            HistoryReadError,
+        >,
+    },
+    /// Kept songs on show, as the server has them now.
+    Checked {
+        generation: u64,
+        result: Result<
+            std::collections::HashMap<
+                String,
+                std::sync::Arc<nokkvi_data::types::history::HistorySong>,
+            >,
+            HistoryReadError,
+        >,
+    },
 }
 
 // --- Genres Loader ---------------------------------------------------------

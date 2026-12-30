@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - In Theater Mode, a song's lyrics now stand beside its cover, over a slow light in the cover's colors. MilkDrop fills the window behind both.
 - Theater Lyrics, in Settings and on Theater Mode's right-click menu, puts the lyrics back on the cover.
 - History (key 9) lists every play your Navidrome (0.64 or newer) has logged, day by day. Search it or pick a day in a calendar.
+- Beside its list, History says how often the log has a song, when it was first played, and the times before this one.
+- New plays appear in History while it is open, from other players too.
 
 ### Changed
 

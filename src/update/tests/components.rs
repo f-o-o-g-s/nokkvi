@@ -1093,7 +1093,13 @@ fn text_inputs_take_focus_with_the_caret_at_the_end() {
 #[test]
 fn the_play_prologue_is_not_copied() {
     /// The `AppService::play_*` calls that keep the queue.
-    const KEEP_THE_QUEUE: [&str; 4] = ["pause", "entry_from_queue", "next_in_queue", "log"];
+    const KEEP_THE_QUEUE: [&str; 5] = [
+        "pause",
+        "entry_from_queue",
+        "next_in_queue",
+        "log",
+        "log_news",
+    ];
     /// What runs backend work from a handler, the play builders first.
     const RUNNERS: [&str; 6] = [
         ".queue_play_task",

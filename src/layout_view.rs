@@ -1111,7 +1111,9 @@ impl Nokkvi {
             ArtSubject::View(View::Albums) => "Album",
             ArtSubject::View(View::Artists) => "Artist",
             // The centred song's cover and its title in the overlay.
-            ArtSubject::View(View::Songs | View::History) => "Song",
+            ArtSubject::View(View::Songs) => "Song",
+            // A play's cover, or on a day's line the day with its newest one.
+            ArtSubject::View(View::History) => "History",
             ArtSubject::View(View::Genres) => "Genre",
             ArtSubject::View(View::Playlists) => "Playlist",
             // The playing station's logo, else the centred station's.

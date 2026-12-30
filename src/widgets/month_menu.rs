@@ -17,7 +17,7 @@ use nokkvi_data::{
 };
 
 use super::{
-    format_count_with_commas,
+    count_with_commas,
     hover_overlay::HoverOverlay,
     menu_chrome,
     menu_constants::MENU_TEXT_SIZE,
@@ -117,8 +117,7 @@ fn plays_text(plays: u32) -> String {
     if plays == 0 {
         "No plays".to_owned()
     } else {
-        let count = format_count_with_commas(plays);
-        format!("{count} {}", Noun::PLAY.word(plays))
+        count_with_commas(plays as usize, Noun::PLAY)
     }
 }
 

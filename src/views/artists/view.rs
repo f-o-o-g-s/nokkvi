@@ -82,6 +82,7 @@ impl ArtistsPage {
             filtered_count: data.shown,
             total_count: data.total,
             item_type: Noun::ARTIST,
+            still_filling: false,
             search_input_id: crate::views::ARTISTS_SEARCH_ID,
             on_view_selected: Box::new(ArtistsMessage::SortModeSelected),
             show_search: true,

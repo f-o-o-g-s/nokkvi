@@ -227,6 +227,9 @@ impl Nokkvi {
         if !shown.is_empty() {
             task = Task::batch(std::iter::once(task).chain(shown));
         }
+        if let Some(history) = self.settle_history() {
+            task = Task::batch([task, history]);
+        }
         self.sync_harbour_feed();
         self.scope_artwork(task)
     }
@@ -257,7 +260,10 @@ impl Nokkvi {
             // Navigation
             // -----------------------------------------------------------------
             Message::Navigation(nav) => self.handle_navigation(nav),
-            Message::LibraryChanged(change) => self.handle_library_changed(change),
+            Message::LibraryChanged(change) => {
+                self.history_hears(&change);
+                self.handle_library_changed(change)
+            }
             Message::DiscordCover { album_id, answer } => {
                 self.discord
                     .set_cover(album_id, answer, discord::unix_now());

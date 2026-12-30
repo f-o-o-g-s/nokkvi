@@ -1664,6 +1664,7 @@ impl HarbourPage {
             filtered_count: data.base.shown,
             total_count: data.base.total,
             item_type: Noun::ITEM,
+            still_filling: false,
             search_input_id: crate::views::HARBOUR_SEARCH_ID,
             on_view_selected: Box::new(|_| HarbourMessage::NoOp),
             show_search: true,

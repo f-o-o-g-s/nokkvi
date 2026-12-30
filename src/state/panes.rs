@@ -57,7 +57,7 @@ pub struct CrossPaneDragUi {
     /// The list the press picked its row from, when that is a library pane of
     /// the pane layout and not the browsing panel's active tab (`None`: the
     /// tab, as before panes). Set by every press, read until the drop.
-    pub source: Option<crate::views::BrowsingView>,
+    pub source: Option<DragSource>,
     /// Pending queue insertion position for cross-pane drag drop.
     /// Set by `handle_cross_pane_drag_released` before dispatching the
     /// `AddCenterToQueue` message; consumed by the update handler to
@@ -81,6 +81,15 @@ impl Default for CrossPaneDragUi {
             pending_queue_insert_position: None,
         }
     }
+}
+
+/// A list whose rows can be dragged into the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragSource {
+    /// One the browsing panel has a tab for, there or in a pane.
+    Browsing(crate::views::BrowsingView),
+    /// The History, in a pane.
+    History,
 }
 
 impl CrossPaneDragUi {

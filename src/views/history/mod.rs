@@ -126,8 +126,9 @@ pub enum HistoryAction {
     Common(crate::views::CommonViewAction),
     ToggleStar(String, bool),
     SetRating(String, usize),
-    /// A cover key.
-    LoadLargeArtwork(String),
+    /// The cursor or the slots moved; with the key of the cover to show large,
+    /// if the row has one.
+    CursorMoved(Option<String>),
     RefreshArtwork(String),
     ColumnVisibilityChanged(HistoryColumn, bool),
     None,

@@ -75,6 +75,7 @@ impl AlbumsPage {
             filtered_count: data.shown,
             total_count: data.total,
             item_type: Noun::ALBUM,
+            still_filling: false,
             search_input_id: crate::views::ALBUMS_SEARCH_ID,
             on_view_selected: Box::new(AlbumsMessage::SortModeSelected),
             show_search: true,
