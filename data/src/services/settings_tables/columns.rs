@@ -117,7 +117,7 @@ crate::define_settings! {
             similar_show_duration,
             similar_show_love,
             similar_show_select,
-            // -- History (9) --
+            // -- History (10) --
             history_show_select,
             history_show_time,
             history_show_thumbnail,
@@ -127,6 +127,7 @@ crate::define_settings! {
             history_show_duration,
             history_show_plays,
             history_show_love,
+            history_show_runs,
             // -- Preview (5) --
             preview_show_stars,
             preview_show_love,

@@ -57,9 +57,14 @@ fn rows(history: &HistoryState) -> Vec<String> {
                 let day = (1..29).find(|d| history_day(*d) == *day).expect("a day");
                 format!("{day}{}", if *folded { "-" } else { "" })
             }
-            HistoryRow::Play(play) => (history.plays[*play].track.song_id())
-                .expect("a song")
-                .to_owned(),
+            HistoryRow::Run { plays, open, .. } => {
+                format!("{}{plays}", if *open { "open " } else { "run " })
+            }
+            HistoryRow::Play(play) | HistoryRow::InRun(play) => {
+                (history.plays[*play].track.song_id())
+                    .expect("a song")
+                    .to_owned()
+            }
         })
         .collect()
 }
@@ -1105,6 +1110,24 @@ fn the_cover_pane_names_a_day() {
     assert_eq!(shown(&app).as_deref(), Some("s0"));
 }
 
+/// A run names its album, and says when it was played.
+#[test]
+fn the_cover_pane_names_a_run() {
+    use nokkvi_data::types::history::{clock_text, day_label};
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    aim(&mut app, 2);
+    let _ = app.update(Message::NoOp);
+    let words = panel(&app);
+    let named = (words.title.as_str(), words.subtitle.as_str());
+    assert_eq!(named, ("Album a1", "Band"));
+    let day = day_label(app.history.day_at(2).expect("its day"), Day::today()).0;
+    let (first, last) = (&app.history.plays[3], &app.history.plays[1]);
+    let (from, until) = (clock_text(first.at), clock_text(last.at));
+    let when = format!("{day}, {from} to {until}");
+    assert_eq!(words.facts, ["3 plays in a row".to_owned(), when]);
+}
+
 /// Every move of the slots asks for the covers now on show, also where the
 /// cursor rests on a row that has none of its own.
 #[test]
@@ -1223,4 +1246,272 @@ fn two_panes(app: &mut Nokkvi) {
     let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, history, queue)");
     app.layout.set_layout(&layout.expect("a layout"));
     app.current_view = View::History;
+}
+
+// --- Albums played in a row -------------------------------------------------
+
+/// "red" (s4), three plays of the album `a1` with a song that came twice, and
+/// two of it alone the day before. The rows with runs: 9, s4, the run, 8, s1,
+/// s2.
+fn app_with_a_run() -> Nokkvi {
+    let mut app = app_with(&[
+        ("s4", 9),
+        ("s1", 9),
+        ("s2", 9),
+        ("s1", 9),
+        ("s1", 8),
+        ("s2", 8),
+    ]);
+    for (id, album) in [("s4", "a2"), ("s1", "a1"), ("s2", "a1")] {
+        app.history.update_song(id, |song| {
+            song.album_id = Some(album.to_owned());
+            song.album = format!("Album {album}");
+        });
+    }
+    app.history.rebuild("");
+    app
+}
+
+/// The switch in the columns menu, for both looks: off until it is picked, and
+/// a pick of what is picked changes nothing.
+#[test]
+fn album_runs_are_a_choice_in_the_menu() {
+    let mut app = app_with_a_run();
+    let as_plays = ["9", "s4", "s1", "s2", "s1", "8", "s1", "s2"];
+    let as_runs = ["9", "s4", "run 3", "8", "s1", "s2"];
+    assert_eq!(rows(&app.history), as_plays);
+    let show = |runs| Message::History(HistoryMessage::ShowRuns(runs));
+    let _ = app.update(show(false));
+    assert_eq!(rows(&app.history), as_plays);
+    // The cursor's play is in the run now, and is not lost in it.
+    aim(&mut app, 3);
+    let _ = app.update(show(true));
+    assert_eq!(rows(&app.history), as_runs);
+    assert_eq!(cursor(&app).as_deref(), Some("run 3"));
+    let _ = app.update(show(true));
+    assert_eq!(rows(&app.history), as_runs);
+    let days: Vec<_> = app.history.days().map(|(_, plays)| plays).collect();
+    assert_eq!(
+        (app.history.shown.len(), days),
+        (6, vec![4, 2]),
+        "plays count"
+    );
+    let _ = app.update(show(false));
+    assert_eq!(rows(&app.history), as_plays);
+    // On its first play, the one the run was named by.
+    assert_eq!(app.history_page.common.slot_list.cursor(), 4);
+}
+
+/// Shift+Enter and the arrow open a run in place and close it, from any of its
+/// rows; a search has none.
+#[test]
+fn a_run_opens_and_closes_in_place() {
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    let open = ["9", "s4", "open 3", "s1", "s2", "s1", "8", "s1", "s2"];
+    let _ = app.update(Message::History(HistoryMessage::ToggleSection(2)));
+    assert_eq!(rows(&app.history), open);
+    assert_eq!(cursor(&app).as_deref(), Some("open 3"));
+    aim(&mut app, 4);
+    let _ = app.update(Message::History(HistoryMessage::ExpandCenter));
+    assert_eq!(rows(&app.history)[2], "run 3");
+    assert_eq!(cursor(&app).as_deref(), Some("run 3"));
+    // Its day folds from its other rows.
+    aim(&mut app, 1);
+    let _ = app.update(Message::History(HistoryMessage::ExpandCenter));
+    assert_eq!(rows(&app.history), ["9-", "8", "s1", "s2"]);
+    let query = SlotListPageMessage::SearchQueryChanged("song".to_owned());
+    let _ = app.update(slot(query));
+    assert_eq!(rows(&app.history).len(), 8);
+}
+
+/// An open run goes on when another play of its album lands on top of it.
+#[test]
+fn an_open_run_that_grows_stays_open() {
+    let mut app = app_with_a_run();
+    app.history.shows_runs = true;
+    app.history.rebuild("");
+    app.history.toggle_run(2);
+    let mut plays = (*app.history.plays).clone();
+    let mut news = plays[1].clone();
+    news.id = nokkvi_data::types::history::PlayId::Server(99);
+    plays.insert(1, news);
+    app.history.take_log(Arc::new(plays));
+    app.history.rebuild("");
+    assert_eq!(rows(&app.history)[2], "open 4");
+    app.history.toggle_run(2);
+    app.history.rebuild("");
+    assert_eq!(rows(&app.history)[2], "run 4", "and closes whole");
+}
+
+/// A new play can make its neighbours a run: the cursor goes along into it, and
+/// their ticks don't become one of the whole run.
+#[test]
+fn a_new_play_can_make_a_run_around_the_cursor() {
+    let mut app = app_with(&[("s1", 9), ("s2", 9), ("s0", 8)]);
+    for id in ["s1", "s2"] {
+        (app.history).update_song(id, |song| song.album_id = Some("a1".to_owned()));
+    }
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    aim(&mut app, 2);
+    let list = &mut app.history_page.common.slot_list;
+    list.selected_indices = [1, 4].into();
+    let mut plays = (*app.history.plays).clone();
+    let mut news = plays[0].clone();
+    news.id = nokkvi_data::types::history::PlayId::Server(99);
+    plays.insert(0, news);
+    let generation = app.history.generation.current();
+    let result = Ok(Some(Arc::new(plays)));
+    let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+    assert_eq!(rows(&app.history), ["9", "run 3", "8", "s0"]);
+    let list = &app.history_page.common.slot_list;
+    assert_eq!(list.cursor(), 1);
+    assert_eq!(list.selected_indices, [3].into());
+}
+
+/// Enter on a run plays it as it was heard, the repeat too; its menu is a
+/// day's, each song once. A play above it takes its plays in on the way down.
+#[test]
+fn a_run_plays_from_its_first_play_on() {
+    let mut session = Session::start();
+    session.app = {
+        let mut app = std::mem::take(&mut session.app);
+        app.current_view = View::History;
+        app.history = app_with_a_run().history;
+        app.history_page.column_visibility.runs = true;
+        let _ = app.sync_history_runs();
+        app
+    };
+    session.app.resync_slot_counts();
+    aim(&mut session.app, 2);
+    let _ = session.send(slot(SlotListPageMessage::ActivateCenter(false)));
+    assert_eq!(session.queued(), ["s1", "s2", "s1"]);
+    assert_eq!(added(&mut session.app, 2), ["s1", "s2"]);
+    aim(&mut session.app, 1);
+    let _ = session.send(slot(SlotListPageMessage::ActivateCenter(false)));
+    assert_eq!(session.queued(), ["s4", "s1", "s2", "s1", "s1", "s2"]);
+    // Open, its plays count once.
+    session.app.history.toggle_run(2);
+    session.app.history.rebuild("");
+    aim(&mut session.app, 1);
+    let _ = session.send(slot(SlotListPageMessage::ActivateCenter(false)));
+    assert_eq!(session.queued().len(), 6);
+}
+
+/// A closed run is ticked for its plays; an open one is not, so an unticked
+/// play of it stays out.
+#[test]
+fn an_open_run_takes_no_tick() {
+    use iced::keyboard::Modifiers;
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    click(&mut app, 1, Modifiers::empty());
+    click(&mut app, 2, Modifiers::SHIFT);
+    assert_eq!(added(&mut app, 1), ["s4", "s1", "s2"]);
+    let _ = app.update(Message::History(HistoryMessage::ToggleSection(2)));
+    // Rows: 9, s4, the run, s1, s2, s1, 8, ...
+    click(&mut app, 1, Modifiers::empty());
+    click(&mut app, 4, Modifiers::SHIFT);
+    click(&mut app, 4, Modifiers::CTRL);
+    assert_eq!(added(&mut app, 1), ["s4", "s1"]);
+}
+
+/// Center on Playing goes to the song's newest play, into a closed run for it.
+#[test]
+fn center_on_playing_opens_the_run_with_the_song() {
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    let _ = app.center_history_on("s2");
+    assert_eq!(rows(&app.history)[2], "open 3");
+    assert_eq!(app.history_page.common.slot_list.cursor(), 4);
+    let _ = app.center_history_on("s4");
+    assert_eq!(app.history_page.common.slot_list.cursor(), 1);
+}
+
+/// What the run's row says: when it began and when its last play did, and
+/// plays rather than songs where one came twice.
+#[test]
+fn a_run_says_what_it_holds() {
+    let mut app = app_with_a_run();
+    app.history.shows_runs = true;
+    app.history.rebuild("");
+    let said = app.history.run_said(&app.history.rows[2]).expect("a run");
+    assert_eq!(said.song.album, "Album a1");
+    assert_eq!(said.count, "3 plays in a row");
+    assert_eq!(said.until - said.from, 120);
+    let mut app = app_with(&[("s0", 9), ("s1", 9), ("s2", 9)]);
+    for id in ["s0", "s1", "s2"] {
+        let album = |song: &mut nokkvi_data::types::song::Song| {
+            song.album_id = Some("a1".to_owned());
+        };
+        app.history.update_song(id, album);
+    }
+    app.history.shows_runs = true;
+    app.history.rebuild("");
+    let said = app.history.run_said(&app.history.rows[1]).expect("a run");
+    assert_eq!(said.count, "3 songs in a row");
+}
+
+/// Any order of moves, folds, runs, ticks and searches leaves headings that
+/// stand for plays there are, a cursor on a row, and ticks on plays alone.
+#[test]
+fn random_moves_never_leave_the_history_broken() {
+    use iced::keyboard::Modifiers;
+    const KEYS: [Modifiers; 3] = [Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT];
+    let songs = ["s1", "s2", "s3", "s4"];
+    for seed in 0..60 {
+        let mut dice = crate::test_helpers::Dice(seed);
+        let log: Vec<_> = (0..90)
+            .map(|play| (songs[dice.below(4)], 28 - play / 11))
+            .collect();
+        let mut app = app_with(&log);
+        for id in &songs[..3] {
+            (app.history).update_song(id, |song| song.album_id = Some("a1".to_owned()));
+        }
+        app.settings
+            .library_lists
+            .set(LibraryList::History, seed % 2 == 0);
+        app.history.rebuild("");
+        app.resync_slot_counts();
+        let mut trail = format!("seed {seed}");
+        for _ in 0..120 {
+            let row = dice.below(app.history.rows.len().max(1));
+            let step = dice.below(13);
+            trail.push_str(&format!(" | {step}:{row}"));
+            let message = match step {
+                0 => slot(SlotListPageMessage::NavigateUp),
+                1 => slot(SlotListPageMessage::NavigateDown),
+                2 => slot(SlotListPageMessage::ScrollListBy(row as f32 * 40.0 - 900.0)),
+                3 | 4 => slot(SlotListPageMessage::SetOffset(row, KEYS[dice.below(3)])),
+                5 => slot(SlotListPageMessage::SelectionToggle(row)),
+                6 => slot(SlotListPageMessage::SelectAllToggle),
+                7 | 8 => Message::History(HistoryMessage::ToggleSection(row)),
+                9 => Message::History(HistoryMessage::ExpandCenter),
+                10 => Message::History(HistoryMessage::ShowRuns(dice.below(3) > 0)),
+                11 => {
+                    let query = ["", "", "song s1", "song", "none"][dice.below(5)];
+                    slot(SlotListPageMessage::SearchQueryChanged(query.to_owned()))
+                }
+                _ => Message::History(HistoryMessage::JumpToDay(history_day(
+                    20 + dice.below(9) as i64,
+                ))),
+            };
+            let _ = app.update(message);
+            app.resync_slot_counts();
+            let history = &app.history;
+            let list = &app.history_page.common.slot_list;
+            let held = history.rows.iter().filter_map(HistoryRow::holds);
+            for plays in held {
+                assert!(!plays.is_empty(), "{trail}");
+                assert!(plays.end <= history.shown.len(), "{trail}");
+            }
+            let days: usize = history.days().map(|(_, plays)| plays).sum();
+            assert_eq!(days, history.shown.len(), "{trail}");
+            assert!(list.cursor() < history.rows.len().max(1), "{trail}");
+            let ticked = &list.selected_indices;
+            let marker = ticked.len() == 1 && ticked.first() == list.selected_offset.as_ref();
+            let plays = ticked.iter().all(|row| history.takes_tick(*row));
+            assert!(marker || plays, "{trail}");
+        }
+    }
 }

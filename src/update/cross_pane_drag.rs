@@ -672,7 +672,13 @@ impl Nokkvi {
                             meta: Noun::PLAY.count(*plays),
                         }
                     }
-                    HistoryRow::Play(_) => DragPreviewRow {
+                    row @ HistoryRow::Run { .. } => DragPreviewRow {
+                        artwork,
+                        title: song.album.clone(),
+                        subtitle: song.artist.clone(),
+                        meta: self.history.run_said(row)?.count,
+                    },
+                    HistoryRow::Play(_) | HistoryRow::InRun(_) => DragPreviewRow {
                         artwork,
                         title: song.title.clone(),
                         subtitle: song.artist.clone(),

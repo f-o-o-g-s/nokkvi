@@ -740,7 +740,7 @@ impl LibraryRows {
         cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
         ctx: &SlotListRowContext,
     ) -> Element<'a, M> {
-        self.lit_row(row, columns, cell, ctx, false)
+        self.lit_row(row, columns, cell, ctx, false, None)
     }
 
     /// [`Self::row`] of what is playing now, filled like the Queue's playing
@@ -752,7 +752,18 @@ impl LibraryRows {
         cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
         ctx: &SlotListRowContext,
     ) -> Element<'a, M> {
-        self.lit_row(row, columns, cell, ctx, true)
+        self.lit_row(row, columns, cell, ctx, true, None)
+    }
+
+    /// [`Self::row`] with `tail` in the place of its columns.
+    pub(crate) fn row_ending_in<'a, M: Clone + 'static>(
+        &self,
+        row: LibraryRow<'a, M>,
+        columns: &LineColumns<LibraryCell>,
+        tail: Element<'a, M>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, M> {
+        self.lit_row(row, columns, |_| None, ctx, false, Some(tail))
     }
 
     fn lit_row<'a, M: Clone + 'static>(
@@ -762,6 +773,7 @@ impl LibraryRows {
         cell: impl FnMut(LibraryCell) -> Option<LineCell<'a, M>>,
         ctx: &SlotListRowContext,
         playing: bool,
+        tail: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
         let LibraryRow {
             form,
@@ -816,7 +828,12 @@ impl LibraryRows {
             .width(Length::Fill)
             .boxed();
         let after = column_cells(columns, cell, sizes, beside, style);
-        let cells = index.into_iter().chain(lead).chain([name]).chain(after);
+        let cells = index
+            .into_iter()
+            .chain(lead)
+            .chain([name])
+            .chain(after)
+            .chain(tail);
         container(cells_in_a_row(columns, cells))
             .style(move |_theme| style.to_container_style())
             .width(Length::Fill)

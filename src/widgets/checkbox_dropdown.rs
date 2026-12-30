@@ -267,6 +267,40 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
         Self { rows, ..self }
     }
 
+    /// The same menu of toggles with `choice` over what it has. `group` is the
+    /// title a plain list of toggles gets under it.
+    pub(crate) fn led_by(self, choice: MenuChoice<Message>, group: &'static str) -> Self {
+        let rows = match self.rows {
+            MenuRows::Checks(checks) => MenuRows::ChoicesAndChecks {
+                choices: vec![choice],
+                group,
+                checks: checks
+                    .into_iter()
+                    .map(|(message, label, checked)| MenuCheck {
+                        message,
+                        label,
+                        checked,
+                        idle: None,
+                    })
+                    .collect(),
+            },
+            MenuRows::ChoicesAndChecks {
+                mut choices,
+                group,
+                checks,
+            } => {
+                choices.insert(0, choice);
+                MenuRows::ChoicesAndChecks {
+                    choices,
+                    group,
+                    checks,
+                }
+            }
+            rows @ (MenuRows::Actions(_) | MenuRows::Month { .. }) => rows,
+        };
+        Self { rows, ..self }
+    }
+
     /// A menu of one-shot commands. `opens` names the `OpenMenu` it is while
     /// open.
     pub(crate) fn actions(

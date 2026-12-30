@@ -81,9 +81,19 @@ impl ListTarget for HistoryTarget {
                     kind: RowKind::Day,
                     ..ListItem::default()
                 },
-                HistoryRow::Play(play) => {
+                // Its name can be a play's too: the row it opens to.
+                HistoryRow::Run { .. } => ListItem {
+                    key: RowKeys::key_of(("run", history.oldest_id(row))),
+                    ..ListItem::default()
+                },
+                HistoryRow::Play(play) | HistoryRow::InRun(play) => {
                     let song = history.song_of(*play).map(|song| &song.song);
                     ListItem {
+                        kind: if matches!(row, HistoryRow::InRun(_)) {
+                            RowKind::Nested
+                        } else {
+                            RowKind::Row
+                        },
                         key: history
                             .plays
                             .get(*play)
@@ -401,7 +411,8 @@ impl Nokkvi {
         )
     }
 
-    /// The plays or their songs changed: work the rows out again, with the cursor and the ticks on the rows they were on.
+    /// The plays, their songs or how they are listed changed: work the rows out
+    /// again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
         let common = &mut self.history_page.common;
         let history = &mut self.history;
@@ -430,14 +441,14 @@ impl Nokkvi {
             if place == 0 {
                 return 0;
             }
-            moved
-                .get(&place)
+            (moved.same.get(&place))
+                .or_else(|| moved.near.get(&place))
                 .copied()
                 .unwrap_or_else(|| place.min(last))
         };
         common.slot_list.renumber_all(cursor, |place| {
             if ticked {
-                moved.get(&place).copied()
+                moved.same.get(&place).copied()
             } else {
                 // A click's marker, which goes with the cursor.
                 Some(cursor(place))
@@ -445,7 +456,7 @@ impl Nokkvi {
         });
         // So do a drag and a row's menu, which name their row by number.
         if let Some(row) = dragged {
-            let row = moved.get(&row).copied();
+            let row = moved.same.get(&row).copied();
             self.cross_pane_drag.pressed_item = row;
             if let Some(drag) = &mut self.cross_pane_drag.active {
                 drag.center_index = row;
@@ -454,7 +465,7 @@ impl Nokkvi {
                 self.cancel_cross_pane_drag();
             }
         }
-        if menu_on.is_some_and(|row| moved.get(&row) != Some(&row)) {
+        if menu_on.is_some_and(|row| moved.same.get(&row) != Some(&row)) {
             self.open_menu = None;
         }
         self.history_covers_for_slots()
@@ -487,6 +498,27 @@ impl Nokkvi {
         self.history_covers_for_slots()
     }
 
+    /// Open the run at `row`, or close it: like [`Self::toggle_history_day`].
+    fn toggle_history_run(&mut self, row: usize) -> Task<Message> {
+        self.history.toggle_run(row);
+        let common = &mut self.history_page.common;
+        common.slot_list.hold_row(row, row);
+        self.history.rebuild(&common.search_query);
+        common.clear_selection_for_refresh();
+        common.slot_list.renumber_cursor(row);
+        self.history_covers_for_slots()
+    }
+
+    /// Take the choice between a row per play and one for an album's plays in
+    /// a row, picked in the menu or read with the settings.
+    pub(crate) fn sync_history_runs(&mut self) -> Task<Message> {
+        let show = self.history_page.column_visibility.runs;
+        if std::mem::replace(&mut self.history.shows_runs, show) == show {
+            return Task::none();
+        }
+        self.history_rows_changed()
+    }
+
     /// A list asks for its covers once its new rows are laid out
     /// (`ListTarget::on_show`); slots ask here.
     fn history_covers_for_slots(&mut self) -> Task<Message> {
@@ -510,7 +542,7 @@ impl Nokkvi {
             .common
             .slot_list
             .prefetch_indices(self.history.rows.len());
-        let songs = rows.filter_map(|row| self.history.song_at(row).map(|song| &song.song));
+        let songs = rows.filter_map(|row| self.history.cover_song_at(row));
         let gate = ArtworkGate::new(&self.artwork);
         let (queued, tasks) = song_cover_tasks(songs, &gate, shell.albums().clone(), |song| {
             song_cover_entry(song, &song.updated_at, mode)
@@ -527,6 +559,9 @@ impl Nokkvi {
             return Task::none();
         };
         if self.history.unfold(day) {
+            self.history.rebuild(&self.history_page.common.search_query);
+        }
+        if self.history.open_run_of(song_id) {
             self.history.rebuild(&self.history_page.common.search_query);
         }
         let Some(row) = self.history.row_of_song(song_id) else {
@@ -605,6 +640,8 @@ impl Nokkvi {
                     .clear_selection_indices_only();
                 self.play_selection_task(View::History, payload, force)
             }
+            HistoryAction::PlayRun(row, force) => self.play_history_run(row, force),
+            HistoryAction::ToggleRun(row) => self.toggle_history_run(row),
             HistoryAction::ToggleDay(day) => self.toggle_history_day(day),
             HistoryAction::FilesGone(gone) => {
                 self.toast_warn(gone);
@@ -630,7 +667,8 @@ impl Nokkvi {
                 self.update(Message::Artwork(ArtworkMessage::RefreshAlbumArtwork(key)))
             }
             HistoryAction::ColumnVisibilityChanged(column, shown) => {
-                self.persist_column_visibility(column, shown)
+                let covers = self.sync_history_runs();
+                Task::batch([covers, self.persist_column_visibility(column, shown)])
             }
             HistoryAction::None => Task::none(),
         }
@@ -659,6 +697,27 @@ impl Nokkvi {
                 ReplaceWith::Single => OneShotShuffle::None,
                 ReplaceWith::All => app.activate_shuffle_directive(force, false),
             };
+            app.queue_play_task(
+                move |shell| async move { shell.play_songs(songs, 0, shuffle).await },
+                || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                "Failed to play from the history".into(),
+            )
+        })
+    }
+
+    /// Enter on the run at `row`: its plays from the first one on, a song as
+    /// often as it was played.
+    fn play_history_run(&mut self, row: usize, force: bool) -> Task<Message> {
+        let songs = self.history.run_songs(row);
+        if songs.is_empty() {
+            if let Some(gone) = self.history.files_gone([row]) {
+                self.toast_warn(gone);
+            }
+            return Task::none();
+        }
+        let items = RowItems::songs(songs.clone());
+        self.activate_row_task(View::History, items, force, move |app, _| {
+            let shuffle = app.activate_shuffle_directive(force, false);
             app.queue_play_task(
                 move |shell| async move { shell.play_songs(songs, 0, shuffle).await },
                 || Message::Navigation(NavigationMessage::QueueAfterPlay),

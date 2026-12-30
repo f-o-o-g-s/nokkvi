@@ -445,6 +445,7 @@ fn player_settings_loaded_restores_all_column_visibility() {
             history_show_duration: false,
             history_show_plays: true,
             history_show_love: false,
+            history_show_runs: true,
             // Preview — restored into Nokkvi.rules_editor.preview_column_visibility by this
             // same event (no persistent page; asserted below like the 7 views)
             preview_show_stars: true,
@@ -542,6 +543,8 @@ fn player_settings_loaded_restores_all_column_visibility() {
     assert_eq!(h.duration, settings.view_columns.history_show_duration);
     assert_eq!(h.plays, settings.view_columns.history_show_plays);
     assert_eq!(h.love, settings.view_columns.history_show_love);
+    assert_eq!(h.runs, settings.view_columns.history_show_runs);
+    assert!(app.history.shows_runs, "the rows follow it");
 
     // Preview — the persistent field on Nokkvi (no page), restored by the same
     // handler. Alternating T/F above so an `@ token` field-swap in the preview

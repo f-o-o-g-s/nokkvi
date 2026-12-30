@@ -75,6 +75,7 @@ history_show_genre = false
 history_show_duration = true
 history_show_plays = false
 history_show_love = true
+history_show_runs = false
 preview_show_stars = true
 preview_show_love = true
 preview_show_plays = true

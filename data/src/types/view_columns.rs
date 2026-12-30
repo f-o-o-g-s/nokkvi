@@ -180,6 +180,10 @@ pub struct ViewColumns {
     pub history_show_plays: bool,
     /// Heart (favorite) column.
     pub history_show_love: bool,
+    /// Three plays or more of one album in a row are one row (default: false).
+    /// A choice in the columns menu rather than a column, for slots and list
+    /// alike.
+    pub history_show_runs: bool,
 
     // -- Smart-playlist preview column toggles (rules editor's results pane) --
     /// Star-rating column (default: true).
@@ -285,6 +289,7 @@ impl Default for ViewColumns {
             history_show_duration: true,
             history_show_plays: false,
             history_show_love: true,
+            history_show_runs: false,
             preview_show_stars: true,
             preview_show_love: true,
             preview_show_plays: true,

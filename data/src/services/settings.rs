@@ -1690,6 +1690,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_history_show_runs(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.view_columns.history_show_runs = enabled;
+        self.save()
+    }
+
     pub fn set_similar_show_index(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.view_columns.similar_show_index = enabled;
         self.save()
@@ -2501,6 +2506,7 @@ mod sentinel_roundtrip_tests {
                 history_show_duration: false,  // default true
                 history_show_plays: true,      // default false
                 history_show_love: false,      // default true
+                history_show_runs: true,       // default false
 
                 // Preview columns
                 preview_show_stars: false,    // default true
@@ -3805,6 +3811,7 @@ q = 2
             history_show_duration: !d.history_show_duration,
             history_show_plays: !d.history_show_plays,
             history_show_love: !d.history_show_love,
+            history_show_runs: !d.history_show_runs,
             preview_show_stars: !d.preview_show_stars,
             preview_show_love: !d.preview_show_love,
             preview_show_plays: !d.preview_show_plays,

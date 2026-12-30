@@ -1034,7 +1034,7 @@ mod tests {
         assert!(parsed.replay_gain_prevent_clipping);
     }
 
-    /// True for the 66 per-view column-visibility keys (`<view>_show_<col>`).
+    /// True for the 67 per-view column-visibility keys (`<view>_show_<col>`).
     /// `queue_show_default_playlist` (the header chip) is NOT a column; the
     /// `strip_show_*` / `mini_player_show_*` / `*_artwork_overlay` toggles
     /// don't carry a view prefix and never match.
@@ -1076,8 +1076,8 @@ mod tests {
             .collect();
         assert_eq!(
             column_keys.len(),
-            66,
-            "expected the 66 per-view column keys at the top level, got {column_keys:?}"
+            67,
+            "expected the 67 per-view column keys at the top level, got {column_keys:?}"
         );
     }
 
@@ -1119,6 +1119,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 66, "expected to check all 66 column keys");
+        assert_eq!(checked, 67, "expected to check all 67 column keys");
     }
 }

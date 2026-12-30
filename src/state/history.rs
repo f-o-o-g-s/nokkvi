@@ -16,7 +16,9 @@ use std::{
 use nokkvi_data::{
     types::{
         day_picker::{Month, MonthPlays},
-        history::{Day, EARLIEST_PLAY, HistorySong, Play, PlayId, PlayTrack, day_label, day_of},
+        history::{
+            Day, EARLIEST_PLAY, HistorySong, Play, PlayId, PlayTrack, clock_text, day_label, day_of,
+        },
         history_facts::{date_text, moment_text, play_facts},
         history_rows::{HistoryFilter, HistoryRow, build_rows},
         song::Song,
@@ -63,11 +65,35 @@ pub struct PanelText {
 /// What a [`PanelText`] was worked out for: the rows' revision, the row, today.
 type PanelFor = (u64, Option<usize>, Day);
 
+/// Where rows went when others were laid out: old numbers to new ones. A row
+/// that is gone is in neither.
+#[derive(Debug, Default)]
+pub struct Moved {
+    /// The very same row.
+    pub same: HashMap<usize, usize>,
+    /// The row that stands for it now ([`HistoryState::row_near`]).
+    pub near: HashMap<usize, usize>,
+}
+
 /// A row by what it is, to find it again among other rows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum RowId {
     Day(Day),
+    /// By its oldest play.
+    Run(PlayId),
     Play(PlayId),
+}
+
+/// What a run's row says.
+#[derive(Debug, Clone)]
+pub struct RunSaid<'a> {
+    /// The first one played, for the album's name, artist and cover.
+    pub song: &'a Song,
+    /// When the first and the last one were played.
+    pub from: i64,
+    pub until: i64,
+    /// "10 songs in a row".
+    pub count: String,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +117,12 @@ pub struct HistoryState {
     folded_in_search: HashSet<Day>,
     /// The rows are those of a search.
     searched: bool,
+    /// Plays of one album in a row are one row (the columns menu's Albums
+    /// Played in a Row).
+    pub shows_runs: bool,
+    /// The runs that are open, each by one of its plays: more can come at its
+    /// end.
+    open_runs: HashSet<PlayId>,
     pub load: HistoryLoad,
     pub generation: StaleDropGen,
     /// The first load of a log nothing was kept of: the rows are not all here,
@@ -259,6 +291,7 @@ impl HistoryState {
                 } else {
                     &self.folded
                 },
+                runs: self.shows_runs.then_some(&self.open_runs),
             },
         );
         self.rows = built.rows.into();
@@ -274,13 +307,12 @@ impl HistoryState {
         );
     }
 
-    /// [`Self::rebuild`], and where the rows at `places` went: each by its
-    /// play or day. A row that is gone is left out.
+    /// [`Self::rebuild`], and where the rows at `places` went.
     pub fn rebuild_following(
         &mut self,
         query: &str,
         places: impl IntoIterator<Item = usize>,
-    ) -> HashMap<usize, usize> {
+    ) -> Moved {
         let held: Vec<(usize, RowId)> = places
             .into_iter()
             .filter_map(|place| Some((place, self.row_id(self.rows.get(place)?)?)))
@@ -291,15 +323,74 @@ impl HistoryState {
             .filter_map(|(place, row)| Some((self.row_id(row)?, place)))
             .filter(|(id, _)| wanted.contains(id))
             .collect();
-        held.iter()
-            .filter_map(|(place, id)| Some((*place, *now.get(id)?)))
-            .collect()
+        let mut moved = Moved::default();
+        for (place, id) in &held {
+            if let Some(row) = now.get(id) {
+                moved.same.insert(*place, *row);
+            } else if let Some(row) = self.row_near(id) {
+                moved.near.insert(*place, row);
+            }
+        }
+        moved
+    }
+
+    /// The row that stands for a play without a row of its own: the closed run
+    /// or the folded day it went into. For a run that is none any more, that of
+    /// its oldest play.
+    fn row_near(&self, id: &RowId) -> Option<usize> {
+        let (RowId::Play(play) | RowId::Run(play)) = id else {
+            return None;
+        };
+        let own = RowId::Play(play.clone());
+        let is = |row: &HistoryRow| match row {
+            HistoryRow::Day { folded: false, .. } => false,
+            HistoryRow::Day { .. } | HistoryRow::Run { open: false, .. } => {
+                (self.plays_of_row(row).iter())
+                    .any(|held| (self.laid_out.get(*held)).is_some_and(|held| held.id == *play))
+            }
+            HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_) => {
+                self.row_id(row).as_ref() == Some(&own)
+            }
+        };
+        self.rows.iter().position(is)
     }
 
     fn row_id(&self, row: &HistoryRow) -> Option<RowId> {
         Some(match row {
             HistoryRow::Day { day, .. } => RowId::Day(*day),
-            HistoryRow::Play(play) => RowId::Play(self.laid_out.get(*play)?.id.clone()),
+            HistoryRow::Run { .. } => RowId::Run(self.oldest_play(row)?.id.clone()),
+            HistoryRow::Play(play) | HistoryRow::InRun(play) => {
+                RowId::Play(self.laid_out.get(*play)?.id.clone())
+            }
+        })
+    }
+
+    /// The plays `row` stands for, as places in the log, the newest first.
+    fn plays_of_row<'a>(&'a self, row: &'a HistoryRow) -> &'a [usize] {
+        match row {
+            HistoryRow::Day { .. } | HistoryRow::Run { .. } => row
+                .holds()
+                .and_then(|plays| self.shown.get(plays))
+                .unwrap_or_default(),
+            HistoryRow::Play(play) | HistoryRow::InRun(play) => std::slice::from_ref(play),
+        }
+    }
+
+    fn oldest_play(&self, row: &HistoryRow) -> Option<&Play> {
+        self.laid_out.get(*self.plays_of_row(row).last()?)
+    }
+
+    /// The oldest play `row` stands for.
+    pub fn oldest_id(&self, row: &HistoryRow) -> Option<&PlayId> {
+        self.oldest_play(row).map(|play| &play.id)
+    }
+
+    /// The row of the closed run with a play that `is` the one.
+    fn run_with(&self, is: impl Fn(&Play) -> bool) -> Option<usize> {
+        self.rows.iter().position(|row| {
+            matches!(row, HistoryRow::Run { open: false, .. })
+                && (self.plays_of_row(row).iter())
+                    .any(|play| self.laid_out.get(*play).is_some_and(&is))
         })
     }
 
@@ -307,8 +398,56 @@ impl HistoryState {
     pub fn day_at(&self, index: usize) -> Option<Day> {
         match self.rows.get(index)? {
             HistoryRow::Day { day, .. } => Some(*day),
-            HistoryRow::Play(play) => day_of(self.laid_out.get(*play)?.at),
+            row => day_of(self.oldest_play(row)?.at),
         }
+    }
+
+    /// The row of the run that the row at `index` is, or stands in.
+    pub fn run_at(&self, index: usize) -> Option<usize> {
+        let inside = |row: &HistoryRow| matches!(row, HistoryRow::InRun(_));
+        let run = (0..=index)
+            .rev()
+            .find(|row| !self.rows.get(*row).is_some_and(inside))?;
+        matches!(self.rows.get(run)?, HistoryRow::Run { .. }).then_some(run)
+    }
+
+    /// Open the run at row `index`, or close it.
+    pub fn toggle_run(&mut self, index: usize) {
+        let Some(row @ HistoryRow::Run { open, .. }) = self.rows.get(index).copied() else {
+            return;
+        };
+        if open {
+            let shown = row.holds().and_then(|plays| self.shown.get(plays));
+            for play in shown.unwrap_or_default() {
+                if let Some(play) = self.plays.get(*play) {
+                    self.open_runs.remove(&play.id);
+                }
+            }
+        } else if let Some(oldest) = self.oldest_play(&row).map(|play| play.id.clone()) {
+            self.open_runs.insert(oldest);
+        }
+    }
+
+    /// What the run at `row` says of itself.
+    pub fn run_said(&self, row: &HistoryRow) -> Option<RunSaid<'_>> {
+        let plays = self.plays_of_row(row);
+        let (last, first) = (self.plays.get(*plays.first()?)?, self.oldest_play(row)?);
+        let song = &self.song_of(*plays.last()?)?.song;
+        let songs: HashSet<_> = (plays.iter())
+            .filter_map(|play| self.plays.get(*play)?.track.song_id())
+            .collect();
+        // A song that came twice makes them plays.
+        let noun = if songs.len() == plays.len() {
+            Noun::SONG
+        } else {
+            Noun::PLAY
+        };
+        Some(RunSaid {
+            song,
+            from: first.at,
+            until: last.at,
+            count: format!("{} in a row", noun.count(plays.len())),
+        })
     }
 
     /// The days on show with their plays, the newest first: those of the
@@ -316,7 +455,7 @@ impl HistoryState {
     pub fn days(&self) -> impl DoubleEndedIterator<Item = (Day, usize)> + '_ {
         self.rows.iter().filter_map(|row| match row {
             HistoryRow::Day { day, plays, .. } => Some((*day, *plays)),
-            HistoryRow::Play(_) => None,
+            HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_) => None,
         })
     }
 
@@ -380,23 +519,21 @@ impl HistoryState {
         self.counts.get(id).copied().unwrap_or(0)
     }
 
-    /// The song of the play at row `index`; `None` for a day's heading.
+    /// The song of the play at row `index`; `None` for a day's heading and a
+    /// run.
     pub fn song_at(&self, index: usize) -> Option<&HistorySong> {
-        match self.rows.get(index)? {
-            HistoryRow::Day { .. } => None,
-            HistoryRow::Play(play) => self.song_of(*play),
-        }
+        self.song_of(self.rows.get(index)?.play()?)
     }
 
-    /// The song whose cover stands for row `index`: the play's, or for a day
-    /// the newest of its plays that has one.
+    /// The song whose cover stands for row `index`: the play's, that of a run's
+    /// first, or for a day the newest of its plays that has one.
     pub fn cover_song_at(&self, index: usize) -> Option<&Song> {
         match self.rows.get(index)? {
-            HistoryRow::Play(play) => self.song_of(*play).map(|song| &song.song),
-            HistoryRow::Day { first, plays, .. } => self
-                .shown
-                .get(*first..first + plays)?
-                .iter()
+            row @ (HistoryRow::Run { .. } | HistoryRow::Play(_) | HistoryRow::InRun(_)) => {
+                let play = self.plays_of_row(row).last()?;
+                self.song_of(*play).map(|song| &song.song)
+            }
+            row @ HistoryRow::Day { .. } => (self.plays_of_row(row).iter())
                 .filter_map(|play| self.song_of(*play))
                 .map(|song| &song.song)
                 .find(|song| song_cover_key(*song).is_some()),
@@ -430,7 +567,8 @@ impl HistoryState {
                     before: None,
                 });
             }
-            HistoryRow::Play(place) => *place,
+            row @ HistoryRow::Run { .. } => return self.run_panel_text(row, today),
+            HistoryRow::Play(place) | HistoryRow::InRun(place) => *place,
         };
         let play = self.plays.get(place)?;
         let mut of_the_album = Vec::new();
@@ -470,8 +608,25 @@ impl HistoryState {
         })
     }
 
+    /// A run: its album, and from when to when it played.
+    fn run_panel_text(&self, row: &HistoryRow, today: Day) -> Option<PanelText> {
+        let said = self.run_said(row)?;
+        let (day, _) = day_label(day_of(said.from)?, today);
+        let year = said.song.year.map(|year| format!("{year} • "));
+        let (from, until) = (clock_text(said.from), clock_text(said.until));
+        Some(PanelText {
+            title: said.song.album.clone(),
+            subtitle: said.song.artist.clone(),
+            facts: vec![
+                format!("{}{}", year.unwrap_or_default(), said.count),
+                format!("{day}, {from} to {until}"),
+            ],
+            before: None,
+        })
+    }
+
     /// The songs the rows at `indices` stand for, each once: a day's heading
-    /// for its plays, folded or not, in the order they were played. A song
+    /// or a run for its plays, on show or not, in the order they were played. A song
     /// whose file is gone is left out.
     pub fn songs_for(&self, indices: impl IntoIterator<Item = usize>) -> Vec<&Song> {
         let mut seen = HashSet::new();
@@ -482,23 +637,13 @@ impl HistoryState {
             .collect()
     }
 
-    /// The plays the rows at `indices` stand for, as places in the log, a
-    /// day's in the order they were played.
+    /// The plays the rows at `indices` stand for, as places in the log, those
+    /// of a day or a run in the order they were played.
     fn plays_for(&self, indices: impl IntoIterator<Item = usize>) -> impl Iterator<Item = usize> {
         indices
             .into_iter()
             .filter_map(|index| self.rows.get(index))
-            .flat_map(|row| match row {
-                HistoryRow::Day { first, plays, .. } => self
-                    .shown
-                    .get(*first..first + plays)
-                    .unwrap_or_default()
-                    .iter()
-                    .rev()
-                    .copied()
-                    .collect(),
-                HistoryRow::Play(play) => vec![*play],
-            })
+            .flat_map(|row| self.plays_of_row(row).iter().rev().copied())
     }
 
     /// Why the rows at `indices` have no song to play: the files of theirs are
@@ -521,16 +666,42 @@ impl HistoryState {
         })
     }
 
-    /// The songs of the plays on show from row `index` down, a repeat as often
-    /// as it was played, `most` at the most. A song whose file is gone is left
-    /// out.
+    /// The songs of the plays on show from row `index` down, those of a closed
+    /// run too, a repeat as often as it was played, `most` at the most. A song
+    /// whose file is gone is left out.
     pub fn plays_from(&self, index: usize, most: usize) -> Vec<Song> {
-        (index..self.rows.len())
-            .filter_map(|row| self.song_at(row))
+        (self.rows.iter().skip(index))
+            .filter(|row| row.takes_tick())
+            .flat_map(|row| self.plays_of_row(row))
+            .filter_map(|play| self.song_of(*play))
             .filter(|song| !song.file_missing)
             .take(most)
             .map(|song| song.song.clone())
             .collect()
+    }
+
+    /// The songs of the run at row `index` in the order they were played, a
+    /// repeat as often as it was. A song whose file is gone is left out.
+    pub fn run_songs(&self, index: usize) -> Vec<Song> {
+        self.plays_for([index])
+            .filter_map(|play| self.song_of(play))
+            .filter(|song| !song.file_missing)
+            .map(|song| song.song.clone())
+            .collect()
+    }
+
+    /// Open the closed run that holds the newest play of `song_id`: true where
+    /// there was one.
+    pub fn open_run_of(&mut self, song_id: &str) -> bool {
+        let is = |play: &Play| play.track.song_id() == Some(song_id);
+        let run = self.run_with(is).filter(|run| {
+            // A play that shows above it is the newer one.
+            self.row_of_song(song_id).is_none_or(|row| row > *run)
+        });
+        if let Some(run) = run {
+            self.toggle_run(run);
+        }
+        run.is_some()
     }
 
     /// The row of the newest play on show or folded away of `song_id`, and its
@@ -546,11 +717,9 @@ impl HistoryState {
 
     /// The first row on show of `song_id`.
     pub fn row_of_song(&self, song_id: &str) -> Option<usize> {
-        self.rows.iter().position(|row| match row {
-            HistoryRow::Day { .. } => false,
-            HistoryRow::Play(play) => {
-                (self.plays.get(*play)).is_some_and(|play| play.track.song_id() == Some(song_id))
-            }
+        self.rows.iter().position(|row| {
+            (row.play().and_then(|play| self.plays.get(play)))
+                .is_some_and(|play| play.track.song_id() == Some(song_id))
         })
     }
 

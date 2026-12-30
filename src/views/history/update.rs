@@ -11,7 +11,7 @@ use super::{
         CommonViewAction,
         row_menu::{MenuRow, RowAction, SongRow, batch_payload, row_action},
     },
-    HistoryAction, HistoryMessage, HistoryPage,
+    HistoryAction, HistoryColumn, HistoryMessage, HistoryPage,
 };
 use crate::{
     state::HistoryState,
@@ -88,9 +88,9 @@ impl HistoryPage {
             HistoryMessage::ContextMenuAction(clicked, entry) => {
                 self.context_menu_action(clicked, entry, history)
             }
-            HistoryMessage::ToggleSection(index) => toggle_day_at(history, index),
+            HistoryMessage::ToggleSection(index) => toggle_at(history, index),
             HistoryMessage::ExpandCenter => (self.common.get_center_item_index(total))
-                .map_or(HistoryAction::None, |index| toggle_day_at(history, index)),
+                .map_or(HistoryAction::None, |index| toggle_at(history, index)),
             HistoryMessage::RefreshArtwork(key) => HistoryAction::RefreshArtwork(key),
             HistoryMessage::NavigateAndExpandAlbum(id) => {
                 HistoryAction::Common(CommonViewAction::NavigateAndExpandAlbum(id))
@@ -105,8 +105,14 @@ impl HistoryPage {
                 let shown = self.column_visibility.toggle(column);
                 HistoryAction::ColumnVisibilityChanged(column, shown)
             }
+            HistoryMessage::ShowRuns(show) if show != self.column_visibility.runs => {
+                self.column_visibility.set(HistoryColumn::Runs, show);
+                HistoryAction::ColumnVisibilityChanged(HistoryColumn::Runs, show)
+            }
+            // The choice that is made already.
+            HistoryMessage::ShowRuns(_)
             // Run at the root before the page sees them.
-            HistoryMessage::SetOpenMenu(_)
+            | HistoryMessage::SetOpenMenu(_)
             | HistoryMessage::List(_)
             | HistoryMessage::DayPicker(_)
             | HistoryMessage::CountMonth(_)
@@ -116,8 +122,8 @@ impl HistoryPage {
         }
     }
 
-    /// Enter: play the ticked rows, else fold the day under the cursor or play
-    /// from its play down.
+    /// Enter: play the ticked rows, else fold the day under the cursor, play its
+    /// run, or play from its play down.
     fn activate(&mut self, force: bool, history: &HistoryState) -> HistoryAction {
         if let Some(ticked) = self.common.activation_batch() {
             return batch_of(history, ticked, |payload| {
@@ -129,7 +135,11 @@ impl HistoryPage {
         };
         match history.rows.get(index) {
             Some(HistoryRow::Day { day, .. }) => HistoryAction::ToggleDay(*day),
-            Some(HistoryRow::Play(_)) => {
+            Some(HistoryRow::Run { .. }) => {
+                self.common.slot_list.flash_center();
+                HistoryAction::PlayRun(index, force)
+            }
+            Some(HistoryRow::Play(_) | HistoryRow::InRun(_)) => {
                 self.common.slot_list.flash_center();
                 HistoryAction::PlayFrom(index, force)
             }
@@ -185,11 +195,13 @@ impl HistoryPage {
     ) -> HistoryAction {
         let targets = self.common.menu_targets(clicked, entry);
         let row = match history.rows.get(clicked) {
-            Some(HistoryRow::Day { .. }) => MenuRow::Section,
-            Some(HistoryRow::Play(play)) => match history.song_of(*play) {
-                Some(song) => MenuRow::Song(SongRow::Played(&song.song)),
-                None => return HistoryAction::None,
-            },
+            Some(HistoryRow::Day { .. } | HistoryRow::Run { .. }) => MenuRow::Section,
+            Some(HistoryRow::Play(play) | HistoryRow::InRun(play)) => {
+                match history.song_of(*play) {
+                    Some(song) => MenuRow::Song(SongRow::Played(&song.song)),
+                    None => return HistoryAction::None,
+                }
+            }
             None => return HistoryAction::None,
         };
         let songs = played_rows(history, targets.iter().copied());
@@ -231,7 +243,11 @@ fn played_rows(
         .collect()
 }
 
-fn toggle_day_at(history: &HistoryState, index: usize) -> HistoryAction {
+/// Fold what the row at `index` heads or stands in: its run, else its day.
+fn toggle_at(history: &HistoryState, index: usize) -> HistoryAction {
+    if let Some(run) = history.run_at(index) {
+        return HistoryAction::ToggleRun(run);
+    }
     history
         .day_at(index)
         .map_or(HistoryAction::None, HistoryAction::ToggleDay)

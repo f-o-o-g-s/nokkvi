@@ -26,7 +26,9 @@ use super::{
     HistoryMessage, HistoryPage, HistoryViewData,
 };
 use crate::{
-    View, theme,
+    View,
+    state::RunSaid,
+    theme,
     widgets::{
         self,
         context_menu::{
@@ -94,7 +96,7 @@ impl HistoryPage {
             config,
             longest: Longest::of(viewport.layout(), CLOCK_ROWS),
             ticks,
-            // No row of this view opens.
+            // A run's own plays, once it is open.
             child: ChildRows::Covered(ticks),
             stable_viewport: data.stable_viewport,
             on_list: HistoryMessage::SlotList,
@@ -107,7 +109,9 @@ impl HistoryPage {
                 HistoryRow::Day {
                     day, plays, folded, ..
                 } => day_line(*day, *plays, *folded, from.today, ctx),
-                HistoryRow::Play(play) => play_row(*play, from, lines, ctx),
+                HistoryRow::Run { open, .. } => run_row(row, *open, from, lines, ctx),
+                HistoryRow::Play(play) => play_row(*play, RowForm::Closed, from, lines, ctx),
+                HistoryRow::InRun(play) => play_row(*play, RowForm::Child, from, lines, ctx),
             },
             move |row, button, ctx| row_with_menu(row, button, ctx.item_index, from.menus),
             HistoryRow::takes_tick,
@@ -123,8 +127,8 @@ pub(super) fn row_with_menu<'a>(
     menus: RowMenus<'a>,
 ) -> Element<'a, HistoryMessage> {
     let entries = match row {
-        HistoryRow::Day { .. } => day_entries(),
-        HistoryRow::Play(_) => song_entries_with_folder(),
+        HistoryRow::Day { .. } | HistoryRow::Run { .. } => day_entries(),
+        HistoryRow::Play(_) | HistoryRow::InRun(_) => song_entries_with_folder(),
     };
     wrap_library_row(
         View::History,
@@ -135,6 +139,112 @@ pub(super) fn row_with_menu<'a>(
         HistoryMessage::ContextMenuAction,
         HistoryMessage::SetOpenMenu,
     )
+}
+
+/// The arrow that folds the plays of a day or a run, and unfolds them.
+fn chevron<'a>(
+    open: bool,
+    beside: f32,
+    ink: iced::Color,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let size = ctx.metrics.title_size.round();
+    let arrow = crate::embedded_svg::svg_widget(if open {
+        "assets/icons/chevron-down.svg"
+    } else {
+        "assets/icons/chevron-right.svg"
+    })
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
+    mouse_area(
+        container(arrow)
+            .padding(iced::Padding {
+                left: beside,
+                right: beside,
+                ..iced::Padding::ZERO
+            })
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .on_press(HistoryMessage::ToggleSection(ctx.item_index))
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed()
+}
+
+/// What a run says in the place of the columns: how many plays it is, when the
+/// last one began (`until`, given up first), and the arrow that opens it.
+pub(super) fn run_tail<'a>(
+    said: &RunSaid<'_>,
+    open: bool,
+    until: bool,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let style = ctx.slot_style(false, false, 0);
+    let letters = ctx.metrics.metadata_size;
+    let accent = slot_list_static_icon_color(style, theme::accent_bright(), 1.0);
+    let dim = slot_list_static_icon_color(style, theme::fg4(), 1.0);
+    let glyph = (letters * 1.2).round();
+    let disc = crate::embedded_svg::svg_widget("assets/icons/disc-3.svg")
+        .width(Length::Fixed(glyph))
+        .height(Length::Fixed(glyph))
+        .style(move |_theme, _status| iced::widget::svg::Style {
+            color: Some(accent),
+        });
+    let until = until.then(|| {
+        let text = format!("until {}", clock_text(said.until));
+        container(slot_list_text(text, letters, dim))
+            .padding(iced::Padding {
+                left: 8.0,
+                ..iced::Padding::ZERO
+            })
+            .boxed()
+    });
+    Row::<Element<'a, HistoryMessage>>::new()
+        .push(disc.boxed())
+        .push(slot_list_text(said.count.clone(), letters, accent).boxed())
+        .extend(until)
+        .push(chevron(open, 6.0, dim, ctx))
+        .spacing(5.0)
+        .align_y(Alignment::Center)
+        .height(Length::Fill)
+        .boxed()
+}
+
+/// A run of an album: when it began, the album, and [`run_tail`].
+fn run_row<'a>(
+    row: &HistoryRow,
+    open: bool,
+    from: DrawnFrom<'a>,
+    lines: &ListLines,
+    ctx: &SlotListRowContext,
+) -> Element<'a, HistoryMessage> {
+    let Some(said) = from.history.run_said(row) else {
+        return Space::new().boxed();
+    };
+    let song = SongUIViewData::from(said.song.clone());
+    let artist = (lines.ticks.artist).then(|| {
+        NameLink::to(
+            song.artist.clone(),
+            (song.artist_id.clone()).map(HistoryMessage::NavigateAndExpandArtist),
+        )
+    });
+    let album = NameLink::to(
+        song.album.clone(),
+        (song.album_id.clone()).map(HistoryMessage::NavigateAndExpandAlbum),
+    );
+    let row = LibraryRow {
+        form: RowForm::Closed,
+        index: clock_text(said.from),
+        lead: RowLead::Cover(RowCover::One(
+            song_cover_key(&song).and_then(|key| from.covers.get(key)),
+            None,
+        )),
+        names: RowNames::by(album, artist),
+        note: None,
+    };
+    let tail = run_tail(&said, open, lines.columns.whole, ctx);
+    (lines.rows.on_the_clock()).row_ending_in(row, &lines.columns, tail, ctx)
 }
 
 /// The line over a day's plays: a row like them, with a cursor, a menu and an
@@ -149,27 +259,7 @@ pub(super) fn day_line<'a>(
     let style = ctx.slot_style(false, false, 0);
     let dim = slot_list_static_icon_color(style, theme::fg4(), 1.0);
     let letters = ctx.metrics.title_size;
-    let arrow = letters.round();
-    let chevron = crate::embedded_svg::svg_widget(if folded {
-        "assets/icons/chevron-right.svg"
-    } else {
-        "assets/icons/chevron-down.svg"
-    })
-    .width(Length::Fixed(arrow))
-    .height(Length::Fixed(arrow))
-    .style(move |_theme, _status| iced::widget::svg::Style { color: Some(dim) });
-    let fold = mouse_area(
-        container(chevron)
-            .padding(iced::Padding {
-                left: SLOT_LIST_SLOT_PADDING,
-                right: SLOT_LIST_SLOT_PADDING,
-                ..iced::Padding::ZERO
-            })
-            .height(Length::Fill)
-            .align_y(Alignment::Center),
-    )
-    .on_press(HistoryMessage::ToggleSection(ctx.item_index))
-    .interaction(iced::mouse::Interaction::Pointer);
+    let fold = chevron(!folded, SLOT_LIST_SLOT_PADDING, dim, ctx);
 
     let (title, date) = day_label(day, today);
     let mut note = widgets::count_with_commas(plays, Noun::PLAY);
@@ -179,7 +269,7 @@ pub(super) fn day_line<'a>(
     let title = slot_list_text(title, letters, style.text_color)
         .font(theme::weighted_ui_font(iced::font::Weight::Bold));
     let line = Row::<Element<'a, HistoryMessage>>::new()
-        .push(fold.boxed())
+        .push(fold)
         .push(title.boxed())
         .push(Space::new().width(Length::Fixed(10.0)).boxed())
         .push(slot_list_text(note, ctx.metrics.metadata_size, dim).boxed())
@@ -198,6 +288,7 @@ pub(super) fn day_line<'a>(
 
 fn play_row<'a>(
     play: usize,
+    form: RowForm,
     from: DrawnFrom<'a>,
     lines: &ListLines,
     ctx: &SlotListRowContext,
@@ -233,7 +324,7 @@ fn play_row<'a>(
     let mut names = RowNames::by(NameLink::to(song.title.clone(), Some(info)), artist);
     names.tags.extend(missing.then(missing_tag));
     let row = LibraryRow {
-        form: RowForm::Closed,
+        form,
         index: time,
         lead: RowLead::Cover(RowCover::One(
             song_cover_key(&song).and_then(|key| from.covers.get(key)),
@@ -242,7 +333,12 @@ fn play_row<'a>(
         names,
         note: None,
     };
-    (lines.rows.on_the_clock()).row(row, &lines.columns, |cell| cells.say(cell), ctx)
+    let columns = if form == RowForm::Child {
+        &lines.child_columns
+    } else {
+        &lines.columns
+    };
+    (lines.rows.on_the_clock()).row(row, columns, |cell| cells.say(cell), ctx)
 }
 
 pub(super) fn missing_tag() -> TitleTag {

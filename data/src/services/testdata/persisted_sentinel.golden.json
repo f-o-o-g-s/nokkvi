@@ -309,6 +309,7 @@
   "history_show_duration": false,
   "history_show_plays": true,
   "history_show_love": false,
+  "history_show_runs": true,
   "preview_show_stars": false,
   "preview_show_love": false,
   "preview_show_plays": false,

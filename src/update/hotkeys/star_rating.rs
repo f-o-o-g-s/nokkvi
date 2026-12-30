@@ -273,7 +273,11 @@ impl Nokkvi {
                     HistoryRow::Day { day, .. } => {
                         Some(CenterItem::Named(day_label(*day, Day::today()).0))
                     }
-                    HistoryRow::Play(play) => {
+                    // A run the same way, by its album.
+                    row @ HistoryRow::Run { .. } => Some(CenterItem::Named(
+                        self.history.run_said(row)?.song.album.clone(),
+                    )),
+                    HistoryRow::Play(play) | HistoryRow::InRun(play) => {
                         let song = &self.history.song_of(*play)?.song;
                         Some(CenterItem::Rateable(CenterItemInfo {
                             id: song.id.clone(),

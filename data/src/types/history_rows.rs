@@ -8,10 +8,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::Arc,
 };
 
-use crate::types::history::{Day, DaySpan, EARLIEST_PLAY, HistorySong, Play, PlayTrack};
+use crate::types::history::{Day, DaySpan, EARLIEST_PLAY, HistorySong, Play, PlayId, PlayTrack};
 
 /// One row of the History view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,17 +28,53 @@ pub enum HistoryRow {
     },
     /// The play at this place in the log.
     Play(usize),
+    /// Plays of one album in a row, a day's at most: one row for them all.
+    Run {
+        /// Where they start in [`HistoryRows::shown`], the newest first.
+        first: usize,
+        plays: usize,
+        /// Its plays follow, a [`Self::InRun`] each.
+        open: bool,
+    },
+    /// The play at this place in the log, under its open run.
+    InRun(usize),
 }
 
 impl HistoryRow {
-    /// Whether the row can be ticked: one that stands for others below it can't.
-    pub fn takes_tick(&self) -> bool {
+    /// The place in the log of a row that is one play.
+    pub fn play(&self) -> Option<usize> {
         match self {
-            Self::Day { .. } => false,
-            Self::Play(_) => true,
+            Self::Play(play) | Self::InRun(play) => Some(*play),
+            Self::Day { .. } | Self::Run { .. } => None,
+        }
+    }
+
+    /// The plays a day or a run stands for, as places in
+    /// [`HistoryRows::shown`].
+    pub fn holds(&self) -> Option<Range<usize>> {
+        match self {
+            Self::Day { first, plays, .. } | Self::Run { first, plays, .. } => {
+                Some(*first..first + plays)
+            }
+            Self::Play(_) | Self::InRun(_) => None,
         }
     }
 }
+
+impl HistoryRow {
+    /// Whether the row can be ticked. A day's heading and an open run can't:
+    /// their plays are, one by one, or an unticked one would come back in with
+    /// them. A closed run is ticked for all of its plays.
+    pub fn takes_tick(&self) -> bool {
+        match self {
+            Self::Day { .. } | Self::Run { open: true, .. } => false,
+            Self::Run { open: false, .. } | Self::Play(_) | Self::InRun(_) => true,
+        }
+    }
+}
+
+/// The fewest plays of one album in a row that make a run.
+pub const RUN_LEAST: usize = 3;
 
 /// What the user asked to see of the log.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +84,9 @@ pub struct HistoryFilter<'a> {
     pub query: &'a str,
     /// The days whose plays are folded away.
     pub folded: &'a HashSet<Day>,
+    /// The runs that are open, each by any play of it; `None` shows every play
+    /// as a row of its own. A search never makes runs: it is about plays.
+    pub runs: Option<&'a HashSet<PlayId>>,
 }
 
 /// The rows, and how many plays they stand for.
@@ -125,7 +165,52 @@ pub fn build_rows(
         }
         built.rows.push(HistoryRow::Play(index));
     }
+    if let Some(open) = filter.runs.filter(|_| query.is_empty()) {
+        built.rows = with_runs(&built, plays, songs, open);
+    }
     built
+}
+
+/// The rows of `built` with each run of an album as one row.
+fn with_runs(
+    built: &HistoryRows,
+    plays: &[Play],
+    songs: &HashMap<String, Arc<HistorySong>>,
+    open: &HashSet<PlayId>,
+) -> Vec<HistoryRow> {
+    let album = |play: &usize| {
+        let song = songs.get(plays[*play].track.song_id()?)?;
+        song.song.album_id.as_deref().filter(|id| !id.is_empty())
+    };
+    let mut rows = Vec::with_capacity(built.rows.len());
+    for heading in &built.rows {
+        // The plays of a day come after its heading, in the order of `shown`.
+        let HistoryRow::Day { folded, .. } = heading else {
+            continue;
+        };
+        rows.push(*heading);
+        let day = heading.holds().filter(|_| !folded).unwrap_or(0..0);
+        let mut first = day.start;
+        for run in built.shown[day].chunk_by(|a, b| album(a).is_some() && album(a) == album(b)) {
+            if run.len() < RUN_LEAST {
+                rows.extend(run.iter().map(|play| HistoryRow::Play(*play)));
+            } else {
+                let open = run.iter().any(|play| open.contains(&plays[*play].id));
+                rows.push(HistoryRow::Run {
+                    first,
+                    plays: run.len(),
+                    open,
+                });
+                rows.extend(
+                    run.iter()
+                        .filter(|_| open)
+                        .map(|play| HistoryRow::InRun(*play)),
+                );
+            }
+            first += run.len();
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -196,8 +281,92 @@ mod tests {
             HistoryFilter {
                 query,
                 folded: &folded,
+                runs: None,
             },
         )
+    }
+
+    /// Two albums over two days: "bus" three times and "red" once (Demo Tape
+    /// and Colours are albums "d" and "c"), a day's end between two plays of
+    /// "d", and then the album again.
+    fn runs(query: &str, folded: &[Day], open: &[i64]) -> HistoryRows {
+        let mut songs = songs();
+        for (id, album) in [("bus", "d"), ("tea", "d"), ("red", "c")] {
+            let kept = Arc::make_mut(songs.get_mut(id).expect("a song"));
+            kept.song.album_id = Some(album.to_owned());
+        }
+        let plays = [
+            play(9, at(30, 10), "red"),
+            play(8, at(30, 9), "bus"),
+            play(7, at(30, 8), "tea"),
+            play(6, at(30, 7), "bus"),
+            play(5, at(30, 6), "red"),
+            play(4, at(30, 5), "tea"),
+            play(3, at(30, 4), "bus"),
+            play(2, at(29, 23), "tea"),
+        ];
+        build_rows(
+            &plays,
+            &songs,
+            HistoryFilter {
+                query,
+                folded: &folded.iter().copied().collect(),
+                runs: Some(&open.iter().map(|id| PlayId::Server(*id)).collect()),
+            },
+        )
+    }
+
+    /// Two in a row are two plays, and so are three with a midnight between.
+    #[test]
+    fn three_plays_of_an_album_in_a_row_are_one_row() {
+        let run = |open| HistoryRow::Run {
+            first: 1,
+            plays: 3,
+            open,
+        };
+        let closed = [
+            heading(30, 0, 7, false),
+            Row(0),
+            run(false),
+            Row(4),
+            Row(5),
+            Row(6),
+            heading(29, 7, 1, false),
+            Row(7),
+        ];
+        let built = runs("", &[], &[]);
+        assert_eq!(built.rows, closed);
+        assert_eq!((built.shown.len(), built.known), (8, 8), "plays count");
+        // Open by any play of it, whichever was its oldest then.
+        for id in [8, 7, 6] {
+            let rows = runs("", &[], &[id]).rows;
+            let opened = [run(true), HistoryRow::InRun(1), HistoryRow::InRun(2)];
+            assert_eq!(rows[2..5], opened, "{id}");
+            assert_eq!(rows[5..7], [HistoryRow::InRun(3), Row(4)], "{id}");
+        }
+        assert_eq!(runs("", &[], &[9]).rows, closed, "a play of no run");
+        let folded = runs("", &[Day::new(2026, 12, 30)], &[7]).rows;
+        assert_eq!(folded, [heading(30, 0, 7, true), closed[6], closed[7]]);
+    }
+
+    #[test]
+    fn a_search_and_songs_without_an_album_make_no_runs() {
+        let plays_alone = |built: HistoryRows| {
+            let mut rows = built.rows.iter();
+            rows.all(|row| matches!(row, Row(_) | HistoryRow::Day { .. }))
+        };
+        assert!(plays_alone(runs("demo", &[], &[7])));
+        let lone: Vec<_> = (0..4).map(|n| play(9 - n, at(30, 10), "bus")).collect();
+        let built = build_rows(
+            &lone,
+            &songs(),
+            HistoryFilter {
+                query: "",
+                folded: &HashSet::new(),
+                runs: Some(&HashSet::new()),
+            },
+        );
+        assert!(plays_alone(built));
     }
 
     fn log() -> Vec<Play> {
@@ -261,7 +430,7 @@ mod tests {
                 .iter()
                 .filter_map(|row| match row {
                     Row(index) => Some(*index),
-                    HistoryRow::Day { .. } => None,
+                    HistoryRow::Day { .. } | HistoryRow::Run { .. } | HistoryRow::InRun(_) => None,
                 })
                 .collect();
             assert_eq!(found, shown, "{query}");
@@ -300,7 +469,7 @@ mod tests {
             .into_iter()
             .filter_map(|row| match row {
                 HistoryRow::Day { day, .. } => Some((day.year, day.month, day.day)),
-                Row(_) => None,
+                Row(_) | HistoryRow::Run { .. } | HistoryRow::InRun(_) => None,
             })
             .collect();
         assert_eq!(days, [(2027, 1, 1), (2026, 12, 31), (2025, 12, 31)]);

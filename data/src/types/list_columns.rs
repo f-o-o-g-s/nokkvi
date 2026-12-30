@@ -362,6 +362,8 @@ mod tests {
         let flags = serde_json::to_value(ViewColumns::default()).expect("serialize");
         let flags = flags.as_object().expect("flat flags").keys();
         let mut expected: Vec<_> = flags
+            // No column: how the rows are made, in Slots and the list alike.
+            .filter(|key| *key != "history_show_runs")
             .filter_map(|key| key.strip_prefix(&format!("{view}_show_")))
             .chain(beside.iter().copied())
             .collect();

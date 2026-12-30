@@ -10,14 +10,15 @@ use nokkvi_data::{
         day_picker::DayPicker,
         history::{Day, PlayTrack, clock_text},
         history_rows::HistoryRow,
+        list_columns::HistoryListColumn,
     },
     utils::{formatters, noun::Noun},
 };
 
 use super::{
-    super::song_cover_key,
-    HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
-    list::{DrawnFrom, day_line, missing_tag, row_with_menu},
+    super::{list_menu::ListMenuTitle as _, song_cover_key},
+    HistoryColumn, HistoryMessage, HistoryPage, HistoryToolbarData, HistoryViewData,
+    list::{DrawnFrom, day_line, missing_tag, row_with_menu, run_tail},
 };
 use crate::{
     View,
@@ -30,7 +31,7 @@ use crate::{
             ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape,
             base_slot_list_layout_with_handle, single_artwork_panel_pilled,
         },
-        checkbox_dropdown::HeaderMenu,
+        checkbox_dropdown::{HeaderMenu, MenuChoice},
         context_menu::{LibraryContextEntry, PanelMenuEntry},
         link_text::LinkText,
         month_menu::DayMenu,
@@ -95,14 +96,30 @@ impl HistoryPage {
         let data = &page.base;
         let columns = HeaderMenu::view_columns(
             View::History,
-            self.column_visibility.dropdown_entries(),
+            {
+                let mut columns = self.column_visibility.dropdown_entries();
+                columns.retain(|(column, ..)| *column != HistoryColumn::Runs);
+                columns
+            },
             HistoryMessage::ToggleColumnVisible,
             HistoryMessage::SetOpenMenu,
             data.columns_at,
         );
         let columns = data
             .list
-            .menu(columns, &self.list_columns, |_| None, HistoryMessage::List);
+            .menu(columns, &self.list_columns, |_| None, HistoryMessage::List)
+            .led_by(
+                MenuChoice {
+                    title: "Albums Played in a Row",
+                    options: [("Each Song", false), ("One Row", true)]
+                        .map(|(label, runs)| {
+                            let picked = self.column_visibility.runs == runs;
+                            (HistoryMessage::ShowRuns(runs), label, picked)
+                        })
+                        .into(),
+                },
+                HistoryListColumn::TITLE,
+            );
         let autohide = theme::is_autohide_toolbar();
         ViewHeaderConfig {
             room: data.room,
@@ -250,7 +267,9 @@ impl HistoryPage {
                     HistoryRow::Day {
                         day, plays, folded, ..
                     } => day_line(*day, *plays, *folded, from.today, &ctx),
-                    HistoryRow::Play(play) => self.play_slot(*play, from, &ctx),
+                    HistoryRow::Run { open, .. } => self.run_slot(row, *open, from, &ctx),
+                    HistoryRow::Play(play) => self.play_slot(*play, 0, from, &ctx),
+                    HistoryRow::InRun(play) => self.play_slot(*play, 1, from, &ctx),
                 };
                 let button =
                     primary_slot_button(content, &ctx, stable_viewport, HistoryMessage::SlotList);
@@ -264,9 +283,80 @@ impl HistoryPage {
         slot_list_background_container(list)
     }
 
+    /// A run of an album: when it began, the album, and [`run_tail`].
+    fn run_slot<'a>(
+        &self,
+        row: &HistoryRow,
+        open: bool,
+        from: DrawnFrom<'a>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, HistoryMessage> {
+        let Some(said) = from.history.run_said(row) else {
+            return Space::new().boxed();
+        };
+        let song = SongUIViewData::from(said.song.clone());
+        let vis = self.column_visibility;
+        let m = ctx.metrics;
+        let style = ctx.slot_style(false, false, 0);
+        let mut line = Row::<Element<'a, HistoryMessage>>::new()
+            .spacing(6.0)
+            .align_y(Alignment::Center);
+        if vis.time {
+            line = line.push(slot_list_clock_column(
+                clock_text(said.from),
+                m.metadata_size,
+                style,
+                ctx.opacity,
+            ));
+        }
+        if vis.thumbnail {
+            line = line.push(slot_list_artwork_column(
+                song_cover_key(&song).and_then(|key| from.covers.get(key)),
+                m.artwork_size,
+                ctx.is_center,
+                false,
+                ctx.opacity,
+            ));
+        }
+        line = line.push(slot_list_text_column_tagged(
+            SlotTextColumn {
+                title: song.album.clone(),
+                title_on_press: song
+                    .album_id
+                    .clone()
+                    .map(HistoryMessage::NavigateAndExpandAlbum),
+                title_size: m.title_size_lg,
+                subtitle: song.artist.clone(),
+                subtitle_on_press: song
+                    .artist_id
+                    .clone()
+                    .map(HistoryMessage::NavigateAndExpandArtist),
+                subtitle_size: m.subtitle_size,
+                is_bold: ctx.is_center,
+            },
+            Vec::new(),
+            style,
+            100,
+        ));
+        let content = line
+            .push(run_tail(&said, open, true, ctx))
+            .padding(iced::Padding {
+                left: SLOT_LIST_SLOT_PADDING,
+                right: 4.0,
+                top: 4.0,
+                bottom: 4.0,
+            })
+            .height(Length::Fill);
+        container(content)
+            .style(move |_theme| style.to_container_style())
+            .width(Length::Fill)
+            .boxed()
+    }
+
     fn play_slot<'a>(
         &self,
         play: usize,
+        depth: u8,
         from: DrawnFrom<'a>,
         ctx: &SlotListRowContext,
     ) -> Element<'a, HistoryMessage> {
@@ -294,7 +384,7 @@ impl HistoryPage {
         let vis = self.column_visibility;
         let index = ctx.item_index;
         let m = ctx.metrics;
-        let style = ctx.slot_style(false, false, 0);
+        let style = ctx.slot_style(false, false, depth);
         let figures = |figures: String, portion: u16| {
             container(slot_list_text(
                 figures,

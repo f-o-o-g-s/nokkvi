@@ -52,6 +52,8 @@ super::define_view_columns! {
         Duration("Duration"): duration = true => set_history_show_duration @ history_show_duration,
         Plays("Plays"): plays = false => set_history_show_plays @ history_show_plays,
         Love("Love"): love = true => set_history_show_love @ history_show_love,
+        // No column: a choice of its own in the menu (`HistoryPage::menu`).
+        Runs("Album Runs"): runs = false => set_history_show_runs @ history_show_runs,
     }
 }
 
@@ -96,6 +98,8 @@ pub enum HistoryMessage {
     NavigateAndExpandAlbum(String),
     NavigateAndExpandArtist(String),
     NavigateAndExpandGenre(String),
+    /// Albums Played in a Row: one row for them, or a row each.
+    ShowRuns(bool),
     ToggleColumnVisible(HistoryColumn),
     /// The layout button, or a pick in the list's menu: run at the root
     /// (`Nokkvi::handle_list_menu`).
@@ -120,6 +124,10 @@ pub enum HistoryAction {
     /// Enter on ticked rows.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     ToggleDay(Day),
+    /// Open or close the run at this row.
+    ToggleRun(usize),
+    /// Play the run at this row from its first play on (`true`: shuffled once).
+    PlayRun(usize, bool),
     /// The rows acted on have no file left to play; the words that say so.
     FilesGone(String),
     Row(crate::views::RowAction),

@@ -3436,6 +3436,7 @@ impl Nokkvi {
         self.push_visualizer_to_shared(&settings.visualizer);
 
         self.restore_columns(&settings);
+        let slot_covers_task = Task::batch([slot_covers_task, self.sync_history_runs()]);
 
         // Restore active playlist context from persisted settings. The full
         // metadata (count/duration/public/updated) is persisted, so the
