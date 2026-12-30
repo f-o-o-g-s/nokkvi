@@ -100,6 +100,7 @@ impl HistoryPage {
                 HistoryRow::Play(play) => play_row(*play, from, lines, ctx),
             },
             move |row, button, ctx| row_with_menu(row, button, ctx.item_index, from.menus),
+            HistoryRow::takes_tick,
         )
     }
 }

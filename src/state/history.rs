@@ -13,11 +13,14 @@ use std::{
     time::Instant,
 };
 
-use nokkvi_data::types::{
-    day_picker::{Month, MonthPlays},
-    history::{Day, HistorySong, Play, PlayId, PlayTrack, day_of},
-    history_rows::{HistoryFilter, HistoryRow, build_rows},
-    song::Song,
+use nokkvi_data::{
+    types::{
+        day_picker::{Month, MonthPlays},
+        history::{Day, HistorySong, Play, PlayId, PlayTrack, day_of},
+        history_rows::{HistoryFilter, HistoryRow, build_rows},
+        song::Song,
+    },
+    utils::noun::Noun,
 };
 use tracing::debug;
 
@@ -60,7 +63,12 @@ pub struct HistoryState {
     pub shown: Vec<usize>,
     /// Plays there are to search.
     pub known: usize,
-    pub folded: HashSet<Day>,
+    folded: HashSet<Day>,
+    /// The days folded in the search made now. A search starts unfolded, or it
+    /// would hide what it found.
+    folded_in_search: HashSet<Day>,
+    /// The rows are those of a search.
+    searched: bool,
     pub load: HistoryLoad,
     pub generation: StaleDropGen,
     /// Songs still to ask for, those of the newest plays first.
@@ -118,12 +126,17 @@ impl HistoryState {
     /// Work the rows out again for the search `query`.
     pub fn rebuild(&mut self, query: &str) {
         let start = Instant::now();
+        self.searched = !query.trim().is_empty();
         let built = build_rows(
             &self.plays,
             &self.songs,
             HistoryFilter {
                 query,
-                folded: &self.folded,
+                folded: if self.searched {
+                    &self.folded_in_search
+                } else {
+                    &self.folded
+                },
             },
         );
         self.rows = built.rows.into();
@@ -198,10 +211,35 @@ impl HistoryState {
             .position(|row| matches!(row, HistoryRow::Day { day, .. } if *day == wanted))
     }
 
-    pub fn toggle_day(&mut self, day: Day) {
-        if !self.folded.remove(&day) {
-            self.folded.insert(day);
+    /// Another search, or none: its days are all unfolded.
+    pub fn search_changed(&mut self) {
+        self.folded_in_search.clear();
+    }
+
+    fn folds(&mut self) -> &mut HashSet<Day> {
+        if self.searched {
+            &mut self.folded_in_search
+        } else {
+            &mut self.folded
         }
+    }
+
+    pub fn toggle_day(&mut self, day: Day) {
+        let folds = self.folds();
+        if !folds.remove(&day) {
+            folds.insert(day);
+        }
+    }
+
+    /// Whether `day` was folded; it is not after this.
+    pub fn unfold(&mut self, day: Day) -> bool {
+        self.folds().remove(&day)
+    }
+
+    /// Whether the row at `index` can be ticked. A day's heading can't: its
+    /// plays are, one by one, or an unticked one would come back in with it.
+    pub fn takes_tick(&self, index: usize) -> bool {
+        self.rows.get(index).is_some_and(HistoryRow::takes_tick)
     }
 
     /// The song played, unless the library lacks it.
@@ -225,6 +263,16 @@ impl HistoryState {
     /// whose file is gone is left out.
     pub fn songs_for(&self, indices: impl IntoIterator<Item = usize>) -> Vec<&Song> {
         let mut seen = HashSet::new();
+        self.plays_for(indices)
+            .filter_map(|play| self.song_of(play))
+            .filter(|song| !song.file_missing && seen.insert(song.song.id.as_str()))
+            .map(|song| &song.song)
+            .collect()
+    }
+
+    /// The plays the rows at `indices` stand for, as places in the log, a
+    /// day's in the order they were played.
+    fn plays_for(&self, indices: impl IntoIterator<Item = usize>) -> impl Iterator<Item = usize> {
         indices
             .into_iter()
             .filter_map(|index| self.rows.get(index))
@@ -239,10 +287,26 @@ impl HistoryState {
                     .collect(),
                 HistoryRow::Play(play) => vec![*play],
             })
+    }
+
+    /// Why the rows at `indices` have no song to play: the files of theirs are
+    /// gone. `None` where they have no songs at all.
+    pub fn files_gone(&self, indices: impl IntoIterator<Item = usize>) -> Option<String> {
+        let mut gone: Vec<_> = self
+            .plays_for(indices)
             .filter_map(|play| self.song_of(play))
-            .filter(|song| !song.file_missing && seen.insert(song.song.id.as_str()))
-            .map(|song| &song.song)
-            .collect()
+            .map(|song| (&song.song.id, &song.song.title))
+            .collect();
+        gone.sort_unstable();
+        gone.dedup();
+        Some(match gone[..] {
+            [] => return None,
+            [(_, title)] => format!("The file of \"{title}\" is gone from the server"),
+            _ => format!(
+                "The files of these {} are gone from the server",
+                Noun::SONG.count(gone.len())
+            ),
+        })
     }
 
     /// The songs of the plays on show from row `index` down, a repeat as often

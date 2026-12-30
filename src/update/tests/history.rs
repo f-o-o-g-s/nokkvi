@@ -528,8 +528,9 @@ fn open_calendar(app: &mut Nokkvi) -> (Option<Day>, [Option<u32>; 2]) {
 #[test]
 fn the_calendar_counts_the_plays_on_show() {
     let mut app = app_with(&[("s0", 9), ("s1", 9), ("s0", 8), ("s2", 8), ("s2", 8)]);
-    aim(&mut app, 4);
+    // A fold takes the cursor to its heading.
     let _ = app.update(Message::History(HistoryMessage::ToggleSection(0)));
+    aim(&mut app, 2);
     assert_eq!(
         open_calendar(&mut app),
         (Some(history_day(8)), [Some(3), Some(2)])
@@ -554,7 +555,7 @@ fn a_day_taken_in_the_calendar_leads_the_view() {
             .set(LibraryList::History, as_list);
         app.resync_slot_counts();
         let day = history_day(20);
-        app.history.folded.insert(day);
+        app.history.toggle_day(day);
         app.history.rebuild("");
         app.resync_slot_counts();
         let _ = open_calendar(&mut app);
@@ -564,7 +565,7 @@ fn a_day_taken_in_the_calendar_leads_the_view() {
             next.extend(ready(app.update(message)));
         }
         assert!(app.open_menu.is_none(), "it closes");
-        assert!(!app.history.folded.contains(&day));
+        assert!(!app.history.unfold(day), "it is unfolded");
         let heading = app.history.row_of_day(day).expect("its heading");
         let total = app.history.rows.len();
         let slots = &app.history_page.common.slot_list;
@@ -574,5 +575,200 @@ fn a_day_taken_in_the_calendar_leads_the_view() {
             None => slots.slot_to_item_index(0, total),
         };
         assert_eq!((slots.list().is_some(), first), (as_list, Some(heading)));
+    }
+}
+
+/// What a plain click, then a click with `modifiers`, ticks.
+fn click(app: &mut Nokkvi, row: usize, modifiers: iced::keyboard::Modifiers) {
+    let _ = app.update(slot(SlotListPageMessage::SetOffset(row, modifiers)));
+}
+
+/// The songs the row menu's Add to Queue on `row` would add.
+fn added(app: &mut Nokkvi, row: usize) -> Vec<String> {
+    let add = HistoryMessage::ContextMenuAction(row, LibraryContextEntry::AddToQueue);
+    match app.history_page.update(add, &app.history) {
+        HistoryAction::Row(RowAction::AddToQueue(payload)) => batch_ids(&payload),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn batch_ids(payload: &nokkvi_data::types::batch::BatchPayload) -> Vec<String> {
+    use nokkvi_data::types::batch::BatchItem;
+    let ids = payload.items.iter().map(|item| match item {
+        BatchItem::Song(song) => song.id.clone(),
+        other => panic!("{other:?}"),
+    });
+    ids.collect()
+}
+
+/// A day's heading between two ticked plays once brought its whole day along,
+/// and an unticked play came back in with it.
+#[test]
+fn a_selection_over_a_heading_is_the_ticked_plays_alone() {
+    use iced::keyboard::Modifiers;
+    let log = [
+        ("s0", 9),
+        ("s1", 9),
+        ("s2", 8),
+        ("s3", 8),
+        ("s4", 7),
+        ("s5", 7),
+    ];
+    let ticked = |app: &Nokkvi| {
+        let set = &app.history_page.common.slot_list.selected_indices;
+        set.iter().copied().collect::<Vec<_>>()
+    };
+    for list in [false, true] {
+        let mut app = app_with(&log);
+        if list {
+            app.settings.library_lists.set(LibraryList::History, true);
+            app.resync_slot_counts();
+        }
+        // Rows: 9, s0, s1, 8, s2, s3, 7, s4, s5.
+        click(&mut app, 2, Modifiers::empty());
+        click(&mut app, 4, Modifiers::SHIFT);
+        assert_eq!(ticked(&app), [2, 4]);
+        assert_eq!(added(&mut app, 4), ["s1", "s2"]);
+
+        // A folded day in the range gives nothing.
+        let mut app = app_with(&log);
+        app.history.toggle_day(history_day(8));
+        app.history.rebuild("");
+        click(&mut app, 2, Modifiers::empty());
+        click(&mut app, 5, Modifiers::SHIFT);
+        assert_eq!(added(&mut app, 2), ["s1", "s4"]);
+
+        // Ctrl+click ticks no heading, and an unticked play stays out.
+        let mut app = app_with(&log);
+        click(&mut app, 1, Modifiers::empty());
+        click(&mut app, 5, Modifiers::SHIFT);
+        click(&mut app, 4, Modifiers::CTRL);
+        click(&mut app, 3, Modifiers::CTRL);
+        assert_eq!(ticked(&app), [1, 2, 5]);
+        assert_eq!(added(&mut app, 1), ["s0", "s1", "s3"]);
+
+        // A heading under the cursor joins no selection made after it, and is
+        // its day while it stands alone.
+        let mut app = app_with(&log);
+        click(&mut app, 3, Modifiers::empty());
+        assert_eq!(app.history_page.common.get_queue_target_indices(9), [3]);
+        click(&mut app, 7, Modifiers::CTRL);
+        assert_eq!(added(&mut app, 7), ["s4"]);
+        click(&mut app, 0, Modifiers::empty());
+        assert_eq!(added(&mut app, 0), ["s1", "s0"]);
+    }
+}
+
+/// A range that ends on a heading leaves the cursor on a ticked play, and the
+/// box over the rows ticks and unticks the plays.
+#[test]
+fn the_box_over_the_rows_ticks_every_play_and_no_heading() {
+    use iced::keyboard::Modifiers;
+
+    use crate::widgets::slot_list_page::SelectAllState;
+    let mut app = app_with(&TWO_DAYS);
+    click(&mut app, 1, Modifiers::empty());
+    click(&mut app, 3, Modifiers::SHIFT);
+    assert_eq!(app.history_page.common.slot_list.cursor(), 2);
+
+    let state = |app: &Nokkvi| app.history_page.select_all_state(&app.history);
+    assert_eq!(state(&app), SelectAllState::Some);
+    let all = || slot(SlotListPageMessage::SelectAllToggle);
+    let _ = app.update(all());
+    let ticked = &app.history_page.common.slot_list.selected_indices;
+    assert_eq!(ticked.iter().copied().collect::<Vec<_>>(), [1, 2, 4, 5]);
+    assert_eq!(state(&app), SelectAllState::All);
+    let _ = app.update(all());
+    assert_eq!(state(&app), SelectAllState::None);
+}
+
+/// Folding the day a list is scrolled into, by its chevron or by the key, puts
+/// its heading where the held one stood, with the cursor on it.
+#[test]
+fn folding_a_day_from_inside_keeps_its_heading_in_place() {
+    let log: Vec<_> = (0..120).map(|n| ("s0", 9 - n / 40)).collect();
+    for by_key in [false, true] {
+        let mut app = app_with(&log);
+        app.settings.library_lists.set(LibraryList::History, true);
+        app.resync_slot_counts();
+        // The 8th's heading is row 41; deep into its 40 plays.
+        aim(&mut app, 70);
+        app.resync_slot_counts();
+        if !by_key {
+            // The cursor may be elsewhere.
+            app.history_page.common.slot_list.renumber_cursor(3);
+        }
+        let _ = app.update(Message::History(if by_key {
+            HistoryMessage::ExpandCenter
+        } else {
+            HistoryMessage::ToggleSection(41)
+        }));
+        let list = &app.history_page.common.slot_list;
+        assert_eq!(cursor(&app).as_deref(), Some("8-"), "by key: {by_key}");
+        assert_eq!(list.cursor_on_show(), Some(41), "by key: {by_key}");
+        let viewport = list.list().expect("a list").viewport();
+        assert_eq!(viewport.shown_at(41), Some(0.0), "by key: {by_key}");
+        // The same spot unfolds it again.
+        let _ = app.update(Message::History(HistoryMessage::ToggleSection(41)));
+        assert_eq!(cursor(&app).as_deref(), Some("8"));
+        assert_eq!(app.history.rows.len(), 123);
+    }
+}
+
+/// A search shows all it found, whatever was folded; what is folded in it
+/// holds for that search, and the folds of before come back after it.
+#[test]
+fn a_search_unfolds_its_days_and_folds_for_itself() {
+    let mut app = app_with(&TWO_DAYS);
+    let type_ = |text: &str| slot(SlotListPageMessage::SearchQueryChanged(text.to_owned()));
+    let fold = |row| Message::History(HistoryMessage::ToggleSection(row));
+    let _ = app.update(fold(3));
+    assert_eq!(rows(&app.history), ["9", "s0", "s1", "8-"]);
+    let _ = app.update(type_("song s0"));
+    assert_eq!(rows(&app.history), ["9", "s0", "8", "s0"]);
+    let _ = app.update(fold(0));
+    assert_eq!(rows(&app.history), ["9-", "8", "s0"]);
+    let _ = app.update(type_("song s"));
+    assert_eq!(
+        rows(&app.history).len(),
+        6,
+        "another search starts unfolded"
+    );
+    let _ = app.update(fold(0));
+    let _ = app.update(type_(""));
+    assert_eq!(rows(&app.history), ["9", "s0", "s1", "8-"]);
+}
+
+/// Add to Queue, Shift+A and Enter on songs whose files are gone say so, as
+/// Enter on one play does.
+#[test]
+fn an_action_on_songs_without_their_files_says_so() {
+    for by_key in [false, true] {
+        let mut app = app_with(&[("s0", 9), ("s1", 9), ("s2", 8)]);
+        for id in ["s0", "s1"] {
+            let song = app.history.songs.get_mut(id).expect("held");
+            Arc::make_mut(song).file_missing = true;
+        }
+        // The first play, then its whole day.
+        for (row, says) in [
+            (1, "The file of \"Song s0\" is gone from the server"),
+            (0, "The files of these 2 songs are gone from the server"),
+        ] {
+            aim(&mut app, row);
+            app.toast.toasts.clear();
+            let _ = app.update(if by_key {
+                slot(SlotListPageMessage::AddCenterToQueue)
+            } else {
+                let entry = LibraryContextEntry::AddToQueue;
+                Message::History(HistoryMessage::ContextMenuAction(row, entry))
+            });
+            let said: Vec<_> = app
+                .toast
+                .toasts
+                .iter()
+                .map(|t| t.message.as_str())
+                .collect();
+            assert_eq!(said, [says], "by key: {by_key}");
+        }
     }
 }

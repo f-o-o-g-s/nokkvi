@@ -1713,6 +1713,18 @@ pub(crate) fn wrap_with_select_column<'a, Message: 'a + Clone>(
         .boxed()
 }
 
+/// `inner`, a row that takes no tick, where the rows with a box start theirs.
+pub(crate) fn beside_select_column<'a, M: 'a>(inner: Element<'a, M>) -> Element<'a, M> {
+    use iced::widget::{Space, row};
+    row![
+        Space::new().width(iced::Length::Fixed(SLOT_LIST_SELECT_WIDTH)),
+        inner
+    ]
+    .align_y(iced::Alignment::Center)
+    .spacing(0.0)
+    .boxed()
+}
+
 /// Context-driven convenience wrapper over [`wrap_with_select_column`] for the
 /// common slot-list views.
 ///

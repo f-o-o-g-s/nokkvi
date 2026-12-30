@@ -121,6 +121,7 @@ impl SongsPage {
                     SongsMessage::SetOpenMenu,
                 )
             },
+            |_| true,
         )
     }
 

@@ -36,10 +36,10 @@ use crate::{
         month_menu::DayMenu,
         slot_list::{
             FavoriteIconKind, SLOT_LIST_SLOT_PADDING, SlotHoverCallback, SlotListConfig,
-            SlotListRowContext, SlotTextColumn, primary_slot_button, slot_list_artwork_column,
-            slot_list_background_container, slot_list_clock_column, slot_list_favorite_icon,
-            slot_list_star_rating, slot_list_text, slot_list_text_column_tagged,
-            slot_list_view_with_scroll, wrap_with_select_column_for,
+            SlotListRowContext, SlotTextColumn, beside_select_column, primary_slot_button,
+            slot_list_artwork_column, slot_list_background_container, slot_list_clock_column,
+            slot_list_favorite_icon, slot_list_star_rating, slot_list_text,
+            slot_list_text_column_tagged, slot_list_view_with_scroll, wrap_with_select_column_for,
         },
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
@@ -162,7 +162,7 @@ impl HistoryPage {
         });
         let header = widgets::slot_list::compose_header_with_select(
             data.chrome.select_visible,
-            self.common.select_all_state(rows.len()),
+            self.select_all_state(data.history),
             HistoryMessage::SlotList(SlotListPageMessage::SelectAllToggle),
             header,
         );
@@ -253,12 +253,11 @@ impl HistoryPage {
                 };
                 let button =
                     primary_slot_button(content, &ctx, stable_viewport, HistoryMessage::SlotList);
-                wrap_with_select_column_for(
-                    select,
-                    &ctx,
-                    HistoryMessage::SlotList,
-                    row_with_menu(row, button, ctx.item_index, from.menus),
-                )
+                let button = row_with_menu(row, button, ctx.item_index, from.menus);
+                if select && !row.takes_tick() {
+                    return beside_select_column(button);
+                }
+                wrap_with_select_column_for(select, &ctx, HistoryMessage::SlotList, button)
             },
         );
         slot_list_background_container(list)

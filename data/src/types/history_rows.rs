@@ -29,6 +29,16 @@ pub enum HistoryRow {
     Play(usize),
 }
 
+impl HistoryRow {
+    /// Whether the row can be ticked: one that stands for others below it can't.
+    pub fn takes_tick(&self) -> bool {
+        match self {
+            Self::Day { .. } => false,
+            Self::Play(_) => true,
+        }
+    }
+}
+
 /// What the user asked to see of the log.
 #[derive(Debug, Clone, Copy)]
 pub struct HistoryFilter<'a> {
@@ -83,12 +93,18 @@ pub fn build_rows(
         if !matches {
             continue;
         }
+        let day = match open {
+            Some((span, _)) if span.holds(play.at) => Some(span),
+            _ => DaySpan::around(play.at),
+        };
+        let Some(span) = day else {
+            continue;
+        };
         let heading = match open {
-            Some((span, heading)) if span.holds(play.at) => heading,
+            // Clocks that went back over midnight can put an earlier play on
+            // the later date: a day has one heading.
+            Some((opened, heading)) if opened.day <= span.day => heading,
             _ => {
-                let Some(span) = DaySpan::around(play.at) else {
-                    continue;
-                };
                 let heading = built.rows.len();
                 built.rows.push(HistoryRow::Day {
                     day: span.day,

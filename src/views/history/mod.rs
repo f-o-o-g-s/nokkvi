@@ -120,6 +120,8 @@ pub enum HistoryAction {
     /// Enter on ticked rows.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     ToggleDay(Day),
+    /// The rows acted on have no file left to play; the words that say so.
+    FilesGone(String),
     Row(crate::views::RowAction),
     Common(crate::views::CommonViewAction),
     ToggleStar(String, bool),

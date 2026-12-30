@@ -272,15 +272,28 @@ impl Nokkvi {
     /// Another search: its rows from the top.
     fn history_search_changed(&mut self) -> Task<Message> {
         let common = &mut self.history_page.common;
+        self.history.search_changed();
         self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.start_over();
         self.history_covers_for_slots()
     }
 
+    /// Fold `day`, or unfold it, with the cursor on its heading. A list keeps
+    /// the heading where it stands, at the top where it was held there, as an
+    /// open album's is on closing: its number is the same, only rows under it
+    /// come or go.
     fn toggle_history_day(&mut self, day: Day) -> Task<Message> {
+        let Some(heading) = self.history.row_of_day(day) else {
+            return Task::none();
+        };
         self.history.toggle_day(day);
-        self.history_rows_changed()
+        let common = &mut self.history_page.common;
+        common.slot_list.hold_row(heading, heading);
+        self.history.rebuild(&common.search_query);
+        common.clear_selection_for_refresh();
+        common.slot_list.renumber_cursor(heading);
+        self.history_covers_for_slots()
     }
 
     /// A list asks for its covers once its new rows are laid out
@@ -321,7 +334,7 @@ impl Nokkvi {
             self.toast_info("The playing song isn't in the history shown here");
             return Task::none();
         };
-        if self.history.folded.remove(&day) {
+        if self.history.unfold(day) {
             self.history.rebuild(&self.history_page.common.search_query);
         }
         let Some(row) = self.history.row_of_song(song_id) else {
@@ -347,7 +360,7 @@ impl Nokkvi {
     /// Show `day` from its heading down, unfolded, the cursor on its newest
     /// play.
     fn jump_to_history_day(&mut self, day: Day) -> Task<Message> {
-        if self.history.folded.remove(&day) {
+        if self.history.unfold(day) {
             self.history.rebuild(&self.history_page.common.search_query);
         }
         let Some(heading) = self.history.row_of_day(day) else {
@@ -401,6 +414,10 @@ impl Nokkvi {
                 self.play_selection_task(View::History, payload, force)
             }
             HistoryAction::ToggleDay(day) => self.toggle_history_day(day),
+            HistoryAction::FilesGone(gone) => {
+                self.toast_warn(gone);
+                Task::none()
+            }
             HistoryAction::Row(action) => self.handle_row_action(action),
             HistoryAction::ToggleStar(id, star) => {
                 self.toggle_star_with_revert_task(id, ItemKind::Song, star)
@@ -431,8 +448,9 @@ impl Nokkvi {
             return Task::none();
         };
         if song.file_missing {
-            let title = song.song.title.clone();
-            self.toast_warn(format!("The file of \"{title}\" is gone from the server"));
+            if let Some(gone) = self.history.files_gone([row]) {
+                self.toast_warn(gone);
+            }
             return Task::none();
         }
         let items = RowItems::row(batch_item(&song.song), song.song.title.clone());

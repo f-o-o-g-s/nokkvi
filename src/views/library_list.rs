@@ -21,7 +21,7 @@ use crate::{
         list_view::{HeaderBuilder, list_view},
         slot_list::{
             RowChrome, SLOT_LIST_SELECT_WIDTH, SLOT_LIST_SLOT_PADDING, SlotHoverCallback,
-            SlotListConfig, SlotListRowContext, SlotListSlotStyle, SlotRows,
+            SlotListConfig, SlotListRowContext, SlotListSlotStyle, SlotRows, beside_select_column,
             highlight_only_slot_button, primary_slot_button, slot_list_background_container,
             slot_list_static_icon_color, slot_list_text, wrap_with_select_column_for,
         },
@@ -167,11 +167,12 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
         content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
         menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
     ) -> Element<'a, M> {
-        self.view_with(items, RowPress::Plays, None, content, menu)
+        self.view_with(items, RowPress::Plays, None, content, menu, |_| true)
     }
 
-    /// The same, where a click may do less (`press`) and album headers may
-    /// stand over the rows (`headers`, asked for in `ListShape::albums`).
+    /// The same, where a click may do less (`press`), album headers may stand
+    /// over the rows (`headers`, asked for in `ListShape::albums`) and some
+    /// rows take no tick (`ticks`).
     pub(crate) fn view_with<T: 'a>(
         self,
         items: impl SlotRows<T> + 'a,
@@ -179,6 +180,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
         headers: Option<Box<HeaderBuilder<'a, 'a, M>>>,
         content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
         menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
+        ticks: fn(&T) -> bool,
     ) -> Element<'a, M> {
         let layout = self.viewport.layout();
         let metrics = layout.metrics();
@@ -215,12 +217,11 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
                         }
                         RowPress::Marks => highlight_only_slot_button(row, &ctx, self.on_list),
                     };
-                    wrap_with_select_column_for(
-                        self.ticks.select,
-                        &ctx,
-                        self.on_list,
-                        menu(item, button, &ctx),
-                    )
+                    let button = menu(item, button, &ctx);
+                    if self.ticks.select && !ticks(item) {
+                        return beside_select_column(button);
+                    }
+                    wrap_with_select_column_for(self.ticks.select, &ctx, self.on_list, button)
                 },
             )
         });

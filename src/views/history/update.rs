@@ -1,7 +1,10 @@
 //! `HistoryPage::update`: what a message changes on the page, and what it asks
 //! of the root.
 
-use nokkvi_data::types::{batch::BatchItem, history_rows::HistoryRow};
+use nokkvi_data::types::{
+    batch::{BatchItem, BatchPayload},
+    history_rows::HistoryRow,
+};
 
 use super::{
     super::{
@@ -12,7 +15,10 @@ use super::{
 };
 use crate::{
     state::HistoryState,
-    widgets::{SlotListPageAction, SlotListPageMessage, context_menu::LibraryContextEntry},
+    widgets::{
+        SlotListPageAction, SlotListPageMessage, context_menu::LibraryContextEntry,
+        slot_list_page::SelectAllState,
+    },
 };
 
 impl HistoryPage {
@@ -26,14 +32,29 @@ impl HistoryPage {
                         | SlotListPageMessage::NavigateDown
                         | SlotListPageMessage::SetOffset(_, _)
                 );
-                match self.common.handle(msg, total) {
+                let ticks = matches!(
+                    msg,
+                    SlotListPageMessage::SetOffset(_, _)
+                        | SlotListPageMessage::SelectionToggle(_)
+                        | SlotListPageMessage::SelectAllToggle
+                );
+                if matches!(msg, SlotListPageMessage::SelectAllToggle)
+                    && self.select_all_state(history) == SelectAllState::All
+                {
+                    self.common.clear_multi_selection();
+                    return HistoryAction::None;
+                }
+                let action = self.common.handle(msg, total);
+                if ticks {
+                    self.untick_headings(history);
+                }
+                match action {
                     SlotListPageAction::ActivateCenter(force) => self.activate(force, history),
                     SlotListPageAction::AddCenterToQueue => {
                         let targets = self.common.get_queue_target_indices(total);
-                        batch_payload(&played_rows(history, targets))
-                            .map_or(HistoryAction::None, |payload| {
-                                HistoryAction::Row(RowAction::AddToQueue(payload))
-                            })
+                        batch_of(history, targets, |payload| {
+                            HistoryAction::Row(RowAction::AddToQueue(payload))
+                        })
                     }
                     SlotListPageAction::SearchChanged(_) => {
                         HistoryAction::Common(CommonViewAction::SearchChanged)
@@ -99,10 +120,9 @@ impl HistoryPage {
     /// from its play down.
     fn activate(&mut self, force: bool, history: &HistoryState) -> HistoryAction {
         if let Some(ticked) = self.common.activation_batch() {
-            return batch_payload(&played_rows(history, ticked))
-                .map_or(HistoryAction::None, |payload| {
-                    HistoryAction::PlaySelection(payload, force)
-                });
+            return batch_of(history, ticked, |payload| {
+                HistoryAction::PlaySelection(payload, force)
+            });
         }
         let Some(index) = self.common.get_center_item_index(history.rows.len()) else {
             return HistoryAction::None;
@@ -114,6 +134,37 @@ impl HistoryPage {
                 HistoryAction::PlayFrom(index, force)
             }
             None => HistoryAction::None,
+        }
+    }
+
+    /// The box over the rows: a day's heading takes no tick, so every play
+    /// ticked is all there is.
+    pub(crate) fn select_all_state(&self, history: &HistoryState) -> SelectAllState {
+        let ticked = &self.common.slot_list.selected_indices;
+        let ticks = ticked.iter().filter(|row| history.takes_tick(**row));
+        match ticks.count() {
+            0 => SelectAllState::None,
+            ticks if ticks == history.rows.iter().filter(|row| row.takes_tick()).count() => {
+                SelectAllState::All
+            }
+            _ => SelectAllState::Some,
+        }
+    }
+
+    /// Take the headings out of the ticked rows: a range steps over them. One
+    /// that a plain click marked keeps its mark, which is the cursor.
+    fn untick_headings(&mut self, history: &HistoryState) {
+        let list = &mut self.common.slot_list;
+        if list.selected_indices.len() <= 1 && list.selected_offset.is_some() {
+            return;
+        }
+        list.selected_indices.retain(|&row| history.takes_tick(row));
+        // A cursor outside the selection would be drawn nowhere.
+        if let Some(cursor) = list.selected_offset
+            && let Some(&nearest) =
+                (list.selected_indices.iter()).min_by_key(|row| row.abs_diff(cursor))
+        {
+            list.selected_offset = Some(nearest);
         }
     }
 
@@ -142,9 +193,30 @@ impl HistoryPage {
             },
             None => return HistoryAction::None,
         };
-        row_action(entry, row, &played_rows(history, targets))
-            .map_or(HistoryAction::None, HistoryAction::Row)
+        let songs = played_rows(history, targets.iter().copied());
+        if entry.takes_selection() && songs.is_empty() {
+            return nothing_to_take(history, targets);
+        }
+        row_action(entry, row, &songs).map_or(HistoryAction::None, HistoryAction::Row)
     }
+}
+
+/// `act` on the songs of `rows`, or why there are none.
+fn batch_of(
+    history: &HistoryState,
+    rows: Vec<usize>,
+    act: impl FnOnce(BatchPayload) -> HistoryAction,
+) -> HistoryAction {
+    match batch_payload(&played_rows(history, rows.iter().copied())) {
+        Some(payload) => act(payload),
+        None => nothing_to_take(history, rows),
+    }
+}
+
+fn nothing_to_take(history: &HistoryState, rows: Vec<usize>) -> HistoryAction {
+    history
+        .files_gone(rows)
+        .map_or(HistoryAction::None, HistoryAction::FilesGone)
 }
 
 /// The songs the rows at `indices` stand for, as an action takes them: a day

@@ -58,6 +58,7 @@ impl SimilarPage {
                     SimilarMessage::SetOpenMenu,
                 )
             },
+            |_| true,
         )
     }
 }
