@@ -1305,6 +1305,19 @@ fn a_new_plays_song_that_could_not_be_read_is_asked_for_again() {
     assert_eq!(rows(&session.app.history)[1], "n0");
 }
 
+/// A Refresh that failed doesn't end the live view: the next play reads the
+/// log again.
+#[test]
+fn a_play_after_a_failed_refresh_shows() {
+    let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let mut session = growing(&plays);
+    session.app.history.load = HistoryLoad::Failed;
+    plays.store(1, std::sync::atomic::Ordering::SeqCst);
+    settle(&mut session, scrobbled("n0"));
+    assert_eq!(rows(&session.app.history)[1], "n0");
+    assert_eq!(session.app.history.load, HistoryLoad::Ready);
+}
+
 // --- The cover pane ---------------------------------------------------------
 
 fn panel(app: &Nokkvi) -> crate::state::PanelText {

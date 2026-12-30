@@ -291,11 +291,20 @@ impl Nokkvi {
 
     /// Ask for the plays since the log was read, when there may be some.
     fn check_history_news(&mut self) -> Option<Task<Message>> {
-        if !self.history.news_due
-            || self.history.news_running
-            || self.history.load != HistoryLoad::Ready
-        {
+        if !self.history.news_due || self.history.news_running {
             return None;
+        }
+        match self.history.load {
+            HistoryLoad::Ready => {}
+            // A Refresh failed over the plays held: they may have a hole, so
+            // the log is read whole again.
+            HistoryLoad::Failed if !self.history.plays.is_empty() => {
+                return Some(self.handle_load_history());
+            }
+            HistoryLoad::Failed
+            | HistoryLoad::Idle
+            | HistoryLoad::Loading
+            | HistoryLoad::ServerTooOld => return None,
         }
         if self.history.is_listens() {
             return self.check_new_listens();
