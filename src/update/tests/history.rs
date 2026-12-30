@@ -1443,6 +1443,53 @@ fn a_play_and_a_day_drag_into_the_queue() {
     }
 }
 
+/// A History pane beside the queue of two, with `row` picked up.
+fn dragging(plays: &[(&str, i64)], row: usize) -> Session {
+    use crate::app_message::CrossPaneDragMessage as Drag;
+    let mut session = Session::start();
+    session.queue(2, 0);
+    let app = &mut session.app;
+    app.window.width = 1600.0;
+    app.window.height = 900.0;
+    two_panes(app);
+    app.history = history_of(plays);
+    app.resync_slot_counts();
+    app.history_page.common.slot_list.hovered_slot = Some(over(row, app.history.rows.len()));
+    let at = |x| iced::Point::new(x, 10.0);
+    for step in [Drag::Moved(at(10.0)), Drag::Pressed, Drag::Moved(at(60.0))] {
+        let _ = session.send(Message::CrossPaneDrag(step));
+    }
+    assert!(session.app.cross_pane_drag.active.is_some());
+    session.app.history_page.common.slot_list.hovered_slot = None;
+    session
+}
+
+fn over(item_index: usize, items_len: usize) -> crate::widgets::HoveredSlot {
+    crate::widgets::HoveredSlot::Item {
+        slot_index: 0,
+        item_index,
+        items_len,
+    }
+}
+
+/// A drop that adds nothing leaves no place behind for the next add.
+#[test]
+fn a_dropped_play_without_its_file_leaves_no_place_behind() {
+    use crate::app_message::CrossPaneDragMessage as Drag;
+    let mut session = dragging(&TWO_DAYS, 2);
+    let before = session.queued();
+    let gone = session.app.history.songs.get_mut("s1").expect("held");
+    Arc::make_mut(gone).file_missing = true;
+    session.app.queue_page.common.slot_list.hovered_slot = Some(over(1, before.len()));
+    let _ = session.follow(Message::CrossPaneDrag(Drag::Released));
+    assert_eq!(session.queued(), before, "it has no file");
+    let add = HistoryMessage::ContextMenuAction(1, LibraryContextEntry::AddToQueue);
+    let _ = session.follow(Message::History(add));
+    let mut wanted = before;
+    wanted.push("s0".to_owned());
+    assert_eq!(session.queued(), wanted, "at the end");
+}
+
 /// The History beside the queue.
 fn two_panes(app: &mut Nokkvi) {
     let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, history, queue)");

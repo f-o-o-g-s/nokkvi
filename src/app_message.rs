@@ -2731,6 +2731,7 @@ impl Message {
                 | Self::Genres(views::GenresMessage::SlotList(AddCenterToQueue))
                 | Self::Songs(views::SongsMessage::SlotList(AddCenterToQueue))
                 | Self::Similar(views::SimilarMessage::SlotList(AddCenterToQueue))
+                | Self::History(views::HistoryMessage::SlotList(AddCenterToQueue))
         )
     }
 
