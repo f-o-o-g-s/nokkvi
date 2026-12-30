@@ -569,6 +569,26 @@ fn the_calendar_counts_the_plays_on_show() {
     );
 }
 
+/// The log is here before its songs are, and has no row until then: that is
+/// still loading, never "No plays yet."
+#[test]
+fn a_log_without_its_songs_yet_is_loading() {
+    let mut session = session();
+    let mut next = session.send(Message::LoadHistory);
+    let mut said = Vec::new();
+    while let Some(message) = next.pop() {
+        next.extend(session.send(message));
+        let app = &session.app;
+        if app.history.rows.is_empty() {
+            let data = app.build_history_view_data(true, Default::default());
+            said.push((app.history.plays.len(), app.history_page.empty_text(&data)));
+        }
+    }
+    assert!(said.iter().any(|(plays, _)| *plays > 0), "{said:?}");
+    let all_loading = said.iter().all(|(_, text)| text == "Loading...");
+    assert!(all_loading, "{said:?}");
+}
+
 /// Opened while the first load fills the log, the calendar says so and gives no
 /// day a number, and counts by itself once all is here.
 #[test]

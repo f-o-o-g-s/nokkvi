@@ -300,7 +300,9 @@ impl HistoryState {
 
     /// Whether the view has nothing to show but that it is loading.
     pub fn shows_loading(&self) -> bool {
-        self.plays.is_empty() && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
+        // The log comes first, and no play has a row before its song is here.
+        let nothing_yet = self.plays.is_empty() || (self.filling && self.known == 0);
+        nothing_yet && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
     }
 
     /// Take `plays` as the log and note the songs it names that are not held.
