@@ -15,6 +15,8 @@ pub mod discography;
 pub mod error;
 pub mod filter;
 pub mod genre;
+pub mod history;
+pub mod history_match;
 pub mod hotkey_config;
 pub mod image_info;
 pub mod info_modal;

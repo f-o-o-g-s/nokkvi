@@ -126,6 +126,9 @@ pub struct AppService {
     /// and its on-disk cache. `Arc` so the per-`shell_task` clones share the
     /// session's copy.
     autoeq: Arc<crate::services::autoeq::AutoEqService>,
+    /// The signed-in account's kept play log, once it was asked for. Every
+    /// clone shares the one store, so its "closed" flag reaches them all.
+    history_store: Arc<tokio::sync::OnceCell<Arc<crate::services::history_store::HistoryStore>>>,
 }
 
 impl std::fmt::Debug for AppService {
@@ -271,6 +274,7 @@ impl AppService {
             lyrics_cache: Arc::new(crate::services::lyrics_source::LyricsSessionCache::default()),
             waveforms,
             autoeq: Arc::new(crate::services::autoeq::AutoEqService::new()),
+            history_store: Arc::default(),
         })
     }
 
@@ -1076,6 +1080,24 @@ impl AppService {
     }
 }
 
+impl AppService {
+    /// The signed-in account's kept play log (server and user, as its queue
+    /// is).
+    pub async fn history_store(&self) -> Result<Arc<crate::services::history_store::HistoryStore>> {
+        use crate::services::{history_store::HistoryStore, queue::slots::QueueOwner};
+        self.history_store
+            .get_or_try_init(|| async {
+                let owner = QueueOwner::new(
+                    &self.auth_gateway.get_server_url().await,
+                    &self.auth_gateway.username().await,
+                );
+                HistoryStore::for_owner(&owner).map(Arc::new)
+            })
+            .await
+            .cloned()
+    }
+}
+
 macro_rules! native_api_factory {
     ( $( ($method:ident, $ty:path) ),+ $(,)? ) => {
         $(
@@ -1108,6 +1130,10 @@ impl AppService {
             crate::services::api::artists::ArtistsApiService
         ),
         (tags_api, crate::services::api::tags::TagsApiService),
+        (
+            scrobble_log_api,
+            crate::services::api::scrobble_log::ScrobbleLogApi
+        ),
     );
 
     subsonic_api_factory!(
@@ -1538,6 +1564,21 @@ impl AppService {
     /// (validate / verify); resolves the same precedence.
     pub fn listenbrainz_token(&self) -> Option<String> {
         self.radio_credentials().listenbrainz_token
+    }
+
+    /// A reader of `user`'s ListenBrainz listens, or `None` when no token is
+    /// set. `user` is the token's owner
+    /// ([`Self::validate_listenbrainz_token_to_name`]).
+    pub fn listens_client(
+        &self,
+        user: &str,
+    ) -> Option<crate::services::listenbrainz_history::ListensClient> {
+        let token = self.listenbrainz_token()?;
+        Some(crate::services::listenbrainz_history::ListensClient::new(
+            self.radio_scrobble_http.clone(),
+            token,
+            user,
+        ))
     }
 
     /// Persist (or clear, with an empty string) the ListenBrainz token to

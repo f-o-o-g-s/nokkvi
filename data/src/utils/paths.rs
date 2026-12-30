@@ -544,6 +544,13 @@ pub fn get_autoeq_dir() -> Result<PathBuf> {
     Ok(get_cache_dir()?.join("autoeq"))
 }
 
+/// Get the listening history's directory (`~/.cache/nokkvi/history`): one kept
+/// play log per account (`services::history_store`). Not created here; the
+/// first write creates it.
+pub fn get_history_dir() -> Result<PathBuf> {
+    Ok(get_cache_dir()?.join("history"))
+}
+
 /// Get the credentials config file path (`~/.config/nokkvi/config.toml`,
 /// or `config.debug.toml` in debug builds — see `CONFIG_FILENAME`).
 pub fn get_config_path() -> Result<PathBuf> {

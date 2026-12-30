@@ -20,6 +20,7 @@ pub mod radios;
 pub mod random;
 pub mod rating;
 pub mod scrobble;
+pub mod scrobble_log;
 pub mod similar;
 pub mod songs;
 pub mod sort;

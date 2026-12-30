@@ -12,6 +12,8 @@ pub mod config_format;
 pub mod deezer_similar;
 pub mod discord_rpc;
 pub mod font_discovery;
+pub mod history_store;
+pub mod listenbrainz_history;
 pub mod listenbrainz_similar;
 pub mod lyrics_source;
 pub mod milkdrop_presets;

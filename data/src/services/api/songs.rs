@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::{Context, Result};
 use futures::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
@@ -10,7 +12,10 @@ use crate::{
         parse,
         sort::{self, SortDomain},
     },
-    types::{filter::LibraryFilter, genre::GenreRef, library_query::LibraryQuery, song::Song},
+    types::{
+        filter::LibraryFilter, genre::GenreRef, history::HistorySong, library_query::LibraryQuery,
+        song::Song,
+    },
 };
 
 /// Most album ids one [`SongsApiService::load_songs_of_albums`] request
@@ -18,6 +23,10 @@ use crate::{
 /// far under the 8 KB a reverse proxy in front of Navidrome takes by default
 /// (nginx, Apache).
 pub(crate) const ALBUMS_PER_REQUEST: usize = 50;
+
+/// Most song ids one [`SongsApiService::load_history_songs`] request names:
+/// about 3.6 KB of request line at 32 characters an id, under the same 8 KB.
+pub(crate) const HISTORY_SONGS_PER_REQUEST: usize = 100;
 
 #[derive(Clone)]
 pub struct SongsApiService {
@@ -238,6 +247,59 @@ impl SongsApiService {
             .into_iter()
             .next()
             .ok_or_else(|| anyhow::anyhow!("Song not found: {song_id}"))
+    }
+
+    /// The songs named by `ids` as the listening history keeps them, by id; one
+    /// the server no longer has is left out. No library scope: a log lists
+    /// what was played wherever it lives. The ids go [`HISTORY_SONGS_PER_REQUEST`]
+    /// to a request, [`CONCURRENT_REQUESTS`] at once; one that fails fails the
+    /// load.
+    pub async fn load_history_songs(&self, ids: &[&str]) -> Result<HashMap<String, HistorySong>> {
+        // Built up front, not in a `stream.map(closure)`: see
+        // `instant_mix::resolve_mix` (rust-lang/rust#102211).
+        let requests: Vec<_> = ids
+            .chunks(HISTORY_SONGS_PER_REQUEST)
+            .map(|batch| self.load_history_batch(batch))
+            .collect();
+        let batches: Vec<Vec<HistorySong>> = stream::iter(requests)
+            .buffered(CONCURRENT_REQUESTS)
+            .try_collect()
+            .await?;
+        Ok(batches
+            .into_iter()
+            .flatten()
+            .map(|kept| (kept.song.id.clone(), kept))
+            .collect())
+    }
+
+    /// One batch of [`Self::load_history_songs`]: `id` repeated, which
+    /// Navidrome reads as `IN (...)`.
+    async fn load_history_batch(&self, ids: &[&str]) -> Result<Vec<HistorySong>> {
+        /// What a native row says that [`Song`] has no field for.
+        #[derive(Deserialize)]
+        struct Beside {
+            #[serde(default)]
+            missing: bool,
+            #[serde(rename = "mbzRecordingID", default)]
+            recording_mbid: Option<String>,
+        }
+        let end = ids.len().to_string();
+        let mut params = vec![("_start", "0"), ("_end", end.as_str())];
+        params.extend(ids.iter().map(|id| ("id", *id)));
+        let body = self
+            .client
+            .get("/api/song", &params)
+            .await
+            .context("Failed to look up the songs of the play log")?;
+        let songs = Self::parse_song_response(&body)?;
+        // The same rows again, lined up by position as `mark_own_covers` does.
+        let beside: Vec<Beside> =
+            serde_json::from_str(&body).context("Failed to parse the songs of the play log")?;
+        Ok(songs
+            .into_iter()
+            .zip(beside)
+            .map(|(song, b)| HistorySong::new(song, b.missing, b.recording_mbid))
+            .collect())
     }
 
     /// Whether a song with this id exists on the server: an empty answer is

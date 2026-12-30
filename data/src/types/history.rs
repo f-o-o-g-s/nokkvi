@@ -1,0 +1,344 @@
+//! Listening history: one [`Play`] per time a song was listened to.
+//!
+//! Two sources give the same shape: Navidrome's own log
+//! (`services::api::scrobble_log`) and ListenBrainz
+//! (`services::listenbrainz_history`). A play names a library song by id, or
+//! carries the listen's own text when the library has no such song.
+//!
+//! The UI crate has no chrono, so days, clock times and their wording come
+//! from here as finished values. A day is a local calendar day: it is asked of
+//! the calendar and never counted as 86,400 seconds, which a daylight-saving
+//! change breaks.
+
+use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveDateTime, TimeDelta};
+
+use crate::types::{accessors::Named, song::Song};
+
+/// Plays stamped earlier than this are left out of the view: a client with no
+/// clock submits 1969 or 1970. 2000-01-01T00:00:00Z.
+pub const EARLIEST_PLAY: i64 = 946_684_800;
+
+/// Where a log of plays comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HistorySource {
+    /// Navidrome's play log (`GET /api/scrobble`, 0.64 and newer).
+    #[default]
+    Server,
+    ListenBrainz,
+}
+
+impl HistorySource {
+    pub const ALL: [Self; 2] = [Self::Server, Self::ListenBrainz];
+
+    /// The name saved for this source.
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::ListenBrainz => "listenbrainz",
+        }
+    }
+
+    /// The source saved under `name`; `None` for a name this build lacks.
+    pub fn from_wire_str(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_wire_str() == name)
+    }
+}
+
+impl Named for HistorySource {
+    fn display_name(&self) -> &str {
+        match self {
+            Self::Server => "Server",
+            Self::ListenBrainz => "ListenBrainz",
+        }
+    }
+}
+
+/// What tells one play from every other play of its source.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PlayId {
+    /// Navidrome's row id. Shared by every user of the server, so one user's
+    /// ids have gaps.
+    Server(i64),
+    /// ListenBrainz has no row id: the second and the message id of what was
+    /// submitted.
+    Listen { at: i64, msid: String },
+}
+
+/// One time a song was played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Play {
+    pub id: PlayId,
+    /// When, in unix seconds.
+    pub at: i64,
+    pub track: PlayTrack,
+}
+
+/// What was played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayTrack {
+    /// A library song, by id. Its details are a [`HistorySong`] kept beside
+    /// the log, once per song.
+    Library(String),
+    /// A listen that matches no library song.
+    Unmatched(ListenText),
+}
+
+impl PlayTrack {
+    /// The library song's id.
+    pub fn song_id(&self) -> Option<&str> {
+        match self {
+            Self::Library(id) => Some(id),
+            Self::Unmatched(_) => None,
+        }
+    }
+}
+
+/// A listen in its own words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListenText {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub recording_mbid: Option<String>,
+}
+
+/// A library song as the history keeps it: once, however often it was played.
+///
+/// `song` is a full [`Song`] without its `tags`, `participants` and `comment`
+/// (the bulk of a row, and read by nothing here), so queueing, menus, stars
+/// and hearts work on it unchanged.
+#[derive(Debug, Clone, Default, bincode_next::Encode, bincode_next::Decode)]
+pub struct HistorySong {
+    pub song: Song,
+    /// The library still knows the song but its file is gone, so it can't be
+    /// played.
+    pub file_missing: bool,
+    /// The song's MusicBrainz recording id, which a ListenBrainz listen is
+    /// matched by first.
+    pub recording_mbid: Option<String>,
+    /// Title, artist and album, lowercased for the search.
+    pub searchable_lower: String,
+}
+
+impl HistorySong {
+    /// Keep `song` for the history, dropping what the history never reads.
+    pub fn new(mut song: Song, file_missing: bool, recording_mbid: Option<String>) -> Self {
+        song.tags = None;
+        song.participants = None;
+        song.comment = None;
+        let searchable_lower =
+            crate::utils::search::build_searchable_lower(&[&song.title, &song.artist, &song.album]);
+        Self {
+            song,
+            file_missing,
+            recording_mbid: recording_mbid.filter(|id| !id.is_empty()),
+            searchable_lower,
+        }
+    }
+}
+
+/// A local calendar day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Day {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl Day {
+    pub const fn new(year: i32, month: u32, day: u32) -> Self {
+        Self { year, month, day }
+    }
+
+    /// Today, by the local clock.
+    pub fn today() -> Self {
+        Self::of_date(Local::now().date_naive())
+    }
+
+    fn of_date(date: NaiveDate) -> Self {
+        Self::new(date.year(), date.month(), date.day())
+    }
+
+    fn date(self) -> Option<NaiveDate> {
+        NaiveDate::from_ymd_opt(self.year, self.month, self.day)
+    }
+}
+
+/// The local day `at` (unix seconds) falls on; `None` for a time no calendar
+/// holds.
+pub fn day_of(at: i64) -> Option<Day> {
+    Some(Day::of_date(local(at)?.date_naive()))
+}
+
+/// The clock time of a play. The one place that decides how it reads.
+pub fn clock_text(at: i64) -> String {
+    local(at).map_or_else(String::new, |t| t.format("%H:%M").to_string())
+}
+
+/// A day header's title and the dim note beside it: "Today" with its date, or
+/// the date itself and no note. The number of plays is the caller's to add.
+/// Another year than `today`'s is named.
+pub fn day_label(day: Day, today: Day) -> (String, String) {
+    let Some(date) = day.date() else {
+        return (String::new(), String::new());
+    };
+    let format = if day.year == today.year {
+        "%A, %B %-d"
+    } else {
+        "%A, %B %-d, %Y"
+    };
+    let written = date.format(format).to_string();
+    let days_ago = today.date().map(|t| (t - date).num_days());
+    match days_ago {
+        Some(0) => ("Today".to_owned(), written),
+        Some(1) => ("Yesterday".to_owned(), written),
+        _ => (written, String::new()),
+    }
+}
+
+/// The seconds a local day covers: `from` up to, and not with, `to`. A log in
+/// time order asks the calendar once per day with it, rather than once per
+/// play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DaySpan {
+    pub day: Day,
+    pub from: i64,
+    pub to: i64,
+}
+
+impl DaySpan {
+    /// The day `at` falls on.
+    pub fn around(at: i64) -> Option<Self> {
+        let date = local(at)?.date_naive();
+        Some(Self {
+            day: Day::of_date(date),
+            from: first_second(date)?,
+            to: first_second(date.succ_opt()?)?,
+        })
+    }
+
+    pub fn holds(&self, at: i64) -> bool {
+        (self.from..self.to).contains(&at)
+    }
+}
+
+fn local(at: i64) -> Option<DateTime<Local>> {
+    Some(DateTime::from_timestamp(at, 0)?.with_timezone(&Local))
+}
+
+/// The first second of `date` in the local zone. Where the clocks jump over
+/// midnight the day starts after the jump; where they repeat it, at the first.
+fn first_second(date: NaiveDate) -> Option<i64> {
+    let midnight: NaiveDateTime = date.and_hms_opt(0, 0, 0)?;
+    (0..=12).find_map(|quarters| {
+        let at = midnight + TimeDelta::minutes(15 * quarters);
+        match at.and_local_timezone(Local) {
+            LocalResult::Single(t) => Some(t.timestamp()),
+            LocalResult::Ambiguous(first, _) => Some(first.timestamp()),
+            LocalResult::None => None,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+        NaiveDate::from_ymd_opt(year, month, day)
+            .and_then(|d| d.and_hms_opt(hour, minute, 0))
+            .and_then(|t| t.and_local_timezone(Local).earliest())
+            .expect("a real local time")
+            .timestamp()
+    }
+
+    #[test]
+    fn a_play_belongs_to_its_local_day_and_reads_as_a_24_hour_clock() {
+        assert_eq!(
+            day_of(at(2026, 12, 29, 23, 59)),
+            Some(Day::new(2026, 12, 29))
+        );
+        assert_eq!(day_of(at(2026, 12, 30, 0, 1)), Some(Day::new(2026, 12, 30)));
+        assert_eq!(clock_text(at(2026, 12, 29, 21, 5)), "21:05");
+        assert_eq!(day_of(i64::MAX), None);
+        assert_eq!(clock_text(i64::MAX), "");
+    }
+
+    #[test]
+    fn a_day_is_named_from_today() {
+        let today = Day::new(2027, 1, 1);
+        let label = |day| day_label(day, today);
+        assert_eq!(
+            label(today),
+            ("Today".to_owned(), "Friday, January 1".to_owned())
+        );
+        assert_eq!(
+            label(Day::new(2026, 12, 31)),
+            (
+                "Yesterday".to_owned(),
+                "Thursday, December 31, 2026".to_owned()
+            )
+        );
+        assert_eq!(
+            label(Day::new(2026, 12, 28)),
+            ("Monday, December 28, 2026".to_owned(), String::new())
+        );
+        assert_eq!(
+            day_label(Day::new(2026, 12, 28), Day::new(2026, 12, 30)).0,
+            "Monday, December 28"
+        );
+    }
+
+    /// Every day of a year, both clock changes included wherever the tests
+    /// run: the spans touch, and agree with `day_of` at both ends.
+    #[test]
+    fn day_spans_cover_a_year_without_gaps() {
+        let mut span = DaySpan::around(at(2026, 1, 1, 12, 0)).expect("a day");
+        for _ in 0..366 {
+            assert_eq!(day_of(span.from), Some(span.day));
+            assert_eq!(day_of(span.to - 1), Some(span.day));
+            assert!(span.holds(span.from) && !span.holds(span.to));
+            let next = DaySpan::around(span.to).expect("the next day");
+            assert_eq!(next.from, span.to);
+            assert!(next.day > span.day);
+            span = next;
+        }
+    }
+
+    #[test]
+    fn a_source_is_saved_by_a_name_of_its_own() {
+        for source in HistorySource::ALL {
+            assert_eq!(
+                HistorySource::from_wire_str(source.as_wire_str()),
+                Some(source)
+            );
+        }
+        assert_eq!(HistorySource::from_wire_str("last.fm"), None);
+    }
+
+    #[test]
+    fn a_kept_song_is_slim_and_searchable() {
+        let song = Song {
+            id: "s1".to_owned(),
+            title: "Night Bus".to_owned(),
+            artist: "The Examples".to_owned(),
+            album: "Demo Tape".to_owned(),
+            suffix: Some("flac".to_owned()),
+            comment: Some("ripped by hand".to_owned()),
+            tags: Some(std::collections::HashMap::new()),
+            participants: Some(std::collections::HashMap::new()),
+            ..Song::default()
+        };
+        let kept = HistorySong::new(song, true, Some(String::new()));
+        assert!(kept.song.tags.is_none() && kept.song.participants.is_none());
+        assert_eq!(kept.song.comment, None);
+        assert_eq!(kept.song.suffix.as_deref(), Some("flac"));
+        assert_eq!(
+            kept.recording_mbid, None,
+            "an empty id would match every untagged listen"
+        );
+        for word in ["night bus", "examples", "demo tape"] {
+            assert!(kept.searchable_lower.contains(word));
+        }
+    }
+}
