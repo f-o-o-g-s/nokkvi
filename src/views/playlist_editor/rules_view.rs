@@ -1089,11 +1089,11 @@ fn render_rule_row<'a>(
                         chip(&label, false, click(FormCell::Value)),
                     ));
                 }
-                ValueShape::Pair | ValueShape::DatePair => {
-                    let placeholder = if shape == ValueShape::DatePair {
-                        "YYYY-MM-DD"
-                    } else {
-                        "0"
+                ValueShape::Pair | ValueShape::TextPair | ValueShape::DatePair => {
+                    let placeholder = match shape {
+                        ValueShape::DatePair => "YYYY-MM-DD",
+                        ValueShape::TextPair => "value",
+                        _ => "0",
                     };
                     let v1 = session.leaf_value_text(path, false);
                     let v2 = session.leaf_value_text(path, true);

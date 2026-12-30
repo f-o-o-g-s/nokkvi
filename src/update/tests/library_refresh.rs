@@ -1069,6 +1069,30 @@ fn library_changed_skips_reload_during_playlist_edit() {
     );
 }
 
+/// The library list is no list on screen: an open rules editor went on
+/// judging its library rules by the libraries there were before.
+#[test]
+fn the_library_list_is_fetched_while_a_playlist_is_edited() {
+    use nokkvi_data::types::playlist_edit::PlaylistEditState;
+
+    let mut session = crate::test_session::Session::start();
+    seed_songs(&mut session.app, songs_indexed(3));
+    session.app.playlist_editor = Some(crate::state::PlaylistEditorState::new(
+        PlaylistEditState::new("p1".into(), "P".into(), String::new(), false, vec![]),
+    ));
+    session.run(|app| app.handle_library_changed(wildcard_change()));
+
+    let requests = session.server.requests();
+    let paths: Vec<&str> = requests.iter().map(|r| r.path.as_str()).collect();
+    assert!(
+        paths
+            .iter()
+            .any(|p| p.contains("getMusicFolders") || *p == "/api/library"),
+        "{paths:?}"
+    );
+    assert!(!paths.contains(&"/api/song"), "the lists wait: {paths:?}");
+}
+
 #[test]
 fn library_changed_skips_reload_during_cross_pane_drag() {
     use crate::state::CrossPaneDragState;

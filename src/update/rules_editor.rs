@@ -238,13 +238,14 @@ impl Nokkvi {
             },
             |result: Result<Vec<(String, String)>, anyhow::Error>| match result {
                 Ok(list) => Message::RulesEditor(RulesEditorMessage::SessionPlaylistsLoaded(list)),
-                // A rejected session drops to login; any other failure leaves
-                // the sub-picker rows empty (the diagnostics they gate stay
-                // off), which the log explains.
+                // A rejected session drops to login; any other failure is no
+                // list at all, never an empty one: that would call every
+                // playlist a rule names deleted. The sub-picker rows stay
+                // empty and the diagnostics the list gates stay off.
                 Err(e) => {
                     crate::update::components::session_expired_message(&e).unwrap_or_else(|| {
                         warn!("rules session playlists fetch failed: {e:#}");
-                        Message::RulesEditor(RulesEditorMessage::SessionPlaylistsLoaded(Vec::new()))
+                        Message::NoOp
                     })
                 }
             },
@@ -2782,25 +2783,16 @@ impl RulesSessionUi {
         }
     }
 
-    /// The operators the picker offers for the leaf's field — invalid
-    /// combinations are never offered (multi-value fields drop ranges;
-    /// presence ops appear only where valid under the caps).
+    /// The operators the picker offers for the leaf's field
+    /// (`FieldRegistry::offers_operator`).
     pub(crate) fn valid_operators_for_row(&self, path: &[usize]) -> Vec<RuleOperator> {
         let field = match self.node_at(path) {
             Some(CriteriaNode::Leaf(leaf)) => leaf.field.clone(),
             _ => return RuleOperator::ALL.to_vec(),
         };
-        let kind = self.registry.lookup(&field);
         RuleOperator::ALL
             .into_iter()
-            .filter(|op| match op {
-                RuleOperator::InTheRange => !kind
-                    .is_some_and(nokkvi_data::types::smart_criteria::FieldKind::is_multi_valued),
-                RuleOperator::IsMissing | RuleOperator::IsPresent => {
-                    self.registry.presence_ops_valid(&field, &self.caps)
-                }
-                _ => true,
-            })
+            .filter(|op| self.registry.offers_operator(&field, *op, &self.caps))
             .collect()
     }
 
@@ -2829,15 +2821,14 @@ impl RulesSessionUi {
         };
         let typed = type_value(text, shape);
         match shape {
-            Some(ValueShape::Pair | ValueShape::DatePair) => {
+            Some(ValueShape::Pair | ValueShape::TextPair | ValueShape::DatePair) => {
                 let mut arr = leaf
                     .value
                     .as_array()
                     .cloned()
                     .unwrap_or_else(|| vec![serde_json::Value::Null, serde_json::Value::Null]);
-                while arr.len() < 2 {
-                    arr.push(serde_json::Value::Null);
-                }
+                // A file can bring any number of values; the row shows two.
+                arr.resize(2, serde_json::Value::Null);
                 arr[usize::from(slot2)] = typed;
                 leaf.value = serde_json::Value::Array(arr);
             }
@@ -2916,20 +2907,21 @@ impl RulesSessionUi {
 fn type_value(text: &str, shape: Option<ValueShape>) -> serde_json::Value {
     let trimmed = text.trim();
     match shape {
-        Some(ValueShape::Number) => trimmed
+        Some(ValueShape::Number | ValueShape::Pair) => trimmed
             .parse::<i64>()
             .map(serde_json::Value::from)
-            .or_else(|_| trimmed.parse::<f64>().map(serde_json::Value::from))
-            .unwrap_or_else(|_| serde_json::Value::String(trimmed.to_owned())),
+            .ok()
+            // "nan" and "inf" parse too, and JSON has no such number.
+            .or_else(|| {
+                let number = trimmed.parse::<f64>().ok().filter(|f| f.is_finite());
+                number.map(serde_json::Value::from)
+            })
+            .unwrap_or_else(|| serde_json::Value::String(trimmed.to_owned())),
         Some(ValueShape::Days) => trimmed.parse::<i64>().map_or_else(
             |_| serde_json::Value::String(trimmed.to_owned()),
             serde_json::Value::from,
         ),
         Some(ValueShape::Toggle) => serde_json::Value::Bool(trimmed.eq_ignore_ascii_case("true")),
-        Some(ValueShape::Pair) => trimmed.parse::<i64>().map_or_else(
-            |_| serde_json::Value::String(trimmed.to_owned()),
-            serde_json::Value::from,
-        ),
         // Dates, text, playlist refs, date-pairs: strings.
         _ => serde_json::Value::String(trimmed.to_owned()),
     }
@@ -2941,7 +2933,7 @@ fn default_value_for(shape: ValueShape) -> serde_json::Value {
         ValueShape::Days => serde_json::json!(30),
         ValueShape::Toggle | ValueShape::FieldFlag => serde_json::json!(true),
         ValueShape::Pair => serde_json::json!([0, 0]),
-        ValueShape::DatePair => serde_json::json!(["", ""]),
+        ValueShape::TextPair | ValueShape::DatePair => serde_json::json!(["", ""]),
         ValueShape::Text | ValueShape::Date | ValueShape::PlaylistRef => serde_json::json!(""),
     }
 }

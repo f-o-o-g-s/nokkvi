@@ -18,6 +18,23 @@ use crate::{
 };
 
 impl Nokkvi {
+    /// Ask the server for its library list again.
+    pub(super) fn refresh_library_list_task(&self) -> Task<Message> {
+        self.shell_task(
+            |shell| async move { shell.refresh_libraries().await },
+            |result: anyhow::Result<Vec<nokkvi_data::types::library::Library>>| match result {
+                Ok(libs) => Message::Library(crate::app_message::LibraryMessage::Loaded(libs)),
+                Err(e) => {
+                    crate::update::components::session_expired_message(&e).unwrap_or_else(|| {
+                        Message::Library(crate::app_message::LibraryMessage::LoadFailed(format!(
+                            "{e:#}"
+                        )))
+                    })
+                }
+            },
+        )
+    }
+
     /// Whether the user is in the middle of a playlist edit or of dragging
     /// rows to another pane, which a reload would pull the rows from under.
     pub(super) fn is_mid_gesture(&self) -> bool {
@@ -34,6 +51,15 @@ impl Nokkvi {
             tracing::debug!(" [SSE] LibraryChanged outside a session; nothing to refresh");
             return Task::none();
         }
+        // The library list has no rows on screen to pull away, and an open
+        // rules editor checks its rules against it, so it is fetched first,
+        // mid-gesture too.
+        let refresh_libraries = if change.refreshes_libraries() {
+            self.refresh_library_list_task()
+        } else {
+            Task::none()
+        };
+
         // Skip the reload while the user is mid-gesture: a server-pushed
         // refreshResource arriving during a playlist edit or cross-pane drag
         // would reset scroll / selection / viewport under the in-progress
@@ -45,10 +71,9 @@ impl Nokkvi {
             tracing::debug!(
                 " [SSE] LibraryChanged received during active edit/drag; skipping reload"
             );
-            return Task::none();
+            return refresh_libraries;
         }
 
-        let refresh_libraries = change.refreshes_libraries();
         let LibraryChange {
             album_ids,
             artist_ids,
@@ -135,22 +160,7 @@ impl Nokkvi {
         //    user's access changed), so the popover's row count matches the
         //    server the next time it opens. `Library::Loaded` also prunes
         //    `active_library_ids` of any IDs no longer in the refreshed list.
-        if refresh_libraries {
-            tasks.push(self.shell_task(
-                |shell| async move { shell.refresh_libraries().await },
-                |result: anyhow::Result<Vec<nokkvi_data::types::library::Library>>| match result {
-                    Ok(libs) => Message::Library(crate::app_message::LibraryMessage::Loaded(libs)),
-                    Err(e) => {
-                        if let Some(msg) = crate::update::components::session_expired_message(&e) {
-                            return msg;
-                        }
-                        Message::Library(crate::app_message::LibraryMessage::LoadFailed(format!(
-                            "{e:#}"
-                        )))
-                    }
-                },
-            ));
-        }
+        tasks.push(refresh_libraries);
 
         // 7. Lyrics follow the library — on a WILDCARD event only. A rescan
         //    (the one thing that can change a song's lyrics on the server) is

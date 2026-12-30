@@ -1378,33 +1378,7 @@ impl Nokkvi {
                     // (AppService::new_with_storage, or the session claim
                     // after an owner switch); this refresh prunes any
                     // now-deleted libraries from it against the live server.
-                    self.shell_task(
-                        |shell| async move { shell.refresh_libraries().await },
-                        |result: anyhow::Result<Vec<nokkvi_data::types::library::Library>>| {
-                            match result {
-                                Ok(libs) => Message::Library(
-                                    crate::app_message::LibraryMessage::Loaded(libs),
-                                ),
-                                Err(e) => {
-                                    // This runs on EVERY login, so a rejected
-                                    // token here must route to the session-
-                                    // expired teardown rather than a generic
-                                    // toast that leaves a dead session looking
-                                    // alive.
-                                    if let Some(msg) =
-                                        crate::update::components::session_expired_message(&e)
-                                    {
-                                        return msg;
-                                    }
-                                    Message::Library(
-                                        crate::app_message::LibraryMessage::LoadFailed(format!(
-                                            "{e:#}"
-                                        )),
-                                    )
-                                }
-                            }
-                        },
-                    ),
+                    self.refresh_library_list_task(),
                     // Sweep stray smart-playlist draft workspaces once per
                     // auth — including the re-login after a 401, the exact
                     // moment the own-pid orphan arm exists for.

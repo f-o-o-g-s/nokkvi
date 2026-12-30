@@ -504,6 +504,7 @@ impl RulesSessionUi {
                     let mut cells = vec![FormCell::Field, FormCell::Operator];
                     match leaf.operator.value_shape(self.field_class_of(&leaf.field)) {
                         nokkvi_data::types::smart_criteria::ValueShape::Pair
+                        | nokkvi_data::types::smart_criteria::ValueShape::TextPair
                         | nokkvi_data::types::smart_criteria::ValueShape::DatePair => {
                             cells.push(FormCell::Value);
                             cells.push(FormCell::Value2);

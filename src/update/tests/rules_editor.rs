@@ -1247,6 +1247,35 @@ fn session_list_gates_duplicate_name_diagnostic() {
     );
 }
 
+/// A playlist list that didn't load is no list, not an empty one: every
+/// playlist a rule names was called deleted.
+#[test]
+fn a_failed_playlist_list_calls_no_playlist_deleted() {
+    let mut session = crate::test_session::Session::answering(|request| {
+        request
+            .is("GET", "/api/playlist")
+            .then(|| "not a list".to_owned())
+    });
+    session.app.rules_editor.caps_state = capable_app().rules_editor.caps_state;
+    session.app.session_user_id = "user-9".into();
+    let mut row = smart_row("sp1", "Loved", "user-9");
+    row.rules = Some(serde_json::json!({ "all": [ { "inPlaylist": { "id": "p7" } } ] }));
+    session.app.library.playlists.append_page(vec![row], 1);
+    session.follow(Message::SplitView(SplitViewMessage::EnterRulesMode {
+        target: RulesEntryTarget::Edit {
+            playlist_id: "sp1".into(),
+        },
+    }));
+    let asked = session.server.requests();
+    assert!(
+        asked.iter().any(|r| r.is("GET", "/api/playlist")),
+        "precondition: it was asked for"
+    );
+    let rules = self::session(&session.app);
+    assert!(!rules.playlists_loaded);
+    assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+}
+
 /// A library switched off in the library picker still exists: only a rule
 /// naming one the server doesn't list gets the warning.
 #[tokio::test]
@@ -1281,12 +1310,13 @@ async fn only_a_deleted_library_warns_not_a_switched_off_one() {
         session(app)
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("library that no longer exists"))
+            .any(|d| d.message.contains("no library with id 9"))
     };
     assert!(!warns(&app), "library 9 is off, not gone");
 
-    shell.apply_library_refresh(vec![library(1)]);
-    app.revalidate_rules_session();
+    let _ = app.update(Message::Library(
+        crate::app_message::LibraryMessage::Loaded(vec![library(1)]),
+    ));
     assert!(warns(&app), "library 9 is gone from the server");
 
     drop(app);
@@ -2863,4 +2893,27 @@ async fn a_click_on_the_form_lands_on_the_cell_it_reads() {
         let sent = format!("{:?}", hand.click_on(button));
         assert_eq!(sent, format!("[RulesEditor({sends})]"), "{button}");
     }
+}
+
+/// The value cells keep what the rule can hold: "nan" is no number in JSON,
+/// where it turned into null, and a range from a file with a third value was
+/// refused for good.
+#[test]
+fn a_typed_number_and_an_edited_range_stay_valid() {
+    let mut app = capable_app();
+    open_edit(&mut app);
+    app.with_rules_session(|s| {
+        s.rules = nokkvi_data::types::smart_criteria::SmartRules::parse(&serde_json::json!({
+            "all": [ { "gt": { "year": 1990 } }, { "inTheRange": { "year": [1, 2, 3] } } ]
+        }));
+        s.rebuild_rows();
+        s.set_leaf_value_text(&[0], "nan", false);
+        s.set_leaf_value_text(&[1], "1999", true);
+    });
+    let rules = session(&app).rules.to_value();
+    assert_eq!(rules["all"][0]["gt"]["year"], "nan");
+    assert_eq!(
+        rules["all"][1]["inTheRange"]["year"],
+        serde_json::json!([1, 1999])
+    );
 }

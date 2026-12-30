@@ -91,18 +91,7 @@ impl Nokkvi {
         }
 
         trace!("library list cache cold; refreshing on popover open");
-        self.shell_task(
-            |shell| async move { shell.refresh_libraries().await },
-            |result: anyhow::Result<Vec<nokkvi_data::types::library::Library>>| match result {
-                Ok(libs) => Message::Library(LibraryMessage::Loaded(libs)),
-                Err(e) => {
-                    if let Some(msg) = crate::update::components::session_expired_message(&e) {
-                        return msg;
-                    }
-                    Message::Library(LibraryMessage::LoadFailed(format!("{e:#}")))
-                }
-            },
-        )
+        self.refresh_library_list_task()
     }
 
     /// Flip membership of `id` in the active library set, invalidate
@@ -187,7 +176,7 @@ impl Nokkvi {
     /// pruning: any `active_library_ids` entries no longer in the list
     /// (i.e. deleted libraries) are dropped and persisted.
     fn handle_library_loaded(
-        &self,
+        &mut self,
         libs: Vec<nokkvi_data::types::library::Library>,
     ) -> Task<Message> {
         if let Some(shell) = &self.app_service {
@@ -197,6 +186,8 @@ impl Nokkvi {
         } else {
             warn!("Library::Loaded dispatched without an active AppService; dropping");
         }
+        // An open rules editor checks its library rules against this list.
+        self.revalidate_rules_session();
         Task::none()
     }
 }

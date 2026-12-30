@@ -30,6 +30,8 @@ All notable changes to this project will be documented in this file.
 - Fixing a config.toml that was broken at launch no longer loses your lines when nokkvi saves a setting at the same moment.
 - A right-click beside the cover opens the menu too, in Theater Mode and in the Now Playing and Browsing Art panes.
 - The smart playlist editor no longer says a library is gone when it is only switched off in the library picker.
+- The smart playlist editor catches more rules the server can't use, such as an empty date, and no longer warns about ones that work.
+- With Navidrome 0.66, smart playlist rules can use a range on genres, tags and roles.
 
 ### Removed
 

@@ -62,8 +62,10 @@ pub enum ValueShape {
     Number,
     /// `YYYY-MM-DD` date input with immediate format validation.
     Date,
-    /// Two numeric inputs (`inTheRange` on non-date fields).
+    /// Two numeric inputs (`inTheRange` on number fields).
     Pair,
+    /// Two text inputs (`inTheRange` on text fields, tags and roles).
+    TextPair,
     /// Two date inputs (`inTheRange` on date fields).
     DatePair,
     /// Number + a literal "days" suffix (`inTheLast`/`notInTheLast`).
@@ -183,14 +185,20 @@ impl RuleOperator {
                 FieldClass::Text => ValueShape::Text,
                 FieldClass::Number | FieldClass::Bool => ValueShape::Number,
             },
-            RuleOperator::Before | RuleOperator::After => ValueShape::Date,
+            // The server's `lt` / `gt` by another name, on any field.
+            RuleOperator::Before | RuleOperator::After => match class {
+                FieldClass::Date => ValueShape::Date,
+                FieldClass::Text => ValueShape::Text,
+                FieldClass::Number | FieldClass::Bool => ValueShape::Number,
+            },
             RuleOperator::Contains
             | RuleOperator::NotContains
             | RuleOperator::StartsWith
             | RuleOperator::EndsWith => ValueShape::Text,
             RuleOperator::InTheRange => match class {
                 FieldClass::Date => ValueShape::DatePair,
-                _ => ValueShape::Pair,
+                FieldClass::Text => ValueShape::TextPair,
+                FieldClass::Number | FieldClass::Bool => ValueShape::Pair,
             },
             RuleOperator::InTheLast | RuleOperator::NotInTheLast => ValueShape::Days,
             RuleOperator::InPlaylist | RuleOperator::NotInPlaylist => ValueShape::PlaylistRef,
@@ -233,6 +241,37 @@ pub struct FieldDef {
     /// server saves the rule then permanently-empties the playlist (D5), so
     /// they carry a floor.
     pub min_server: Option<(u32, u32, u32)>,
+}
+
+impl FieldDef {
+    /// The date columns that hold a moment (fields.go `Timestamp`), not a
+    /// plain date: `date`, `originaldate` and `releasedate` are the text of
+    /// the file's own tag, "1994" included.
+    pub fn is_timestamp(&self) -> bool {
+        self.class == FieldClass::Date
+            && !matches!(self.name, "date" | "originaldate" | "releasedate")
+    }
+
+    /// Whether a timestamp stays empty until the user does something: a song
+    /// never played has no date in `lastplayed`, and no comparison matches
+    /// it, `isNot` included.
+    fn can_be_unset(&self) -> bool {
+        self.is_timestamp()
+            && !self.name.ends_with("dateadded")
+            && !self.name.ends_with("datemodified")
+    }
+}
+
+/// How an id field of Navidrome 0.66+ is matched (`criteria_sql.go`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdField {
+    /// A column: `id`, `album_id`.
+    Column,
+    /// Looked up among the artists or genres of the song (`memberExpr`):
+    /// `is` and `isNot`, and every other operator fails the refresh.
+    Members,
+    /// `<tag>_id`, which works as its tag does.
+    Tag,
 }
 
 /// Resolve a server-registered field alias to its canonical name so the
@@ -552,8 +591,14 @@ impl FieldKind {
         }
     }
 
-    /// Multi-valued JSON fields (tags/roles) — `inTheRange` is rejected on
-    /// these at refresh (`criteria_sql.go` `rangeExpr`).
+    /// Whether the field is a column that holds a moment
+    /// ([`FieldDef::is_timestamp`]).
+    pub fn is_timestamp(self) -> bool {
+        matches!(self, FieldKind::Column(def) if def.is_timestamp())
+    }
+
+    /// Multi-valued JSON fields (tags/roles) — before 0.66 `inTheRange` is
+    /// rejected on these at refresh (`criteria_sql.go` `rangeExpr`).
     pub fn is_multi_valued(self) -> bool {
         matches!(self, FieldKind::Role | FieldKind::Tag)
     }
@@ -634,18 +679,102 @@ impl FieldRegistry {
     }
 
     /// Whether presence ops (`isMissing`/`isPresent`) are valid on `name`
-    /// under `caps`: tags/roles everywhere; nullable columns only on ≥0.63
+    /// under `caps`: tags/roles since 0.62 (0.61 knows neither operator and
+    /// refuses the whole rule set); nullable columns only on ≥0.63
     /// (`criteria_sql.go` `missingExpr` — non-nullable columns are rejected
     /// by its default arm on EVERY version, and would save fine then
     /// hard-fail refresh: the D5 permanently-empty-playlist class).
     pub fn presence_ops_valid(&self, name: &str, caps: &ServerCaps) -> bool {
+        if caps.version.is_some_and(|v| v < PRESENCE_OPS_SINCE) {
+            return false;
+        }
         match self.lookup(name) {
             Some(FieldKind::Role | FieldKind::Tag) => true,
             Some(FieldKind::Column(def)) => def.nullable && caps.nullable_column_presence_ops,
             None => false,
         }
     }
+
+    /// Which id field of Navidrome 0.66+ `name` is, if it is one nokkvi
+    /// knows and the server has them.
+    fn id_field(&self, name: &str, caps: &ServerCaps) -> Option<IdField> {
+        if !caps.id_fields {
+            return None;
+        }
+        let name = name.to_lowercase();
+        if matches!(name.as_str(), "id" | "album_id") {
+            return Some(IdField::Column);
+        }
+        let base = name.strip_suffix("_id")?;
+        if matches!(base, "artist" | "albumartist" | "genre") || ROLE_FIELDS.contains(&base) {
+            return Some(IdField::Members);
+        }
+        // By the tag's own name: an alias (`albumtype`) has no id field.
+        let known = self.discovered_tags.iter().any(|t| t.as_str() == base);
+        known.then_some(IdField::Tag)
+    }
+
+    /// Whether the operator picker offers `op` on the field `name`: what the
+    /// server would fail on, or answer with every song or none, stays out. A
+    /// field nokkvi doesn't know keeps them all.
+    pub fn offers_operator(&self, name: &str, op: RuleOperator, caps: &ServerCaps) -> bool {
+        if let Some(id) = self.id_field(name, caps) {
+            return id_field_takes(id, op);
+        }
+        let kind = self.lookup(name);
+        match op {
+            RuleOperator::InTheRange => {
+                caps.tag_ranges || !kind.is_some_and(FieldKind::is_multi_valued)
+            }
+            RuleOperator::InTheLast | RuleOperator::NotInTheLast => {
+                kind.is_none_or(|kind| kind.class() == FieldClass::Date)
+            }
+            RuleOperator::Contains
+            | RuleOperator::NotContains
+            | RuleOperator::StartsWith
+            | RuleOperator::EndsWith => {
+                !(caps.timestamps_are_instants && kind.is_some_and(FieldKind::is_timestamp))
+            }
+            RuleOperator::IsMissing | RuleOperator::IsPresent => {
+                self.presence_ops_valid(name, caps)
+            }
+            RuleOperator::Is
+            | RuleOperator::IsNot
+            | RuleOperator::Gt
+            | RuleOperator::Lt
+            | RuleOperator::Before
+            | RuleOperator::After
+            | RuleOperator::InPlaylist
+            | RuleOperator::NotInPlaylist => true,
+        }
+    }
 }
+
+/// Whether the server has an answer for `op` on an id field, rather than a
+/// failed refresh.
+fn id_field_takes(id: IdField, op: RuleOperator) -> bool {
+    match op {
+        RuleOperator::Is
+        | RuleOperator::IsNot
+        // These name a playlist, not the field.
+        | RuleOperator::InPlaylist
+        | RuleOperator::NotInPlaylist => true,
+        RuleOperator::IsMissing | RuleOperator::IsPresent => id == IdField::Tag,
+        RuleOperator::InTheLast | RuleOperator::NotInTheLast => id == IdField::Column,
+        RuleOperator::Gt
+        | RuleOperator::Lt
+        | RuleOperator::Before
+        | RuleOperator::After
+        | RuleOperator::Contains
+        | RuleOperator::NotContains
+        | RuleOperator::StartsWith
+        | RuleOperator::EndsWith
+        | RuleOperator::InTheRange => id != IdField::Members,
+    }
+}
+
+/// `isMissing` / `isPresent` came with 0.62 (`model/criteria/json.go`).
+const PRESENCE_OPS_SINCE: (u32, u32, u32) = (0, 62, 0);
 
 // =========================================================================
 // Server capabilities
@@ -667,8 +796,8 @@ pub struct ServerCaps {
     /// verified ABSENT in v0.61.0 (no sent-cols machinery at all).
     pub sync_via_put: bool,
     /// isMissing/isPresent on Nullable COLUMNS. ≥0.63.0 (the Nullable
-    /// metadata + missingExpr arm landed there; tags/roles work on every
-    /// version).
+    /// metadata + missingExpr arm landed there; tags/roles work since
+    /// 0.62, [`PRESENCE_OPS_SINCE`]).
     pub nullable_column_presence_ops: bool,
     /// PUT with changed rules nils EvaluatedAt (rest_adapter.go:138).
     /// Shipped in v0.64.0 (commit 85132240; absent from v0.62.0 and
@@ -684,6 +813,21 @@ pub struct ServerCaps {
     /// an older server skips an unknown id on `star` and has no annotation
     /// columns to sort by. ≥0.64.0.
     pub playlist_annotations: bool,
+    /// `inPlaylist` / `notInPlaylist` also take a playlist file's `path`
+    /// (`criteria_sql.go` `inList`). ≥0.64.1.
+    pub playlist_path_refs: bool,
+    /// `inTheRange` works on tags and roles (`criteria_sql.go` `rangeExpr`).
+    /// Every version before fails the refresh. ≥0.66.0.
+    pub tag_ranges: bool,
+    /// Timestamp columns compare as moments: a value the server can't read
+    /// fails the refresh, and so does a text operator (`criteria_sql.go`
+    /// `criteriaTime`, `likeExpr`). Before, they compare as text, but for a
+    /// bare year, which the column turns into a number: every date is above
+    /// it. ≥0.66.0.
+    pub timestamps_are_instants: bool,
+    /// `album_id`, `<role>_id`, `<tag>_id` and their kin are fields
+    /// (`fields.go`). ≥0.66.0.
+    pub id_fields: bool,
 }
 
 impl ServerCaps {
@@ -702,6 +846,10 @@ impl ServerCaps {
             put_nils_evaluated_at: v >= (0, 64, 0),
             per_playlist_refresh_delay: v >= (0, 64, 0),
             playlist_annotations: v >= (0, 64, 0),
+            playlist_path_refs: v >= (0, 64, 1),
+            tag_ranges: v >= (0, 66, 0),
+            timestamps_are_instants: v >= (0, 66, 0),
+            id_fields: v >= (0, 66, 0),
         }
     }
 }
@@ -1294,12 +1442,12 @@ pub struct ValidationContext<'a> {
     /// unloaded list is empty, not stale, and "references a playlist that
     /// no longer exists" against it would be a false alarm.
     pub playlists_loaded: bool,
-    /// The session target's playlist id (edit mode) — self-reference
-    /// detection. A self-referencing smart playlist sends the server's
-    /// child-refresh into unbounded recursion (refreshChildPlaylists has no
-    /// cycle guard — verified), so this is an ERROR.
+    /// The session target's playlist id (edit mode), for the
+    /// self-reference check in [`validate`].
     pub session_target_id: Option<&'a str>,
-    /// Known library ids for `library_id` value checks.
+    /// Every library the server lists for this user, the ones switched off
+    /// in the picker included, for `library_id` value checks. Empty = not
+    /// known yet.
     pub known_library_ids: &'a [i32],
     /// Tag discovery failed (or never ran with live data) — hedge the
     /// unknown-field copy.
@@ -1341,9 +1489,9 @@ fn is_bool_coercible(v: &Value) -> bool {
 }
 
 /// `YYYY-MM-DD` with real calendar bounds-checking (months 1-12, days
-/// 1-31 with per-month caps; leap years honored). The server does NO date
-/// parsing for before/after — the literal lands in a SQL string compare —
-/// so a malformed date saves fine then matches garbage: the D5 class this
+/// 1-31 with per-month caps; leap years honored). A malformed date saves
+/// fine, then matches garbage in the server's text compare or, on a
+/// timestamp column since 0.66, fails every refresh: the D5 class this
 /// deterministic client check exists to stop. (No relative date forms
 /// exist server-side — verified: only inTheLast/notInTheLast take day
 /// counts.)
@@ -1365,6 +1513,61 @@ pub fn is_valid_date_literal(s: &str) -> bool {
         _ => return false, // not a month
     };
     (1..=max_day).contains(&day)
+}
+
+/// Whether the server reads `s` as a date: a day, or a bare year or month
+/// (`1994`, `1994-05`), a text compare before 0.66 and the start of its first
+/// day since. With `time_of_day` (a timestamp column) also a day with a time,
+/// in the forms of `criteriaTimeLayouts` (`criteria_sql.go`); before 0.66
+/// that is a text compare too, off by some hours at most.
+fn is_valid_date_operand(s: &str, time_of_day: bool) -> bool {
+    match s.len() {
+        4 => is_valid_date_literal(&format!("{s}-01-01")),
+        7 => is_valid_date_literal(&format!("{s}-01")),
+        10 => is_valid_date_literal(s),
+        _ => {
+            time_of_day
+                && s.is_char_boundary(10)
+                && is_valid_date_literal(&s[..10])
+                && is_valid_time_of_day(&s[10..])
+        }
+    }
+}
+
+/// `T15:04:05` or ` 15:04:05`, with an optional fraction and an optional
+/// zone (`Z`, `+02:00`).
+fn is_valid_time_of_day(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix(['T', ' ']) else {
+        return false;
+    };
+    let two = |s: &str, max: u32| {
+        s.len() == 2
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && s.parse::<u32>().is_ok_and(|n| n <= max)
+    };
+    let clock = |s: &str| {
+        let mut parts = s.split(':');
+        parts.next().is_some_and(|h| two(h, 23))
+            && parts.next().is_some_and(|m| two(m, 59))
+            && parts.next().is_some_and(|s| two(s, 59))
+            && parts.next().is_none()
+    };
+    let (time, zone) = match rest.find(['Z', '+', '-']) {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    let zone_ok = zone.is_empty()
+        || zone == "Z"
+        || zone[1..]
+            .split_once(':')
+            .is_some_and(|(h, m)| two(h, 23) && two(m, 59));
+    let clock_ok = match time.split_once('.') {
+        Some((time, fraction)) => {
+            clock(time) && !fraction.is_empty() && fraction.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => clock(time),
+    };
+    zone_ok && clock_ok
 }
 
 /// Refresh-delay units with their length in nanoseconds, longest spelling
@@ -1500,12 +1703,11 @@ pub fn validate(
 
     // --- Sort -------------------------------------------------------------
     for (i, key) in rules.sort.keys.iter().enumerate() {
+        // `random` sorts on every version and is no field.
         if key.field == "random" {
-            out.push(Diagnostic::warning(
-                DiagnosticLocation::Sort(i),
-                "Random sort is known to spam server logs on SQLite — consider a limit and a different sort",
-            ));
-        } else if let Some(kind) = registry.lookup(&key.field) {
+            continue;
+        }
+        if let Some(kind) = registry.lookup(&key.field) {
             if let Some((floor, _)) = below_field_floor(kind, &ctx.caps) {
                 out.push(Diagnostic::warning(
                     DiagnosticLocation::Sort(i),
@@ -1515,7 +1717,7 @@ pub fn validate(
                     ),
                 ));
             }
-        } else {
+        } else if !(ctx.caps.id_fields && matches!(key.field.as_str(), "id" | "album_id")) {
             out.push(Diagnostic::warning(
                 DiagnosticLocation::Sort(i),
                 format!(
@@ -1611,6 +1813,68 @@ fn below_field_floor(kind: FieldKind, caps: &ServerCaps) -> Option<(Semver, Semv
     }
 }
 
+/// What a rule about something that isn't there comes to: "is not" and "is
+/// not in playlist" hold for every song.
+fn match_of_nothing(negated: bool) -> &'static str {
+    if negated {
+        "matches every song"
+    } else {
+        "matches nothing"
+    }
+}
+
+/// The scalar comparison operands of a leaf: the value itself, or each entry
+/// of a list or a range.
+fn operands(value: &Value) -> &[Value] {
+    match value {
+        Value::Array(values) => values,
+        one => std::slice::from_ref(one),
+    }
+}
+
+/// The operand check the comparison operators share (`is` and `is not`,
+/// `gt` / `lt` and their twins, and both ends of a range): a date the server
+/// can read, a number on a number field.
+fn operand_diagnostic(leaf: &RuleLeaf, kind: FieldKind, caps: &ServerCaps) -> Option<&'static str> {
+    let values = operands(&leaf.value);
+    match kind.class() {
+        FieldClass::Date => {
+            let timestamp = kind.is_timestamp();
+            // The three text dates are "" on a song that has none, so `is ""`
+            // finds those songs.
+            let needs_a_date = timestamp || leaf.operator == RuleOperator::InTheRange;
+            if values
+                .iter()
+                .any(|v| v.is_null() || (needs_a_date && v.as_str() == Some("")))
+            {
+                return Some("Pick a date");
+            }
+            let bare_year = |v: &Value| v.as_str().is_some_and(|s| s.len() == 4);
+            if timestamp && !caps.timestamps_are_instants && values.iter().any(bare_year) {
+                return Some("This server needs a whole date here: YYYY-MM-DD");
+            }
+            let readable = |v: &Value| match v {
+                Value::String(s) => s.is_empty() || is_valid_date_operand(s, timestamp),
+                // Compared as its text, which is a year's.
+                Value::Number(_) => !timestamp,
+                Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
+            };
+            (!values.iter().all(readable))
+                .then_some("Dates must be YYYY-MM-DD, or just YYYY or YYYY-MM")
+        }
+        FieldClass::Number => {
+            let number = |v: &Value| match v {
+                // A bool is stored as 0 or 1.
+                Value::Number(_) | Value::Bool(_) => true,
+                Value::String(s) => s.trim().parse::<f64>().is_ok_and(f64::is_finite),
+                Value::Null | Value::Array(_) | Value::Object(_) => false,
+            };
+            (!values.iter().all(number)).then_some("Needs a number")
+        }
+        FieldClass::Text | FieldClass::Bool => None,
+    }
+}
+
 fn validate_leaf(
     leaf: &RuleLeaf,
     path: &[usize],
@@ -1622,11 +1886,15 @@ fn validate_leaf(
     let kind = registry.lookup(&leaf.field);
 
     // Playlist refs don't name a library field — their operand is
-    // {"id": "<playlist-id>"}.
+    // {"id": "<playlist-id>"}, or since 0.64.1 {"path": "<playlist file>"}.
     if matches!(
         leaf.operator,
         RuleOperator::InPlaylist | RuleOperator::NotInPlaylist
     ) {
+        let given = leaf.value.as_str().unwrap_or_default();
+        if leaf.field == "path" && !given.is_empty() && ctx.caps.playlist_path_refs {
+            return;
+        }
         if leaf.field != "id" || !leaf.value.is_string() {
             out.push(Diagnostic::error(
                 location(),
@@ -1634,27 +1902,26 @@ fn validate_leaf(
             ));
             return;
         }
-        let id = leaf.value.as_str().unwrap_or_default();
-        if Some(id) == ctx.session_target_id {
-            // Verified: refreshChildPlaylists recursively refreshes
-            // referenced playlists with NO cycle guard — a self-reference
-            // is unbounded server-side recursion.
-            //
-            // KNOWN GAP (finding 3, unfixed): an INDIRECT cycle (A→B, B→A)
-            // slips past this direct check and crashes the server the same
-            // way. The client can't reliably catch it — it only holds
-            // (id, name) pairs, not other playlists' rules, and a back-ref
-            // can be added after A is saved (TOCTOU). The durable fix is a
-            // visited-set in Navidrome's refreshChildPlaylists; any client
-            // is exposed until then.
+        let id = given;
+        if id.is_empty() {
+            // The server fails the whole refresh on it.
+            out.push(Diagnostic::error(location(), "Pick a playlist"));
+        } else if Some(id) == ctx.session_target_id {
+            // Through 0.64.0 refreshChildPlaylists refreshes a referenced
+            // playlist with no cycle guard, so a self-reference recurses
+            // without end; since 0.64.1 a visited set stops it, and the rule
+            // sees a playlist already emptied for the refresh. An INDIRECT
+            // cycle (A→B, B→A) can't be seen here: the list holds names, not
+            // the other playlists' rules.
             out.push(Diagnostic::error(
                 location(),
-                "This rule references the playlist itself — the server cannot evaluate a self-referencing playlist",
+                "This rule references the playlist itself — pick another one",
             ));
         } else if ctx.playlists_loaded && !ctx.playlists.iter().any(|(pid, _)| pid == id) {
+            let effect = match_of_nothing(leaf.operator == RuleOperator::NotInPlaylist);
             out.push(Diagnostic::warning(
                 location(),
-                "References a playlist that no longer exists — matches nothing",
+                format!("References a playlist that no longer exists — {effect}"),
             ));
         }
         return;
@@ -1663,6 +1930,18 @@ fn validate_leaf(
     // Unknown field: the server persists it and the playlist sits
     // permanently empty with only a server-side log (D5).
     let Some(kind) = kind else {
+        if let Some(id) = registry.id_field(&leaf.field, &ctx.caps) {
+            if !id_field_takes(id, leaf.operator) {
+                out.push(Diagnostic::error(
+                    location(),
+                    format!(
+                        "'{}' can't be compared this way — use \"is\" or \"is not\"",
+                        leaf.field
+                    ),
+                ));
+            }
+            return;
+        }
         let message = if ctx.discovery_failed || ctx.caps.version.is_none() {
             format!(
                 "'{}' may not be a field on this server — the playlist will save but may match nothing",
@@ -1670,7 +1949,7 @@ fn validate_leaf(
             )
         } else {
             format!(
-                "'{}' is not a known field on this server — the playlist will save but may match nothing",
+                "nokkvi doesn't know '{}' as a field or tag of this server — if the server doesn't either, the playlist stays empty",
                 leaf.field
             )
         };
@@ -1695,19 +1974,23 @@ fn validate_leaf(
 
     match leaf.operator {
         RuleOperator::InTheRange => {
-            if kind.is_multi_valued() {
+            if kind.is_multi_valued() && !ctx.caps.tag_ranges {
                 // rangeExpr rejects tag/role ranges at REFRESH — saves
                 // fine, then permanently-empty (D5).
                 out.push(Diagnostic::error(
                     location(),
                     format!(
-                        "'{}' is a multi-value field — ranges aren't supported on it",
+                        "'{}' is a multi-value field — ranges on it need Navidrome 0.66+",
                         leaf.field
                     ),
                 ));
                 return;
             }
-            let pair_ok = leaf.value.as_array().is_some_and(|arr| arr.len() == 2);
+            // A null end fails the refresh like a missing one.
+            let pair_ok = leaf
+                .value
+                .as_array()
+                .is_some_and(|arr| arr.len() == 2 && !arr.iter().any(Value::is_null));
             if !pair_ok {
                 out.push(Diagnostic::error(
                     location(),
@@ -1715,30 +1998,66 @@ fn validate_leaf(
                 ));
                 return;
             }
-            if kind.class() == FieldClass::Date
-                && let Some(arr) = leaf.value.as_array()
-            {
-                for bound in arr {
-                    if !bound.as_str().is_some_and(is_valid_date_literal) {
-                        out.push(Diagnostic::error(location(), "Dates must be YYYY-MM-DD"));
-                        break;
-                    }
-                }
+            if let Some(message) = operand_diagnostic(leaf, kind, &ctx.caps) {
+                out.push(Diagnostic::error(location(), message));
+                return;
+            }
+            let ends = operands(&leaf.value);
+            let bare_date = |v: &Value| v.as_str().is_some_and(|s| s.len() == 10);
+            if kind.is_timestamp() && ends[0] == ends[1] && bare_date(&ends[0]) {
+                out.push(Diagnostic::warning(
+                    location(),
+                    "Both ends are the same moment, midnight — for one day, end at the next",
+                ));
+            } else if ends[1].as_str() == Some("") {
+                out.push(Diagnostic::warning(
+                    location(),
+                    "The range has no end, so it matches nothing",
+                ));
             }
         }
-        RuleOperator::Before | RuleOperator::After => {
-            if !leaf.value.as_str().is_some_and(is_valid_date_literal) {
-                out.push(Diagnostic::error(location(), "Dates must be YYYY-MM-DD"));
+        RuleOperator::Before | RuleOperator::After | RuleOperator::Gt | RuleOperator::Lt => {
+            // Less and greater take one value: a list or null fails the
+            // refresh, on every kind of field.
+            if leaf.value.is_array() || leaf.value.is_null() {
+                out.push(Diagnostic::error(location(), "Needs one value"));
+                return;
+            }
+            if let Some(message) = operand_diagnostic(leaf, kind, &ctx.caps) {
+                out.push(Diagnostic::error(location(), message));
             }
         }
         RuleOperator::InTheLast | RuleOperator::NotInTheLast => {
+            if kind.is_multi_valued() {
+                // periodExpr takes columns only: the refresh fails.
+                out.push(Diagnostic::error(
+                    location(),
+                    format!("'{}' isn't a date — count days on a date field", leaf.field),
+                ));
+                return;
+            }
+            // The column is compared with a date's text, which is above every
+            // number, and somewhere among the texts.
+            let effect = match kind.class() {
+                FieldClass::Date => None,
+                FieldClass::Number | FieldClass::Bool => Some(match_of_nothing(
+                    leaf.operator == RuleOperator::NotInTheLast,
+                )),
+                FieldClass::Text => Some("counting days on it means nothing"),
+            };
+            if let Some(effect) = effect {
+                out.push(Diagnostic::warning(
+                    location(),
+                    format!("'{}' isn't a date — {effect}", leaf.field),
+                ));
+            }
             // The server ParseInts the value at refresh — a non-integer
             // saves fine then hard-fails evaluation (D5).
             let integer_ok = leaf.value.as_i64().is_some()
                 || leaf
                     .value
                     .as_str()
-                    .is_some_and(|s| s.trim().parse::<i64>().is_ok());
+                    .is_some_and(|s| s.parse::<i64>().is_ok());
             if !integer_ok {
                 out.push(Diagnostic::error(
                     location(),
@@ -1749,6 +2068,9 @@ fn validate_leaf(
         RuleOperator::IsMissing | RuleOperator::IsPresent => {
             if !registry.presence_ops_valid(&leaf.field, &ctx.caps) {
                 let message = match kind {
+                    FieldKind::Role | FieldKind::Tag => {
+                        "Presence checks need Navidrome 0.62+".to_owned()
+                    }
                     FieldKind::Column(def) if def.nullable => {
                         // Valid on ≥0.63 only — the caps said no.
                         format!(
@@ -1756,7 +2078,7 @@ fn validate_leaf(
                             leaf.field
                         )
                     }
-                    _ => format!(
+                    FieldKind::Column(_) => format!(
                         "'{}' doesn't support presence checks — the playlist would save, then every refresh fails and it stays empty",
                         leaf.field
                     ),
@@ -1774,26 +2096,72 @@ fn validate_leaf(
             }
         }
         RuleOperator::Is | RuleOperator::IsNot => {
-            if leaf.field == "library_id"
-                && ctx.playlists_loaded
-                && let Some(id) = leaf.value.as_i64()
-                && !ctx.known_library_ids.is_empty()
-                && !ctx.known_library_ids.contains(&(id as i32))
+            // `is null` is a rule of its own: no value there ("never played").
+            if leaf.value.is_null() {
+                return;
+            }
+            if let Some(message) = operand_diagnostic(leaf, kind, &ctx.caps) {
+                out.push(Diagnostic::error(location(), message));
+                return;
+            }
+            let negated = leaf.operator == RuleOperator::IsNot;
+            // The column holds a time of day too, so a bare date is one
+            // instant of it.
+            if kind.is_timestamp()
+                && operands(&leaf.value)
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|s| s.len() <= 10))
             {
+                let can_be_unset = matches!(kind, FieldKind::Column(def) if def.can_be_unset());
+                let effect = match (negated, can_be_unset) {
+                    (false, _) => "nothing",
+                    (true, false) => "every song",
+                    (true, true) => "every song that has a date there",
+                };
                 out.push(Diagnostic::warning(
                     location(),
-                    "References a library that no longer exists — matches nothing",
+                    format!(
+                        "'{}' includes the time of day, so this matches almost {effect} — for one day, use a range up to the next",
+                        leaf.field
+                    ),
+                ));
+            }
+            let library = leaf
+                .value
+                .as_i64()
+                .or_else(|| leaf.value.as_str().and_then(|s| s.trim().parse().ok()));
+            if leaf.field.eq_ignore_ascii_case("library_id")
+                && let Some(id) = library
+                && !ctx.known_library_ids.is_empty()
+                && !ctx
+                    .known_library_ids
+                    .iter()
+                    .any(|known| i64::from(*known) == id)
+            {
+                // A user who is no admin is told of the libraries shared with
+                // them only, so "deleted" would be a guess.
+                let effect = match_of_nothing(negated);
+                out.push(Diagnostic::warning(
+                    location(),
+                    format!("You have no library with id {id} — {effect}"),
                 ));
             }
         }
-        RuleOperator::Gt
-        | RuleOperator::Lt
-        | RuleOperator::Contains
+        RuleOperator::Contains
         | RuleOperator::NotContains
         | RuleOperator::StartsWith
-        | RuleOperator::EndsWith
-        | RuleOperator::InPlaylist
-        | RuleOperator::NotInPlaylist => {}
+        | RuleOperator::EndsWith => {
+            if ctx.caps.timestamps_are_instants && kind.is_timestamp() {
+                out.push(Diagnostic::error(
+                    location(),
+                    format!(
+                        "'{}' is a date — use before, after or a range instead of text",
+                        leaf.field
+                    ),
+                ));
+            }
+        }
+        RuleOperator::InPlaylist | RuleOperator::NotInPlaylist => {}
     }
 }
 
@@ -2456,11 +2824,13 @@ mod tests {
     fn alias_fields_classified_like_the_server() {
         let registry = FieldRegistry::with_default_tags();
 
-        // albumtype = releasetype TAG (multi-valued): presence OK everywhere.
+        // albumtype = releasetype TAG (multi-valued): presence OK since 0.62.
         assert!(matches!(registry.lookup("albumtype"), Some(FieldKind::Tag)));
         assert!(
-            registry.presence_ops_valid("albumtype", &ServerCaps::from_version_str("0.61.0")),
-            "tag presence works on every version (server allows it)"
+            registry.presence_ops_valid("albumtype", &caps_062())
+                && !registry
+                    .presence_ops_valid("albumtype", &ServerCaps::from_version_str("0.61.2")),
+            "tag presence works since the operators exist"
         );
 
         // recordingdate = scalar date COLUMN: presence rejected, range OK.
@@ -2523,7 +2893,7 @@ mod tests {
         assert!(
             warnings(&diags)
                 .iter()
-                .any(|m| m.contains("not a known field")),
+                .any(|m| m.contains("doesn't know 'grooviness'")),
             "unknown field warns (saves fine, matches nothing — D5)"
         );
         assert!(errors(&diags).is_empty(), "warn-only, never blocks");
@@ -2554,6 +2924,330 @@ mod tests {
                 errors(&diags).is_empty(),
                 ok,
                 "date literal {value:?} should be ok={ok}"
+            );
+        }
+    }
+
+    /// What `validate` says of one rule on `version`: the messages of its
+    /// errors, and of its warnings.
+    fn verdict(version: &str, rule: Value) -> (Vec<String>, Vec<String>) {
+        let registry = FieldRegistry::with_default_tags();
+        let diags = validate(
+            &SmartRules::parse(&json!({ "all": [rule] })),
+            &registry,
+            &ValidationContext {
+                known_library_ids: &[1, 9],
+                ..ctx_with(ServerCaps::from_version_str(version))
+            },
+        );
+        let of = |severity| {
+            diags
+                .iter()
+                .filter(|d| d.severity == severity)
+                .map(|d| d.message.clone())
+                .collect()
+        };
+        (of(Severity::Error), of(Severity::Warning))
+    }
+
+    /// Checked against a 0.66.0 server: a rule it answers has no word said
+    /// about it, and one it fails on, or answers with nothing (or all),
+    /// does.
+    #[test]
+    fn a_rule_is_judged_as_the_server_judges_it() {
+        const FINE: (&str, &str) = ("", "");
+        for (version, rule, (error, warning)) in [
+            // Dates: a year or a month will do, a time of day since 0.66.
+            (
+                "0.66.0",
+                json!({ "after": { "releasedate": "1994" } }),
+                FINE,
+            ),
+            (
+                "0.63.2",
+                json!({ "is": { "releasedate": "1994-05" } }),
+                FINE,
+            ),
+            (
+                "0.63.2",
+                json!({ "after": { "lastplayed": "2024-05" } }),
+                FINE,
+            ),
+            (
+                "0.66.0",
+                json!({ "gt": { "lastplayed": "2024-05-01T10:30:00+02:00" } }),
+                FINE,
+            ),
+            (
+                "0.66.0",
+                json!({ "gt": { "lastplayed": "2024-05-01 10:30:00.5" } }),
+                FINE,
+            ),
+            (
+                "0.65.0",
+                json!({ "gt": { "lastplayed": "2024-05-01 10:30:00" } }),
+                FINE,
+            ),
+            // A bare year on a timestamp, before and after 0.66.
+            ("0.66.0", json!({ "after": { "dateadded": "2020" } }), FINE),
+            (
+                "0.65.0",
+                json!({ "after": { "dateadded": "2020" } }),
+                ("a whole date", ""),
+            ),
+            // The text dates are "" on a song without one.
+            ("0.66.0", json!({ "is": { "date": "" } }), FINE),
+            ("0.66.0", json!({ "gt": { "releasedate": 1990 } }), FINE),
+            ("0.66.0", json!({ "is": { "playcount": false } }), FINE),
+            // What only fails as a rule on ids, on tags before 0.62, or does
+            // not mean what it says.
+            (
+                "0.66.0",
+                json!({ "contains": { "artist_id": "x" } }),
+                ("can't be compared", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "isMissing": { "album_id": true } }),
+                ("can't be compared", ""),
+            ),
+            ("0.66.0", json!({ "isMissing": { "mood_id": true } }), FINE),
+            (
+                "0.66.0",
+                json!({ "is": { "albumtype_id": "x" } }),
+                ("", "'albumtype_id'"),
+            ),
+            (
+                "0.61.2",
+                json!({ "isMissing": { "genre": true } }),
+                ("0.62+", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheLast": { "title": 30 } }),
+                ("", "means nothing"),
+            ),
+            (
+                "0.66.0",
+                json!({ "isNot": { "lastplayed": "2024-01-01" } }),
+                ("", "almost every song that has a date there"),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheRange": { "dateadded": ["2024-01-05", "2024-01-05"] } }),
+                ("", "end at the next"),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheRange": { "genre": ["A", ""] } }),
+                ("", "has no end"),
+            ),
+            (
+                "0.66.0",
+                json!({ "gt": { "releasedate": "2024-05-01T10:30:00Z" } }),
+                ("Dates must be", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "gt": { "lastplayed": "2024-05-01T25:00:00" } }),
+                ("Dates must be", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "gt": { "lastplayed": "" } }),
+                ("Pick a date", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "is": { "dateadded": "" } }),
+                ("Pick a date", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheRange": { "dateadded": ["2024-01-01", ""] } }),
+                ("Pick a date", ""),
+            ),
+            // No value at all is a rule of its own.
+            ("0.66.0", json!({ "is": { "lastplayed": null } }), FINE),
+            (
+                "0.66.0",
+                json!({ "lt": { "lastplayed": null } }),
+                ("one value", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "lt": { "year": [1990, 1999] } }),
+                ("one value", ""),
+            ),
+            // A bare date is one instant of a timestamp.
+            (
+                "0.66.0",
+                json!({ "is": { "dateadded": "2026-12-01" } }),
+                ("", "matches almost nothing"),
+            ),
+            (
+                "0.66.0",
+                json!({ "isNot": { "dateadded": "2026-12-01" } }),
+                ("", "matches almost every song"),
+            ),
+            (
+                "0.66.0",
+                json!({ "is": { "releasedate": "1994-05-10" } }),
+                FINE,
+            ),
+            // Text on a timestamp fails since 0.66.
+            (
+                "0.66.0",
+                json!({ "contains": { "dateadded": "2026-12" } }),
+                ("is a date", ""),
+            ),
+            (
+                "0.65.0",
+                json!({ "contains": { "dateadded": "2026-12" } }),
+                FINE,
+            ),
+            (
+                "0.66.0",
+                json!({ "startsWith": { "releasedate": "199" } }),
+                FINE,
+            ),
+            // Counting days takes a date field and a bare number.
+            (
+                "0.66.0",
+                json!({ "inTheLast": { "genre": 30 } }),
+                ("isn't a date", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheLast": { "rating": 30 } }),
+                ("", "matches nothing"),
+            ),
+            (
+                "0.66.0",
+                json!({ "notInTheLast": { "rating": 30 } }),
+                ("", "matches every song"),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheLast": { "lastplayed": "30" } }),
+                FINE,
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheLast": { "lastplayed": " 30" } }),
+                ("days", ""),
+            ),
+            // Before and after are less and greater, on a number too.
+            ("0.66.0", json!({ "before": { "year": 1990 } }), FINE),
+            (
+                "0.66.0",
+                json!({ "before": { "year": "1990-01-01" } }),
+                ("a number", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "is": { "rating": "" } }),
+                ("a number", ""),
+            ),
+            ("0.66.0", json!({ "is": { "rating": "4" } }), FINE),
+            ("0.66.0", json!({ "is": { "rating": [4, 5] } }), FINE),
+            // Ranges.
+            (
+                "0.66.0",
+                json!({ "inTheRange": { "genre": ["A", "M"] } }),
+                FINE,
+            ),
+            (
+                "0.65.0",
+                json!({ "inTheRange": { "genre": ["A", "M"] } }),
+                ("need Navidrome 0.66+", ""),
+            ),
+            (
+                "0.66.0",
+                json!({ "inTheRange": { "year": [1990, null] } }),
+                ("[min, max] pair", ""),
+            ),
+            // Playlists.
+            (
+                "0.66.0",
+                json!({ "inPlaylist": { "id": "" } }),
+                ("Pick a playlist", ""),
+            ),
+            (
+                "0.64.1",
+                json!({ "inPlaylist": { "path": "mix.nsp" } }),
+                FINE,
+            ),
+            (
+                "0.64.0",
+                json!({ "inPlaylist": { "path": "mix.nsp" } }),
+                ("playlist", ""),
+            ),
+            // Libraries, however the id is written.
+            ("0.66.0", json!({ "isNot": { "library_id": 9 } }), FINE),
+            (
+                "0.66.0",
+                json!({ "is": { "library_id": 99 } }),
+                ("", "no library with id 99 — matches nothing"),
+            ),
+            (
+                "0.66.0",
+                json!({ "isNot": { "Library_ID": "99" } }),
+                ("", "no library with id 99 — matches every song"),
+            ),
+            // The id fields 0.66 added.
+            ("0.66.0", json!({ "is": { "album_id": "a1" } }), FINE),
+            ("0.66.0", json!({ "is": { "composer_id": "a1" } }), FINE),
+            (
+                "0.65.0",
+                json!({ "is": { "album_id": "a1" } }),
+                ("", "'album_id'"),
+            ),
+            (
+                "0.66.0",
+                json!({ "is": { "nonsense_id": "a1" } }),
+                ("", "'nonsense_id'"),
+            ),
+        ] {
+            let (errors, warnings) = verdict(version, rule.clone());
+            for (said, expected) in [(&errors, error), (&warnings, warning)] {
+                let right = match expected {
+                    "" => said.is_empty(),
+                    part => said.len() == 1 && said[0].contains(part),
+                };
+                assert!(
+                    right,
+                    "{rule} on {version}: errors {errors:?}, warnings {warnings:?}"
+                );
+            }
+        }
+    }
+
+    /// The operator picker leaves out what [`validate`] would object to
+    /// whatever the value, and nothing else.
+    #[test]
+    fn the_operator_picker_offers_what_the_server_takes() {
+        let registry = FieldRegistry::with_default_tags();
+        for (version, field, op, offered) in [
+            ("0.66.0", "genre", RuleOperator::InTheRange, true),
+            ("0.65.0", "genre", RuleOperator::InTheRange, false),
+            ("0.65.0", "year", RuleOperator::InTheRange, true),
+            ("0.66.0", "rating", RuleOperator::InTheLast, false),
+            ("0.66.0", "genre", RuleOperator::NotInTheLast, false),
+            ("0.66.0", "lastplayed", RuleOperator::InTheLast, true),
+            ("0.66.0", "dateadded", RuleOperator::Contains, false),
+            ("0.65.0", "dateadded", RuleOperator::Contains, true),
+            ("0.66.0", "releasedate", RuleOperator::Contains, true),
+            ("0.66.0", "year", RuleOperator::Before, true),
+            ("0.66.0", "composer_id", RuleOperator::Contains, false),
+            ("0.66.0", "composer_id", RuleOperator::IsNot, true),
+            ("0.66.0", "whoknows", RuleOperator::InTheLast, true),
+        ] {
+            let caps = ServerCaps::from_version_str(version);
+            assert_eq!(
+                registry.offers_operator(field, op, &caps),
+                offered,
+                "{op:?} on {field}, {version}"
             );
         }
     }
@@ -2640,6 +3334,19 @@ mod tests {
                 .any(|m| m.contains("no longer exists")),
             "dangling ref warns once the list is genuinely loaded"
         );
+
+        // The other way round it takes every song in.
+        for (op, effect) in [
+            ("inPlaylist", "matches nothing"),
+            ("notInPlaylist", "matches every song"),
+        ] {
+            let v = json!({ "all": [ { op: { "id": "gone-1" } } ] });
+            let diags = validate(&SmartRules::parse(&v), &registry, &ctx);
+            assert!(
+                warnings(&diags).iter().any(|m| m.ends_with(effect)),
+                "{op}: {diags:?}"
+            );
+        }
     }
 
     #[test]
@@ -2654,7 +3361,7 @@ mod tests {
         let diags = validate(&rules, &registry, &ctx);
         assert!(
             errors(&diags).iter().any(|m| m.contains("itself")),
-            "self-reference = unbounded server recursion — Error"
+            "a self-reference is an error"
         );
     }
 
@@ -2669,7 +3376,10 @@ mod tests {
         let rules = SmartRules::parse(&v);
         let diags = validate(&rules, &registry, &ctx_with(caps_063()));
         let warns = warnings(&diags);
-        assert!(warns.iter().any(|m| m.contains("Random sort")));
+        assert!(
+            !warns.iter().any(|m| m.contains("andom")),
+            "random is a sort like any other: {warns:?}"
+        );
         assert!(warns.iter().any(|m| m.contains("skips it")));
         assert!(warns.iter().any(|m| m.contains("Offset")));
 
