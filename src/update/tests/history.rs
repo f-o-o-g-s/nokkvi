@@ -1305,6 +1305,28 @@ fn a_new_plays_song_that_could_not_be_read_is_asked_for_again() {
     assert_eq!(rows(&session.app.history)[1], "n0");
 }
 
+/// Nor is it lost when the other log came on show while it was read, which
+/// drops the answer.
+#[test]
+fn a_new_plays_song_is_asked_for_again_after_a_change_of_source() {
+    use nokkvi_data::types::history::HistorySource;
+    let plays = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let mut session = growing(&plays);
+    let history = &mut session.app.history;
+    let mut log = history.plays.to_vec();
+    log.insert(0, history_of(&[("n0", 9)]).plays[0].clone());
+    history.take_log(Arc::new(log));
+    history.news_running = true;
+    assert_eq!(history.next_songs(), ["n0"], "on its way");
+    history.show_source(HistorySource::ListenBrainz, 0);
+    history.show_source(HistorySource::Server, 0);
+    let generation = history.generation.current();
+    let result = Ok(None);
+    let news = HistoryLoaderMessage::News { generation, result };
+    settle(&mut session, Message::HistoryLoader(news));
+    assert!(session.app.history.songs.contains_key("n0"));
+}
+
 /// A Refresh that failed doesn't end the live view: the next play reads the
 /// log again.
 #[test]
