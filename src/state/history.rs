@@ -938,6 +938,18 @@ impl HistoryState {
         self.update_own_song(id, change);
     }
 
+    /// A play of the song `id` was counted here. That says nothing of its hearts
+    /// and stars, so it stays to be checked, and nothing a file is written for.
+    pub fn count_play(&mut self, id: &str) {
+        let aside = self.aside.as_mut().map(|aside| &mut aside.songs);
+        for songs in std::iter::once(&mut self.songs).chain(aside) {
+            if let Some(song) = songs.get_mut(id) {
+                let count = &mut Arc::make_mut(song).song.play_count;
+                *count = Some(count.unwrap_or(0) + 1);
+            }
+        }
+    }
+
     fn update_own_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
         if let Some(song) = self.songs.get_mut(id) {
             change(&mut Arc::make_mut(song).song);

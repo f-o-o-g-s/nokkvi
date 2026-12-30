@@ -662,9 +662,7 @@ impl Nokkvi {
         for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::increment_play_count_in_list(items, &song_id, label);
         });
-        self.history.update_song(&song_id, |song| {
-            song.play_count = Some(song.play_count.unwrap_or(0) + 1);
-        });
+        self.history.count_play(&song_id);
 
         self.shell_task(
             move |shell| async move {

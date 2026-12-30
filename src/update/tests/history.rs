@@ -1257,6 +1257,23 @@ fn the_older_of_two_checks_never_wins() {
     }
 }
 
+/// A play counted here says nothing of the song's stars on the server: it is
+/// still read again, and there is nothing to write to disk.
+#[test]
+fn a_counted_play_leaves_the_song_to_be_checked() {
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(4));
+    let mut session = counting(&now);
+    session.app.history = history_of(&[("s1", 9)]);
+    let counted = HotkeyMessage::SongPlayCountIncremented("s1".into());
+    let _ = session.send(Message::Hotkey(counted));
+    assert!(!session.app.history.unsaved, "never per play");
+    session.app.history.songs_due = true;
+    for message in session.send(Message::NoOp) {
+        let _ = session.send(message);
+    }
+    assert_eq!(session.app.history.songs["s1"].song.rating, Some(4));
+}
+
 // --- The cover pane ---------------------------------------------------------
 
 fn panel(app: &Nokkvi) -> crate::state::PanelText {
