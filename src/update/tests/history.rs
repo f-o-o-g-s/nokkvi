@@ -2003,6 +2003,25 @@ fn show_plays_opens_the_history_from_other_views() {
     }
 }
 
+/// Theater Mode over a History that stands over the panes: Show Plays leaves
+/// theater and keeps it there, where a tab pressed again gives the panes back.
+#[test]
+fn show_plays_from_theater_keeps_the_history_over_the_panes() {
+    let mut app = app_with(&TWO_DAYS);
+    let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, queue, albums)");
+    app.layout.set_layout(&layout.expect("a layout"));
+    app.layout.main_zoomed = true;
+    assert!(app.main_view_zoomed());
+    app.theater.active = true;
+    let _ = app.show_plays_of(crate::views::row_menu::PlaysOf {
+        song_id: "s2".to_owned(),
+        title: "Song s2".to_owned(),
+    });
+    assert!(!app.theater.active);
+    assert!(app.view_on_screen(View::History));
+    assert_eq!(rows(&app.history), ["8", "s2"]);
+}
+
 /// A server without a play log has no Show Plays anywhere, and neither has a
 /// station.
 #[test]

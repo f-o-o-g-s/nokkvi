@@ -676,8 +676,9 @@ impl Nokkvi {
         self.history_page.common.search_query.clear();
         let covers =
             (self.settle_history_source()).unwrap_or_else(|| self.history_search_changed());
-        if self.current_view == View::History && !self.theater.active {
-            return covers;
+        if self.current_view == View::History {
+            // Asked for again, a view that stands over the panes would go.
+            return Task::batch([self.exit_theater(), covers]);
         }
         Task::batch([covers, self.handle_switch_view(View::History)])
     }
