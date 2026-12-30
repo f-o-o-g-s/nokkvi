@@ -166,11 +166,11 @@ impl HistoryPage {
 
     /// Take the headings out of the ticked rows: a range steps over them. One
     /// that a plain click marked keeps its mark, which is the cursor.
-    fn untick_headings(&mut self, history: &HistoryState) {
-        let list = &mut self.common.slot_list;
-        if list.selected_indices.len() <= 1 && list.selected_offset.is_some() {
+    pub(crate) fn untick_headings(&mut self, history: &HistoryState) {
+        if self.common.activation_batch().is_none() {
             return;
         }
+        let list = &mut self.common.slot_list;
         list.selected_indices.retain(|&row| history.takes_tick(row));
         // A cursor outside the selection would be drawn nowhere.
         if let Some(cursor) = list.selected_offset

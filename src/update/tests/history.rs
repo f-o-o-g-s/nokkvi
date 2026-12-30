@@ -1598,6 +1598,25 @@ fn a_dropped_play_without_its_file_leaves_no_place_behind() {
     assert_eq!(session.queued(), wanted, "at the end");
 }
 
+/// A heading dragged and let go beside the queue, or put back with Escape, is
+/// not ticked: Enter on a play further down replaced the queue with its day.
+#[test]
+fn a_heading_dragged_nowhere_is_not_ticked() {
+    use crate::app_message::CrossPaneDragMessage as Drag;
+    for end in [Drag::Released, Drag::Cancel] {
+        let how = format!("{end:?}");
+        let mut session = dragging(&TWO_DAYS, 3);
+        let _ = session.send(Message::CrossPaneDrag(end));
+        let ticked = &session.app.history_page.common.slot_list.selected_indices;
+        assert!(ticked.is_empty(), "{how}: {ticked:?}");
+    }
+    // Ticked plays stay ticked.
+    let mut session = dragging(&TWO_DAYS, 2);
+    let _ = session.send(Message::CrossPaneDrag(Drag::Released));
+    let ticked = &session.app.history_page.common.slot_list.selected_indices;
+    assert_eq!(*ticked, [2].into());
+}
+
 /// The History beside the queue.
 fn two_panes(app: &mut Nokkvi) {
     let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, history, queue)");

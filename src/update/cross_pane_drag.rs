@@ -460,6 +460,7 @@ impl Nokkvi {
                     self.toast_warn("Could not place item in the filtered queue");
                 }
                 debug!(" [DRAG] Cross-pane drag cancelled: released outside drop-target slots");
+                self.untick_dragged_heading();
                 return Task::none();
             }
         };
@@ -500,9 +501,19 @@ impl Nokkvi {
     pub(crate) fn cancel_cross_pane_drag(&mut self) {
         if self.cross_pane_drag.active.is_some() {
             debug!(" [DRAG] Cross-pane drag cancelled by user");
+            self.untick_dragged_heading();
         }
         self.cross_pane_drag.active = None;
         self.cross_pane_drag.clear_press_tracking();
+    }
+
+    /// A drag ended with nothing added. It ticked the row it picked up, and a
+    /// heading of the History shows no tick: Enter on another row further on
+    /// would play that heading's day.
+    pub(crate) fn untick_dragged_heading(&mut self) {
+        if self.cross_pane_drag.source == Some(DragSource::History) {
+            self.history_page.untick_headings(&self.history);
+        }
     }
 
     /// Dispatch the drag source's AddCenterToQueue message (the browsing
