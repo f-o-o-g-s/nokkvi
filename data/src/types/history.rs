@@ -324,6 +324,7 @@ mod tests {
     /// process, so each is a run of its own.
     #[test]
     fn day_spans_hold_in_zones_that_change_at_midnight() {
+        let mut walked = 0;
         for (zone, year) in [
             ("America/Havana", "2025"),
             ("Atlantic/Azores", "2025"),
@@ -347,7 +348,9 @@ mod tests {
             let failed = String::from_utf8_lossy(&run.stderr);
             assert!(run.status.success(), "{zone}: {failed}");
             assert!(said.contains("1 passed"), "{zone}: {said}");
+            walked += 1;
         }
+        assert!(walked > 0, "no zone files here: nothing was tested");
     }
 
     /// The names in config.toml and app.redb.
