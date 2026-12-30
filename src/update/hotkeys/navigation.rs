@@ -209,8 +209,10 @@ impl Nokkvi {
         let one_songs_plays =
             self.current_view == View::History && self.history.one_song().is_some();
         if let Some(page) = self.current_view_page_mut() {
-            // If there's an active multi-selection, Escape clears it first
-            if !page.common().slot_list.selected_indices.is_empty() {
+            // If there's an active multi-selection, Escape clears it first. Under
+            // Show Plays a click's marker is none: clearing it shows nothing.
+            let only_marked = one_songs_plays && page.common().activation_batch().is_none();
+            if !only_marked && !page.common().slot_list.selected_indices.is_empty() {
                 page.common_mut().slot_list.clear_multi_selection();
                 return Task::none();
             }

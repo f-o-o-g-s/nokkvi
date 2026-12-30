@@ -33,7 +33,7 @@ use crate::{
         Message, NavigationMessage, OpenMenu,
     },
     services::navidrome_sse::LibraryChange,
-    state::{DragSource, HistoryLoad},
+    state::{DragSource, HistoryLoad, Place, RowId},
     update::{
         components::{ArtworkGate, ReplaceWith, RowItems, song_cover_entry, song_cover_tasks},
         list_target::{ListTarget, RowKeys},
@@ -42,7 +42,7 @@ use crate::{
         CommonViewAction, HistoryAction, HistoryMessage, history::batch_item, row_menu::PlaysOf,
     },
     widgets::{
-        SlotListPageState,
+        SlotListPageMessage, SlotListPageState,
         list_layout::{ListItem, ListShape, RowKind},
     },
 };
@@ -135,6 +135,15 @@ pub(super) enum Held {
     /// The cursor's, or the first in sight where the list was scrolled away from
     /// it: the rows move by different amounts, and most agree on nothing.
     InSight,
+}
+
+/// What [`Nokkvi::history_searched`] has to know of the view from before.
+struct BeforeSearch {
+    /// It had a search already.
+    searched: bool,
+    /// The row the user put the cursor on, unless the search put it there.
+    moved_to: Option<RowId>,
+    place: Place,
 }
 
 /// A read's error, told apart by what the view does about it.
@@ -541,11 +550,7 @@ impl Nokkvi {
             .then_some(self.cross_pane_drag.pressed_item)
             .flatten();
         places.extend(dragged);
-        let first = common.slot_list.list().map(|list| {
-            let view = list.viewport();
-            let mut shown = view.visible_items();
-            shown.find(|row| view.shows_song(*row)).unwrap_or(0)
-        });
+        let first = common.slot_list.first_on_show();
         let held_row = match held {
             Held::ByShift => None,
             Held::First => first,
@@ -562,6 +567,9 @@ impl Nokkvi {
             let slots = &common.slot_list;
             (0..slots.slot_count).find(|slot| slots.slot_to_item_index(*slot, total) == Some(row))
         });
+        // Rows stand still under an open menu.
+        let at_top =
+            held == Held::ByShift && menu_slot.is_none() && common.slot_list.shows_item(0, total);
         let moved = history.rebuild_following(&common.search_query, places, ticked);
         let last = history.rows.len().saturating_sub(1);
         let held_now = held_row.and_then(|row| {
@@ -590,6 +598,9 @@ impl Nokkvi {
         }
         if let Some((row, now)) = held_now {
             common.slot_list.hold_row(row, now);
+        }
+        if at_top {
+            common.slot_list.show_first_again(history.rows.len());
         }
         // So do a drag and a row's menu, which name their row by number.
         if let Some(row) = dragged {
@@ -652,13 +663,62 @@ impl Nokkvi {
         (self.history).rebuild(&self.history_page.common.search_query);
     }
 
-    /// Another search: its rows from the top.
+    /// Another search: its rows from the top, the cursor on the first hit and
+    /// not on its day's heading, which Enter would fold.
     pub(super) fn history_search_changed(&mut self) -> Task<Message> {
+        self.list_history_anew();
+        self.history_covers()
+    }
+
+    fn list_history_anew(&mut self) {
         self.history.search_changed();
         self.relist_history();
         let common = &mut self.history_page.common;
         common.clear_selection_for_refresh();
         common.slot_list.start_over();
+        let hit = self.history.first_hit();
+        if let Some(hit) = hit {
+            (common.slot_list).lead_with(0, hit, self.history.rows.len());
+        }
+        self.history.starts_from(hit);
+    }
+
+    /// Where the search field finds the view, before what is typed there takes
+    /// the rows away.
+    fn before_history_search(&self) -> BeforeSearch {
+        let common = &self.history_page.common;
+        let slots = &common.slot_list;
+        let clicked = slots.selected_offset.is_some() && !slots.selected_offset_pinned;
+        BeforeSearch {
+            searched: !common.search_query.trim().is_empty(),
+            moved_to: (self.history.id_at(slots.cursor()))
+                .filter(|id| clicked || !self.history.is_first_hit(id)),
+            place: self.history.place(slots),
+        }
+    }
+
+    /// The search field has other words. Without any the view goes back to the
+    /// play the cursor was moved to among the hits, or to where it stood before
+    /// the search: far down the years the way back is a long one.
+    fn history_searched(&mut self, was: BeforeSearch) -> Task<Message> {
+        let clears = self.history_page.common.search_query.trim().is_empty();
+        if !was.searched {
+            *self.history.before_search() = Some(was.place);
+        }
+        self.list_history_anew();
+        if !clears {
+            return self.history_covers();
+        }
+        let place = self.history.before_search().take();
+        self.history.starts_from(None);
+        let common = &mut self.history_page.common;
+        let moved_to =
+            (was.moved_to.filter(|_| was.searched)).and_then(|play| self.history.row_now(&play));
+        if let Some(row) = moved_to {
+            common.handle_centre_offset(row, self.history.rows.len());
+        } else if let Some(place) = place {
+            self.history.stand_at(&place, &mut common.slot_list);
+        }
         self.history_covers()
     }
 
@@ -704,10 +764,15 @@ impl Nokkvi {
     }
 
     /// Show Plays: the History view with the plays of one song alone, the
-    /// newest first. A search made there before would hide some of them.
+    /// newest first. A search made there before would hide some of them: one it
+    /// was picked under comes back after it.
     pub(crate) fn show_plays_of(&mut self, of: PlaysOf) -> Task<Message> {
+        let query = std::mem::take(&mut self.history_page.common.search_query);
+        if self.history.one_song().is_none() {
+            let picked_here = self.current_view == View::History && !query.trim().is_empty();
+            self.history.search_left = picked_here.then_some(query);
+        }
         self.history.show_plays_of(Some(of));
-        self.history_page.common.search_query.clear();
         let covers =
             (self.settle_history_source()).unwrap_or_else(|| self.history_search_changed());
         // One never played is in no log: read for its cover and its words.
@@ -727,14 +792,21 @@ impl Nokkvi {
         }
         let common = &mut self.history_page.common;
         let on = common.slot_list.cursor();
+        if let Some(query) = self.history.search_left.take() {
+            common.search_query = query;
+        }
         self.history.show_plays_of(None);
         // Back to ListenBrainz's plays, where those were on show.
         if let Some(back) = self.settle_history_source() {
+            self.history.starts_from(None);
             return back;
         }
+        self.history.starts_from(None);
         let common = &mut self.history_page.common;
         let moved = (self.history).rebuild_following(&common.search_query, [on], None);
-        let row = self.history.place_now(&moved, on).unwrap_or(0);
+        let row = (self.history.place_now(&moved, on))
+            .or_else(|| self.history.first_hit())
+            .unwrap_or(0);
         common.clear_selection_for_refresh();
         common.handle_centre_offset(row, self.history.rows.len());
         self.history_covers()
@@ -861,8 +933,15 @@ impl Nokkvi {
             },
             msg => msg,
         };
+        let searches = matches!(
+            &msg,
+            HistoryMessage::SlotList(SlotListPageMessage::SearchQueryChanged(_))
+        );
+        let was = searches.then(|| self.before_history_search());
         match self.history_page.update(msg, &self.history) {
-            HistoryAction::Common(CommonViewAction::SearchChanged) => self.history_search_changed(),
+            HistoryAction::Common(CommonViewAction::SearchChanged) => {
+                was.map_or_else(Task::none, |was| self.history_searched(was))
+            }
             HistoryAction::Common(CommonViewAction::RefreshViewData) => self.handle_load_history(),
             HistoryAction::Common(CommonViewAction::CenterOnPlaying) => {
                 Task::done(Message::Hotkey(HotkeyMessage::CenterOnPlaying))

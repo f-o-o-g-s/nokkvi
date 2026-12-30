@@ -234,6 +234,9 @@ fn an_empty_view_says_why() {
     app.history.load = HistoryLoad::Idle;
     fail(&mut app, HistoryReadError::ServerTooOld);
     assert!(text(&app).contains("Navidrome 0.64"), "{}", text(&app));
+    assert!(!text(&app).contains("ListenBrainz"), "nobody has a token");
+    app.history.listens_token = Some(1);
+    assert!(text(&app).contains("pick ListenBrainz"), "{}", text(&app));
     fail(&mut app, HistoryReadError::Other("boom".into()));
     assert!(text(&app).contains("Refresh"), "{}", text(&app));
     assert!(app.toast.toasts.is_empty(), "the view says it already");
@@ -321,7 +324,7 @@ fn a_search_keeps_the_days_of_its_matches() {
     let _ = app.update(type_("song s2"));
     assert_eq!(rows(&app.history), ["8", "s2"]);
     assert_eq!(app.history.shown.len(), 1);
-    assert_eq!(app.history_page.common.slot_list.cursor(), 0);
+    assert_eq!(app.history_page.common.slot_list.cursor(), 1);
     let _ = app.update(type_("nothing like it"));
     assert!(app.history.rows.is_empty());
     let _ = app.update(type_(""));
@@ -1106,6 +1109,273 @@ fn at_the_top_a_new_play_shows() {
     assert_eq!(app.history_page.common.slot_list.cursor(), 0);
 }
 
+/// `app` in the list look or in slots.
+fn look(app: &mut Nokkvi, as_list: bool) {
+    let lists = &mut app.settings.library_lists;
+    lists.set(LibraryList::History, as_list);
+    app.resync_slot_counts();
+}
+
+fn first_row(app: &Nokkvi) -> Option<usize> {
+    let slots = &app.history_page.common.slot_list;
+    let total = app.history.rows.len();
+    (slots.first_on_show()).or_else(|| slots.slot_to_item_index(0, total))
+}
+
+/// The play the cursor is on.
+fn play_at_cursor(app: &Nokkvi) -> Option<nokkvi_data::types::history::PlayId> {
+    let total = app.history.rows.len();
+    let row = app.history_page.common.get_center_item_index(total)?;
+    let play = app.history.rows.get(row)?.play()?;
+    Some(app.history.plays[play].id.clone())
+}
+
+/// The server logs a play of s0 on the 28th, on top of the others.
+fn land(app: &mut Nokkvi, id: i64) {
+    let mut log = (*history_of(&[("s0", 28)]).plays).clone();
+    log[0].id = nokkvi_data::types::history::PlayId::Server(id);
+    log.extend(app.history.plays.iter().cloned());
+    news(app, log);
+    app.resync_slot_counts();
+}
+
+/// While the first row is in sight every new play shows, however the cursor got
+/// where it is, and the cursor stays on its play. Scrolled out of sight, the
+/// rows stand still.
+#[test]
+fn new_plays_show_while_the_first_row_is_in_sight() {
+    let plays: Vec<_> = (0..120).map(|n| ("s0", 28 - n / 6)).collect();
+    let picked = |app: &mut Nokkvi| drop(app.jump_to_history_day(history_day(28)));
+    let stepped = |app: &mut Nokkvi| {
+        let centre = app.history_page.common.slot_list.slot_count / 2;
+        for _ in 0..centre {
+            let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+        }
+    };
+    let clicked = |app: &mut Nokkvi| click(app, 3, iced::keyboard::Modifiers::default());
+    type Way<'a> = (&'a str, &'a dyn Fn(&mut Nokkvi));
+    let ways: [Way<'_>; 3] = [
+        ("picked", &picked),
+        ("stepped", &stepped),
+        ("clicked", &clicked),
+    ];
+    for as_list in [false, true] {
+        for (how, way) in ways {
+            let mut app = app_with(&plays);
+            look(&mut app, as_list);
+            way(&mut app);
+            app.resync_slot_counts();
+            let on = play_at_cursor(&app);
+            assert!(on.is_some(), "precondition");
+            for n in 0..30 {
+                land(&mut app, 500 + n);
+                let said = format!("{how}, list {as_list}, play {n}");
+                assert_eq!(first_row(&app), Some(0), "{said}");
+                assert_eq!(play_at_cursor(&app), on, "{said}");
+                assert_eq!(app.history_page.common.activation_batch(), None, "{said}");
+            }
+            // The next step goes on from the cursor, and shows it.
+            let row = app.history_page.common.slot_list.cursor();
+            let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+            app.resync_slot_counts();
+            let slots = &app.history_page.common.slot_list;
+            assert_eq!(slots.cursor(), row + 1, "{how}, list {as_list}");
+            let total = app.history.rows.len();
+            assert!(slots.shows_item(row + 1, total), "{how}, list {as_list}");
+        }
+        let mut app = app_with(&plays);
+        look(&mut app, as_list);
+        let _ = app.jump_to_history_day(history_day(20));
+        app.resync_slot_counts();
+        let first = first_row(&app).expect("a row");
+        assert!(first > 0, "precondition");
+        land(&mut app, 500);
+        assert_eq!(first_row(&app), Some(first + 1), "list {as_list}");
+    }
+}
+
+/// A tick is no cursor's marker, whatever row it is on.
+#[test]
+fn a_new_play_on_top_leaves_a_lone_tick() {
+    let plays: Vec<_> = (0..120).map(|n| ("s0", 28 - n / 6)).collect();
+    for ticked in [2, 0] {
+        let mut app = app_with(&plays);
+        let centre = app.history_page.common.slot_list.slot_count / 2;
+        aim(&mut app, centre);
+        let row = centre - ticked;
+        let _ = app.update(slot(SlotListPageMessage::SelectionToggle(row)));
+        for id in 500..530 {
+            land(&mut app, id);
+        }
+        let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+        let batch = app.history_page.common.activation_batch();
+        assert_eq!(batch, Some(vec![row + 30]), "{ticked}");
+    }
+}
+
+fn search(app: &mut Nokkvi, query: &str) {
+    let query = SlotListPageMessage::SearchQueryChanged(query.to_owned());
+    let _ = app.update(slot(query));
+    app.resync_slot_counts();
+}
+
+/// Enter after a search plays the first hit: on the heading of its day, where
+/// the cursor was, it folded the day and hid what was found.
+#[test]
+fn a_search_starts_on_its_first_hit() {
+    for as_list in [false, true] {
+        let mut app = app_with(&TWO_DAYS);
+        look(&mut app, as_list);
+        search(&mut app, "song s2");
+        assert_eq!(rows(&app.history), ["8", "s2"]);
+        assert_eq!(cursor(&app).as_deref(), Some("s2"), "list {as_list}");
+        assert_eq!(first_row(&app), Some(0), "its day shows");
+        let enter = HistoryMessage::SlotList(SlotListPageMessage::ActivateCenter(false));
+        let does = app.history_page.update(enter, &app.history);
+        assert!(matches!(does, HistoryAction::PlayFrom(1, _)), "{does:?}");
+        search(&mut app, "zz");
+        assert!(app.history.rows.is_empty());
+    }
+}
+
+/// A search that is cleared leads back: to the play the cursor was moved to
+/// among the hits, else to where the view stood, also when the log grew
+/// meanwhile.
+#[test]
+fn a_cleared_search_leads_back() {
+    let names: Vec<String> = (0..120).map(|n| format!("s{n}")).collect();
+    let plays: Vec<_> = (names.iter().enumerate())
+        .map(|(n, name)| (name.as_str(), 28 - n as i64 / 6))
+        .collect();
+    for as_list in [false, true] {
+        let start = || {
+            let mut app = app_with(&plays);
+            look(&mut app, as_list);
+            let _ = app.jump_to_history_day(history_day(17));
+            app.resync_slot_counts();
+            let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+            app.resync_slot_counts();
+            app
+        };
+        let stands = |app: &Nokkvi| {
+            let first = first_row(app).expect("a row");
+            (rows(&app.history)[first].clone(), cursor(app))
+        };
+        // Typed letter by letter, and cleared.
+        let mut app = start();
+        let stood = stands(&app);
+        for query in ["s", "s1", "s11", ""] {
+            search(&mut app, query);
+        }
+        assert_eq!(stands(&app), stood, "list {as_list}");
+
+        // To the pixel, with the cursor at the bottom and the first row half
+        // under its day.
+        let mut app = start();
+        for _ in 0..60 {
+            let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+            app.resync_slot_counts();
+        }
+        let y = |app: &Nokkvi| {
+            let slots = &app.history_page.common.slot_list;
+            (slots.list()).map(|list| list.viewport().shown_at(slots.cursor()))
+        };
+        let stood = (stands(&app), y(&app));
+        search(&mut app, "s11");
+        search(&mut app, "");
+        assert_eq!((stands(&app), y(&app)), stood, "list {as_list}");
+
+        // A play that came in meanwhile moves nothing.
+        let mut app = start();
+        let stood = stands(&app);
+        search(&mut app, "s11");
+        land(&mut app, 500);
+        search(&mut app, "");
+        assert_eq!(stands(&app), stood, "list {as_list}");
+
+        // Moved among the hits: s11, s110 to s119.
+        search(&mut app, "s11");
+        for _ in 0..3 {
+            let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+        }
+        let on = cursor(&app).expect("a hit");
+        assert!(on.starts_with("s11"), "precondition: {on}");
+        search(&mut app, "");
+        assert_eq!(cursor(&app), Some(on));
+        let slots = &app.history_page.common.slot_list;
+        assert!(slots.shows_item(slots.cursor(), app.history.rows.len()));
+
+        // A click chooses the first hit too.
+        let mut app = start();
+        search(&mut app, "s11");
+        click(&mut app, 1, iced::keyboard::Modifiers::default());
+        search(&mut app, "");
+        assert_eq!(cursor(&app).as_deref(), Some("s11"));
+
+        // From the top it leads to the top, where new plays show.
+        let mut app = app_with(&plays);
+        look(&mut app, as_list);
+        search(&mut app, "s11");
+        search(&mut app, "");
+        assert_eq!((first_row(&app), stands(&app).0), (Some(0), "28".into()));
+        assert_eq!(app.history_page.common.slot_list.cursor(), 0);
+    }
+}
+
+/// Show Plays picked under a search gives the search back, on the same play;
+/// cleared then, it leaves that play in sight.
+#[test]
+fn show_plays_gives_the_search_back() {
+    let plays: Vec<_> = (0..120)
+        .map(|n| (["s0", "s1", "s2"][n % 3], 28 - n as i64 / 6))
+        .collect();
+    let mut app = app_with(&plays);
+    search(&mut app, "song s1");
+    show_plays(&mut app, 4);
+    assert_eq!(app.history_page.common.search_query, "");
+    let on = play_at_cursor(&app);
+    // A search in there is one of its own.
+    search(&mut app, "zz");
+    search(&mut app, "");
+    assert_eq!(play_at_cursor(&app), on);
+    let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+    let on = play_at_cursor(&app);
+    let _ = app.update(Message::Hotkey(HotkeyMessage::ClearSearch));
+    assert!(app.history.one_song().is_none());
+    assert_eq!(app.history_page.common.search_query, "song s1");
+    assert_eq!(app.history.shown.len(), 40);
+    assert_eq!(play_at_cursor(&app), on);
+    search(&mut app, "");
+    assert_eq!(app.history.shown.len(), 120);
+    assert_eq!(play_at_cursor(&app), on);
+
+    // From another view there was no search to come back to.
+    search(&mut app, "song s1");
+    app.current_view = View::Songs;
+    let _ = app.show_plays_of(plays_of("s2"));
+    let _ = app.show_all_plays();
+    assert_eq!(app.history_page.common.search_query, "");
+}
+
+/// One Escape leaves Show Plays after a click too: the first one only took a
+/// mark away that nobody sees. Ticks still go first.
+#[test]
+fn one_escape_leaves_show_plays_after_a_click() {
+    let escape = || Message::Hotkey(HotkeyMessage::ClearSearch);
+    let mut app = app_with(&TWO_DAYS);
+    show_plays(&mut app, 1);
+    click(&mut app, 3, iced::keyboard::Modifiers::default());
+    let _ = app.update(escape());
+    assert!(app.history.one_song().is_none());
+
+    show_plays(&mut app, 1);
+    let _ = app.update(slot(SlotListPageMessage::SelectionToggle(3)));
+    let _ = app.update(escape());
+    assert!(app.history.one_song().is_some(), "the tick went");
+    let _ = app.update(escape());
+    assert!(app.history.one_song().is_none());
+}
+
 /// Away from the view nothing is asked; coming back asks once, and what came
 /// is written to disk when the view is left.
 #[test]
@@ -1554,8 +1824,7 @@ fn whatever_moves_the_cursor_asks_for_its_cover() {
             (HistoryMessage::JumpToDay(history_day(8)), "of-s0"),
             (HistoryMessage::ToggleSection(0), "of-s0"),
             (HistoryMessage::ContextMenuAction(3, SHOW_PLAYS), "of-s2"),
-            // On the heading of the 8th, where s0 is the newest.
-            (HistoryMessage::ShowAllPlays, "of-s0"),
+            (HistoryMessage::ShowAllPlays, "of-s2"),
         ] {
             let how = format!("{does:?}, as list {as_list}");
             let sent = session.send(Message::History(does));
@@ -2205,7 +2474,7 @@ fn show_plays_leaves_one_songs_plays() {
     assert_eq!(rows(&app.history), ["9", "s0", "8", "s0"]);
     assert_eq!((app.history.known, app.history.shown.len()), (2, 2));
     assert_eq!(app.history_page.common.search_query, "");
-    assert_eq!(cursor(&app).as_deref(), Some("9"));
+    assert_eq!(cursor(&app).as_deref(), Some("s0"), "Enter plays it");
     assert_eq!(open_calendar(&mut app).1, [Some(1), Some(1)]);
     let query = SlotListPageMessage::SearchQueryChanged("song s1".to_owned());
     let _ = app.update(slot(query));

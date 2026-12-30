@@ -421,7 +421,14 @@ impl HistoryPage {
         }
         match history.load {
             HistoryLoad::ServerTooOld => {
-                "The history needs Navidrome 0.64 or newer on the server.".to_owned()
+                let needs = "The history needs Navidrome 0.64 or newer on the server.";
+                if history.listens_token.is_none() {
+                    needs.to_owned()
+                } else {
+                    format!(
+                        "{needs} For those you have there, pick ListenBrainz in the columns menu."
+                    )
+                }
             }
             HistoryLoad::Failed => "Couldn't load the history. Refresh to try again.".to_owned(),
             HistoryLoad::Idle | HistoryLoad::Loading | HistoryLoad::Ready => {

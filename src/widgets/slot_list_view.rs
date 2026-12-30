@@ -233,6 +233,28 @@ pub(crate) fn scrollbar_opacity_at(last_scrolled: Option<Instant>, now: Instant)
     }
 }
 
+/// Where a view stood: its cursor and what was in sight, by the rows' numbers
+/// ([`SlotListView::stand`]).
+#[derive(Debug, Clone)]
+pub struct Stand {
+    viewport_offset: usize,
+    marker: Option<usize>,
+    pinned: bool,
+    /// A row of a list, and its place in the window: the cursor's, which is
+    /// whole. The first in sight can be half hidden, and is shown whole again.
+    held: Option<(usize, f32)>,
+    /// The first row of all was in sight.
+    at_top: bool,
+}
+
+impl Stand {
+    /// The rows it names.
+    pub fn rows(&self) -> impl Iterator<Item = usize> {
+        let held = self.held.map(|(row, _)| row);
+        (std::iter::once(self.viewport_offset).chain(self.marker)).chain(held)
+    }
+}
+
 impl SlotListView {
     pub fn new() -> Self {
         Self {
@@ -450,6 +472,88 @@ impl SlotListView {
             .filter_map(&tick)
             .collect();
         self.anchor_index = self.anchor_index.and_then(tick);
+    }
+
+    /// The first row of a list that shows clear of the held header.
+    pub fn first_on_show(&self) -> Option<usize> {
+        let view = self.list.as_ref()?.viewport();
+        let mut shown = view.visible_items();
+        Some(shown.find(|row| view.shows_song(*row)).unwrap_or(0))
+    }
+
+    /// Where the view stands now, for [`Self::stand_again`] once other rows have
+    /// been on show.
+    pub fn stand(&self, total_items: usize) -> Stand {
+        let at_top = self.shows_item(0, total_items);
+        let y = |row| self.list.as_ref()?.viewport.shown_at(row);
+        // An open parent held at the top says 0, wherever its own row is.
+        let cursor = Some(self.cursor()).filter(|row| !at_top && y(*row) > Some(0.0));
+        let held = cursor.or_else(|| self.first_on_show());
+        Stand {
+            viewport_offset: self.viewport_offset,
+            marker: self.selected_offset,
+            pinned: self.selected_offset_pinned,
+            held: held.map(|row| (row, y(row).unwrap_or(0.0))),
+            at_top,
+        }
+    }
+
+    /// Stand where `stand` says, `now` being where its rows are by this time; at
+    /// the top what is new shows. False, and nothing done, where the cursor's row
+    /// is gone.
+    pub fn stand_again(
+        &mut self,
+        stand: &Stand,
+        now: impl Fn(usize) -> Option<usize>,
+        total_items: usize,
+    ) -> bool {
+        let now = |row: usize| if row == 0 { Some(0) } else { now(row) };
+        let Some(cursor) = now(stand.marker.unwrap_or(stand.viewport_offset)) else {
+            return false;
+        };
+        let is_list = self.list.is_some();
+        self.viewport_offset = if is_list {
+            cursor
+        } else {
+            now(stand.viewport_offset).unwrap_or(cursor)
+        };
+        self.selected_offset = stand.marker.filter(|_| !is_list).map(|_| cursor);
+        self.selected_offset_pinned = stand.pinned && self.selected_offset.is_some();
+        let held = stand.held.and_then(|(row, y)| Some((now(row)?, y)));
+        self.reveal(match held {
+            Some((item, y)) => ListReveal::Hold { item, y },
+            None => ListReveal::Jump(cursor),
+        });
+        if stand.at_top {
+            self.show_first_again(total_items);
+        }
+        true
+    }
+
+    /// Slots that showed the first row of all show it again, where their centre
+    /// went on with its row as others came in on top: those would never be seen.
+    /// The marker stays on the cursor's row.
+    pub fn show_first_again(&mut self, total_items: usize) {
+        if self.list.is_some() || self.shows_item(0, total_items) {
+            return;
+        }
+        let cursor = self.cursor();
+        let ticked = &self.selected_indices;
+        let lone_tick = (ticked.len() == 1).then(|| ticked.contains(&cursor));
+        if self.selected_offset.is_none() {
+            if lone_tick == Some(true) {
+                // With a marker on it the tick would read as that marker's.
+                return;
+            }
+            self.selected_offset = Some(cursor);
+            self.selected_offset_pinned = true;
+        }
+        self.viewport_offset = self.slot_count / 2;
+        // Out of sight, it is gone back to by the next step, as a list does. A
+        // lone tick elsewhere would go with such a step.
+        if !self.shows_item(cursor, total_items) && lone_tick != Some(false) {
+            self.selected_offset_pinned = false;
+        }
     }
 
     /// The rows of `parent` landed: show some of them.

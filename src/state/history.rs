@@ -31,7 +31,7 @@ use tracing::debug;
 use crate::{
     state::{Listens, ListensAim, RevisedRows, StaleDropGen},
     views::{row_menu::PlaysOf, song_cover_key},
-    widgets::count_with_commas,
+    widgets::{SlotListView, count_with_commas, slot_list_view::Stand},
 };
 
 /// Songs asked for first, so the newest days show soon.
@@ -78,11 +78,19 @@ pub struct Moved {
 
 /// A row by what it is, to find it again among other rows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum RowId {
+pub enum RowId {
     Day(Day),
     /// By its oldest play.
     Run(PlayId),
     Play(PlayId),
+}
+
+/// Where the view stood before a search, by what its rows are: while it lasts
+/// they are others, and new ones can come in.
+#[derive(Debug, Clone)]
+pub struct Place {
+    stand: Stand,
+    rows: HashMap<usize, RowId>,
 }
 
 /// What a run's row says.
@@ -130,8 +138,17 @@ pub struct HistoryState {
     /// The days folded in the search made now. A search starts unfolded, or it
     /// would hide what it found.
     folded_in_search: HashSet<Day>,
+    /// Where the view stood before the search made now, and the same for a
+    /// search under Show Plays.
+    before_search: Option<Place>,
+    before_search_of_one: Option<Place>,
+    /// The hit the search put the cursor on: one that is still there was not
+    /// moved.
+    first_hit: Option<RowId>,
     /// The one song whose plays are shown (Show Plays).
     one_song: Option<PlaysOf>,
+    /// The search Show Plays was picked under, which comes back after it.
+    pub search_left: Option<String>,
     /// The rows are those of a search, or one song's.
     narrowed: bool,
     /// Plays of one album in a row are one row (the columns menu's Albums
@@ -224,6 +241,7 @@ impl HistoryState {
         next.listens_token = self.listens_token;
         next.shows_runs = self.shows_runs;
         next.one_song = self.one_song.take();
+        next.search_left = self.search_left.take();
         let mut left = std::mem::replace(self, next);
         left.stop_reading();
         // From a heading, its first play; the top is where a log starts anyway.
@@ -671,6 +689,59 @@ impl HistoryState {
         })
     }
 
+    /// What the row at `place` is.
+    pub fn id_at(&self, place: usize) -> Option<RowId> {
+        self.row_id(self.rows.get(place)?)
+    }
+
+    /// The row of `id` now, or the one that stands for it.
+    pub fn row_now(&self, id: &RowId) -> Option<usize> {
+        (self.rows.iter())
+            .position(|row| self.row_id(row).as_ref() == Some(id))
+            .or_else(|| self.row_near(id))
+    }
+
+    /// Where `slots` stands in the rows.
+    pub fn place(&self, slots: &SlotListView) -> Place {
+        let stand = slots.stand(self.rows.len());
+        let rows = (stand.rows())
+            .filter_map(|row| Some((row, self.id_at(row)?)))
+            .collect();
+        Place { stand, rows }
+    }
+
+    /// Have `slots` stand at `place` again. False where that is gone.
+    pub fn stand_at(&self, place: &Place, slots: &mut SlotListView) -> bool {
+        let now = |row: usize| self.row_now(place.rows.get(&row)?);
+        slots.stand_again(&place.stand, now, self.rows.len())
+    }
+
+    /// Where the view stood before the search made now.
+    pub fn before_search(&mut self) -> &mut Option<Place> {
+        if self.one_song.is_some() {
+            &mut self.before_search_of_one
+        } else {
+            &mut self.before_search
+        }
+    }
+
+    /// The first play of the rows a search or Show Plays left.
+    pub fn first_hit(&self) -> Option<usize> {
+        let is_play = |row: &HistoryRow| row.play().is_some();
+        (self.rows.iter().position(is_play)).filter(|_| self.narrowed)
+    }
+
+    /// The cursor was put on `row` as the hit to start from; `None`: the user
+    /// chose where it is.
+    pub fn starts_from(&mut self, row: Option<usize>) {
+        self.first_hit = row.and_then(|row| self.id_at(row));
+    }
+
+    /// Whether `id` is the hit the search put the cursor on.
+    pub fn is_first_hit(&self, id: &RowId) -> bool {
+        self.first_hit.as_ref() == Some(id)
+    }
+
     /// The plays `row` stands for, as places in the log, the newest first.
     fn plays_of_row<'a>(&'a self, row: &'a HistoryRow) -> &'a [usize] {
         match row {
@@ -814,6 +885,9 @@ impl HistoryState {
 
     /// Show the plays of one song alone, all unfolded, or everything again.
     pub fn show_plays_of(&mut self, song: Option<PlaysOf>) {
+        if song.is_none() {
+            self.search_left = None;
+        }
         self.one_song = song;
         self.search_changed();
     }
