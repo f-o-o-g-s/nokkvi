@@ -1828,6 +1828,34 @@ fn a_run_says_what_it_holds() {
     assert_eq!(said.count, "3 songs in a row");
 }
 
+/// A run is an album's, so it names the album's artist, and links only one whose
+/// id is known: the first song's, where they are the same.
+#[test]
+fn a_run_names_the_albums_artist() {
+    let mut app = app_with(&[("s0", 9), ("s1", 9), ("s2", 9)]);
+    app.history.shows_runs = true;
+    for (album_artist, named, linked) in [
+        (None, "Band", true),
+        (Some(""), "Band", true),
+        (Some("Band"), "Band", true),
+        (Some("Various Artists"), "Various Artists", false),
+    ] {
+        for id in ["s0", "s1", "s2"] {
+            app.history.update_song(id, |song| {
+                song.album_id = Some("a1".to_owned());
+                song.artist_id = Some("band".to_owned());
+                song.album_artist = album_artist.map(str::to_owned);
+            });
+        }
+        app.history.rebuild("");
+        let said = app.history.run_said(&app.history.rows[1]).expect("a run");
+        assert_eq!((said.artist, said.artist_id.is_some()), (named, linked));
+        aim(&mut app, 1);
+        app.history.settle_panel(Some(1), Day::today());
+        assert_eq!(panel(&app).subtitle, named);
+    }
+}
+
 /// Any order of moves, folds, runs, ticks and searches leaves headings that
 /// stand for plays there are, a cursor on a row, and ticks on plays alone.
 #[test]

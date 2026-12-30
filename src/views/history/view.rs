@@ -476,11 +476,10 @@ impl HistoryPage {
                     .clone()
                     .map(HistoryMessage::NavigateAndExpandAlbum),
                 title_size: m.title_size_lg,
-                subtitle: song.artist.clone(),
-                subtitle_on_press: song
+                subtitle: said.artist.to_owned(),
+                subtitle_on_press: said
                     .artist_id
-                    .clone()
-                    .map(HistoryMessage::NavigateAndExpandArtist),
+                    .map(|id| HistoryMessage::NavigateAndExpandArtist(id.to_owned())),
                 subtitle_size: m.subtitle_size,
                 is_bold: ctx.is_center,
             },

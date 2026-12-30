@@ -88,8 +88,11 @@ enum RowId {
 /// What a run's row says.
 #[derive(Debug, Clone)]
 pub struct RunSaid<'a> {
-    /// The first one played, for the album's name, artist and cover.
+    /// The first one played, for the album's name and cover.
     pub song: &'a Song,
+    /// Whose album it is, and their id where it is known.
+    pub artist: &'a str,
+    pub artist_id: Option<&'a str>,
     /// When the first and the last one were played.
     pub from: i64,
     pub until: i64,
@@ -603,8 +606,18 @@ impl HistoryState {
         } else {
             Noun::PLAY
         };
+        // The library names the album's artist without an id; the song's own is
+        // theirs where the two are one.
+        let (artist, artist_id) = match song.album_artist.as_deref() {
+            Some(of_the_album) if !of_the_album.is_empty() && of_the_album != song.artist => {
+                (of_the_album, None)
+            }
+            _ => (song.artist.as_str(), song.artist_id.as_deref()),
+        };
         Some(RunSaid {
             song,
+            artist,
+            artist_id,
             from: first.at,
             until: last.at,
             count: format!("{} in a row", noun.count(plays.len())),
@@ -822,7 +835,7 @@ impl HistoryState {
         let (from, until) = (clock_text(said.from), clock_text(said.until));
         Some(PanelText {
             title: said.song.album.clone(),
-            subtitle: said.song.artist.clone(),
+            subtitle: said.artist.to_owned(),
             facts: vec![
                 format!("{}{}", year.unwrap_or_default(), said.count),
                 format!("{day}, {from} to {until}"),
@@ -983,5 +996,6 @@ fn lists_alike(a: &HistorySong, b: &HistorySong) -> bool {
         && a.song.title == b.song.title
         && a.song.artist == b.song.artist
         && a.song.album == b.song.album
+        && a.song.album_artist == b.song.album_artist
         && a.song.album_id == b.song.album_id
 }

@@ -228,8 +228,8 @@ fn run_row<'a>(
     let song = SongUIViewData::from(said.song.clone());
     let artist = (lines.ticks.artist).then(|| {
         NameLink::to(
-            song.artist.clone(),
-            (song.artist_id.clone()).map(HistoryMessage::NavigateAndExpandArtist),
+            said.artist.to_owned(),
+            (said.artist_id.map(str::to_owned)).map(HistoryMessage::NavigateAndExpandArtist),
         )
     });
     let album = NameLink::to(
