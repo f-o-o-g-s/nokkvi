@@ -212,7 +212,10 @@ impl HistoryState {
         next.one_song = self.one_song.take();
         let mut left = std::mem::replace(self, next);
         left.stop_reading();
-        left.left_on = left.rows.get(row).and_then(HistoryRow::play);
+        // From a heading, its first play; the top is where a log starts anyway.
+        left.left_on = (row > 0)
+            .then(|| left.rows.iter().skip(row).find_map(HistoryRow::play))
+            .flatten();
         self.aside = Some(Box::new(left));
     }
 

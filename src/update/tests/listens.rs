@@ -618,3 +618,18 @@ fn a_row_menu_closes_with_its_log() {
     let _ = app.take_listens_token(None);
     assert!(app.open_menu.is_none());
 }
+
+/// A list scrolled away from its cursor comes back to what was on screen.
+#[test]
+fn a_scrolled_list_comes_back_to_what_was_in_sight() {
+    let mut app = showing();
+    (app.settings.library_lists).set(LibraryList::History, true);
+    app.resync_slot_counts();
+    let _ = app.update(slot(SlotListPageMessage::ScrollListTo(0.5)));
+    let was = first_row(&app).expect("a row");
+    assert!(was > 20, "precondition: scrolled, to {was}");
+    let _ = app.update(pick(HistorySource::Server));
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    let now = first_row(&app).expect("a row");
+    assert!(now.abs_diff(was) <= 1, "from {was} to {now}");
+}

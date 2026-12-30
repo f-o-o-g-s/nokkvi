@@ -107,7 +107,7 @@ impl Nokkvi {
         ) {
             self.open_menu = None;
         }
-        let row = self.history_page.common.slot_list.cursor();
+        let row = self.history_row_in_sight();
         self.history.show_source(source, row);
         let mut rows = self.history_search_changed();
         if let Some(row) = self.history.row_left_on() {
@@ -126,6 +126,17 @@ impl Nokkvi {
             }
         };
         Task::batch([keep, rows, load])
+    }
+
+    /// The row to come back to: the cursor's, or the middle one on screen where
+    /// a list was scrolled away from it.
+    fn history_row_in_sight(&self) -> usize {
+        let slots = &self.history_page.common.slot_list;
+        let cursor = slots.cursor();
+        match slots.list().map(|list| list.viewport().visible_items()) {
+            Some(shown) if !shown.contains(&cursor) => shown.start + shown.len() / 2,
+            _ => cursor,
+        }
     }
 
     /// Read the newest listens: the first time, and at every Refresh.
