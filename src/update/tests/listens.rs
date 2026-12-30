@@ -308,7 +308,7 @@ fn the_calendar_reaches_past_the_listens_held() {
     assert_eq!(on_the_2nd(&app), None, "not known here");
     let mut plays = MonthPlays::default();
     plays.add(2, 7);
-    let counted = |result| Message::HistoryLoader(HistoryLoaderMessage::Month { month, result });
+    let counted = |result| month_answer(Some(1), month, result);
     let _ = app.update(counted(Ok(plays)));
     assert_eq!(on_the_2nd(&app), Some(7));
     let _ = app.update(Message::DayPicker(DayPickerMessage::Counted(month, None)));
@@ -322,17 +322,34 @@ fn the_calendar_reaches_past_the_listens_held() {
     assert_eq!(on_the_2nd(&app), Some(0));
 }
 
-/// Stepped through ten years, the calendar has ListenBrainz count the month it
-/// ends on and none of those it passed.
-#[test]
-fn only_the_month_the_calendar_rests_on_is_counted() {
+fn month_answer(
+    token: Option<u64>,
+    month: Month,
+    result: Result<MonthPlays, ListensError>,
+) -> Message {
+    Message::HistoryLoader(HistoryLoaderMessage::Month {
+        token,
+        month,
+        result,
+    })
+}
+
+/// [`showing`] with a backend, whose ListenBrainz token nobody set: a count it
+/// is asked for fails at once.
+fn showing_with_a_backend() -> Session {
     let mut session = Session::start();
     let shell = session.app.app_service.take();
     session.app = showing();
     session.app.app_service = shell;
+    session
+}
+
+/// The calendar over the twelve years up to the 28th, opened by hand: its first
+/// ask is not out yet.
+fn open_calendar(app: &mut Nokkvi) {
     let last = history_day(28);
     let first = Day::new(last.year - 12, 1, 1);
-    session.app.open_menu = Some(OpenMenu::Days {
+    app.open_menu = Some(OpenMenu::Days {
         view: View::History,
         trigger_bounds: iced::Rectangle::default(),
         days: Box::new(DayMenu {
@@ -341,49 +358,155 @@ fn only_the_month_the_calendar_rests_on_is_counted() {
             on_ask: |month| Message::History(HistoryMessage::CountMonth(month)),
         }),
     });
-    // What the calendar's steps lead to; pages of the list are another matter.
-    let send = |session: &mut Session, message| -> Vec<String> {
-        let sent = session.send(message).into_iter();
-        sent.filter_map(|message| match message {
-            Message::History(HistoryMessage::CountMonth(month)) => {
-                Some(format!("count {}", month.year))
-            }
-            Message::HistoryLoader(HistoryLoaderMessage::Rested(month)) => {
-                Some(format!("rested {}", month.year))
-            }
-            Message::HistoryLoader(HistoryLoaderMessage::Month { month, .. }) => {
-                Some(format!("asked ListenBrainz for {}", month.year))
-            }
-            _ => None,
-        })
-        .collect()
-    };
+}
+
+/// What `message` leads to for the calendar; pages of the list are another
+/// matter.
+fn calendar_work(session: &mut Session, message: Message) -> Vec<(&'static str, Month)> {
+    let sent = session.send(message).into_iter();
+    sent.filter_map(|message| match message {
+        Message::History(HistoryMessage::CountMonth(month)) => Some(("count", month)),
+        Message::HistoryLoader(HistoryLoaderMessage::Rested(month)) => Some(("rested", month)),
+        Message::HistoryLoader(HistoryLoaderMessage::Month { month, .. }) => {
+            Some(("asked ListenBrainz", month))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+fn count(month: Month) -> Message {
+    Message::History(HistoryMessage::CountMonth(month))
+}
+
+fn rested(month: Month) -> Message {
+    Message::HistoryLoader(HistoryLoaderMessage::Rested(month))
+}
+
+/// Stepped through ten years, the calendar has ListenBrainz count the month it
+/// ends on and none of those it passed.
+#[test]
+fn only_the_month_the_calendar_rests_on_is_counted() {
+    let mut session = showing_with_a_backend();
+    open_calendar(&mut session.app);
+    let year = |back: i32| Month::new(history_day(28).year - back, history_day(28).month);
     let back = || {
         Message::History(HistoryMessage::DayPicker(DayPickerMessage::TurnYear {
             forward: false,
         }))
     };
-    let year = |back: i32| Month::new(last.year - back, last.month);
-    let count = |month| Message::History(HistoryMessage::CountMonth(month));
-    let rested = |month| Message::HistoryLoader(HistoryLoaderMessage::Rested(month));
-
-    let sent = send(&mut session, back());
-    assert_eq!(sent, [format!("count {}", year(1).year)]);
-    let sent = send(&mut session, count(year(1)));
-    assert_eq!(sent, [format!("rested {}", year(1).year)]);
+    assert_eq!(calendar_work(&mut session, back()), [("count", year(1))]);
+    let sent = calendar_work(&mut session, count(year(1)));
+    assert_eq!(sent, [("rested", year(1))]);
     for _ in 0..9 {
-        assert!(send(&mut session, back()).is_empty(), "one is waited for");
+        let sent = calendar_work(&mut session, back());
+        assert_eq!(sent, [], "one is waited for");
     }
-    let sent = send(&mut session, rested(year(1)));
-    assert_eq!(sent, [format!("count {}", year(10).year)]);
-    let sent = send(&mut session, count(year(10)));
-    assert_eq!(sent, [format!("rested {}", year(10).year)]);
-    let sent = send(&mut session, rested(year(10)));
-    assert_eq!(sent, [format!("asked ListenBrainz for {}", year(10).year)]);
+    let sent = calendar_work(&mut session, rested(year(1)));
+    assert_eq!(sent, [("count", year(10))]);
+    let sent = calendar_work(&mut session, count(year(10)));
+    assert_eq!(sent, [("rested", year(10))]);
 
     // Closed while it waited, nothing is asked for.
-    let _ = session.send(Message::SetOpenMenu(None));
-    assert!(send(&mut session, rested(year(10))).is_empty());
+    let open = session.app.open_menu.take();
+    assert_eq!(calendar_work(&mut session, rested(year(10))), []);
+    session.app.open_menu = open;
+    let sent = calendar_work(&mut session, rested(year(10)));
+    assert_eq!(sent, [("asked ListenBrainz", year(10))]);
+}
+
+/// A month counted once stays counted, and one being counted is not asked for a
+/// second time, however often the calendar is opened.
+#[test]
+fn a_month_is_counted_once_for_every_calendar() {
+    let mut session = showing_with_a_backend();
+    let month = Month::of(history_day(28));
+    // Opened, its first ask out.
+    let open = |session: &mut Session| {
+        open_calendar(&mut session.app);
+        if let Some(OpenMenu::Days { days, .. }) = &mut session.app.open_menu {
+            let _ = days.picker.ask();
+        }
+    };
+    let on_the_2nd = |session: &Session| match &session.app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => days.picker.plays().on(2),
+        other => panic!("no calendar: {other:?}"),
+    };
+    let answer = || {
+        let mut plays = MonthPlays::default();
+        plays.add(2, 7);
+        month_answer(Some(1), month, Ok(plays))
+    };
+    open(&mut session);
+    assert_eq!(
+        calendar_work(&mut session, rested(month)),
+        [("asked ListenBrainz", month)]
+    );
+    open(&mut session);
+    assert_eq!(calendar_work(&mut session, count(month)), []);
+    assert_eq!(calendar_work(&mut session, rested(month)), []);
+    // Closed, the answer is kept all the same.
+    session.app.open_menu = None;
+    let _ = session.send(answer());
+    open(&mut session);
+    assert_eq!(on_the_2nd(&session), None);
+    assert_eq!(calendar_work(&mut session, count(month)), []);
+    assert_eq!(on_the_2nd(&session), Some(7));
+
+    // A failed one is asked for again.
+    let other = Month::new(month.year - 1, month.month);
+    let failed = month_answer(Some(1), other, Err(ListensError::ServerDown(502)));
+    let _ = session.send(failed);
+    let sent = calendar_work(&mut session, count(other));
+    assert_eq!(sent, [("rested", other)]);
+
+    // Refresh has all of them counted anew.
+    let mut app = showing();
+    app.history.listens.months.ask(month);
+    (app.history.listens.months).take(month, Some(MonthPlays::default()));
+    let _ = app.update(Message::LoadHistory);
+    assert_eq!(app.history.listens.months.get(month), None);
+}
+
+/// A count that comes late is not shown for a search's days, nor for another
+/// user's.
+#[test]
+fn a_late_count_stays_out_of_a_search_and_of_another_users_calendar() {
+    let mut app = showing();
+    let month = Month::of(history_day(28));
+    let answer = |token| {
+        let mut plays = MonthPlays::default();
+        plays.add(2, 7);
+        month_answer(token, month, Ok(plays))
+    };
+    let on_the_2nd = |app: &Nokkvi| match &app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => days.picker.plays().on(2),
+        other => panic!("no calendar: {other:?}"),
+    };
+    open_calendar(&mut app);
+    let _ = app.update(answer(Some(2)));
+    assert_eq!(on_the_2nd(&app), None, "another token's");
+    assert_eq!(app.history.listens.months.get(month), None);
+
+    app.history.listens.months.ask(month);
+    app.open_menu = None;
+    let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged("28.5".into())));
+    open_calendar(&mut app);
+    let _ = app.update(count(month));
+    assert_eq!(on_the_2nd(&app), Some(0), "of the hits");
+    let _ = app.update(answer(Some(1)));
+    assert_eq!(on_the_2nd(&app), Some(0));
+    assert!(app.history.listens.months.get(month).is_some(), "kept");
+
+    // One for the log that went aside is kept there.
+    app.open_menu = None;
+    let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged(String::new())));
+    app.history.listens.months.forget(None);
+    app.history.listens.months.ask(month);
+    let _ = app.update(pick(HistorySource::Server));
+    let _ = app.update(answer(Some(1)));
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    assert!(app.history.listens.months.get(month).is_some());
 }
 
 /// Failing with nothing to show, the view says why; with plays on show it keeps

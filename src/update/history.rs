@@ -39,9 +39,7 @@ use crate::{
         list_target::{ListTarget, RowKeys},
     },
     views::{
-        CommonViewAction, HistoryAction, HistoryMessage,
-        history::{batch_item, listens_trouble},
-        row_menu::PlaysOf,
+        CommonViewAction, HistoryAction, HistoryMessage, history::batch_item, row_menu::PlaysOf,
     },
     widgets::{
         SlotListPageState,
@@ -177,18 +175,13 @@ impl Nokkvi {
         if let HistoryLoaderMessage::Rested(month) = message {
             return self.count_rested_month(month);
         }
-        // Its months are one log's.
-        if let HistoryLoaderMessage::Month { month, result } = message {
-            if !self.history.is_listens() {
-                return Task::none();
-            }
-            if let Err(e) = &result {
-                warn!(
-                    " [HISTORY] A month can't be counted: {}",
-                    listens_trouble(e)
-                );
-            }
-            return self.handle_day_picker(DayPickerMessage::Counted(month, result.ok()));
+        if let HistoryLoaderMessage::Month {
+            token,
+            month,
+            result,
+        } = message
+        {
+            return self.month_counted(token, month, result);
         }
         let (HistoryLoaderMessage::Kept { generation, .. }
         | HistoryLoaderMessage::Log { generation, .. }
@@ -800,7 +793,7 @@ impl Nokkvi {
                     return Task::none();
                 }
                 if self.asks_for_listens_of(month) {
-                    return self.rest_on_month(month);
+                    return self.count_listens_of(month);
                 }
                 let plays = Some(self.history.month_plays(month));
                 return self.handle_day_picker(DayPickerMessage::Counted(month, plays));

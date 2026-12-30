@@ -1907,6 +1907,9 @@ pub enum HistoryLoaderMessage {
     Rested(nokkvi_data::types::day_picker::Month),
     /// The listens of each day of a month, for the calendar.
     Month {
+        /// Whose listens: `HistoryState::listens_token` at the asking. Not the
+        /// generation, which a jump raises under the open calendar.
+        token: Option<u64>,
         month: nokkvi_data::types::day_picker::Month,
         result: Result<
             nokkvi_data::types::day_picker::MonthPlays,

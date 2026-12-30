@@ -14,7 +14,7 @@ use nokkvi_data::{
     backend::listens::{ListensRead, month_span},
     services::listenbrainz_history::ListensError,
     types::{
-        day_picker::{DayPickerMessage, Month},
+        day_picker::{DayPickerMessage, Month, MonthPlays},
         history::{Day, DaySpan, HistorySource},
     },
 };
@@ -156,6 +156,7 @@ impl Nokkvi {
             // (`read_more_listens`), and stays there.
             return Task::none();
         }
+        self.history.listens.months.forget(None);
         self.history.start_load();
         self.read_listens(ListensAim::Newest)
     }
@@ -276,8 +277,21 @@ impl Nokkvi {
                 .is_some_and(|(from, to)| !history.listens.has_all_of(from..to, &history.plays))
     }
 
+    /// Have the calendar told of `month`: as counted before, once the count on
+    /// its way is in, or by asking ListenBrainz.
+    pub(super) fn count_listens_of(&mut self, month: Month) -> Task<Message> {
+        let months = &self.history.listens.months;
+        if let Some(plays) = months.get(month) {
+            return self.handle_day_picker(DayPickerMessage::Counted(month, Some(plays)));
+        }
+        if months.is_on_its_way(month) {
+            return Task::none();
+        }
+        self.rest_on_month(month)
+    }
+
     /// Come back to `month` once the calendar has stood on it for a moment.
-    pub(super) fn rest_on_month(&self, month: Month) -> Task<Message> {
+    fn rest_on_month(&self, month: Month) -> Task<Message> {
         self.shell_task(
             |_| tokio::time::sleep(MONTH_REST),
             move |()| Message::HistoryLoader(HistoryLoaderMessage::Rested(month)),
@@ -298,10 +312,50 @@ impl Nokkvi {
             let plays = Some(self.history.month_plays(month));
             return self.handle_day_picker(DayPickerMessage::Counted(month, plays));
         }
+        let months = &mut self.history.listens.months;
+        if months.is_on_its_way(month) {
+            return Task::none();
+        }
+        months.ask(month);
+        debug!(" [HISTORY] Asking ListenBrainz for a month's listens");
+        let token = self.history.listens_token;
         self.shell_task(
             move |shell| async move { shell.count_listens(month).await },
-            move |result| Message::HistoryLoader(HistoryLoaderMessage::Month { month, result }),
+            move |result| {
+                Message::HistoryLoader(HistoryLoaderMessage::Month {
+                    token,
+                    month,
+                    result,
+                })
+            },
         )
+    }
+
+    /// Keep the count of `month`, and give it to the calendar that waits for it.
+    /// One opened under a search has the days found, and asked for nothing.
+    pub(super) fn month_counted(
+        &mut self,
+        token: Option<u64>,
+        month: Month,
+        result: Result<MonthPlays, ListensError>,
+    ) -> Task<Message> {
+        if token != self.history.listens_token {
+            return Task::none();
+        }
+        if let Err(e) = &result {
+            warn!(
+                " [HISTORY] A month can't be counted: {}",
+                listens_trouble(e)
+            );
+        }
+        let plays = result.ok();
+        if let Some(held) = self.history.listens_held() {
+            held.months.take(month, plays);
+        }
+        if !self.history.is_listens() || self.history.is_narrowed() {
+            return Task::none();
+        }
+        self.handle_day_picker(DayPickerMessage::Counted(month, plays))
     }
 
     /// Read the listens of `day` and those before it, unless they are held.

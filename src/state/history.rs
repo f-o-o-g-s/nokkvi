@@ -258,6 +258,16 @@ impl HistoryState {
         }
     }
 
+    /// What is held of ListenBrainz's plays, on show or aside; `None` before
+    /// they were shown.
+    pub fn listens_held(&mut self) -> Option<&mut Listens> {
+        if self.is_listens() {
+            Some(&mut self.listens)
+        } else {
+            self.aside.as_mut().map(|aside| &mut aside.listens)
+        }
+    }
+
     /// Whether the log on show is all there is of it.
     pub fn has_whole_log(&self) -> bool {
         !self.is_listens() || self.listens.is_whole()

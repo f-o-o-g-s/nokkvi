@@ -5,12 +5,19 @@
 //! asks for no walk through it. So the view has the newest listens, or those
 //! from a day that was jumped to, and reads on where the rows run out.
 
-use std::{ops::Range, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    time::Instant,
+};
 
 use nokkvi_data::{
     backend::listens::ListensAsk,
     services::listenbrainz_history::{ListenMatcher, ListensError, ListensPage, splice_newest},
-    types::history::{Day, DaySpan, Play},
+    types::{
+        day_picker::{Month, MonthPlays},
+        history::{Day, DaySpan, Play, day_of},
+    },
 };
 
 /// How near its end the rows on show come before more are read.
@@ -29,6 +36,44 @@ pub enum ListensAim {
     Newer,
 }
 
+/// The months ListenBrainz counted for the calendar, which outlive it: a month
+/// is up to three requests of a thousand listens each.
+#[derive(Debug, Default)]
+pub struct MonthCounts {
+    known: HashMap<Month, MonthPlays>,
+    /// Asked for, with the answer still to come.
+    on_their_way: HashSet<Month>,
+}
+
+impl MonthCounts {
+    pub fn get(&self, month: Month) -> Option<MonthPlays> {
+        self.known.get(&month).copied()
+    }
+
+    pub fn is_on_its_way(&self, month: Month) -> bool {
+        self.on_their_way.contains(&month)
+    }
+
+    pub fn ask(&mut self, month: Month) {
+        self.on_their_way.insert(month);
+    }
+
+    /// The answer for `month`; `None`: it failed. One asked for before a
+    /// [`Self::forget`] is not kept.
+    pub fn take(&mut self, month: Month, plays: Option<MonthPlays>) {
+        if let (true, Some(plays)) = (self.on_their_way.remove(&month), plays) {
+            self.known.insert(month, plays);
+        }
+    }
+
+    /// Have the months from `first` on counted anew, or every one.
+    pub fn forget(&mut self, first: Option<Month>) {
+        let stays = |month: &Month| first.is_some_and(|first| *month < first);
+        self.known.retain(|month, _| stays(month));
+        self.on_their_way.retain(stays);
+    }
+}
+
 /// The stretch held; its plays are `HistoryState::plays`.
 #[derive(Debug, Default)]
 pub struct Listens {
@@ -45,6 +90,7 @@ pub struct Listens {
     /// When a failed read may be tried again without being asked to; `None`
     /// where another try would answer the same.
     again_at: Option<Instant>,
+    pub months: MonthCounts,
     /// Finds the library songs. Its ids are one server's.
     pub matcher: ListenMatcher,
 }
@@ -112,7 +158,13 @@ impl Listens {
 
     /// Put the `page` read for `aim` to the plays `held`.
     pub fn join(&mut self, aim: ListensAim, held: &mut Vec<Play>, page: ListensPage) {
+        let newest = |whole: Option<(i64, i64)>| whole.map(|(_, newest)| newest);
+        let was = newest(self.whole);
         self.whole = page.whole.or(self.whole);
+        if let Some(was) = was.filter(|was| newest(self.whole) != Some(*was)) {
+            // The new listens are in the month of the newest one before, or later.
+            self.months.forget(day_of(was).map(Month::of));
+        }
         self.trouble = None;
         let end = page.reached_end;
         match aim {
@@ -171,7 +223,7 @@ impl Listens {
 mod tests {
     use std::time::Duration;
 
-    use nokkvi_data::types::history::{ListenText, PlayId, PlayTrack, day_of};
+    use nokkvi_data::types::history::{ListenText, PlayId, PlayTrack};
 
     use super::*;
     use crate::test_helpers::history_time;
@@ -249,6 +301,41 @@ mod tests {
         assert!(stretch.is_whole());
         assert_eq!(days_of(&held), [28, 22, 21, 20, 19, 1].map(day));
         assert_eq!(stretch.wants(&(0..9), 9, now), None);
+    }
+
+    /// New listens on top have their month counted anew; what was counted of
+    /// the months before stays.
+    #[test]
+    fn a_new_listen_has_its_month_counted_anew() {
+        let (mut held, mut stretch) = (Vec::new(), Listens::default());
+        stretch.join(ListensAim::Newest, &mut held, page(&[28], false));
+        let this = Month::of(day(28));
+        let before = Month::of(day(-28));
+        assert!(before < this);
+        let count = |stretch: &mut Listens, month| {
+            stretch.months.ask(month);
+            assert!(stretch.months.is_on_its_way(month));
+            stretch.months.take(month, Some(MonthPlays::default()));
+            assert!(!stretch.months.is_on_its_way(month));
+        };
+        for month in [this, before] {
+            count(&mut stretch, month);
+        }
+        let counted =
+            |stretch: &Listens| [this, before].map(|month| stretch.months.get(month).is_some());
+        stretch.join(ListensAim::Newest, &mut held, page(&[28], false));
+        assert_eq!(counted(&stretch), [true, true], "nothing new");
+        let mut news = page(&[28], false);
+        news.whole = Some((history_time(1), history_time(28) + 60));
+        // Asked for before the news, and answered after it.
+        stretch.months.ask(this);
+        stretch.join(ListensAim::Newest, &mut held, news);
+        assert_eq!(counted(&stretch), [false, true]);
+        stretch.months.take(this, Some(MonthPlays::default()));
+        assert_eq!(counted(&stretch), [false, true], "it may lack the new one");
+        count(&mut stretch, this);
+        stretch.months.forget(None);
+        assert_eq!(counted(&stretch), [false, false]);
     }
 
     /// The newest day there is, jumped to, is the top.
