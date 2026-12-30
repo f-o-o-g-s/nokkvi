@@ -32,7 +32,8 @@ use crate::{
     widgets::{
         self,
         context_menu::{
-            LibraryContextEntry, RowMenus, day_entries, song_entries_with_folder, wrap_library_row,
+            LibraryContextEntry, RowMenus, day_entries, listen_entries, song_entries_with_folder,
+            wrap_library_row,
         },
         list_layout::ListViewport,
         slot_list::{
@@ -108,12 +109,12 @@ impl HistoryPage {
             move |row: &HistoryRow, lines, ctx| match row {
                 HistoryRow::Day {
                     day, plays, folded, ..
-                } => day_line(*day, *plays, *folded, from.today, ctx),
+                } => day_line(*day, *plays, *folded, from, ctx),
                 HistoryRow::Run { open, .. } => run_row(row, *open, from, lines, ctx),
                 HistoryRow::Play(play) => play_row(*play, RowForm::Closed, from, lines, ctx),
                 HistoryRow::InRun(play) => play_row(*play, RowForm::Child, from, lines, ctx),
             },
-            move |row, button, ctx| row_with_menu(row, button, ctx.item_index, from.menus),
+            move |row, button, ctx| row_with_menu(row, button, ctx.item_index, from),
             HistoryRow::takes_tick,
         )
     }
@@ -124,9 +125,10 @@ pub(super) fn row_with_menu<'a>(
     row: &HistoryRow,
     button: Element<'a, HistoryMessage>,
     index: usize,
-    menus: RowMenus<'a>,
+    from: DrawnFrom<'a>,
 ) -> Element<'a, HistoryMessage> {
     let entries = match row {
+        _ if from.history.words_at(index).is_some() => listen_entries(),
         HistoryRow::Day { .. } | HistoryRow::Run { .. } => day_entries(),
         HistoryRow::Play(_) | HistoryRow::InRun(_) => song_entries_with_folder(),
     };
@@ -135,7 +137,7 @@ pub(super) fn row_with_menu<'a>(
         index,
         button,
         entries,
-        menus,
+        from.menus,
         HistoryMessage::ContextMenuAction,
         HistoryMessage::SetOpenMenu,
     )
@@ -253,7 +255,7 @@ pub(super) fn day_line<'a>(
     day: Day,
     plays: usize,
     folded: bool,
-    today: Day,
+    from: DrawnFrom<'_>,
     ctx: &SlotListRowContext,
 ) -> Element<'a, HistoryMessage> {
     let style = ctx.slot_style(false, false, 0);
@@ -261,11 +263,14 @@ pub(super) fn day_line<'a>(
     let letters = ctx.metrics.title_size;
     let fold = chevron(!folded, SLOT_LIST_SLOT_PADDING, dim, ctx);
 
-    let (title, date) = day_label(day, today);
-    let mut note = widgets::count_with_commas(plays, Noun::PLAY);
-    if !date.is_empty() {
-        note = format!("{date} · {note}");
-    }
+    let (title, date) = day_label(day, from.today);
+    // Where a page of listens ends in the day, its plays are not all here yet.
+    let count =
+        (from.history.has_whole_day(day)).then(|| widgets::count_with_commas(plays, Noun::PLAY));
+    let note = (Some(date).filter(|date| !date.is_empty()).into_iter())
+        .chain(count)
+        .collect::<Vec<_>>()
+        .join(" · ");
     let title = slot_list_text(title, letters, style.text_color)
         .font(theme::weighted_ui_font(iced::font::Weight::Bold));
     let line = Row::<Element<'a, HistoryMessage>>::new()

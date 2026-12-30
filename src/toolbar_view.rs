@@ -102,9 +102,17 @@ impl Nokkvi {
                 ..self.page_toolbar_data(room, View::History, history.shown.len(), history.known)
             },
             open_menu: self.open_menu.as_ref(),
-            days: days
-                .next()
-                .map(|last| (days.next_back().unwrap_or(last), last)),
+            // ListenBrainz has more days than are held; a search only finds
+            // among those.
+            days: (history.listens.whole_days())
+                .filter(|_| history.is_listens() && !history.is_narrowed())
+                .or_else(|| {
+                    let last = days.next()?;
+                    Some((days.next_back().unwrap_or(last), last))
+                }),
+            source: history.listens_token.map(|_| history.source()),
+            // Before the first page there is nothing "loaded" to speak of.
+            whole: history.has_whole_log() || history.known == 0,
             day_shown: self.history_day_shown(),
         }
     }

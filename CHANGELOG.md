@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - History (key 9) lists every play your Navidrome (0.64 or newer) logged, live. Search it or jump to a day in a calendar.
 - Show Plays, in a song's right-click menu, opens History with that song's plays alone. Beside its list you see when you first played it.
 - In History's columns menu, Albums Played in a Row shows an album you played through as one row that opens.
+- With a ListenBrainz token set, History's columns menu can show your plays from there instead, back to your very first.
 
 ### Changed
 

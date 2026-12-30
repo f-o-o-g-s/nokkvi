@@ -113,6 +113,7 @@ impl HistoryPage {
             HistoryMessage::ShowRuns(_)
             // Run at the root before the page sees them.
             | HistoryMessage::SetOpenMenu(_)
+            | HistoryMessage::PickSource(_)
             | HistoryMessage::List(_)
             | HistoryMessage::ShowAllPlays
             | HistoryMessage::DayPicker(_)
@@ -194,13 +195,18 @@ impl HistoryPage {
         entry: LibraryContextEntry,
         history: &HistoryState,
     ) -> HistoryAction {
+        if matches!(entry, LibraryContextEntry::CopyTrackInfo) {
+            return (history.words_at(clicked)).map_or(HistoryAction::None, |text| {
+                HistoryAction::CopyText(format!("{} — {}", text.artist, text.title))
+            });
+        }
         let targets = self.common.menu_targets(clicked, entry);
         let row = match history.rows.get(clicked) {
             Some(HistoryRow::Day { .. } | HistoryRow::Run { .. }) => MenuRow::Section,
             Some(HistoryRow::Play(play) | HistoryRow::InRun(play)) => {
                 match history.song_of(*play) {
                     Some(song) => MenuRow::Song(SongRow::Played(&song.song)),
-                    None => return HistoryAction::None,
+                    None => return nothing_to_take(history, vec![clicked]),
                 }
             }
             None => return HistoryAction::None,

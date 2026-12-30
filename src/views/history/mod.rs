@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use iced::widget::image;
 use nokkvi_data::types::{
     day_picker::{DayPickerMessage, Month},
-    history::Day,
+    history::{Day, HistorySource},
     list_columns::{HistoryListColumn, LibraryListColumn as _},
     name_set::NameSet,
 };
@@ -32,6 +32,7 @@ mod view;
 pub(crate) use update::batch_item;
 #[cfg(test)]
 pub(crate) use view::calendar;
+pub(crate) use view::listens_trouble;
 #[cfg(test)]
 pub(crate) use view::plays_of_bar;
 
@@ -69,6 +70,10 @@ pub struct HistoryToolbarData<'a> {
     pub days: Option<(Day, Day)>,
     /// The day the rows on screen are of.
     pub day_shown: Option<Day>,
+    /// Whose log is on show; `None` where there is only the server's.
+    pub source: Option<HistorySource>,
+    /// All of that log is held.
+    pub whole: bool,
 }
 
 pub struct HistoryViewData<'a> {
@@ -105,6 +110,8 @@ pub enum HistoryMessage {
     /// Albums Played in a Row: one row for them, or a row each.
     ShowRuns(bool),
     ToggleColumnVisible(HistoryColumn),
+    /// Whose log to show: run at the root.
+    PickSource(HistorySource),
     /// The layout button, or a pick in the list's menu: run at the root
     /// (`Nokkvi::handle_list_menu`).
     List(ListMenuMessage<HistoryListColumn>),
@@ -134,6 +141,7 @@ pub enum HistoryAction {
     PlayRun(usize, bool),
     /// The rows acted on have no file left to play; the words that say so.
     FilesGone(String),
+    CopyText(String),
     Row(crate::views::RowAction),
     Common(crate::views::CommonViewAction),
     ToggleStar(String, bool),

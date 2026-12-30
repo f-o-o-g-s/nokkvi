@@ -104,6 +104,8 @@ pub enum LibraryContextEntry {
     /// only where the server keeps a play log ([`offered`]).
     ShowPlays,
     GetInfo,
+    /// Copy the row's artist and title: a listen the library has no song for.
+    CopyTrackInfo,
     ShowInFolder,
     /// Open Find Similar panel for this song/album/artist
     FindSimilar,
@@ -143,6 +145,7 @@ impl LibraryContextEntry {
             Self::Separator
             | Self::ShowPlays
             | Self::GetInfo
+            | Self::CopyTrackInfo
             | Self::ShowInFolder
             | Self::FindSimilar
             | Self::TopSongs
@@ -213,6 +216,11 @@ pub(crate) fn with_quick_add<T>(
 /// stands for its albums).
 pub(crate) fn batch_entries() -> Vec<LibraryContextEntry> {
     library_groups(&[PLAYS, ADDS])
+}
+
+/// The menu of a listen the library has no song for.
+pub(crate) fn listen_entries() -> Vec<LibraryContextEntry> {
+    vec![LibraryContextEntry::CopyTrackInfo]
 }
 
 /// The menu of a day's heading in the History view.
@@ -430,6 +438,11 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             Some("assets/icons/info.svg"),
             "Get Info",
             on_action(LibraryContextEntry::GetInfo),
+        ),
+        LibraryContextEntry::CopyTrackInfo => menu_button(
+            Some("assets/icons/copy.svg"),
+            "Copy Track Info",
+            on_action(LibraryContextEntry::CopyTrackInfo),
         ),
         LibraryContextEntry::ShowInFolder => menu_button(
             Some("assets/icons/folder-open.svg"),

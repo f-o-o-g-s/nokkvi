@@ -17,7 +17,8 @@ use nokkvi_data::{
     types::{
         day_picker::{Month, MonthPlays},
         history::{
-            Day, EARLIEST_PLAY, HistorySong, Play, PlayId, PlayTrack, clock_text, day_label, day_of,
+            Day, EARLIEST_PLAY, HistorySong, HistorySource, ListenText, Play, PlayId, PlayTrack,
+            clock_text, day_label, day_of,
         },
         history_facts::{date_text, moment_text, play_facts},
         history_rows::{HistoryFilter, HistoryRow, build_rows},
@@ -28,7 +29,7 @@ use nokkvi_data::{
 use tracing::debug;
 
 use crate::{
-    state::{RevisedRows, StaleDropGen},
+    state::{Listens, ListensAim, RevisedRows, StaleDropGen},
     views::{row_menu::PlaysOf, song_cover_key},
     widgets::count_with_commas,
 };
@@ -98,7 +99,18 @@ pub struct RunSaid<'a> {
 
 #[derive(Debug, Default)]
 pub struct HistoryState {
-    /// The whole log, newest first.
+    /// Whose log this is. The other one waits in `aside`.
+    source: HistorySource,
+    /// The log of the source not on show, as it was left.
+    aside: Option<Box<HistoryState>>,
+    /// The play the cursor was on when this log went aside.
+    left_on: Option<usize>,
+    /// Which ListenBrainz token is set, as a hash: another one can be another
+    /// user's. Without one the view has no trace of ListenBrainz.
+    pub listens_token: Option<u64>,
+    /// Which listens are held, while `source` is ListenBrainz.
+    pub listens: Listens,
+    /// The whole log, newest first; of ListenBrainz's what is held.
     pub plays: Arc<Vec<Play>>,
     /// The songs it names, by id; one still missing has not been read yet, or
     /// the library lost it.
@@ -161,6 +173,118 @@ impl HistoryState {
             generation: self.generation.carried_forward(),
             ..Self::default()
         };
+    }
+
+    pub fn source(&self) -> HistorySource {
+        self.source
+    }
+
+    pub fn is_listens(&self) -> bool {
+        self.source == HistorySource::ListenBrainz
+    }
+
+    /// Put the log of `source` on show and the other aside. Answers still on
+    /// their way are dropped, so no row of one ends up among the other's. The
+    /// cursor is on `row`.
+    pub fn show_source(&mut self, source: HistorySource, row: usize) {
+        if self.source == source {
+            return;
+        }
+        let mut next = self.aside.take().map_or_else(
+            || {
+                let mut next = Self {
+                    source,
+                    ..Self::default()
+                };
+                if source == HistorySource::ListenBrainz {
+                    // Most listens are of songs the server's log has too.
+                    next.songs = self.songs.clone();
+                    next.checked = self.checked.clone();
+                }
+                next
+            },
+            |aside| *aside,
+        );
+        next.generation = self.generation;
+        next.generation.bump();
+        next.listens_token = self.listens_token;
+        next.shows_runs = self.shows_runs;
+        next.one_song = self.one_song.take();
+        let mut left = std::mem::replace(self, next);
+        left.stop_reading();
+        left.left_on = left.rows.get(row).and_then(HistoryRow::play);
+        self.aside = Some(Box::new(left));
+    }
+
+    /// The row of the play the cursor was on when this log last went aside.
+    pub fn row_left_on(&mut self) -> Option<usize> {
+        let play = self.left_on.take()?;
+        (self.rows.iter()).position(|row| row.play() == Some(play))
+    }
+
+    /// No answer to what was asked will be taken.
+    fn stop_reading(&mut self) {
+        if self.load == HistoryLoad::Loading {
+            self.load = HistoryLoad::Idle;
+        }
+        self.filling = false;
+        self.news_due |= std::mem::take(&mut self.news_running);
+        self.songs_due |= !self.checking.is_empty();
+        self.checking.clear();
+        self.listens.reading = None;
+    }
+
+    /// The server may have logged a play. ListenBrainz hears of it later, if at
+    /// all, and is asked when the view is entered.
+    pub fn server_may_have_news(&mut self) {
+        match (self.source, &mut self.aside) {
+            (HistorySource::Server, _) => self.news_due = true,
+            (HistorySource::ListenBrainz, Some(server)) => server.news_due = true,
+            (HistorySource::ListenBrainz, None) => {}
+        }
+    }
+
+    /// Whether the log on show is all there is of it.
+    pub fn has_whole_log(&self) -> bool {
+        !self.is_listens() || self.listens.is_whole()
+    }
+
+    /// Whether every play of `day` is held: ListenBrainz's pages end anywhere
+    /// in a day.
+    pub fn has_whole_day(&self, day: Day) -> bool {
+        !self.is_listens() || self.listens.has_whole_day(day, &self.plays)
+    }
+
+    /// The rows are what a search left, or one song's.
+    pub fn is_narrowed(&self) -> bool {
+        self.narrowed
+    }
+
+    /// The listens held aside are another user's, or nobody's any more.
+    pub fn forget_aside(&mut self) {
+        self.aside = None;
+    }
+
+    /// Take the listens read for `aim`.
+    pub fn take_listens(
+        &mut self,
+        aim: ListensAim,
+        page: nokkvi_data::services::listenbrainz_history::ListensPage,
+        songs: HashMap<String, Arc<HistorySong>>,
+    ) {
+        self.take_songs(songs);
+        let mut held = Vec::clone(&self.plays);
+        self.listens.join(aim, &mut held, page);
+        self.listens.matcher.match_known(&mut held);
+        self.take_log(Arc::new(held));
+    }
+
+    /// The listens held that no library song was found for.
+    pub fn unmatched(&self) -> Vec<Play> {
+        (self.plays.iter())
+            .filter(|play| play.track.song_id().is_none())
+            .cloned()
+            .collect()
     }
 
     /// Whether the view has nothing to show but that it is loading.
@@ -264,6 +388,9 @@ impl HistoryState {
 
     /// The server says these songs changed (`None`: any may have).
     pub fn songs_changed(&mut self, ids: Option<&[String]>) {
+        if let Some(aside) = &mut self.aside {
+            aside.songs_changed(ids);
+        }
         match ids {
             Some(ids) => {
                 for id in ids {
@@ -539,6 +666,15 @@ impl HistoryState {
         self.song_of(self.rows.get(index)?.play()?)
     }
 
+    /// The listen at row `index` in its own words, where the library lacks the
+    /// song.
+    pub fn words_at(&self, index: usize) -> Option<&ListenText> {
+        match &self.plays.get(self.rows.get(index)?.play()?)?.track {
+            PlayTrack::Unmatched(text) => Some(text),
+            PlayTrack::Library(_) => None,
+        }
+    }
+
     /// The song whose cover stands for row `index`: the play's, that of a run's
     /// first, or for a day the newest of its plays that has one.
     pub fn cover_song_at(&self, index: usize) -> Option<&Song> {
@@ -577,7 +713,10 @@ impl HistoryState {
                 return Some(PanelText {
                     title,
                     subtitle: date,
-                    facts: vec![count_with_commas(*plays, Noun::PLAY)],
+                    facts: (self.has_whole_day(*day))
+                        .then(|| count_with_commas(*plays, Noun::PLAY))
+                        .into_iter()
+                        .collect(),
                     before: None,
                 });
             }
@@ -600,6 +739,16 @@ impl HistoryState {
             }
         };
         of_the_album.retain(|part| !part.is_empty());
+        if !self.has_whole_log() {
+            // Counted among some of the plays, every figure would be too low.
+            let facts = (!of_the_album.is_empty()).then(|| of_the_album.join(" • "));
+            return Some(PanelText {
+                title,
+                subtitle,
+                facts: facts.into_iter().collect(),
+                before: None,
+            });
+        }
 
         let known = play_facts(&self.plays, place)?;
         let mut count = count_with_commas(known.plays, Noun::PLAY);
@@ -661,22 +810,31 @@ impl HistoryState {
     }
 
     /// Why the rows at `indices` have no song to play: the files of theirs are
-    /// gone. `None` where they have no songs at all.
+    /// gone, or ListenBrainz has them and the library doesn't. `None` where
+    /// they have no plays at all.
     pub fn files_gone(&self, indices: impl IntoIterator<Item = usize>) -> Option<String> {
-        let mut gone: Vec<_> = self
-            .plays_for(indices)
-            .filter_map(|play| self.song_of(play))
-            .map(|song| (&song.song.id, &song.song.title))
-            .collect();
-        gone.sort_unstable();
-        gone.dedup();
-        Some(match gone[..] {
-            [] => return None,
-            [(_, title)] => format!("The file of \"{title}\" is gone from the server"),
-            _ => format!(
-                "The files of these {} are gone from the server",
-                Noun::SONG.count(gone.len())
-            ),
+        let (mut gone, mut lacked) = (Vec::new(), Vec::new());
+        for play in self.plays_for(indices) {
+            if let Some(song) = self.song_of(play) {
+                gone.push((&song.song.id, &song.song.title));
+            } else if let Some(PlayTrack::Unmatched(text)) =
+                self.plays.get(play).map(|play| &play.track)
+            {
+                lacked.push((&text.artist, &text.title));
+            }
+        }
+        for songs in [&mut gone, &mut lacked] {
+            songs.sort_unstable();
+            songs.dedup();
+        }
+        let these = Noun::SONG.count(gone.len() + lacked.len());
+        Some(match (&gone[..], &lacked[..]) {
+            ([], []) => return None,
+            ([(_, title)], []) => format!("The file of \"{title}\" is gone from the server"),
+            (_, []) => format!("The files of these {these} are gone from the server"),
+            ([], [(_, title)]) => format!("\"{title}\" isn't in your library"),
+            ([], _) => format!("None of these {these} is in your library"),
+            _ => format!("None of these {these} can be played from your library"),
         })
     }
 
@@ -739,8 +897,15 @@ impl HistoryState {
         })
     }
 
-    /// Change the song `id` where it is held.
-    pub fn update_song(&mut self, id: &str, change: impl FnOnce(&mut Song)) {
+    /// Change the song `id` where it is held, in both logs.
+    pub fn update_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        if let Some(aside) = &mut self.aside {
+            aside.update_own_song(id, &change);
+        }
+        self.update_own_song(id, change);
+    }
+
+    fn update_own_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
         if let Some(song) = self.songs.get_mut(id) {
             change(&mut Arc::make_mut(song).song);
             self.unsaved = true;

@@ -269,8 +269,9 @@ pub(crate) fn build_playback_items(data: &PlaybackSettingsData) -> Vec<SettingsE
             .with_subtitle(
                 "Paste your token from listenbrainz.org/settings (empty to disconnect). \
                  Saved to config.toml's [radio_scrobble] (plaintext, like navidrome.toml); a \
-                 $NOKKVI_RADIO_LISTENBRAINZ_TOKEN env var overrides it. Radio only — library \
-                 scrobbling uses Navidrome's keys.",
+                 $NOKKVI_RADIO_LISTENBRAINZ_TOKEN env var overrides it. It sends radio plays \
+                 (library scrobbling uses Navidrome's keys) and lets History show your \
+                 ListenBrainz plays.",
             ),
             lb_token_val,
             "",

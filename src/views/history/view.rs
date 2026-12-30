@@ -6,11 +6,13 @@ use iced::{
 };
 use nokkvi_data::{
     backend::songs::SongUIViewData,
+    services::listenbrainz_history::ListensError,
     types::{
         day_picker::DayPicker,
-        history::{Day, PlayTrack, clock_text},
+        history::{Day, HistorySource, PlayTrack, clock_text},
         history_rows::HistoryRow,
         list_columns::HistoryListColumn,
+        name_set::Named as _,
     },
     utils::{formatters, noun::Noun},
 };
@@ -137,6 +139,36 @@ pub(crate) fn calendar<'a>(page: &HistoryToolbarData<'a>) -> HeaderMenu<'a, Hist
     )
 }
 
+/// Why ListenBrainz's plays can't be read, and what to do about it.
+pub(crate) fn listens_trouble(error: &ListensError) -> String {
+    match error {
+        ListensError::Offline(_) => {
+            "ListenBrainz can't be reached. Refresh to try again.".to_owned()
+        }
+        ListensError::RateLimited { retry_in } => {
+            let seconds = Noun::new("second", "seconds").count(retry_in.as_secs().max(1));
+            format!("ListenBrainz is busy. Refresh in {seconds} to try again.")
+        }
+        ListensError::ServerDown(_) => {
+            "ListenBrainz is having trouble. Refresh to try again.".to_owned()
+        }
+        ListensError::TokenRefused => {
+            "ListenBrainz doesn't accept the token. Set it again in Settings, under Playback."
+                .to_owned()
+        }
+        ListensError::UnknownUser => {
+            "ListenBrainz knows no user for the token. Set it again in Settings, under Playback."
+                .to_owned()
+        }
+        ListensError::Refused { status, .. } => {
+            format!("ListenBrainz refused the request (HTTP {status}). Refresh to try again.")
+        }
+        ListensError::Unreadable(_) => {
+            "ListenBrainz sent an answer nokkvi can't read. Refresh to try again.".to_owned()
+        }
+    }
+}
+
 impl HistoryPage {
     pub(crate) fn toolbar<'a>(
         &'a self,
@@ -153,11 +185,18 @@ impl HistoryPage {
     ) -> ViewHeaderConfig<'a, String, HistoryMessage> {
         use HistoryMessage::SlotList;
         let data = &page.base;
+        let listens = page.source == Some(HistorySource::ListenBrainz);
+        // It would count the plays loaded, not all there are.
+        let has_plays = !listens;
         let columns = HeaderMenu::view_columns(
             View::History,
             {
                 let mut columns = self.column_visibility.dropdown_entries();
-                columns.retain(|(column, ..)| *column != HistoryColumn::Runs);
+                columns.retain(|(column, ..)| match column {
+                    HistoryColumn::Runs => false,
+                    HistoryColumn::Plays => has_plays,
+                    _ => true,
+                });
                 columns
             },
             HistoryMessage::ToggleColumnVisible,
@@ -166,7 +205,16 @@ impl HistoryPage {
         );
         let columns = data
             .list
-            .menu(columns, &self.list_columns, |_| None, HistoryMessage::List)
+            .menu_of(
+                HistoryListColumn::ALL
+                    .iter()
+                    .copied()
+                    .filter(|column| has_plays || *column != HistoryListColumn::Plays),
+                columns,
+                &self.list_columns,
+                |_| None,
+                HistoryMessage::List,
+            )
             .led_by(
                 MenuChoice {
                     title: "Albums Played in a Row",
@@ -179,6 +227,25 @@ impl HistoryPage {
                 },
                 HistoryListColumn::TITLE,
             );
+        let columns = match page.source {
+            Some(shown) => columns.led_by(
+                MenuChoice {
+                    title: "Plays From",
+                    options: HistorySource::ALL
+                        .map(|source| {
+                            let picked = source == shown;
+                            (
+                                HistoryMessage::PickSource(source),
+                                source.as_label(),
+                                picked,
+                            )
+                        })
+                        .into(),
+                },
+                HistoryListColumn::TITLE,
+            ),
+            None => columns,
+        };
         let autohide = theme::is_autohide_toolbar();
         ViewHeaderConfig {
             room: data.room,
@@ -188,7 +255,11 @@ impl HistoryPage {
             search_query: &self.common.search_query,
             filtered_count: data.shown,
             total_count: data.total,
-            item_type: Noun::PLAY,
+            item_type: match (listens, page.whole) {
+                (false, _) => Noun::PLAY,
+                (true, true) => Noun::LISTEN,
+                (true, false) => Noun::LISTEN_LOADED,
+            },
             still_filling: data.still_filling,
             search_input_id: crate::views::HISTORY_SEARCH_ID,
             // Never sent: there is nothing to pick.
@@ -293,7 +364,20 @@ impl HistoryPage {
             return "Loading...".to_owned();
         }
         if history.known > 0 {
-            return self.common.empty_message(Noun::PLAY);
+            if history.has_whole_log() {
+                return self.common.empty_message(Noun::PLAY);
+            }
+            let loaded = widgets::count_with_commas(history.known, Noun::PLAY);
+            return format!(
+                "No match in the {loaded} loaded so far. \
+                 Clear the search and scroll down to load more."
+            );
+        }
+        if history.is_listens() {
+            return (history.listens.trouble.as_ref()).map_or_else(
+                || "No plays on ListenBrainz yet.".to_owned(),
+                listens_trouble,
+            );
         }
         if let (HistoryLoad::Ready, Some(of)) = (history.load, history.one_song()) {
             return format!("No plays of \"{}\" in the server's log.", of.title);
@@ -332,14 +416,14 @@ impl HistoryPage {
                 let content = match row {
                     HistoryRow::Day {
                         day, plays, folded, ..
-                    } => day_line(*day, *plays, *folded, from.today, &ctx),
+                    } => day_line(*day, *plays, *folded, from, &ctx),
                     HistoryRow::Run { open, .. } => self.run_slot(row, *open, from, &ctx),
                     HistoryRow::Play(play) => self.play_slot(*play, 0, from, &ctx),
                     HistoryRow::InRun(play) => self.play_slot(*play, 1, from, &ctx),
                 };
                 let button =
                     primary_slot_button(content, &ctx, stable_viewport, HistoryMessage::SlotList);
-                let button = row_with_menu(row, button, ctx.item_index, from.menus);
+                let button = row_with_menu(row, button, ctx.item_index, from);
                 if select && !row.takes_tick() {
                     return beside_select_column(button);
                 }
@@ -447,7 +531,8 @@ impl HistoryPage {
                 None => return Space::new().boxed(),
             },
         };
-        let vis = self.column_visibility;
+        let mut vis = self.column_visibility;
+        vis.plays &= !from.history.is_listens();
         let index = ctx.item_index;
         let m = ctx.metrics;
         let style = ctx.slot_style(false, false, depth);

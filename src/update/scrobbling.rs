@@ -302,7 +302,7 @@ impl Nokkvi {
                 // up to date, which no local field edit can do for a
                 // server-sorted paged list. The local bump below still covers
                 // the queue and the other song rows the reload doesn't touch.
-                self.history.news_due = true;
+                self.history.server_may_have_news();
                 let refresh = self.handle_library_changed(change);
                 Task::batch([
                     Task::done(Message::Hotkey(HotkeyMessage::SongPlayCountIncremented(
@@ -609,7 +609,7 @@ impl Nokkvi {
         // Refresh the settings rows so the connection status updates at once.
         self.settings_page.config_dirty = true;
         self.refresh_settings_entries_if_dirty();
-        Task::none()
+        self.read_listens_token()
     }
 
     /// Last.fm desktop-auth step 1: open the authorize URL in a browser and the

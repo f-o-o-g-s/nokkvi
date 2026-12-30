@@ -39,7 +39,9 @@ use crate::{
         list_target::{ListTarget, RowKeys},
     },
     views::{
-        CommonViewAction, HistoryAction, HistoryMessage, history::batch_item, row_menu::PlaysOf,
+        CommonViewAction, HistoryAction, HistoryMessage,
+        history::{batch_item, listens_trouble},
+        row_menu::PlaysOf,
     },
     widgets::{
         SlotListPageState,
@@ -131,6 +133,13 @@ fn read_error(e: &anyhow::Error) -> HistoryReadError {
 impl Nokkvi {
     /// Read the log: when the view first shows, and at every Refresh.
     pub(crate) fn handle_load_history(&mut self) -> Task<Message> {
+        let forgotten = self.read_listens_token();
+        if let Some(other) = self.settle_history_source() {
+            return Task::batch([forgotten, other]);
+        }
+        if self.history.is_listens() {
+            return Task::batch([forgotten, self.load_listens()]);
+        }
         if self.history.load == HistoryLoad::Loading {
             return Task::none();
         }
@@ -164,11 +173,28 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_history_loader(&mut self, message: HistoryLoaderMessage) -> Task<Message> {
+        // For the calendar, which outlives a load. Its months are one log's.
+        if let HistoryLoaderMessage::Month { month, result } = message {
+            if !self.history.is_listens() {
+                return Task::none();
+            }
+            if let Err(e) = &result {
+                warn!(
+                    " [HISTORY] A month can't be counted: {}",
+                    listens_trouble(e)
+                );
+            }
+            return self.handle_day_picker(DayPickerMessage::Counted(month, result.ok()));
+        }
         let (HistoryLoaderMessage::Kept { generation, .. }
         | HistoryLoaderMessage::Log { generation, .. }
         | HistoryLoaderMessage::Songs { generation, .. }
         | HistoryLoaderMessage::News { generation, .. }
-        | HistoryLoaderMessage::Checked { generation, .. }) = message;
+        | HistoryLoaderMessage::Listens { generation, .. }
+        | HistoryLoaderMessage::Checked { generation, .. }) = message
+        else {
+            return Task::none();
+        };
         if !self.history.generation.accepts(generation) {
             return Task::none();
         }
@@ -214,6 +240,12 @@ impl Nokkvi {
                 }
                 Err(e) => self.history_read_failed(e),
             },
+            HistoryLoaderMessage::Listens { aim, result, .. } => match result {
+                Ok(read) => self.listens_landed(aim, read),
+                Err(e) => self.listens_failed(aim, e),
+            },
+            // Taken above.
+            HistoryLoaderMessage::Month { .. } => Task::none(),
             HistoryLoaderMessage::Checked { result, .. } => match result {
                 Ok(songs) => {
                     if self.history.take_checked(songs) {
@@ -236,16 +268,16 @@ impl Nokkvi {
         if !self.view_on_screen(View::History) {
             return None;
         }
+        let source = self.settle_history_source();
         if self.view_artwork_shown(View::History) {
             let row = (self.history_page.common).get_center_item_index(self.history.rows.len());
             self.history.settle_panel(row, Day::today());
         }
         let news = self.check_history_news();
         let songs = self.check_history_songs();
-        match (news, songs) {
-            (None, None) => None,
-            (news, songs) => Some(Task::batch(news.into_iter().chain(songs))),
-        }
+        let more = self.read_more_listens();
+        let due: Vec<_> = [source, news, songs, more].into_iter().flatten().collect();
+        (!due.is_empty()).then(|| Task::batch(due))
     }
 
     /// Ask for the plays since the log was read, when there may be some.
@@ -255,6 +287,9 @@ impl Nokkvi {
             || self.history.load != HistoryLoad::Ready
         {
             return None;
+        }
+        if self.history.is_listens() {
+            return self.check_new_listens();
         }
         self.app_service.as_ref()?;
         self.history.news_due = false;
@@ -306,10 +341,12 @@ impl Nokkvi {
     pub(crate) fn history_hears(&mut self, change: &LibraryChange) {
         if change.is_wildcard {
             self.history.songs_changed(None);
-            self.history.news_due = true;
+            self.history.server_may_have_news();
         } else if !change.song_ids.is_empty() {
             self.history.songs_changed(Some(&change.song_ids));
-            self.history.news_due |= !change.album_ids.is_empty();
+            if !change.album_ids.is_empty() {
+                self.history.server_may_have_news();
+            }
         }
     }
 
@@ -327,7 +364,7 @@ impl Nokkvi {
     }
 
     /// Ask for the next songs the log names, or finish the load.
-    fn read_history_songs(&mut self, generation: u64) -> Task<Message> {
+    pub(super) fn read_history_songs(&mut self, generation: u64) -> Task<Message> {
         let wanted = self.history.next_songs();
         if wanted.is_empty() {
             if std::mem::take(&mut self.history.news_running) {
@@ -381,8 +418,9 @@ impl Nokkvi {
     }
 
     /// Write what is held to disk, when it is more than the file has.
-    fn keep_history_task(&mut self) -> Task<Message> {
-        if !std::mem::take(&mut self.history.unsaved) {
+    pub(super) fn keep_history_task(&mut self) -> Task<Message> {
+        // The file is the server's log.
+        if self.history.is_listens() || !std::mem::take(&mut self.history.unsaved) {
             return Task::none();
         }
         let plays: Arc<Vec<Play>> = Arc::clone(&self.history.plays);
@@ -416,6 +454,13 @@ impl Nokkvi {
     /// The plays, their songs or how they are listed changed: work the rows out
     /// again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
+        self.lay_history_out(true)
+    }
+
+    /// [`Self::history_rows_changed`]; where rows came in above the first one
+    /// without being new, `from_top` is false, and a view at its top stays on
+    /// the rows it has.
+    pub(super) fn lay_history_out(&mut self, from_top: bool) -> Task<Message> {
         let common = &mut self.history_page.common;
         let history = &mut self.history;
         let mut places = common.slot_list.places_on_record();
@@ -435,12 +480,17 @@ impl Nokkvi {
             .then_some(self.cross_pane_drag.pressed_item)
             .flatten();
         places.extend(dragged);
+        // A list at its very top doesn't hold its picture by itself.
+        let top_row = (common.slot_list.list())
+            .filter(|_| !from_top)
+            .map(|list| list.viewport().visible_items().start);
+        places.extend(top_row);
         let ticked = common.activation_batch().is_some();
         let moved = history.rebuild_following(&common.search_query, places);
         let last = history.rows.len().saturating_sub(1);
         let cursor = |place: usize| {
             // At the top it stays there, and what is new shows.
-            if place == 0 {
+            if place == 0 && from_top {
                 return 0;
             }
             (moved.same.get(&place))
@@ -456,6 +506,11 @@ impl Nokkvi {
                 Some(cursor(place))
             }
         });
+        if let Some(row) = top_row
+            && let Some(now) = moved.same.get(&row)
+        {
+            common.slot_list.hold_row(row, *now);
+        }
         // So do a drag and a row's menu, which name their row by number.
         if let Some(row) = dragged {
             let row = moved.same.get(&row).copied();
@@ -474,7 +529,7 @@ impl Nokkvi {
     }
 
     /// Another search: its rows from the top.
-    fn history_search_changed(&mut self) -> Task<Message> {
+    pub(super) fn history_search_changed(&mut self) -> Task<Message> {
         let common = &mut self.history_page.common;
         self.history.search_changed();
         self.history.rebuild(&common.search_query);
@@ -526,7 +581,8 @@ impl Nokkvi {
     pub(crate) fn show_plays_of(&mut self, of: PlaysOf) -> Task<Message> {
         self.history.show_plays_of(Some(of));
         self.history_page.common.search_query.clear();
-        let covers = self.history_search_changed();
+        let covers =
+            (self.settle_history_source()).unwrap_or_else(|| self.history_search_changed());
         if self.current_view == View::History && !self.theater.active {
             return covers;
         }
@@ -539,6 +595,11 @@ impl Nokkvi {
         let common = &mut self.history_page.common;
         let on = common.slot_list.cursor();
         self.history.show_plays_of(None);
+        // Back to ListenBrainz's plays, where those were on show.
+        if let Some(back) = self.settle_history_source() {
+            return back;
+        }
+        let common = &mut self.history_page.common;
         let moved = (self.history).rebuild_following(&common.search_query, [on]);
         let row = (moved.same.get(&on))
             .or_else(|| moved.near.get(&on))
@@ -551,7 +612,7 @@ impl Nokkvi {
     /// The covers new rows need: the thumbnails, and the full-size one of the row
     /// at the cursor. A list asks for its thumbnails itself once its rows are
     /// laid out (`ListTarget::on_show`).
-    fn history_covers(&mut self) -> Task<Message> {
+    pub(super) fn history_covers(&mut self) -> Task<Message> {
         if !self.view_on_screen(View::History) {
             return Task::none();
         }
@@ -617,7 +678,7 @@ impl Nokkvi {
 
     /// Show `day` from its heading down, unfolded, the cursor on its newest
     /// play.
-    fn jump_to_history_day(&mut self, day: Day) -> Task<Message> {
+    pub(super) fn jump_to_history_day(&mut self, day: Day) -> Task<Message> {
         if self.history.unfold(day) {
             self.history.rebuild(&self.history_page.common.search_query);
         }
@@ -642,10 +703,17 @@ impl Nokkvi {
         match msg {
             HistoryMessage::DayPicker(message) => return self.handle_day_picker(message),
             HistoryMessage::CountMonth(month) => {
+                if let Some(count) = self.count_listens_of(month) {
+                    return count;
+                }
                 let plays = Some(self.history.month_plays(month));
                 return self.handle_day_picker(DayPickerMessage::Counted(month, plays));
             }
-            HistoryMessage::JumpToDay(day) => return self.jump_to_history_day(day),
+            HistoryMessage::JumpToDay(day) => {
+                return (self.jump_to_listens_of(day))
+                    .unwrap_or_else(|| self.jump_to_history_day(day));
+            }
+            HistoryMessage::PickSource(source) => return self.pick_history_source(source),
             HistoryMessage::ShowAllPlays => return self.show_all_plays(),
             _ => {}
         }
@@ -679,6 +747,10 @@ impl Nokkvi {
                 self.toast_warn(gone);
                 Task::none()
             }
+            HistoryAction::CopyText(text) => {
+                self.toast_info("Copied to clipboard");
+                iced::clipboard::write(text).map(|_| Message::NoOp)
+            }
             HistoryAction::Row(action) => self.handle_row_action(action),
             HistoryAction::ToggleStar(id, star) => {
                 self.toggle_star_with_revert_task(id, ItemKind::Song, star)
@@ -710,6 +782,9 @@ impl Nokkvi {
     /// down, a song as often as it was played.
     fn play_history_row(&mut self, row: usize, force: bool) -> Task<Message> {
         let Some(song) = self.history.song_at(row) else {
+            if let Some(lacked) = self.history.files_gone([row]) {
+                self.toast_warn(lacked);
+            }
             return Task::none();
         };
         if song.file_missing {

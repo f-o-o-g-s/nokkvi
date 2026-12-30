@@ -1,9 +1,9 @@
 ---
 paths:
   - "src/views/history/**"
-  - "src/{update,state}/history.rs"
-  - "src/update/tests/history.rs"
-  - "data/src/backend/history.rs"
+  - "src/{update,state}/{history,listens}.rs"
+  - "src/update/tests/{history,listens}.rs"
+  - "data/src/backend/{history,listens}.rs"
   - "data/src/services/history_store.rs"
   - "data/src/services/api/{scrobble_log,listenbrainz_listens}.rs"
   - "data/src/types/{history,history_rows,history_facts}.rs"
@@ -25,3 +25,13 @@ The server's play log (`/api/scrobble`, Navidrome 0.64), newest first, under a l
 - **Albums Played in a Row** (`history_show_runs`, off by default): three plays or more of one album in a day are a `Run`, an open one is followed by its `InRun` rows. A run is named by its oldest play, since new ones come at its other end; `Moved::near` finds the run or day a play went into.
 - **Folding keeps the heading in place**: `toggle_history_day` / `toggle_history_run` hold the row (`hold_row`) and put the cursor on it.
 - **Show Plays' bar** stands between the header and the select-all bar and is counted in `SlotListChrome::height` (`filter_bar`). A click on it or Escape shows everything again, on the same play (`show_all_plays`). Enter under it plays the song once.
+
+## ListenBrainz's plays (`update/listens.rs`, `state/listens.rs`)
+
+- **Two logs, one on show**: `HistoryState::show_source` swaps the whole state with the one in `aside` and bumps the shared generation, so an answer on its way reaches neither. What changes a song goes to both (`update_song`), a play the server may have logged to the server's (`server_may_have_news`), and only the server's log is written to the kept file.
+- **`settle_history_source` decides which**, after every message: the saved `history_source`, but the server's without a token (`listens_token`) and under Show Plays, which knows songs by the server's ids. The saved pick stays through both.
+- **The listens held are one stretch without gaps** (`Listens`), read on at either end as the rows run out (`read_more_listens`), one read at a time, never under a search, and resting after a failure. ListenBrainz takes one request a second.
+- **Rows that come in above without being new** (`ListensAim::Newer`, after a jump) go through `lay_history_out(false)`: left at the top, the view would show them and pull in the next page, up through the years.
+- **A count is shown only where it is true of the whole history** (`has_whole_log`, `has_whole_day`): no Plays column, no "26 plays" or "First:" in the cover pane, no count on a day a page ends in. The toolbar says "400 loaded • ListenBrainz".
+- **A listen without a library song** has no `song_at`: whatever plays or adds goes through `files_gone`, which says so.
+- **An error's own text stays out of logs and toasts** (it can hold the user's name): `listens_trouble` has the words.

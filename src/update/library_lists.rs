@@ -18,7 +18,7 @@ use crate::{
     Nokkvi, View,
     app_message::Message,
     views::{
-        library_row::{ListRowColumn, RowTicks},
+        library_row::{LibraryCell, ListRowColumn, RowTicks},
         list_menu::{ListMenuMessage, ListToolbar, NoColumn},
     },
     widgets::{SlotListPageState, list_layout::ListShape, list_view::list_metrics},
@@ -136,7 +136,14 @@ impl Nokkvi {
                 RowTicks::of::<SimilarListColumn>(&self.similar_page.list_columns, None)
             }
             LibraryList::History => {
-                RowTicks::of::<HistoryListColumn>(&self.history_page.list_columns, None)
+                let ticks =
+                    RowTicks::of::<HistoryListColumn>(&self.history_page.list_columns, None);
+                // Of ListenBrainz's plays only those loaded could be counted.
+                if self.history.is_listens() {
+                    ticks.without(LibraryCell::Plays)
+                } else {
+                    ticks
+                }
             }
             // Their columns are fixed, and their views know them.
             LibraryList::Radios | LibraryList::PlaylistEditor => RowTicks::default(),

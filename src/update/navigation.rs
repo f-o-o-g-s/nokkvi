@@ -942,7 +942,8 @@ impl Nokkvi {
             // The rows are there; plays may have come while it was away.
             View::History => {
                 self.history.news_due = true;
-                self.prefetch_view_artwork(view)
+                let forgotten = self.read_listens_token();
+                Task::batch([forgotten, self.prefetch_view_artwork(view)])
             }
             // Harbour's artwork warm-up is loader-driven, not slot-list-viewport
             // driven, so it doesn't join the `prefetch_view_artwork` group

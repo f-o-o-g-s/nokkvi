@@ -311,9 +311,10 @@ pub(crate) fn row_action(
             })
         }
         Entry::SimilarArtists => row_artist(row).map(RowAction::SimilarArtists),
-        // One view's own entries, what its page does itself (a row that opens),
-        // and the divider (no button).
-        Entry::Unfold { .. }
+        // One view's own entries, what its page does itself (a row that opens,
+        // a listen's words), and the divider (no button).
+        Entry::CopyTrackInfo
+        | Entry::Unfold { .. }
         | Entry::RemoveFromPlaylist
         | Entry::ReplaceQueueWithAllFound
         | Entry::AddAllFoundToQueue

@@ -1893,6 +1893,23 @@ pub enum HistoryLoaderMessage {
             HistoryReadError,
         >,
     },
+    /// Listens read for `aim`, with their library songs.
+    Listens {
+        generation: u64,
+        aim: crate::state::ListensAim,
+        result: Result<
+            nokkvi_data::backend::listens::ListensRead,
+            nokkvi_data::services::listenbrainz_history::ListensError,
+        >,
+    },
+    /// The listens of each day of a month, for the calendar.
+    Month {
+        month: nokkvi_data::types::day_picker::Month,
+        result: Result<
+            nokkvi_data::types::day_picker::MonthPlays,
+            nokkvi_data::services::listenbrainz_history::ListensError,
+        >,
+    },
     /// Kept songs on show, as the server has them now.
     Checked {
         generation: u64,

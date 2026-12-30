@@ -1,0 +1,620 @@
+//! ListenBrainz's plays in the History view: which log is on show, the pages
+//! that come in at its ends, and what a play without a library song does.
+
+use std::{collections::HashMap, time::Duration};
+
+use nokkvi_data::{
+    backend::listens::ListensRead,
+    services::listenbrainz_history::{ListensError, ListensPage},
+    types::{
+        day_picker::{DayPickerMessage, Month, MonthPlays},
+        history::{HistorySource, ListenText, Play, PlayId, PlayTrack},
+        library_lists::LibraryList,
+    },
+    utils::noun::Noun,
+};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{HistoryLoaderMessage, Message, OpenMenu},
+    state::{HistoryLoad, ListensAim},
+    test_helpers::{history_day, history_of, history_time, home_app},
+    test_session::{Session, ready},
+    views::{HistoryAction, HistoryMessage, RowAction, history::listens_trouble},
+    widgets::{SlotListPageMessage, context_menu::LibraryContextEntry, view_header::ToolbarRoom},
+};
+
+/// The server's log has s0; ListenBrainz's plays are in words alone. A token is
+/// set and ListenBrainz picked, with no answer yet.
+fn picked() -> Nokkvi {
+    let mut app = home_app();
+    app.current_view = View::History;
+    app.window.width = 1000.0;
+    app.window.height = 800.0;
+    app.history = history_of(&[("s0", 9)]);
+    app.history.listens_token = Some(1);
+    app.resync_slot_counts();
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    app
+}
+
+fn pick(source: HistorySource) -> Message {
+    Message::History(HistoryMessage::PickSource(source))
+}
+
+fn slot(message: SlotListPageMessage) -> Message {
+    Message::History(HistoryMessage::SlotList(message))
+}
+
+fn listen(title: &str, at: i64) -> Play {
+    Play {
+        id: PlayId::Listen {
+            at,
+            msid: title.to_owned(),
+        },
+        at,
+        track: PlayTrack::Unmatched(ListenText {
+            title: title.to_owned(),
+            artist: "Singer".to_owned(),
+            ..ListenText::default()
+        }),
+    }
+}
+
+/// `count` listens of `day`, a minute apart, the newest first.
+fn listens(day: i64, count: i64) -> Vec<Play> {
+    let play = |n| listen(&format!("{day}.{n}"), history_time(day) - n * 60);
+    (0..count).map(play).collect()
+}
+
+/// The answer to the read for `aim`, of listens that run from the 1st to the
+/// 28th.
+fn page(app: &Nokkvi, aim: ListensAim, plays: Vec<Play>, reached_end: bool) -> Message {
+    let read = ListensRead {
+        page: ListensPage {
+            plays,
+            reached_end,
+            whole: Some((history_time(1), history_time(28))),
+        },
+        songs: HashMap::new(),
+        session_ended: false,
+    };
+    answer(app, aim, Ok(read))
+}
+
+fn answer(app: &Nokkvi, aim: ListensAim, result: Result<ListensRead, ListensError>) -> Message {
+    Message::HistoryLoader(HistoryLoaderMessage::Listens {
+        generation: app.history.generation.current(),
+        aim,
+        result,
+    })
+}
+
+/// ListenBrainz on show with 100 of the newest listens, more to come.
+fn showing() -> Nokkvi {
+    let mut app = picked();
+    let first = page(&app, ListensAim::Newest, listens(28, 100), false);
+    let _ = app.update(first);
+    app
+}
+
+fn title(app: &Nokkvi, row: usize) -> Option<String> {
+    Some(app.history.words_at(row)?.title.clone())
+}
+
+fn first_row(app: &Nokkvi) -> Option<usize> {
+    let slots = &app.history_page.common.slot_list;
+    match slots.list() {
+        Some(list) => Some(list.viewport().visible_items().start),
+        None => slots.slot_to_item_index(0, app.history.rows.len()),
+    }
+}
+
+fn aim(app: &mut Nokkvi, row: usize) {
+    let total = app.history.rows.len();
+    app.history_page.common.handle_centre_offset(row, total);
+}
+
+/// The menu's source, and what the plays on show are counted as.
+fn toolbar(app: &Nokkvi) -> (Option<HistorySource>, bool) {
+    let data = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+    (data.source, data.whole)
+}
+
+fn empty_text(app: &Nokkvi) -> String {
+    let data = app.build_history_view_data(true, Default::default());
+    app.history_page.empty_text(&data)
+}
+
+fn said(app: &Nokkvi) -> Vec<&str> {
+    app.toast
+        .toasts
+        .iter()
+        .map(|t| t.message.as_str())
+        .collect()
+}
+
+/// Without a token the view says nothing of ListenBrainz, picked or not.
+#[test]
+fn without_a_token_there_is_only_the_server() {
+    let mut app = picked();
+    assert_eq!(toolbar(&app).0, Some(HistorySource::ListenBrainz));
+    let _ = app.take_listens_token(None);
+    assert_eq!(toolbar(&app).0, None);
+    assert_eq!(app.history.source(), HistorySource::Server);
+    assert_eq!(app.history.plays.len(), 1, "the server's log is back");
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.source(), HistorySource::Server, "and stays");
+    // The pick waits for the next token, whose listens are read anew.
+    assert_eq!(app.settings.history_source, HistorySource::ListenBrainz);
+    let _ = app.take_listens_token(Some(2));
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+}
+
+/// Another token can be another user's: what the last one read goes.
+#[test]
+fn another_token_forgets_the_listens() {
+    for on_show in [true, false] {
+        let mut app = showing();
+        if !on_show {
+            let _ = app.update(pick(HistorySource::Server));
+        }
+        let _ = app.take_listens_token(Some(2));
+        let _ = app.update(pick(HistorySource::Server));
+        let _ = app.update(pick(HistorySource::ListenBrainz));
+        assert!(app.history.plays.is_empty(), "on show: {on_show}");
+    }
+}
+
+/// A pick is saved, and each log is as it was left on coming back.
+#[test]
+fn the_picked_source_is_saved_and_each_keeps_its_plays() {
+    let mut session = Session::start();
+    assert_eq!(session.saved().history_source, HistorySource::Server);
+    session.send(pick(HistorySource::ListenBrainz));
+    session.until("the source is saved", |s| {
+        s.saved().history_source == HistorySource::ListenBrainz
+    });
+
+    let mut app = showing();
+    let _ = app.update(pick(HistorySource::Server));
+    assert_eq!(app.history.plays[0].track.song_id(), Some("s0"));
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    assert_eq!(app.history.plays.len(), 100);
+}
+
+/// An answer that was on its way when the source changed lands in neither.
+#[test]
+fn a_late_answer_reaches_neither_log() {
+    let mut app = picked();
+    let late = page(&app, ListensAim::Newest, listens(28, 3), true);
+    let _ = app.update(pick(HistorySource::Server));
+    let _ = app.update(late.clone());
+    assert_eq!(app.history.plays.len(), 1);
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    let _ = app.update(late.clone());
+    assert!(app.history.plays.is_empty());
+    assert_eq!(app.history.load, HistoryLoad::Loading, "read again");
+
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
+    let _ = app.update(late);
+    assert!(app.history.plays.is_empty());
+    assert_eq!(app.history.source(), HistorySource::Server);
+    assert_eq!(app.history.listens_token, None);
+}
+
+/// The kept file is the server's log: listens never write over it.
+#[test]
+fn listens_are_not_kept_as_the_servers_log() {
+    let mut app = showing();
+    assert!(app.history.unsaved, "precondition: there is news");
+    let _ = app.keep_history_task();
+    assert!(app.history.unsaved, "it took them for the server's");
+}
+
+/// Near its end the list reads on, from the oldest it holds, once at a time and
+/// not for a search.
+#[test]
+fn the_list_reads_on_as_it_runs_out() {
+    let mut app = showing();
+    let rows = app.history.rows.len();
+    assert_eq!(app.history.listens.reading, None, "100 are enough up here");
+    let search = |text: &str| slot(SlotListPageMessage::SearchQueryChanged(text.to_owned()));
+    let _ = app.update(search("28.9"));
+    assert_eq!(app.history.listens.reading, None, "a search reads nothing");
+    let _ = app.update(search(""));
+
+    aim(&mut app, rows - 5);
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Older));
+    let more = page(&app, ListensAim::Older, listens(27, 2), true);
+    let _ = app.update(more);
+    assert_eq!(app.history.plays.len(), 102);
+    assert_eq!(title(&app, rows - 5).as_deref(), Some("28.95"), "in place");
+    assert_eq!(app.history.listens.reading, None, "there are no more");
+    assert!(toolbar(&app).1);
+}
+
+/// A day far back is read and leads the view; the newer days then come in above
+/// it, which moves nothing on screen, and don't pull the next ones in.
+#[test]
+fn a_far_day_is_read_and_stays_put_as_newer_ones_come() {
+    for as_list in [false, true] {
+        let mut app = showing();
+        (app.settings.library_lists).set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let day = history_day(10);
+        let _ = app.update(Message::History(HistoryMessage::JumpToDay(day)));
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Day(day)));
+        assert!(app.history.filling, "the count says it loads");
+        assert_eq!(app.history.plays.len(), 100, "the rows stay until then");
+
+        let far = page(&app, ListensAim::Day(day), listens(10, 100), false);
+        let _ = app.update(far);
+        assert_eq!(first_row(&app), Some(0), "as a list: {as_list}");
+        assert_eq!(title(&app, 1).as_deref(), Some("10.0"));
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Newer));
+
+        let newer = page(&app, ListensAim::Newer, listens(11, 100), false);
+        let _ = app.update(newer);
+        assert_eq!(app.history.plays.len(), 200);
+        assert_eq!(first_row(&app), Some(101), "as a list: {as_list}");
+        assert_eq!(title(&app, 102).as_deref(), Some("10.0"));
+        assert_eq!(app.history.listens.reading, None);
+    }
+}
+
+/// A day that is held is gone to at once.
+#[test]
+fn a_held_day_is_not_read_again() {
+    let mut app = showing();
+    let day = history_day(28);
+    aim(&mut app, 30);
+    let _ = app.update(Message::History(HistoryMessage::JumpToDay(day)));
+    assert_eq!(app.history.listens.reading, None);
+    assert_eq!(app.history_page.common.slot_list.cursor(), 1);
+}
+
+/// The calendar reaches over all the listens there are and has a month counted
+/// by ListenBrainz; under a search it has the days found.
+#[test]
+fn the_calendar_reaches_past_the_listens_held() {
+    let mut app = showing();
+    let days = |app: &Nokkvi| (app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0))).days;
+    assert_eq!(days(&app), Some((history_day(1), history_day(28))));
+    let month = Month::of(history_day(1));
+    let count =
+        |app: &mut Nokkvi| ready(app.update(Message::History(HistoryMessage::CountMonth(month))));
+
+    let opened = {
+        let toolbar = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+        let menu = crate::views::history::calendar(&toolbar);
+        (menu.on_open_change)(Some(iced::Rectangle::default()))
+    };
+    let mut next = vec![Message::History(opened)];
+    while let Some(message) = next.pop() {
+        next.extend(ready(app.update(message)));
+    }
+    let on_the_2nd = |app: &Nokkvi| match &app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => days.picker.plays().on(2),
+        other => panic!("no calendar: {other:?}"),
+    };
+    let _ = count(&mut app);
+    assert_eq!(on_the_2nd(&app), None, "not known here");
+    let mut plays = MonthPlays::default();
+    plays.add(2, 7);
+    let counted = |result| Message::HistoryLoader(HistoryLoaderMessage::Month { month, result });
+    let _ = app.update(counted(Ok(plays)));
+    assert_eq!(on_the_2nd(&app), Some(7));
+    let _ = app.update(Message::DayPicker(DayPickerMessage::Counted(month, None)));
+    let _ = app.update(counted(Err(ListensError::ServerDown(502))));
+    assert_eq!(on_the_2nd(&app), None);
+
+    let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged("28.5".into())));
+    assert_eq!(days(&app), Some((history_day(28), history_day(28))));
+    // Its calendar, opened under the search, is counted from the rows.
+    let _ = count(&mut app);
+    assert_eq!(on_the_2nd(&app), Some(0));
+}
+
+/// Failing with nothing to show, the view says why; with plays on show it keeps
+/// them and says so once, however often it tries.
+#[test]
+fn a_failed_read_says_why_and_keeps_the_plays() {
+    let offline = || Err(ListensError::Offline("no route".into()));
+    let mut app = picked();
+    let failed = answer(&app, ListensAim::Newest, offline());
+    let _ = app.update(failed);
+    assert_eq!(app.history.load, HistoryLoad::Failed);
+    assert_eq!(
+        empty_text(&app),
+        "ListenBrainz can't be reached. Refresh to try again."
+    );
+    assert!(said(&app).is_empty());
+    let _ = app.update(slot(SlotListPageMessage::RefreshViewData));
+    let _ = ready(app.update(Message::LoadHistory));
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+
+    let mut app = showing();
+    app.history.listens.reading = Some(ListensAim::Older);
+    for _ in 0..2 {
+        let failed = answer(&app, ListensAim::Older, offline());
+        let _ = app.update(failed);
+    }
+    assert_eq!(app.history.plays.len(), 100);
+    assert_eq!(app.history.load, HistoryLoad::Ready);
+    assert_eq!(
+        said(&app),
+        ["ListenBrainz can't be reached. Refresh to try again."]
+    );
+}
+
+/// Far down the years a Refresh after a failed page tries that page again: the
+/// view stays where it is.
+#[test]
+fn a_refresh_after_a_failed_page_stays_there() {
+    let mut app = showing();
+    let day = history_day(10);
+    let _ = app.update(Message::History(HistoryMessage::JumpToDay(day)));
+    let far = page(&app, ListensAim::Day(day), listens(10, 100), false);
+    let _ = app.update(far);
+    let failed = answer(&app, ListensAim::Newer, Err(ListensError::ServerDown(502)));
+    let _ = app.update(failed);
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.listens.reading, None, "it rests");
+    let _ = app.update(Message::LoadHistory);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Newer));
+    assert_eq!(app.history.load, HistoryLoad::Ready);
+}
+
+/// Each failure has words of its own, which name neither the user nor a song.
+#[test]
+fn every_failure_has_a_plain_message() {
+    let secret = || "https://api/user/somebody".to_owned();
+    let errors = [
+        ListensError::Offline(secret()),
+        ListensError::RateLimited {
+            retry_in: Duration::from_secs(12),
+        },
+        ListensError::ServerDown(502),
+        ListensError::TokenRefused,
+        ListensError::UnknownUser,
+        ListensError::Refused {
+            status: 400,
+            body: secret(),
+        },
+        ListensError::Unreadable(secret()),
+    ];
+    let mut texts: Vec<_> = errors.iter().map(listens_trouble).collect();
+    assert!(texts[1].contains("12 seconds"), "{}", texts[1]);
+    assert!(texts.iter().all(|text| !text.contains("somebody")));
+    texts.sort_unstable();
+    texts.dedup();
+    assert_eq!(texts.len(), errors.len());
+}
+
+/// Every way to play or add a listen the library has no song for says so, and
+/// its menu copies its words.
+#[test]
+fn a_listen_without_a_library_song_says_so() {
+    let one = "\"28.0\" isn't in your library";
+    let add = |entry| Message::History(HistoryMessage::ContextMenuAction(1, entry));
+    for (message, says) in [
+        (slot(SlotListPageMessage::ActivateCenter(false)), one),
+        (slot(SlotListPageMessage::AddCenterToQueue), one),
+        (add(LibraryContextEntry::AddToQueue), one),
+        (
+            Message::History(HistoryMessage::ContextMenuAction(
+                0,
+                LibraryContextEntry::Play,
+            )),
+            "None of these 100 songs is in your library",
+        ),
+    ] {
+        let mut app = showing();
+        aim(&mut app, 1);
+        let what = format!("{message:?}");
+        let sent = ready(app.update(message));
+        assert_eq!(said(&app), [says], "{what}: {sent:?}");
+    }
+
+    let mut app = showing();
+    let action = app.history_page.update(
+        HistoryMessage::ContextMenuAction(1, LibraryContextEntry::CopyTrackInfo),
+        &app.history,
+    );
+    assert!(
+        matches!(&action, HistoryAction::CopyText(text) if text == "Singer — 28.0"),
+        "{action:?}"
+    );
+}
+
+/// A day with one song of the library plays that one and leaves the rest out.
+#[test]
+fn a_day_plays_what_the_library_has_of_it() {
+    let mut app = picked();
+    let mut plays = listens(28, 2);
+    plays[1].track = PlayTrack::Library("s0".to_owned());
+    let first = page(&app, ListensAim::Newest, plays, true);
+    let _ = app.update(first);
+    let action = app.history_page.update(
+        HistoryMessage::ContextMenuAction(0, LibraryContextEntry::AddToQueue),
+        &app.history,
+    );
+    let HistoryAction::Row(RowAction::AddToQueue(payload)) = action else {
+        panic!("{action:?}");
+    };
+    assert_eq!(payload.items.len(), 1, "{payload:?}");
+}
+
+/// Counts of a part are not shown for the whole: not a play's in the cover
+/// pane, not a day's where a page ends in it.
+#[test]
+fn a_count_of_some_of_the_plays_is_not_shown() {
+    let mut app = picked();
+    let first = page(&app, ListensAim::Newest, listens(28, 3), false);
+    let _ = app.update(first);
+    assert!(!app.history.has_whole_day(history_day(28)));
+    assert!(!toolbar(&app).1);
+    let panel = |app: &Nokkvi| app.history.panel().expect("words").clone();
+    aim(&mut app, 0);
+    let _ = app.update(Message::NoOp);
+    assert!(panel(&app).facts.is_empty(), "{:?}", panel(&app));
+    aim(&mut app, 1);
+    let _ = app.update(Message::NoOp);
+    assert_eq!((panel(&app).facts.len(), panel(&app).before), (0, None));
+
+    // The rest comes in, and the numbers are true.
+    let rest = page(&app, ListensAim::Older, listens(27, 1), true);
+    let _ = app.update(rest);
+    let _ = app.update(Message::NoOp);
+    assert!(panel(&app).facts.concat().starts_with("1 play"));
+    aim(&mut app, 0);
+    let _ = app.update(Message::NoOp);
+    assert_eq!(panel(&app).facts, ["3 plays"]);
+}
+
+/// The Plays column would count the listens held alone.
+#[test]
+fn the_plays_column_is_the_servers_alone() {
+    use crate::views::library_row::LibraryCell;
+    let mut app = showing();
+    (app.settings.library_lists).set(LibraryList::History, true);
+    app.history_page.list_columns = nokkvi_data::types::name_set::NameSet::all::<
+        nokkvi_data::types::list_columns::HistoryListColumn,
+    >();
+    let shows = |app: &Nokkvi| {
+        app.list_ticks(LibraryList::History)
+            .is_some_and(|ticks| ticks.shows(LibraryCell::Plays))
+    };
+    assert!(!shows(&app));
+    let _ = app.update(pick(HistorySource::Server));
+    assert!(shows(&app));
+}
+
+/// The count names the source, with thousands separators.
+#[test]
+fn the_count_says_whose_plays_they_are() {
+    use crate::widgets::view_header::count_label;
+    let loaded = Noun::LISTEN_LOADED;
+    assert_eq!(
+        count_label(3_000, 3_000, loaded, false),
+        "3,000 loaded • ListenBrainz"
+    );
+    assert_eq!(
+        count_label(12, 3_000, loaded, true),
+        "12 of 3,000 loaded • ListenBrainz"
+    );
+    assert_eq!(
+        count_label(1_234, 1_234, Noun::LISTEN, false),
+        "1,234 plays • ListenBrainz"
+    );
+}
+
+/// The search says what it went through.
+#[test]
+fn an_empty_search_says_what_it_searched() {
+    let mut app = showing();
+    let _ = app.update(slot(SlotListPageMessage::SearchQueryChanged("zz".into())));
+    assert!(
+        empty_text(&app).starts_with("No match in the 100 plays loaded so far."),
+        "{}",
+        empty_text(&app)
+    );
+}
+
+/// A star set while one log is on show is there in the other too, and a play
+/// the server logs meanwhile is looked for on coming back to it.
+#[test]
+fn the_log_aside_hears_of_changes() {
+    let mut app = showing();
+    app.history.update_song("s0", |song| song.starred = true);
+    app.history.server_may_have_news();
+    assert!(
+        !app.history.news_due,
+        "ListenBrainz isn't asked for each play"
+    );
+    app.history.show_source(HistorySource::Server, 0);
+    assert!(app.history.songs["s0"].song.starred);
+    assert!(app.history.news_due);
+}
+
+/// Show Plays knows a song by the server's id: it shows the server's log, and
+/// ends with ListenBrainz's plays back. The pick is not touched.
+#[test]
+fn show_plays_borrows_the_servers_log() {
+    use crate::views::row_menu::PlaysOf;
+    let of = || PlaysOf {
+        song_id: "s0".to_owned(),
+        title: "Song s0".to_owned(),
+    };
+    let mut app = showing();
+    let _ = app.show_plays_of(of());
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.source(), HistorySource::Server);
+    assert_eq!(app.history.rows.len(), 2, "its day and its play");
+    assert_eq!(app.settings.history_source, HistorySource::ListenBrainz);
+    let _ = app.update(Message::History(HistoryMessage::ShowAllPlays));
+    assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+    assert_eq!(app.history.plays.len(), 100);
+
+    // A pick of ListenBrainz ends it too.
+    let _ = app.show_plays_of(of());
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+    assert!(app.history.one_song().is_none());
+    // So does the other log lose the filter.
+    let _ = app.update(pick(HistorySource::Server));
+    assert!(app.history.one_song().is_none());
+}
+
+/// Each log comes back on the play the cursor left it on, also when a search
+/// went meanwhile.
+#[test]
+fn a_log_comes_back_on_the_play_it_was_left_on() {
+    let mut app = showing();
+    let search = |text: &str| slot(SlotListPageMessage::SearchQueryChanged(text.to_owned()));
+    let _ = app.update(search("28.5"));
+    aim(&mut app, 3);
+    let on = title(&app, 3);
+    assert_eq!(on.as_deref(), Some("28.51"), "precondition");
+    let _ = app.update(pick(HistorySource::Server));
+    let _ = app.update(search(""));
+    let _ = app.update(pick(HistorySource::ListenBrainz));
+    let row = app.history_page.common.slot_list.cursor();
+    assert_eq!((title(&app, row), row), (on, 52));
+}
+
+/// A listen held in words gets its song once the matcher has it, which other
+/// listens' reads and a Refresh bring: no answer names it.
+#[test]
+fn a_held_listen_gets_its_song_with_a_later_page() {
+    use nokkvi_data::types::history::HistorySong;
+    let mut app = showing();
+    let song = crate::test_helpers::make_song("s7", "28.0", "Singer").into();
+    let song = HistorySong::new(song, false, None);
+    app.history.listens.matcher.learn([&song]);
+    let _ = app.update(Message::LoadHistory);
+    let fresh = page(&app, ListensAim::Newest, listens(28, 100), false);
+    let _ = app.update(fresh);
+    assert_eq!(app.history.plays.len(), 100);
+    assert_eq!(app.history.plays[0].track.song_id(), Some("s7"));
+}
+
+/// A row's menu names a row of the log it was opened on.
+#[test]
+fn a_row_menu_closes_with_its_log() {
+    use crate::app_message::ContextMenuId;
+    let mut app = showing();
+    app.open_menu = Some(OpenMenu::Context {
+        id: ContextMenuId::LibraryRow {
+            view: View::History,
+            item_index: 0,
+        },
+        position: iced::Point::ORIGIN,
+    });
+    let _ = app.take_listens_token(None);
+    assert!(app.open_menu.is_none());
+}

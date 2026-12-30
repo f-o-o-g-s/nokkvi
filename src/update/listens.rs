@@ -1,0 +1,285 @@
+//! The History view's other source, the user's ListenBrainz listens: which log
+//! is on show, and the pages read as its rows run out.
+//!
+//! One read runs at a time, a `shell_task` that ends in
+//! `HistoryLoaderMessage::Listens`. Nothing here sends ListenBrainz anything.
+
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Instant,
+};
+
+use iced::Task;
+use nokkvi_data::{
+    backend::listens::{ListensRead, month_span},
+    services::listenbrainz_history::ListensError,
+    types::{
+        day_picker::Month,
+        history::{Day, DaySpan, HistorySource},
+    },
+};
+use tracing::{debug, warn};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{ContextMenuId, HistoryLoaderMessage, Message, OpenMenu},
+    state::{DragSource, HistoryLoad, ListensAim},
+    views::history::listens_trouble,
+};
+
+impl Nokkvi {
+    /// See which ListenBrainz token is set: asked as the view is entered or
+    /// refreshed, and when a token or the settings changed. What another one
+    /// read is dropped.
+    pub(crate) fn read_listens_token(&mut self) -> Task<Message> {
+        let Some(shell) = &self.app_service else {
+            return Task::none();
+        };
+        let token = shell.listenbrainz_token().map(|token| {
+            let mut hasher = DefaultHasher::new();
+            token.hash(&mut hasher);
+            hasher.finish()
+        });
+        self.take_listens_token(token)
+    }
+
+    pub(super) fn take_listens_token(&mut self, token: Option<u64>) -> Task<Message> {
+        let was = std::mem::replace(&mut self.history.listens_token, token);
+        if was.is_none() || was == token {
+            return Task::none();
+        }
+        let back = if self.history.is_listens() {
+            self.show_history_source(HistorySource::Server)
+        } else {
+            Task::none()
+        };
+        self.history.forget_aside();
+        back
+    }
+
+    /// The source picked in the columns menu.
+    pub(super) fn pick_history_source(&mut self, source: HistorySource) -> Task<Message> {
+        if self.settings.history_source != source {
+            self.settings.history_source = source;
+            self.shell_spawn("persist_history_source", move |shell| async move {
+                shell.settings().set_history_source(source).await
+            });
+        }
+        // Show Plays has the server's log on show whatever is picked: a pick of
+        // the other one ends it.
+        if source != self.history.source() {
+            self.history.show_plays_of(None);
+        }
+        self.settle_history_source().unwrap_or_else(Task::none)
+    }
+
+    /// Show the log the user picked, or the server's while there is no token
+    /// for ListenBrainz's and for Show Plays, which knows songs by the server's
+    /// ids. `None` when it is on show.
+    pub(super) fn settle_history_source(&mut self) -> Option<Task<Message>> {
+        let source = match self.history.listens_token {
+            Some(_) if self.history.one_song().is_none() => self.settings.history_source,
+            _ => HistorySource::Server,
+        };
+        (source != self.history.source()).then(|| self.show_history_source(source))
+    }
+
+    fn show_history_source(&mut self, source: HistorySource) -> Task<Message> {
+        debug!(" [HISTORY] Showing the plays from {source}");
+        let keep = self.keep_history_task();
+        if self.cross_pane_drag.source == Some(DragSource::History) {
+            self.cancel_cross_pane_drag();
+        }
+        // An open calendar or row menu is the other log's; the columns menu, where
+        // the pick was made, stays.
+        if matches!(
+            self.open_menu,
+            Some(
+                OpenMenu::Days { .. }
+                    | OpenMenu::Context {
+                        id: ContextMenuId::LibraryRow {
+                            view: View::History,
+                            ..
+                        },
+                        ..
+                    }
+            )
+        ) {
+            self.open_menu = None;
+        }
+        let row = self.history_page.common.slot_list.cursor();
+        self.history.show_source(source, row);
+        let mut rows = self.history_search_changed();
+        if let Some(row) = self.history.row_left_on() {
+            let total = self.history.rows.len();
+            self.history_page.common.handle_centre_offset(row, total);
+            rows = Task::batch([rows, self.history_covers()]);
+        }
+        let load = match self.history.load {
+            HistoryLoad::Idle | HistoryLoad::Failed if self.view_on_screen(View::History) => {
+                self.handle_load_history()
+            }
+            HistoryLoad::Idle | HistoryLoad::Failed | HistoryLoad::Loading => Task::none(),
+            HistoryLoad::Ready | HistoryLoad::ServerTooOld => {
+                self.history.news_due = true;
+                Task::none()
+            }
+        };
+        Task::batch([keep, rows, load])
+    }
+
+    /// Read the newest listens: the first time, and at every Refresh.
+    pub(super) fn load_listens(&mut self) -> Task<Message> {
+        if self.history.load == HistoryLoad::Loading {
+            return Task::none();
+        }
+        self.history.listens.matcher.forget_misses();
+        let failed = self.history.listens.trouble.take().is_some();
+        if failed && !self.history.listens.holds_newest() {
+            // Far down the years Refresh tries the page again that didn't come
+            // (`read_more_listens`), and stays there.
+            return Task::none();
+        }
+        self.history.start_load();
+        self.read_listens(ListensAim::Newest)
+    }
+
+    /// A look at what is new on top, once the view is entered.
+    pub(super) fn check_new_listens(&mut self) -> Option<Task<Message>> {
+        if self.history.listens.reading.is_some() {
+            return None;
+        }
+        self.history.news_due = false;
+        // With the newest out of the list there is nothing to put new ones on.
+        (self.history.listens.holds_newest()).then(|| self.read_listens(ListensAim::Newest))
+    }
+
+    /// Read on where the rows on show come near an end of those held. Not
+    /// under a search, which would walk through the years for a few hits.
+    pub(super) fn read_more_listens(&mut self) -> Option<Task<Message>> {
+        let history = &self.history;
+        if !history.is_listens() || history.is_narrowed() || history.load != HistoryLoad::Ready {
+            return None;
+        }
+        let rows = history.rows.len();
+        let shown = (self.history_page.common.slot_list).prefetch_indices(rows);
+        let aim = history.listens.wants(&shown, rows, Instant::now())?;
+        Some(self.read_listens(aim))
+    }
+
+    fn read_listens(&mut self, aim: ListensAim) -> Task<Message> {
+        let history = &mut self.history;
+        let Some(ask) = history.listens.ask(aim, &history.plays) else {
+            return Task::none();
+        };
+        history.listens.reading = Some(aim);
+        let generation = history.generation.current();
+        let matcher = history.listens.matcher.clone();
+        // The server's songs, before anything was matched.
+        let known = if history.plays.is_empty() {
+            history.songs.values().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        let unmatched = if aim == ListensAim::Newest {
+            history.unmatched()
+        } else {
+            Vec::new()
+        };
+        self.shell_task(
+            move |shell| async move { shell.read_listens(ask, matcher, known, unmatched).await },
+            move |result| {
+                Message::HistoryLoader(HistoryLoaderMessage::Listens {
+                    generation,
+                    aim,
+                    result,
+                })
+            },
+        )
+    }
+
+    pub(super) fn listens_landed(&mut self, aim: ListensAim, read: ListensRead) -> Task<Message> {
+        let ListensRead {
+            page,
+            songs,
+            session_ended,
+        } = read;
+        debug!(" [HISTORY] {} listens read", page.plays.len());
+        let other_rows = match aim {
+            ListensAim::Newest => !self.history.listens.holds_newest(),
+            ListensAim::Day(_) => true,
+            ListensAim::Older | ListensAim::Newer => false,
+        };
+        self.history.listens.reading = None;
+        self.history.take_listens(aim, page, songs);
+        let mut tasks = vec![if other_rows {
+            self.history_search_changed()
+        } else {
+            self.lay_history_out(aim != ListensAim::Newer)
+        }];
+        if let ListensAim::Day(day) = aim {
+            tasks.push(self.jump_to_history_day(day));
+        }
+        // Songs the matcher had at hand and the view has not.
+        let generation = self.history.generation.current();
+        tasks.push(self.read_history_songs(generation));
+        if session_ended {
+            tasks.push(self.handle_session_expired());
+        }
+        Task::batch(tasks)
+    }
+
+    /// What is held stays; only an empty view says why it is empty.
+    pub(super) fn listens_failed(&mut self, aim: ListensAim, error: ListensError) -> Task<Message> {
+        let says = listens_trouble(&error);
+        warn!(" [HISTORY] Listens can't be read: {says}");
+        let history = &mut self.history;
+        let asked_for = aim != ListensAim::Newest || history.load == HistoryLoad::Loading;
+        history.filling = false;
+        if history.plays.is_empty() {
+            history.listens.failed(error, Instant::now());
+            history.load = HistoryLoad::Failed;
+            return Task::none();
+        }
+        history.load = HistoryLoad::Ready;
+        if !asked_for {
+            history.listens.reading = None;
+        } else if history.listens.failed(error, Instant::now()) {
+            self.toast_warn(says);
+        }
+        Task::none()
+    }
+
+    /// Ask for the listens of `month`, unless they are held or a search is on:
+    /// its days are those it found something on.
+    pub(super) fn count_listens_of(&self, month: Month) -> Option<Task<Message>> {
+        let history = &self.history;
+        let (from, to) = month_span(month)?;
+        if !history.is_listens()
+            || history.is_narrowed()
+            || (history.listens).has_all_of(from..to, &history.plays)
+        {
+            return None;
+        }
+        Some(self.shell_task(
+            move |shell| async move { shell.count_listens(month).await },
+            move |result| Message::HistoryLoader(HistoryLoaderMessage::Month { month, result }),
+        ))
+    }
+
+    /// Read the listens of `day` and those before it, unless they are held.
+    pub(super) fn jump_to_listens_of(&mut self, day: Day) -> Option<Task<Message>> {
+        let history = &mut self.history;
+        if !history.is_listens() || history.is_narrowed() {
+            return None;
+        }
+        let end = DaySpan::of(day)?.to;
+        if history.listens.reaches(end) && history.row_of_day(day).is_some() {
+            return None;
+        }
+        history.generation.bump();
+        // The rows stay until the others are here; the count says why.
+        history.filling = true;
+        Some(self.read_listens(ListensAim::Day(day)))
+    }
+}

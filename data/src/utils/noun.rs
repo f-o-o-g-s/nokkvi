@@ -20,6 +20,10 @@ impl Noun {
     pub const FILTER: Self = Self::new("filter", "filters");
     pub const GENRE: Self = Self::new("genre", "genres");
     pub const ITEM: Self = Self::new("item", "items");
+    /// A play in a ListenBrainz history that is all here.
+    pub const LISTEN: Self = Self::new("play • ListenBrainz", "plays • ListenBrainz");
+    /// One of those loaded so far of a longer one: `400 loaded • ListenBrainz`.
+    pub const LISTEN_LOADED: Self = Self::new("loaded • ListenBrainz", "loaded • ListenBrainz");
     pub const MIN: Self = Self::new("min", "mins");
     pub const PICK: Self = Self::new("pick", "picks");
     pub const PLAY: Self = Self::new("play", "plays");
@@ -28,6 +32,12 @@ impl Noun {
     pub const SONG: Self = Self::new("song", "songs");
     pub const STATION: Self = Self::new("station", "stations");
     pub const TRACK: Self = Self::new("track", "tracks");
+
+    /// Whether its counts have thousands separators: logs of plays run to six
+    /// figures.
+    pub fn runs_to_thousands(self) -> bool {
+        [Self::PLAY, Self::LISTEN, Self::LISTEN_LOADED].contains(&self)
+    }
 
     /// A noun the constants don't cover; give both spellings, since English
     /// plurals are not always `+s` (`entry` / `entries`).

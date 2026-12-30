@@ -1873,7 +1873,7 @@ pub(crate) fn count_label(
 ) -> String {
     // Nothing shown and no search is a list still loading.
     let narrowed = (filtered > 0 || searching) && filtered < total;
-    if item_type == Noun::PLAY {
+    if item_type.runs_to_thousands() {
         let all = count_with_commas(total, item_type);
         return if narrowed {
             let some = u32::try_from(filtered).unwrap_or(u32::MAX);

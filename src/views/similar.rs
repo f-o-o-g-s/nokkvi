@@ -275,6 +275,7 @@ impl SimilarPage {
             | Entry::Separator
             | Entry::ShowPlays
             | Entry::GetInfo
+            | Entry::CopyTrackInfo
             | Entry::ShowInFolder
             | Entry::FindSimilar
             | Entry::TopSongs
