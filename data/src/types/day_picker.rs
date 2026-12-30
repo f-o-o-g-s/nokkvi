@@ -6,7 +6,8 @@
 //! ([`DayPickerAction::Ask`]), because one source has to fetch them: until the
 //! answer is in, the month is loading, which is something else than empty. One
 //! ask is out at a time, so paging through ten months asks for the one it
-//! started on and the one it ended on.
+//! started on and the one it ended on. An ask can also wait for the end of a
+//! load ([`DayPickerMessage::Grown`]).
 
 use std::collections::BTreeMap;
 
@@ -138,9 +139,12 @@ pub enum DayPickerMessage {
     /// The pointer left this day.
     Unpoint(Day),
     /// The plays of a month, asked for or not; `None` where they could not be
-    /// had. Every [`DayPickerAction::Ask`] has to get one, or no other month is
-    /// asked for.
+    /// had. Every [`DayPickerAction::Ask`] has to get one, or a `Grown`, or no
+    /// other month is asked for.
     Counted(Month, Option<MonthPlays>),
+    /// There are more plays than were known, from `first` to `last`: every
+    /// month is to be counted again.
+    Grown { first: Day, last: Day },
 }
 
 /// What a message asks of whoever holds the picker.
@@ -164,6 +168,9 @@ pub struct DayPicker {
     picked: Option<Day>,
     /// The keyboard's day. The month on show is always this day's.
     cursor: Day,
+    /// The day of the month a turn aims at: the last one stepped to, whatever
+    /// a shorter month between made of it.
+    aim: u32,
     pointed: Option<Day>,
     known: BTreeMap<Month, MonthState>,
     asked: Option<Month>,
@@ -181,6 +188,7 @@ impl DayPicker {
             last,
             picked,
             cursor: picked.unwrap_or(last),
+            aim: picked.unwrap_or(last).day,
             pointed: None,
             known: BTreeMap::new(),
             asked: None,
@@ -242,15 +250,27 @@ impl DayPicker {
             DayPickerMessage::Move(days) => {
                 let Day { year, month, day } = self.cursor;
                 let (year, month, day) = calendar::add_days(year, month, day, days);
-                self.go_to(Day::new(year, month, day))
+                let action = self.go_to(Day::new(year, month, day));
+                self.aim = self.cursor.day;
+                action
             }
             DayPickerMessage::Turn { forward } => {
                 if !self.can_turn(forward) {
                     return DayPickerAction::None;
                 }
                 let Month { year, month } = self.month().stepped(forward);
-                let day = calendar::clamp_day(year, month, self.cursor.day);
+                let day = calendar::clamp_day(year, month, self.aim);
                 self.go_to(Day::new(year, month, day))
+            }
+            DayPickerMessage::Grown { first, last } => {
+                (self.first, self.last) = (first.min(last), last);
+                self.cursor = self.cursor.clamp(self.first, self.last);
+                let month = self.month();
+                // The one on show keeps its numbers until the new ones are in.
+                self.known.retain(|known, _| *known == month);
+                self.known.entry(month).or_insert(MonthState::Loading);
+                self.asked = Some(month);
+                DayPickerAction::Ask(month)
             }
             DayPickerMessage::PickCursor => self.take(self.cursor),
             DayPickerMessage::Pick(day) => self.take(day),
@@ -383,7 +403,63 @@ mod tests {
         let _ = picker.update(DayPickerMessage::Turn { forward: true });
         assert_eq!(picker.cursor(), Day::new(2026, 2, 28));
         let _ = picker.update(DayPickerMessage::Turn { forward: false });
-        assert_eq!(picker.cursor(), Day::new(2026, 1, 28));
+        assert_eq!(
+            picker.cursor(),
+            Day::new(2026, 1, 31),
+            "not February's 28th"
+        );
+        // A day stepped to is the one to keep from there on.
+        let _ = picker.update(DayPickerMessage::Turn { forward: true });
+        let _ = picker.update(DayPickerMessage::Move(-1));
+        let _ = picker.update(DayPickerMessage::Turn { forward: false });
+        assert_eq!(picker.cursor(), Day::new(2026, 1, 27));
+    }
+
+    /// Opened on part of a log, then told of all of it: the months are counted
+    /// again and there are more of them. What was known stays on show until the
+    /// new count is in.
+    #[test]
+    fn a_grown_log_is_counted_again() {
+        let mut picker = open_on(Day::new(2026, 1, 9));
+        let back = DayPickerMessage::Turn { forward: false };
+        let december = Month::new(2025, 12);
+        assert_eq!(picker.update(back), DayPickerAction::Ask(december));
+        let _ = picker.update(DayPickerMessage::Counted(
+            december,
+            Some(month_with(&[(9, 1)])),
+        ));
+        let (first, last) = (Day::new(2024, 2, 1), Day::new(2026, 4, 1));
+        let grown = DayPickerMessage::Grown { first, last };
+        assert_eq!(picker.update(grown), DayPickerAction::Ask(december));
+        assert_eq!(picker.plays().on(9), Some(1));
+        let counted = DayPickerMessage::Counted(december, Some(month_with(&[(9, 8)])));
+        assert_eq!(picker.update(counted), DayPickerAction::None);
+        assert_eq!((picker.plays().on(9), picker.cursor().day), (Some(8), 9));
+        let on = picker.update(DayPickerMessage::Turn { forward: true });
+        assert_eq!(
+            on,
+            DayPickerAction::Ask(Month::new(2026, 1)),
+            "known before"
+        );
+        for _ in 0..40 {
+            let _ = picker.update(back);
+        }
+        assert_eq!(picker.month(), Month::of(first));
+    }
+
+    /// A month asked for while the log was read has no answer yet: it is asked
+    /// for again, and shows as on its way until then.
+    #[test]
+    fn a_month_without_an_answer_is_asked_for_when_the_log_is_whole() {
+        let mut picker = DayPicker::new(LAST, LAST, None);
+        assert_eq!(picker.ask(), DayPickerAction::Ask(Month::of(LAST)));
+        let grown = DayPickerMessage::Grown {
+            first: FIRST,
+            last: LAST,
+        };
+        assert_eq!(picker.update(grown), DayPickerAction::Ask(Month::of(LAST)));
+        assert_eq!(picker.plays(), MonthState::Loading);
+        assert!(picker.can_turn(false));
     }
 
     #[test]

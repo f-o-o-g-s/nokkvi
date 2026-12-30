@@ -569,6 +569,59 @@ fn the_calendar_counts_the_plays_on_show() {
     );
 }
 
+/// Opened while the first load fills the log, the calendar says so and gives no
+/// day a number, and counts by itself once all is here.
+#[test]
+fn a_calendar_opened_during_the_first_load_waits_for_its_end() {
+    let mut session = session();
+    let kept = session.send(Message::LoadHistory);
+    let log = session.send(kept.into_iter().next().expect("nothing kept"));
+    let songs = session.send(log.into_iter().next().expect("the log"));
+    assert!(session.app.history.filling);
+    let shown = |app: &Nokkvi| match &app.open_menu {
+        Some(OpenMenu::Days { days, .. }) => {
+            let plays = days.picker.plays();
+            [8, 9].map(|day| plays.on(history_day(day).day))
+        }
+        menu => panic!("no calendar: {menu:?}"),
+    };
+    let _ = open_calendar(&mut session.app);
+    assert_eq!(shown(&session.app), [None, None], "loading");
+
+    let mut next = songs;
+    while let Some(message) = next.pop() {
+        next.extend(session.send(message));
+    }
+    assert!(!session.app.history.filling);
+    assert_eq!(shown(&session.app), [Some(2), Some(2)]);
+    let Some(OpenMenu::Days { days, .. }) = &session.app.open_menu else {
+        panic!("closed");
+    };
+    let mut picker = days.picker.clone();
+    let _ = picker.update(DayPickerMessage::Move(-40));
+    assert_eq!(picker.cursor(), history_day(8), "the first day");
+}
+
+/// A load that fails leaves the calendar with what the list has.
+#[test]
+fn a_failed_load_ends_the_calendars_wait() {
+    let mut app = app_with(&TWO_DAYS);
+    app.history.load = HistoryLoad::Loading;
+    app.history.filling = true;
+    assert_eq!(open_calendar(&mut app).1, [None, None]);
+    let generation = app.history.generation.current();
+    let result = Err(HistoryReadError::Other("gone".to_owned()));
+    let failed = HistoryLoaderMessage::Songs { generation, result };
+    let mut next = ready(app.handle_history_loader(failed));
+    while let Some(message) = next.pop() {
+        next.extend(ready(app.update(message)));
+    }
+    let Some(OpenMenu::Days { days, .. }) = &app.open_menu else {
+        panic!("closed");
+    };
+    assert_eq!(days.picker.plays().on(history_day(9).day), Some(2));
+}
+
 /// A day taken in the calendar unfolds, with its heading in the first slot (or
 /// at the list's top) and the cursor on its newest play.
 #[test]

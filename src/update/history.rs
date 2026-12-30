@@ -207,7 +207,7 @@ impl Nokkvi {
                     self.history.take_log(plays);
                     self.history.unsaved = false;
                     self.history.filling = false;
-                    covers = self.history_rows_changed();
+                    covers = Task::batch([self.history_rows_changed(), self.recount_calendar()]);
                 }
                 Task::batch([covers, self.read_play_log(generation)])
             }
@@ -372,9 +372,15 @@ impl Nokkvi {
                 // whole, megabytes of it, and a play comes every few minutes.
                 return Task::none();
             }
+            let loaded = self.history.load == HistoryLoad::Loading || self.history.filling;
             self.history.load = HistoryLoad::Ready;
             self.history.filling = false;
-            return self.keep_history_task();
+            let calendar = if loaded {
+                self.recount_calendar()
+            } else {
+                Task::none()
+            };
+            return Task::batch([calendar, self.keep_history_task()]);
         }
         debug!(" [HISTORY] Asking for {} songs", wanted.len());
         self.shell_task(
@@ -404,8 +410,21 @@ impl Nokkvi {
                 }
             }
         }
-        // What came before the failure is worth keeping.
-        self.keep_history_task()
+        // What came before the failure is worth keeping, and all there is to
+        // count.
+        Task::batch([self.recount_calendar(), self.keep_history_task()])
+    }
+
+    /// A load ended under the open calendar, whose days and counts were those
+    /// of the plays there were at its opening.
+    fn recount_calendar(&mut self) -> Task<Message> {
+        if !matches!(&self.open_menu, Some(OpenMenu::Days { view, .. }) if *view == View::History) {
+            return Task::none();
+        }
+        let Some((first, last)) = self.history.days_to_pick() else {
+            return Task::none();
+        };
+        self.handle_day_picker(DayPickerMessage::Grown { first, last })
     }
 
     /// Other views took the History's place: write what came since the load.
@@ -760,6 +779,11 @@ impl Nokkvi {
         match msg {
             HistoryMessage::DayPicker(message) => return self.handle_day_picker(message),
             HistoryMessage::CountMonth(month) => {
+                // Counted now they would be too low; `recount_calendar` asks
+                // again. ListenBrainz's months come from ListenBrainz.
+                if self.history.filling && !self.history.is_listens() {
+                    return Task::none();
+                }
                 if let Some(count) = self.count_listens_of(month) {
                     return count;
                 }

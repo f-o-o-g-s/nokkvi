@@ -589,6 +589,18 @@ impl HistoryState {
         })
     }
 
+    /// The first and the last day the calendar reaches. ListenBrainz has more
+    /// days than are held; a search only finds among those.
+    pub fn days_to_pick(&self) -> Option<(Day, Day)> {
+        (self.listens.whole_days())
+            .filter(|_| self.is_listens() && !self.narrowed)
+            .or_else(|| {
+                let mut days = self.days().map(|(day, _)| day);
+                let last = days.next()?;
+                Some((days.next_back().unwrap_or(last), last))
+            })
+    }
+
     /// The plays of each day of `month`, of those on show.
     pub fn month_plays(&self, month: Month) -> MonthPlays {
         let mut counted = MonthPlays::default();

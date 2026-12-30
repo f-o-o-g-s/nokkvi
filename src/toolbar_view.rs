@@ -95,21 +95,13 @@ impl Nokkvi {
 
     pub(crate) fn history_toolbar_data(&self, room: ToolbarRoom) -> views::HistoryToolbarData<'_> {
         let history = &self.history;
-        let mut days = history.days().map(|(day, _)| day);
         views::HistoryToolbarData {
             base: ToolbarData {
                 still_filling: history.filling,
                 ..self.page_toolbar_data(room, View::History, history.shown.len(), history.known)
             },
             open_menu: self.open_menu.as_ref(),
-            // ListenBrainz has more days than are held; a search only finds
-            // among those.
-            days: (history.listens.whole_days())
-                .filter(|_| history.is_listens() && !history.is_narrowed())
-                .or_else(|| {
-                    let last = days.next()?;
-                    Some((days.next_back().unwrap_or(last), last))
-                }),
+            days: history.days_to_pick(),
             source: history.listens_token.map(|_| history.source()),
             // Before the first page there is nothing "loaded" to speak of.
             whole: history.has_whole_log() || history.known == 0,
