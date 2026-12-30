@@ -2646,10 +2646,12 @@ impl Nokkvi {
             return;
         };
         let name = editor.edit.playlist_name.clone();
+        // Every library on the server, not the picker's active ones: a rule may
+        // name one that is switched off.
         let library_ids: Vec<i32> = self
             .app_service
             .as_ref()
-            .map(|s| s.active_library_ids_vec())
+            .map(|s| s.all_libraries().iter().map(|library| library.id).collect())
             .unwrap_or_default();
         if let Some(session) = editor.rules_session_mut() {
             let target_id = match &session.target {

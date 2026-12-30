@@ -1247,6 +1247,53 @@ fn session_list_gates_duplicate_name_diagnostic() {
     );
 }
 
+/// A library switched off in the library picker still exists: only a rule
+/// naming one the server doesn't list gets the warning.
+#[tokio::test]
+async fn only_a_deleted_library_warns_not_a_switched_off_one() {
+    let (mut app, db_path) = super::library::test_app_with_shell().await;
+    app.screen = crate::Screen::Home;
+    app.rules_editor.caps_state = CapsState::Fetched(ServerCaps::from_version_str("0.63.2"));
+    app.session_user_id = "user-9".into();
+    let shell = app.app_service.as_ref().expect("shell").clone();
+    let library = |id: i32| nokkvi_data::types::library::Library {
+        id,
+        name: format!("Library {id}"),
+        song_count: None,
+    };
+    shell.apply_library_refresh(vec![library(1), library(9)]);
+    shell.toggle_library(1);
+    assert_eq!(shell.active_library_ids_vec(), [1], "9 is switched off");
+
+    let mut row = smart_row("sp1", "Unrated", "user-9");
+    row.rules = Some(serde_json::json!({ "all": [ { "isNot": { "library_id": 9 } } ] }));
+    app.library.playlists.append_page(vec![row], 1);
+    let _ = app.update(Message::SplitView(SplitViewMessage::EnterRulesMode {
+        target: RulesEntryTarget::Edit {
+            playlist_id: "sp1".into(),
+        },
+    }));
+    let _ = app.update(Message::RulesEditor(R::SessionPlaylistsLoaded(vec![(
+        "sp1".into(),
+        "Unrated".into(),
+    )])));
+    let warns = |app: &crate::Nokkvi| {
+        session(app)
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("library that no longer exists"))
+    };
+    assert!(!warns(&app), "library 9 is off, not gone");
+
+    shell.apply_library_refresh(vec![library(1)]);
+    app.revalidate_rules_session();
+    assert!(warns(&app), "library 9 is gone from the server");
+
+    drop(app);
+    drop(shell);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 // ============================================================================
 // M6 — .nsp import (collision routing + in-session load)
 // ============================================================================
