@@ -318,6 +318,12 @@ impl HistoryState {
         nothing_yet && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
     }
 
+    /// Whether the view has nothing to show but why the log can't be read.
+    pub fn shows_failure(&self) -> bool {
+        let failed = matches!(self.load, HistoryLoad::Failed | HistoryLoad::ServerTooOld);
+        self.plays.is_empty() && failed
+    }
+
     /// Take `plays` as the log and note the songs it names that are not held.
     pub fn take_log(&mut self, plays: Arc<Vec<Play>>) {
         if *self.plays != *plays {

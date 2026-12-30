@@ -28,8 +28,8 @@ pub struct ToolbarData {
     pub shown: usize,
     /// Rows there are.
     pub total: usize,
-    /// The first load is still bringing rows in, so the count is not the whole.
-    pub still_filling: bool,
+    /// Whether `total` is the whole, or worth showing at all.
+    pub counted: crate::widgets::view_header::Counted,
     /// The shown rows' total duration, on a view whose rows have one.
     pub duration_secs: Option<u64>,
     /// The page is in the split view's browsing panel: no Center on Playing

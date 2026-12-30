@@ -1513,10 +1513,10 @@ async fn the_plays_column_counts_the_log() {
 /// While the first load fills the log its count is not the whole.
 #[test]
 fn the_count_says_that_the_first_load_still_runs() {
-    use crate::widgets::view_header::ToolbarRoom;
+    use crate::widgets::view_header::{Counted, ToolbarRoom};
     let says = |app: &Nokkvi| {
         let room = ToolbarRoom::header(400.0, false);
-        app.history_toolbar_data(room).base.still_filling
+        app.history_toolbar_data(room).base.counted == Counted::StillFilling
     };
     let mut session = session();
     let kept = session.send(Message::LoadHistory);

@@ -14,7 +14,7 @@ use crate::{
     app_message::{MenuHeader, Message, OpenMenu},
     app_view::LibraryPage,
     views::{self, ToolbarData, queue::view::QueueChromeInputs},
-    widgets::view_header::{LineTools, ToolbarRoom},
+    widgets::view_header::{Counted, LineTools, ToolbarRoom},
 };
 
 /// A total of fractional seconds as the toolbar counts it; `None` for a list
@@ -82,7 +82,7 @@ impl Nokkvi {
             room,
             shown,
             total,
-            still_filling: false,
+            counted: Counted::Whole,
             duration_secs: None,
             in_browsing_panel: false,
             columns_at: self.columns_menu_at(view),
@@ -97,7 +97,13 @@ impl Nokkvi {
         let history = &self.history;
         views::HistoryToolbarData {
             base: ToolbarData {
-                still_filling: history.filling,
+                counted: if history.filling {
+                    Counted::StillFilling
+                } else if history.shows_failure() {
+                    Counted::Failed
+                } else {
+                    Counted::Whole
+                },
                 ..self.page_toolbar_data(room, View::History, history.shown.len(), history.known)
             },
             open_menu: self.open_menu.as_ref(),

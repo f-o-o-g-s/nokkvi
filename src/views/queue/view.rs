@@ -631,7 +631,7 @@ impl QueuePage {
             filtered_count: data.base.shown,
             total_count: data.base.total,
             item_type: Noun::SONG,
-            still_filling: false,
+            counted: crate::widgets::view_header::Counted::Whole,
             search_input_id: crate::views::QUEUE_SEARCH_ID,
             on_view_selected: Box::new(QueueMessage::SortModeSelected),
             show_search: true,

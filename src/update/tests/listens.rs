@@ -541,6 +541,48 @@ fn a_failed_read_says_why_and_keeps_the_plays() {
     );
 }
 
+/// Beside why the view is empty no toolbar says "0 plays", whichever log it is.
+#[tokio::test]
+async fn a_view_that_could_not_load_shows_no_count() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let counts = |app: &Nokkvi| -> Vec<String> {
+        let rooms = [false, true].map(|compact| ToolbarRoom::header(1200.0, compact));
+        let shown = rooms.map(|room| {
+            let data = app.history_toolbar_data(room);
+            let toolbar = app.history_page.toolbar(&data);
+            let words = crate::views::header_row::shown::texts(toolbar, 1200.0, 60.0, &renderer);
+            let words = words.into_iter().map(|(word, _)| word);
+            words.filter(|word| word.contains("play") || word.contains("ListenBrainz"))
+        });
+        shown.into_iter().flatten().collect()
+    };
+    let mut app = picked();
+    let first = page(&app, ListensAim::Newest, Vec::new(), true);
+    let _ = app.update(first);
+    let none = "0 plays • ListenBrainz";
+    assert_eq!(counts(&app), [none, none], "read, and empty");
+    let mut app = picked();
+    let failed = answer(
+        &app,
+        ListensAim::Newest,
+        Err(ListensError::Offline("no route".into())),
+    );
+    let _ = app.update(failed);
+    assert!(counts(&app).is_empty(), "{:?}", counts(&app));
+
+    let mut app = home_app();
+    app.history.load = HistoryLoad::Ready;
+    assert_eq!(counts(&app), ["0 plays", "0 plays"]);
+    for load in [HistoryLoad::Failed, HistoryLoad::ServerTooOld] {
+        app.history.load = load;
+        assert!(counts(&app).is_empty(), "{load:?}: {:?}", counts(&app));
+    }
+    // With plays on show a failed Refresh keeps their count.
+    app.history = history_of(&[("s0", 9)]);
+    app.history.load = HistoryLoad::Failed;
+    assert_eq!(counts(&app), ["1 play", "1 play"]);
+}
+
 /// Far down the years a Refresh after a failed page tries that page again: the
 /// view stays where it is.
 #[test]

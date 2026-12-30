@@ -294,7 +294,7 @@ impl HistoryPage {
                 (true, true) => Noun::LISTEN,
                 (true, false) => Noun::LISTEN_LOADED,
             },
-            still_filling: data.still_filling,
+            counted: data.counted,
             search_input_id: crate::views::HISTORY_SEARCH_ID,
             // Never sent: there is nothing to pick.
             on_view_selected: Box::new(|_| HistoryMessage::SetOpenMenu(None)),

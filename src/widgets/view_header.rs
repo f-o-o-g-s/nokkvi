@@ -164,6 +164,31 @@ impl<'a, Message> HeaderButton<'a, Message> {
     }
 }
 
+/// What a toolbar's count is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    /// All there is.
+    Whole,
+    /// Part of it, and the count says so: the first load still runs.
+    StillFilling,
+    /// Nothing: the list couldn't be loaded and says why in its place. "0 plays"
+    /// beside that would be wrong, so there is no count.
+    Failed,
+}
+
+impl Counted {
+    /// `count`, of `total` rows, as the toolbar shows it.
+    fn label(self, total: usize, count: String) -> String {
+        match self {
+            Self::Whole => count,
+            // Before the first of its rows there is nothing to count.
+            Self::StillFilling if total == 0 => "Loading...".to_owned(),
+            Self::StillFilling => format!("Loading... {count}"),
+            Self::Failed => String::new(),
+        }
+    }
+}
+
 /// Configuration for [`view_header`].
 ///
 /// `on_roulette` is NOT a button — it injects a "Roulette" entry into the
@@ -179,8 +204,7 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     pub filtered_count: usize,
     pub total_count: usize,
     pub item_type: Noun,
-    /// The count is not the whole yet, and says so: the first load still runs.
-    pub still_filling: bool,
+    pub counted: Counted,
     /// Unique ID for this view's search input (must be `'static`).
     pub search_input_id: &'static str,
     pub on_view_selected: Box<dyn Fn(V) -> Message + 'a>,
@@ -601,7 +625,7 @@ pub(crate) fn view_header_with_identity<
         filtered_count,
         total_count,
         item_type,
-        still_filling,
+        counted,
         search_input_id,
         on_view_selected,
         show_search,
@@ -867,8 +891,7 @@ pub(crate) fn view_header_with_identity<
         None
     };
 
-    let count_text = filling_label(
-        still_filling,
+    let count_text = counted.label(
         total_count,
         count_label(
             filtered_count,
@@ -936,6 +959,7 @@ pub(crate) fn view_header_with_identity<
         }
         None => (iced::widget::Space::new().boxed(), false, None),
     };
+    let hide_count = hide_count || counted == Counted::Failed;
     header_row = header_row.push(lead_slot);
     header_row = header_row.push(view_selector_cell);
     for cell in button_cells {
@@ -1414,7 +1438,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     // A line folded into "more" has lost its count already (it goes before
     // the tools do), so the room the fold frees never brings it back: what
     // leaves a narrowing line stays gone.
-    let (count, count_alone) = if glyph_only {
+    let (count, count_alone) = if glyph_only || count.is_empty() {
         (None, None)
     } else {
         (Some(count), count_alone)
@@ -1778,8 +1802,7 @@ impl CountStripParts {
         let duration = config.total_duration_secs.filter(|secs| *secs > 0);
         // The count keeps its noun everywhere, on the line shared with the
         // tabs too: "500 of 1703 · 19d 1h" read as two unclear numbers.
-        let count = filling_label(
-            config.still_filling,
+        let count = config.counted.label(
             config.total_count,
             count_label(
                 config.filtered_count,
@@ -1850,18 +1873,6 @@ fn collapsed_separator<'a, Message: 'a>() -> Element<'a, Message> {
             ..Default::default()
         })
         .boxed()
-}
-
-/// `count` under a list whose first load still runs ([`ViewHeaderConfig::still_filling`]).
-/// Before the first of its rows there is nothing to count.
-fn filling_label(still_filling: bool, total: usize, count: String) -> String {
-    if still_filling && total == 0 {
-        "Loading...".to_owned()
-    } else if still_filling {
-        format!("Loading... {count}")
-    } else {
-        count
-    }
 }
 
 /// Item-count label shared by the full header and the CountStrip collapsed
@@ -2047,19 +2058,19 @@ mod tests {
     #[test]
     fn a_list_that_is_still_filling_says_so() {
         assert_eq!(
-            filling_label(true, 435, "435 plays".into()),
+            Counted::StillFilling.label(435, "435 plays".into()),
             "Loading... 435 plays"
         );
         // Nothing is there yet to count.
         assert_eq!(
-            filling_label(true, 0, count_label(0, 0, Noun::PLAY, false)),
+            Counted::StillFilling.label(0, count_label(0, 0, Noun::PLAY, false)),
             "Loading..."
         );
         assert_eq!(
-            filling_label(true, 484, count_label(0, 484, Noun::PLAY, true)),
+            Counted::StillFilling.label(484, count_label(0, 484, Noun::PLAY, true)),
             "Loading... 0 of 484 plays"
         );
-        assert_eq!(filling_label(false, 435, "435 plays".into()), "435 plays");
+        assert_eq!(Counted::Whole.label(435, "435 plays".into()), "435 plays");
     }
 
     #[test]
@@ -2147,7 +2158,7 @@ mod tests {
             filtered_count: 12,
             total_count: 59,
             item_type: Noun::SONG,
-            still_filling: false,
+            counted: Counted::Whole,
             search_input_id: "view_header_test_search",
             on_view_selected: Box::new(str::to_string),
             show_search: true,
@@ -2489,7 +2500,7 @@ mod tests {
             filtered_count: 59,
             total_count: 59,
             item_type: Noun::SONG,
-            still_filling: false,
+            counted: Counted::Whole,
             search_input_id: "view_header_test_search",
             on_view_selected: Box::new(str::to_string),
             show_search,
