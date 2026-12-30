@@ -3,8 +3,9 @@
 //! The shared header-anchored dropdown chassis: a left-click trigger button that
 //! opens an overlay panel anchored below it (single-active `OpenMenu` mutual
 //! exclusion, Escape / outside-press dismissal, click-time trigger-bounds
-//! anchoring, shadow-halo). It hosts four row families off one widget so the
-//! subtle overlay/dismiss/anchor machinery lives at one site:
+//! anchoring, shadow-halo). It hosts four row families, and one menu that is no
+//! list of rows, off one widget so the subtle overlay/dismiss/anchor machinery
+//! lives at one site:
 //!
 //! - **Checkbox rows** (multi-toggle UIs, e.g. per-column visibility): a styled
 //!   checkbox glyph (the shared [`super::checkbox_glyph::element`]) + label. The
@@ -25,6 +26,8 @@
 //!   Button): icon, label, the view's key dim at the right, and the current
 //!   view's row marked as a navigation's item is. Closes on click like the
 //!   action rows. See [`view_menu`].
+//! - **A month** of days to jump to (the listening history's calendar). See
+//!   [`MenuRows::Month`] and [`super::month_menu`].
 //!
 //! Mirrors [`crate::widgets::context_menu`] but with a **left-click trigger**
 //! (vs right-click) **anchored below the trigger** (vs at the cursor).
@@ -46,6 +49,7 @@ use iced::{
     mouse,
     widget::{column, container, mouse_area, row, svg, text},
 };
+use nokkvi_data::types::day_picker::DayPickerMessage;
 
 use crate::{
     app_message::OpenMenu,
@@ -53,6 +57,7 @@ use crate::{
     widgets::{
         menu_constants::{MENU_ICON_SIZE, MENU_MIN_WIDTH, MENU_TEXT_SIZE, menu_layer_bounds},
         menu_dismiss,
+        month_menu::{self, DayMenu, MonthMenu},
         nav_tab::TabState,
         pill_segmented_button::{
             PillOption, PillRowParams, PillVariant, pill_row_width, pill_segmented_button,
@@ -139,6 +144,9 @@ enum DropdownItemData<Key> {
     },
     /// A divider and the title of the rows after it.
     Group(&'static str),
+    /// All of a menu that is no list of rows ([`MenuRows::Month`]). It is
+    /// built with the widget ([`CheckboxDropdown::menu`]), not from here.
+    Whole,
     /// A view to go to, marked by its [`TabState`] ([`dropdown_item_view`]).
     View {
         key: Key,
@@ -228,6 +236,13 @@ pub(crate) enum MenuRows<Message> {
     /// commands behind one neutral button; keep frequent or standalone ones
     /// (Refresh, center-on-playing) as buttons of their own.
     Actions(Vec<(Message, &'static str, &'static str, &'static str)>),
+    /// A month to take a day from ([`HeaderMenu::days`]). It stays open across
+    /// its presses: the root closes it once a day is taken.
+    Month {
+        /// `None` while the menu is closed.
+        shown: Option<Box<MonthMenu>>,
+        send: fn(DayPickerMessage) -> Message,
+    },
 }
 
 /// One of a few, side by side: `(message, label, picked)` each.
@@ -311,6 +326,49 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
             on_set_open_menu,
             open_at,
         )
+    }
+
+    /// The calendar of a view's toolbar: a month whose days are taken to jump
+    /// there. `open` is the menu open now, `opens` what a press opens (its
+    /// month is asked for by the root), `send` what the calendar's own messages
+    /// become; the root's `Message::DayPicker` works them.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the History view's toolbar is its first caller")
+    )]
+    pub(crate) fn days(
+        icon: &'static str,
+        label: &'static str,
+        view: crate::View,
+        open: Option<&OpenMenu>,
+        opens: impl Fn() -> DayMenu + 'a,
+        on_set_open_menu: fn(Option<OpenMenu>) -> Message,
+        send: fn(DayPickerMessage) -> Message,
+    ) -> Self {
+        let open = match open {
+            Some(OpenMenu::Days {
+                view: on,
+                trigger_bounds,
+                days,
+            }) if *on == view => Some((*trigger_bounds, days)),
+            _ => None,
+        };
+        Self {
+            icon,
+            label,
+            rows: MenuRows::Month {
+                shown: open.map(|(_, days)| Box::new(MonthMenu::of(&days.picker))),
+                send,
+            },
+            on_open_change: Box::new(move |bounds| {
+                on_set_open_menu(bounds.map(|trigger_bounds| OpenMenu::Days {
+                    view,
+                    trigger_bounds,
+                    days: Box::new(opens()),
+                }))
+            }),
+            open_at: open.map(|(bounds, _)| bounds),
+        }
     }
 
     /// The icon button that opens it, `cell` in size: the menu hangs from the
@@ -419,6 +477,20 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
                     close_on_click: false,
                 }
             }
+            MenuRows::Month { shown, send } => CheckboxDropdown {
+                trigger,
+                edge: MenuEdge::Right,
+                items: vec![DropdownItemData::Whole],
+                // No row of it is pressed: the month sends its own.
+                on_item_toggle: Box::new(move |_| send(DayPickerMessage::PickCursor)),
+                on_open_change,
+                is_open: open_at.is_some(),
+                trigger_bounds: open_at,
+                header: None,
+                menu_width: month_menu::PANEL_W,
+                menu: shown.map(|month| month_menu::panel(&month, send)),
+                close_on_click: false,
+            },
             MenuRows::Actions(rows) => {
                 let (messages, items): (Vec<_>, Vec<_>) = rows
                     .into_iter()
@@ -1146,6 +1218,7 @@ where
     }
     for item in items {
         let row = match item {
+            DropdownItemData::Whole => iced::widget::void().boxed(),
             DropdownItemData::SingleColumn {
                 key,
                 label,
@@ -1279,7 +1352,8 @@ pub(crate) struct CheckboxDropdown<'a, Key, Message> {
     /// [`MENU_MIN_WIDTH`]; the library selector overrides this with
     /// [`LIBRARY_SELECTOR_WIDTH`] for the wider two-column layout.
     menu_width: f32,
-    /// Cached menu element, rebuilt each frame the dropdown is open.
+    /// Cached menu element, rebuilt each frame the dropdown is open. A
+    /// [`MenuRows::Month`] brings its own.
     menu: Option<Element<'a, Message>>,
     /// When `true` (action dropdowns), selecting a row publishes
     /// `on_open_change(None)` in the same frame the row fires its action, so the

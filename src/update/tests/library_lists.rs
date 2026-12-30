@@ -75,7 +75,7 @@ fn shown_in<M>(buttons: Vec<HeaderButton<'_, M>>) -> Shown {
                         .map(|check| (check.label, check.checked, check.idle))
                         .collect();
                 }
-                MenuRows::Actions(_) => {}
+                MenuRows::Actions(_) | MenuRows::Month { .. } => {}
             },
             _ => {}
         }

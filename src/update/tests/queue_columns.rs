@@ -104,7 +104,7 @@ fn menu(app: &Nokkvi) -> Menu {
                 .map(|check| (check.label, check.checked))
                 .collect(),
         ),
-        MenuRows::Actions(_) => panic!("a menu of commands"),
+        MenuRows::Actions(_) | MenuRows::Month { .. } => panic!("no columns menu"),
     }
 }
 

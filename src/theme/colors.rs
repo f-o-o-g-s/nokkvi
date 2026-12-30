@@ -194,7 +194,7 @@ pub(crate) fn border() -> Color {
 
 /// Blend a color toward a target color by the given factor (0.0 = base, 1.0 = target).
 #[inline]
-pub(super) fn blend_toward(base: Color, target: Color, factor: f32) -> Color {
+pub(crate) fn blend_toward(base: Color, target: Color, factor: f32) -> Color {
     Color {
         r: base.r + (target.r - base.r) * factor,
         g: base.g + (target.g - base.g) * factor,

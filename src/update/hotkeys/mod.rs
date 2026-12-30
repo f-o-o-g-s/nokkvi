@@ -920,6 +920,15 @@ impl Nokkvi {
         // closing/using the modal.
         let top_modal = self.top_modal();
 
+        // An open calendar takes the arrows, Page Up / Down and Enter ahead of
+        // the list under it.
+        if top_modal.is_none()
+            && !self.theater.active
+            && let Some(message) = self.day_picker_key(&key, modifiers)
+        {
+            return self.handle_day_picker(message);
+        }
+
         // The highlighted nav bar (Focus Navigation, a TV remote's Menu) takes
         // the arrows, Enter and Escape ahead of the view under it. A modal on
         // top owns its keys instead; theater hides the bar.

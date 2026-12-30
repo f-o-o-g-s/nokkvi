@@ -1216,6 +1216,7 @@ impl Nokkvi {
             | OpenMenu::CheckboxDropdown { .. }
             | OpenMenu::CheckboxDropdownSimilar { .. }
             | OpenMenu::CheckboxDropdownPreview { .. }
+            | OpenMenu::Days { .. }
             | OpenMenu::PlaylistsCreate { .. }
             | OpenMenu::QueueSync { .. }
             | OpenMenu::QueuePlaylist { .. }

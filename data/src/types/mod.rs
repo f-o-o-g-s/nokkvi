@@ -11,6 +11,7 @@ pub mod artist_recs;
 pub mod autoplay;
 pub mod batch;
 pub mod collage_artwork;
+pub mod day_picker;
 pub mod discography;
 pub mod error;
 pub mod filter;

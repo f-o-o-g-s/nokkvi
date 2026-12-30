@@ -2052,6 +2052,14 @@ pub enum OpenMenu {
     /// toolbar: save, edit, and the server's push / pull
     /// (`views::queue::playlist_menu`).
     QueuePlaylist { trigger_bounds: iced::Rectangle },
+    /// The calendar under `view`'s toolbar, to jump to a day of its list. The
+    /// month on show and the keyboard's day live and end with the menu
+    /// (`update/day_picker.rs`).
+    Days {
+        view: View,
+        trigger_bounds: iced::Rectangle,
+        days: Box<crate::widgets::month_menu::DayMenu>,
+    },
     /// The "more" menu of `view`'s toolbar on a line it shares with the tabs
     /// (One Strip), holding the buttons the line has no room for. A row of a
     /// button that opens a menu of its own opens that menu at these bounds.
@@ -2087,10 +2095,10 @@ impl OpenMenu {
     /// once, here, by the compiler-checked match.
     pub fn anchor(&self) -> MenuAnchor {
         match self {
-            // A view's own dropdown, and its "more" menu
-            Self::CheckboxDropdown { view, .. } | Self::ToolbarMore { view, .. } => {
-                MenuAnchor::Header(MenuHeader::View(*view))
-            }
+            // A view's own dropdown, its calendar, and its "more" menu
+            Self::CheckboxDropdown { view, .. }
+            | Self::Days { view, .. }
+            | Self::ToolbarMore { view, .. } => MenuAnchor::Header(MenuHeader::View(*view)),
             Self::CheckboxDropdownSimilar { .. } => MenuAnchor::Header(MenuHeader::Similar),
             Self::CheckboxDropdownPreview { .. } => MenuAnchor::Header(MenuHeader::RulesPreview),
             Self::PlaylistsCreate { .. } => MenuAnchor::Header(MenuHeader::View(View::Playlists)),
@@ -2133,6 +2141,7 @@ impl OpenMenu {
     pub fn hangs_from(&self, bounds: iced::Rectangle) -> bool {
         match self {
             Self::CheckboxDropdown { trigger_bounds, .. }
+            | Self::Days { trigger_bounds, .. }
             | Self::PlaylistsCreate { trigger_bounds }
             | Self::QueueSync { trigger_bounds }
             | Self::QueuePlaylist { trigger_bounds } => *trigger_bounds == bounds,
@@ -2295,6 +2304,9 @@ pub enum Message {
     /// between the hamburger menu, player-bar kebab, checkbox dropdowns, and
     /// context menus.
     SetOpenMenu(Option<OpenMenu>),
+    /// A press, a move or an answer for the open calendar
+    /// (`OpenMenu::Days`); nothing while none is open.
+    DayPicker(nokkvi_data::types::day_picker::DayPickerMessage),
 
     // --- Login Result (handled at app level since it transitions screens) ---
     /// Boxed: `LoginSuccess` (AppService + URLs + user id) dwarfs every

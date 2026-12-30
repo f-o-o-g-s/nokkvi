@@ -34,6 +34,7 @@ mod command_needs;
 mod components;
 mod cover_card;
 mod cross_pane_drag;
+mod day_picker;
 mod default_playlist_picker;
 mod discography;
 mod discord;

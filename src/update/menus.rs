@@ -40,7 +40,7 @@ impl Nokkvi {
             (_, None) if handed_over => {}
             (_, next) => self.open_menu = next,
         }
-        Task::none()
+        self.open_day_picker()
     }
 
     /// Close a menu whose button has left the place it hung from. Runs after
@@ -72,6 +72,7 @@ impl Nokkvi {
             // Rows of the "more" menu, opened at its button.
             Some(
                 menu @ (OpenMenu::CheckboxDropdown { .. }
+                | OpenMenu::Days { .. }
                 | OpenMenu::PlaylistsCreate { .. }
                 | OpenMenu::QueueSync { .. }),
             ) => from_more(menu),

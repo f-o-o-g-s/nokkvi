@@ -36,6 +36,8 @@ pub(crate) mod menu_dismiss;
 pub(crate) mod metadata_pill;
 pub(crate) mod milkdrop_picker;
 pub(crate) mod modal_button;
+pub(crate) mod month_grid;
+pub(crate) mod month_menu;
 pub(crate) mod nav_bar;
 pub(crate) mod nav_pane;
 pub(crate) mod nav_tab;

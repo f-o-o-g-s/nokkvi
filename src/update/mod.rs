@@ -68,6 +68,7 @@ mod components;
 mod config;
 pub(crate) mod cover_card;
 mod cross_pane_drag;
+mod day_picker;
 mod default_playlist_picker;
 mod discord;
 mod dynamic_accent;
@@ -301,6 +302,7 @@ impl Nokkvi {
                 }
             }
             Message::SetOpenMenu(next) => self.handle_set_open_menu(next),
+            Message::DayPicker(msg) => self.handle_day_picker(msg),
             Message::Roulette(msg) => self.handle_roulette_message(msg),
             Message::Login(msg) => self.handle_login(msg),
             Message::LoginResult(res) => self.handle_login_result(*res),

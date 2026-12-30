@@ -36,7 +36,11 @@ use crate::{
         RulesPane, RulesSessionUi,
     },
     theme,
-    widgets::{hover_overlay::HoverOverlay, text_field::text_field},
+    widgets::{
+        hover_overlay::HoverOverlay,
+        month_grid::{DayCell, GridSize, month_grid},
+        text_field::text_field,
+    },
 };
 
 /// Fixed band height for form rows (the settings detail-pane vocabulary).
@@ -1323,8 +1327,14 @@ fn sub_picker_overlay<'a>(
 fn date_picker_overlay<'a>(year: i32, month: u32, focused_day: usize) -> Element<'a, Message> {
     use nokkvi_data::utils::calendar;
 
-    const CELL_W: f32 = 36.0;
-    const CELL_H: f32 = 30.0;
+    const SIZE: GridSize = GridSize {
+        cell: iced::Size::new(36.0, 30.0),
+        gap: 2.0,
+        weekday_gap: 6.0,
+        weekday_height: 18.0,
+        weekday_text: 10.5,
+        day_text: 12.5,
+    };
 
     let grid = calendar::month_grid(year, month);
     let today = calendar::today_ymd();
@@ -1349,63 +1359,20 @@ fn date_picker_overlay<'a>(year: i32, month: u32, focused_day: usize) -> Element
     ]
     .align_y(Alignment::Center);
 
-    // Sunday-first weekday header (leading letters intentionally repeat S/T).
-    let mut weekdays = row![].spacing(2);
-    for wd in ["S", "M", "T", "W", "T", "F", "S"] {
-        weekdays = weekdays.push(
-            container(
-                text(wd)
-                    .size(10.5)
-                    .font(theme::ui_font())
-                    .color(theme::fg4()),
-            )
-            .width(Length::Fixed(CELL_W))
-            .height(Length::Fixed(18.0))
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-        );
-    }
-
-    let blank = || {
-        container(text(""))
-            .width(Length::Fixed(CELL_W))
-            .height(Length::Fixed(CELL_H))
-    };
-    let mut grid_col = column![].spacing(2);
-    let mut week = iced::widget::Row::<Element<'_, _>>::new().spacing(2);
-    let mut col = 0u32;
-    for _ in 0..grid.leading_blanks {
-        week = week.push(blank().boxed());
-        col += 1;
-    }
-    for day in 1..=grid.days_in_month {
+    let days = month_grid(&grid, &SIZE, |day| {
         let focused = day as usize == focused_day;
-        let is_today = (grid.year, grid.month, day) == today;
-        week = week.push(day_cell(day, focused, is_today, CELL_W, CELL_H));
-        col += 1;
-        if col == 7 {
-            grid_col = grid_col.push(week);
-            week = row![].spacing(2);
-            col = 0;
-        }
-    }
-    if col > 0 {
-        for _ in col..7 {
-            week = week.push(blank().boxed());
-        }
-        grid_col = grid_col.push(week);
-    }
+        day_cell(day, focused, (grid.year, grid.month, day) == today)
+    });
 
-    // A fixed width bounds the panel to the 7-column grid (7·CELL_W + 6·2px
-    // spacing + 2·10px padding). Without it the header's Fill month-name and
-    // the full-width separator propagate up and stretch the panel across the
-    // whole window (the flex-width gotcha).
-    const PANEL_W: f32 = 7.0 * CELL_W + 6.0 * 2.0 + 2.0 * 10.0;
-    let panel =
-        container(column![header, theme::horizontal_separator(1.0), weekdays, grid_col].spacing(6))
-            .width(Length::Fixed(PANEL_W))
-            .padding(10)
-            .style(theme::modal_frame_style);
+    // A fixed width bounds the panel to the 7-column grid and its 10 px
+    // padding. Without it the header's Fill month-name and the full-width
+    // separator propagate up and stretch the panel across the whole window
+    // (the flex-width gotcha).
+    const PANEL_W: f32 = SIZE.width() + 2.0 * 10.0;
+    let panel = container(column![header, theme::horizontal_separator(1.0), days].spacing(6))
+        .width(Length::Fixed(PANEL_W))
+        .padding(10)
+        .style(theme::modal_frame_style);
 
     theme::modal_scaffold(
         panel.boxed(),
@@ -1442,47 +1409,26 @@ fn date_nav_button<'a>(glyph: &'a str, msg: Message) -> Element<'a, Message> {
     .boxed()
 }
 
-/// One day cell in the calendar grid. `focused` = the accent-filled day that
-/// Enter commits; `today` = a thin accent ring when it isn't the focused day.
-fn day_cell<'a>(day: u32, focused: bool, today: bool, w: f32, h: f32) -> Element<'a, Message> {
-    let label_color = if focused {
-        theme::on_accent_fill()
-    } else {
-        theme::fg0()
-    };
-    let cell = container(
-        text(day.to_string())
-            .size(12.5)
-            .font(theme::ui_font())
-            .color(label_color),
-    )
-    .width(Length::Fixed(w))
-    .height(Length::Fixed(h))
-    .align_x(Alignment::Center)
-    .align_y(Alignment::Center)
-    .style(move |_t| iced::widget::container::Style {
-        background: focused.then(|| theme::accent_fill().into()),
-        border: iced::Border {
-            color: if today && !focused {
-                theme::accent()
-            } else {
-                iced::Color::TRANSPARENT
-            },
-            width: if today && !focused { 1.5 } else { 0.0 },
-            radius: theme::ui_radius_sm(),
+/// One day of the date picker. `focused` = the accent-filled day that Enter
+/// commits; `today` = a thin accent ring when it isn't the focused day.
+fn day_cell(day: u32, focused: bool, today: bool) -> DayCell<Message> {
+    DayCell {
+        fill: focused.then(theme::accent_fill),
+        ink: if focused {
+            theme::on_accent_fill()
+        } else {
+            theme::fg0()
         },
-        ..Default::default()
-    });
-    // An accent-filled focused cell needs the neutral hover pigment so the wash
-    // stays visible on top of the accent.
-    let hover = HoverOverlay::new(cell)
-        .border_radius(theme::ui_radius_sm())
-        .on_accent_surface(focused);
-    mouse_area(hover)
-        .on_press(Message::RulesEditor(RulesEditorMessage::DatePickerPickDay(
+        bold: false,
+        ring: (today && !focused).then(|| (theme::accent(), 1.5)),
+        radius: theme::ui_radius_sm(),
+        on_accent: focused,
+        press: Some(Message::RulesEditor(RulesEditorMessage::DatePickerPickDay(
             day,
-        )))
-        .boxed()
+        ))),
+        hover: None,
+        pointer: iced::mouse::Interaction::None,
+    }
 }
 
 /// Scrollable id for the results/preview pane + the id tagged onto the
