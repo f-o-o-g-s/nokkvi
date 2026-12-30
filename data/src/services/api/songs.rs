@@ -13,8 +13,8 @@ use crate::{
         sort::{self, SortDomain},
     },
     types::{
-        filter::LibraryFilter, genre::GenreRef, history::HistorySong, library_query::LibraryQuery,
-        song::Song,
+        error::NokkviError, filter::LibraryFilter, genre::GenreRef, history::HistorySong,
+        library_query::LibraryQuery, song::Song,
     },
 };
 
@@ -27,6 +27,19 @@ pub(crate) const ALBUMS_PER_REQUEST: usize = 50;
 /// Most song ids one [`SongsApiService::load_history_songs`] request names:
 /// about 3.6 KB of request line at 32 characters an id, under the same 8 KB.
 pub(crate) const HISTORY_SONGS_PER_REQUEST: usize = 100;
+
+/// Most recordings one [`SongsApiService::load_songs_by_recording`] request
+/// names: 5.4 KB of request line.
+const RECORDINGS_PER_REQUEST: usize = 100;
+
+/// Most texts one [`SongsApiService::search_songs_by_texts`] request searches
+/// for. Each is a full-text search of its own on the server, about 6 ms in a
+/// library of 18,000 songs.
+const TEXTS_PER_REQUEST: usize = 25;
+
+/// Most songs one lookup for a listen reads. A recording or an artist and
+/// title name a handful of copies.
+const LOOKUP_ROWS: &str = "2000";
 
 #[derive(Clone)]
 pub struct SongsApiService {
@@ -275,6 +288,15 @@ impl SongsApiService {
     /// One batch of [`Self::load_history_songs`]: `id` repeated, which
     /// Navidrome reads as `IN (...)`.
     async fn load_history_batch(&self, ids: &[&str]) -> Result<Vec<HistorySong>> {
+        let end = ids.len().to_string();
+        let mut params = vec![("_start", "0"), ("_end", end.as_str())];
+        params.extend(ids.iter().map(|id| ("id", *id)));
+        self.history_rows(&params).await
+    }
+
+    /// The songs a `/api/song` request answers with, as the history keeps
+    /// them.
+    async fn history_rows(&self, params: &[(&str, &str)]) -> Result<Vec<HistorySong>> {
         /// What a native row says that [`Song`] has no field for.
         #[derive(Deserialize)]
         struct Beside {
@@ -283,12 +305,9 @@ impl SongsApiService {
             #[serde(rename = "mbzRecordingID", default)]
             recording_mbid: Option<String>,
         }
-        let end = ids.len().to_string();
-        let mut params = vec![("_start", "0"), ("_end", end.as_str())];
-        params.extend(ids.iter().map(|id| ("id", *id)));
         let body = self
             .client
-            .get("/api/song", &params)
+            .get("/api/song", params)
             .await
             .context("Failed to look up the songs of the play log")?;
         let songs = Self::parse_song_response(&body)?;
@@ -300,6 +319,59 @@ impl SongsApiService {
             .zip(beside)
             .map(|(song, b)| HistorySong::new(song, b.missing, b.recording_mbid))
             .collect())
+    }
+
+    /// The songs whose MusicBrainz recording id is one of `mbids` (lowercase),
+    /// every copy of each. The column is indexed and, ending in "id", matched
+    /// exactly, so a list of them is one `IN (...)`.
+    pub async fn load_songs_by_recording(&self, mbids: &[String]) -> Result<Vec<HistorySong>> {
+        self.look_up("mbz_recording_id", mbids, RECORDINGS_PER_REQUEST)
+            .await
+    }
+
+    /// The songs that have every word of one of `texts` in their title, artist
+    /// or album: the server's own search, so a caller compares the names.
+    ///
+    /// Navidrome takes several texts in a request since 0.66; an older one
+    /// answers a list with a server error, and is asked for one at a time.
+    pub async fn search_songs_by_texts(&self, texts: &[String]) -> Result<Vec<HistorySong>> {
+        // The first request alone says which kind of server this is.
+        let (first, rest) = texts.split_at(texts.len().min(TEXTS_PER_REQUEST));
+        match self.look_up("title", first, TEXTS_PER_REQUEST).await {
+            Ok(mut songs) => {
+                songs.extend(self.look_up("title", rest, TEXTS_PER_REQUEST).await?);
+                Ok(songs)
+            }
+            Err(e) if first.len() > 1 && !NokkviError::is_unauthorized(&e) => {
+                tracing::debug!("Searching for listens one at a time: {e:#}");
+                self.look_up("title", texts, 1).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `/api/song` filtered by `filter` being any of `values`, `per_request`
+    /// of them to a request, [`CONCURRENT_REQUESTS`] at once.
+    async fn look_up(
+        &self,
+        filter: &str,
+        values: &[String],
+        per_request: usize,
+    ) -> Result<Vec<HistorySong>> {
+        // Built up front, as in `load_history_songs`.
+        let requests: Vec<_> = values
+            .chunks(per_request)
+            .map(|batch| async move {
+                let mut params = vec![("_start", "0"), ("_end", LOOKUP_ROWS)];
+                params.extend(batch.iter().map(|value| (filter, value.as_str())));
+                self.history_rows(&params).await
+            })
+            .collect();
+        let batches: Vec<Vec<HistorySong>> = stream::iter(requests)
+            .buffered(CONCURRENT_REQUESTS)
+            .try_collect()
+            .await?;
+        Ok(batches.into_iter().flatten().collect())
     }
 
     /// Whether a song with this id exists on the server: an empty answer is
@@ -538,6 +610,92 @@ mod tests {
         let json = r#"[{"id": "s1", "title": "T", "coverArt": "al-a1_ff", "hasCoverArt": true}]"#;
         let songs = SongsApiService::parse_song_response(json).expect("parse");
         assert_eq!(songs[0].cover_art.as_deref(), Some("al-a1_ff"));
+    }
+
+    fn api(server: &ScriptedServer) -> SongsApiService {
+        let url = url::Url::parse(&server.base_url).expect("server url");
+        SongsApiService::new(ApiClient::new(url, "jwt".to_owned()))
+    }
+
+    fn asked(request: &crate::services::api::test_server::Recorded, name: &str) -> Vec<String> {
+        url::form_urlencoded::parse(request.query.as_bytes())
+            .filter_map(|(key, value)| (key == name).then(|| value.into_owned()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn songs_are_looked_up_by_recording_a_hundred_to_a_request() {
+        let server = ScriptedServer::start(|request| {
+            let rows: Vec<_> = asked(request, "mbz_recording_id")
+                .into_iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "id": format!("song-{id}"), "title": "T", "mbzRecordingID": id,
+                        "missing": id == "r7",
+                    })
+                })
+                .collect();
+            (200, serde_json::Value::Array(rows).to_string())
+        })
+        .await;
+        let mbids: Vec<String> = (0..101).map(|i| format!("r{i}")).collect();
+        let found = api(&server)
+            .load_songs_by_recording(&mbids)
+            .await
+            .expect("loads");
+        assert_eq!(found.len(), 101);
+        assert_eq!(server.requests().len(), 2);
+        let gone: Vec<_> = found.iter().filter(|s| s.file_missing).collect();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].recording_mbid.as_deref(), Some("r7"));
+        assert!(
+            api(&server)
+                .load_songs_by_recording(&[])
+                .await
+                .expect("nothing to ask")
+                .is_empty()
+        );
+        assert_eq!(server.requests().len(), 2, "nothing asked for nothing");
+    }
+
+    /// Navidrome before 0.66 answers a list of texts with a 500.
+    #[tokio::test]
+    async fn an_older_server_is_searched_one_text_at_a_time() {
+        for lists in [true, false] {
+            let server = ScriptedServer::start(move |request| {
+                let texts = asked(request, "title");
+                if texts.len() > 1 && !lists {
+                    return (500, String::new());
+                }
+                let rows: Vec<_> = texts
+                    .iter()
+                    .map(|text| serde_json::json!({"id": text, "title": text}))
+                    .collect();
+                (200, serde_json::Value::Array(rows).to_string())
+            })
+            .await;
+            let texts: Vec<String> = (0..30).map(|i| format!("text {i}")).collect();
+            let found = api(&server)
+                .search_songs_by_texts(&texts)
+                .await
+                .expect("searches");
+            assert_eq!(found.len(), 30);
+            let requests = server.requests().len();
+            assert_eq!(requests, if lists { 2 } else { 31 });
+        }
+    }
+
+    /// A rejected session is told at once, and not asked thirty times more.
+    #[tokio::test]
+    async fn a_rejected_session_ends_the_search() {
+        let server = ScriptedServer::start(|_| (401, String::new())).await;
+        let texts = ["one".to_owned(), "two".to_owned()];
+        let error = api(&server)
+            .search_songs_by_texts(&texts)
+            .await
+            .expect_err("a 401");
+        assert!(NokkviError::is_unauthorized(&error));
+        assert_eq!(server.requests().len(), 1);
     }
 
     /// Navidrome files everything untagged under one "[Unknown Album]", which

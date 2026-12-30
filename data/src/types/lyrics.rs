@@ -725,7 +725,8 @@ impl LrcDocument {
 // Normalization (matching keys)
 // ---------------------------------------------------------------------------
 
-mod normalize {
+/// Shared with the listening history's matcher (`types::history_match`).
+pub(crate) mod normalize {
     use super::build_searchable_lower;
 
     /// Trailing qualifier words that mark a parenthetical as a variant tag.
@@ -799,7 +800,7 @@ mod normalize {
 
     /// Keep the primary artist, dropping ` feat`/` ft`/`/` runs (ported). Slices
     /// the lowercased string the index was found in — see `strip_feat_suffix`.
-    fn primary_artist(artist: &str) -> String {
+    pub fn primary_artist(artist: &str) -> String {
         let lower = artist.to_lowercase();
         let mut cut = lower.len();
         for marker in [" feat.", " feat ", " featuring ", " ft.", " ft ", "/"] {
@@ -812,7 +813,7 @@ mod normalize {
 
     /// Casefold + `&`->`and` + drop punctuation + collapse whitespace. This is
     /// what folds `Mr.` and `Mr` together in Tier 2.
-    fn reduce(s: &str) -> String {
+    pub fn reduce(s: &str) -> String {
         let lowered = casefold(s).replace('&', " and ");
         let mut out = String::with_capacity(lowered.len());
         let mut pending_space = false;

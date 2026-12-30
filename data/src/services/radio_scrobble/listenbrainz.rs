@@ -22,6 +22,12 @@ pub const DEFAULT_API_URL: &str = "https://api.listenbrainz.org";
 /// Identifies nokkvi as the submitting client in `additional_info`.
 const SUBMISSION_CLIENT: &str = "nokkvi";
 
+/// The `Authorization` header of a request made with `token`. The listening
+/// history's reader (`services::listenbrainz_history`) sends the same one.
+pub(crate) fn auth_header(token: &str) -> String {
+    format!("Token {token}")
+}
+
 /// A configured ListenBrainz endpoint + user token.
 ///
 /// Cheap to clone (the HTTP client is an `Arc`); construct once per session and
@@ -51,7 +57,7 @@ impl ListenBrainzClient {
     }
 
     fn auth_header(&self) -> String {
-        format!("Token {}", self.token)
+        auth_header(&self.token)
     }
 
     /// Validate the configured token. ListenBrainz returns `valid: true` and
