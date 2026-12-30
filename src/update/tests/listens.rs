@@ -914,6 +914,39 @@ fn a_calendar_opened_during_the_first_page_gets_its_days() {
     }
 }
 
+/// An add of songs and listens that the library lacks says how many stay out.
+#[test]
+fn a_mixed_add_says_what_the_library_lacks() {
+    let ticked = || [1, 2, 3, 4].into();
+    let mut session = showing_with_a_backend();
+    let mut plays = listens(28, 100);
+    plays[0].track = PlayTrack::Library("s0".to_owned());
+    // The same one twice is one song.
+    plays[3] = Play {
+        track: plays[2].track.clone(),
+        ..plays[3].clone()
+    };
+    let again = page(&session.app, ListensAim::Newest, plays, false);
+    let _ = session.app.update(again);
+    for add in [
+        slot(SlotListPageMessage::AddCenterToQueue),
+        Message::History(HistoryMessage::ContextMenuAction(
+            1,
+            LibraryContextEntry::AddToQueue,
+        )),
+    ] {
+        session.app.toast.toasts.clear();
+        session.app.history_page.common.slot_list.selected_indices = ticked();
+        session.follow(add);
+        let says = "Added 1 song to queue, 2 aren't in your library";
+        assert!(
+            said(&session.app).contains(&says),
+            "{:?}",
+            said(&session.app)
+        );
+    }
+}
+
 /// Each failure has words of its own, which name neither the user nor a song.
 #[test]
 fn every_failure_has_a_plain_message() {
@@ -988,7 +1021,7 @@ fn a_day_plays_what_the_library_has_of_it() {
         HistoryMessage::ContextMenuAction(0, LibraryContextEntry::AddToQueue),
         &app.history,
     );
-    let HistoryAction::Row(crate::views::RowAction::AddToQueue(payload)) = action else {
+    let HistoryAction::AddWithout(payload, 1) = action else {
         panic!("{action:?}");
     };
     assert_eq!(payload.items.len(), 1, "{payload:?}");

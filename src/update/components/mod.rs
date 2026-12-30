@@ -80,6 +80,16 @@ pub(crate) fn songs_added_text(count: usize) -> String {
     format!("Added {} to queue", Noun::SONG.count(count))
 }
 
+/// The end of an add's toast where the library lacks some of the songs: `, 1 isn't
+/// in your library`.
+pub(crate) fn lacked_text(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => ", 1 isn't in your library".to_owned(),
+        _ => format!(", {count} aren't in your library"),
+    }
+}
+
 /// The drag-drop insert toast; `at` is the 0-based drop slot, shown 1-based:
 /// `Inserted 3 songs at position 5`.
 pub(crate) fn songs_inserted_text(count: usize, at: usize) -> String {

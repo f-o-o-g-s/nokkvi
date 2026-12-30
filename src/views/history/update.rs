@@ -52,8 +52,9 @@ impl HistoryPage {
                     SlotListPageAction::ActivateCenter(force) => self.activate(force, history),
                     SlotListPageAction::AddCenterToQueue => {
                         let targets = self.common.get_queue_target_indices(total);
+                        let lacked = history.lacked(targets.iter().copied());
                         batch_of(history, targets, |payload| {
-                            HistoryAction::Row(RowAction::AddToQueue(payload))
+                            row(RowAction::AddToQueue(payload), lacked)
                         })
                     }
                     SlotListPageAction::SearchChanged(_) => {
@@ -201,7 +202,7 @@ impl HistoryPage {
             });
         }
         let targets = self.common.menu_targets(clicked, entry);
-        let row = match history.rows.get(clicked) {
+        let clicked_row = match history.rows.get(clicked) {
             Some(HistoryRow::Day { .. } | HistoryRow::Run { .. }) => MenuRow::Section,
             Some(HistoryRow::Play(play) | HistoryRow::InRun(play)) => {
                 match history.song_of(*play) {
@@ -215,7 +216,17 @@ impl HistoryPage {
         if entry.takes_selection() && songs.is_empty() {
             return nothing_to_take(history, targets);
         }
-        row_action(entry, row, &songs).map_or(HistoryAction::None, HistoryAction::Row)
+        let lacked = history.lacked(targets);
+        row_action(entry, clicked_row, &songs)
+            .map_or(HistoryAction::None, |action| row(action, lacked))
+    }
+}
+
+/// `action`, which leaves out the songs that the library lacks. An add says so.
+fn row(action: RowAction, lacked: usize) -> HistoryAction {
+    match action {
+        RowAction::AddToQueue(payload) if lacked > 0 => HistoryAction::AddWithout(payload, lacked),
+        action => HistoryAction::Row(action),
     }
 }
 

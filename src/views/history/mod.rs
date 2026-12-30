@@ -148,6 +148,8 @@ pub enum HistoryAction {
     FilesGone(String),
     CopyText(String),
     Row(crate::views::RowAction),
+    /// Add the songs to the queue and say how many more the library lacks.
+    AddWithout(nokkvi_data::types::batch::BatchPayload, usize),
     Common(crate::views::CommonViewAction),
     ToggleStar(String, bool),
     SetRating(String, usize),

@@ -896,6 +896,9 @@ impl Nokkvi {
                 iced::clipboard::write(text).map(|_| Message::NoOp)
             }
             HistoryAction::Row(action) => self.handle_row_action(action),
+            HistoryAction::AddWithout(payload, lacked) => {
+                self.add_or_insert_to_queue_task(RowItems::batch(payload).without(lacked))
+            }
             HistoryAction::ToggleStar(id, star) => {
                 self.toggle_star_with_revert_task(id, ItemKind::Song, star)
             }

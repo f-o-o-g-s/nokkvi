@@ -1016,6 +1016,17 @@ impl HistoryState {
             .flat_map(|row| self.plays_of_row(row).iter().rev().copied())
     }
 
+    /// How many songs the rows at `indices` have that the library doesn't.
+    pub fn lacked(&self, indices: impl IntoIterator<Item = usize>) -> usize {
+        let words: HashSet<_> = (self.plays_for(indices))
+            .filter_map(|play| match &self.plays.get(play)?.track {
+                PlayTrack::Unmatched(text) => Some((&text.artist, &text.title)),
+                PlayTrack::Library(_) => None,
+            })
+            .collect();
+        words.len()
+    }
+
     /// Why the rows at `indices` have no song to play: the files of theirs are
     /// gone, or ListenBrainz has them and the library doesn't. `None` where
     /// they have no plays at all.

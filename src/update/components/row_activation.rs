@@ -24,7 +24,7 @@ use nokkvi_data::{
 };
 use tracing::info;
 
-use super::{songs_added_text, songs_inserted_text};
+use super::{lacked_text, songs_added_text, songs_inserted_text};
 use crate::{
     Nokkvi, View,
     app_message::{Message, ToastMessage},
@@ -87,9 +87,16 @@ pub(crate) struct RowItems {
     /// A single row's name; `None` for a selection or a batch of songs,
     /// whose toast counts the songs.
     name: Option<String>,
+    /// Songs of the selection that the library lacks, which an add mentions.
+    lacked: usize,
 }
 
 impl RowItems {
+    /// The rest of a selection of which the library lacks so many songs.
+    pub(crate) fn without(self, lacked: usize) -> Self {
+        Self { lacked, ..self }
+    }
+
     /// One row: its entity or song, and its name.
     pub(crate) fn row(item: BatchItem, name: impl Into<String>) -> Self {
         Self::item(item, Some(name.into()))
@@ -101,6 +108,7 @@ impl RowItems {
         Self {
             songs: RowSongs::Source(item.into()),
             name,
+            lacked: 0,
         }
     }
 
@@ -109,6 +117,7 @@ impl RowItems {
         Self {
             songs: RowSongs::Source(SongSource::Batch(payload)),
             name: None,
+            lacked: 0,
         }
     }
 
@@ -117,6 +126,7 @@ impl RowItems {
         Self {
             songs: RowSongs::Source(SongSource::Preloaded(songs)),
             name: None,
+            lacked: 0,
         }
     }
 
@@ -125,6 +135,7 @@ impl RowItems {
         Self {
             name: Some(genre.clone()),
             songs: RowSongs::GenreDraw(genre),
+            lacked: 0,
         }
     }
 }
@@ -172,7 +183,7 @@ impl Nokkvi {
     /// streams hands radio mode back, as for every queue play.
     fn append_and_play_task(&mut self, items: RowItems, force: bool) -> Task<Message> {
         let shuffle = self.activate_shuffle_directive(force, false);
-        let RowItems { songs, name } = items;
+        let RowItems { songs, name, .. } = items;
         self.queue_append_play_task(
             move |shell| async move {
                 let source = songs.into_source(&shell).await?;
@@ -199,7 +210,12 @@ impl Nokkvi {
     /// not take it first. The row route's add and every batch add (Shift+A,
     /// the row menus' Add to Queue) share it.
     pub(crate) fn add_or_insert_to_queue_task(&mut self, items: RowItems) -> Task<Message> {
-        let RowItems { songs, name } = items;
+        let RowItems {
+            songs,
+            name,
+            lacked,
+        } = items;
+        let and_lacked = lacked_text(lacked);
         if let Some(pos) = self.cross_pane_drag.pending_queue_insert_position.take() {
             // While a playlist edit session is active the drop target is the
             // editor's LEFT pane, so the rows are resolved into editor rows
@@ -223,10 +239,11 @@ impl Nokkvi {
                 },
                 move |result| {
                     Self::queue_insert_message(result, pos, |count| {
-                        name.map_or_else(
+                        let said = name.map_or_else(
                             || songs_inserted_text(count, pos),
                             |name| format!("Inserted '{name}' at position {}", pos + 1),
-                        )
+                        );
+                        said + &and_lacked
                     })
                 },
             );
@@ -237,10 +254,11 @@ impl Nokkvi {
                 shell.add_source_to_queue(source).await
             },
             move |count| {
-                name.map_or_else(
+                let said = name.map_or_else(
                     || songs_added_text(count),
                     |name| format!("Added '{name}' to queue"),
-                )
+                );
+                said + &and_lacked
             },
             "add to queue",
         )
