@@ -87,6 +87,9 @@ pub struct HistoryFilter<'a> {
     /// The runs that are open, each by any play of it; `None` shows every play
     /// as a row of its own. A search never makes runs: it is about plays.
     pub runs: Option<&'a HashSet<PlayId>>,
+    /// The id of the one song whose plays there are to see: the rest are not
+    /// counted as known either. Its plays are no runs.
+    pub song: Option<&'a str>,
 }
 
 /// The rows, and how many plays they stand for.
@@ -115,6 +118,9 @@ pub fn build_rows(
     for (index, play) in plays.iter().enumerate() {
         if play.at < EARLIEST_PLAY {
             break;
+        }
+        if filter.song.is_some() && filter.song != play.track.song_id() {
+            continue;
         }
         let matches = match &play.track {
             PlayTrack::Library(id) => match songs.get(id) {
@@ -165,7 +171,10 @@ pub fn build_rows(
         }
         built.rows.push(HistoryRow::Play(index));
     }
-    if let Some(open) = filter.runs.filter(|_| query.is_empty()) {
+    if let Some(open) = filter
+        .runs
+        .filter(|_| query.is_empty() && filter.song.is_none())
+    {
         built.rows = with_runs(&built, plays, songs, open);
     }
     built
@@ -282,6 +291,7 @@ mod tests {
                 query,
                 folded: &folded,
                 runs: None,
+                song: None,
             },
         )
     }
@@ -312,6 +322,7 @@ mod tests {
                 query,
                 folded: &folded.iter().copied().collect(),
                 runs: Some(&open.iter().map(|id| PlayId::Server(*id)).collect()),
+                song: None,
             },
         )
     }
@@ -364,6 +375,7 @@ mod tests {
                 query: "",
                 folded: &HashSet::new(),
                 runs: Some(&HashSet::new()),
+                song: None,
             },
         );
         assert!(plays_alone(built));
@@ -494,5 +506,37 @@ mod tests {
         assert_eq!(rows(&plays, "", &[]).shown.len(), 2);
         assert_eq!(rows(&plays, "nobody", &[]).shown.len(), 2);
         assert_eq!(rows(&plays, "lost tapes", &[]).shown.len(), 1);
+    }
+
+    /// One song's plays are all there is then: counted, searched, by day.
+    #[test]
+    fn one_songs_plays_are_all_there_is() {
+        let plays = [
+            play(4, at(30, 10), "bus"),
+            play(3, at(30, 9), "red"),
+            play(2, at(29, 8), "red"),
+            play(1, at(28, 8), "bus"),
+        ];
+        let of = |query, song| {
+            let filter = HistoryFilter {
+                query,
+                folded: &HashSet::new(),
+                runs: Some(&HashSet::new()),
+                song: Some(song),
+            };
+            build_rows(&plays, &songs(), filter)
+        };
+        let built = of("", "bus");
+        let rows = [
+            heading(30, 0, 1, false),
+            Row(0),
+            heading(28, 1, 1, false),
+            Row(3),
+        ];
+        assert_eq!(built.rows, rows);
+        assert_eq!((built.known, built.shown), (2, vec![0, 3]));
+        let none = of("nothing like it", "bus");
+        assert_eq!((none.known, none.shown.len()), (2, 0));
+        assert_eq!(of("", "never").known, 0);
     }
 }

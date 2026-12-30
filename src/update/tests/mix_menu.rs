@@ -283,7 +283,12 @@ fn every_menu_divider_separates_two_groups() {
         "queue: {queue:?}"
     );
     for flag in [false, true] {
-        let strip = crate::widgets::context_menu::strip_entries(flag);
+        let strip = crate::widgets::context_menu::strip_entries(
+            crate::widgets::context_menu::StripOffers {
+                folder: flag,
+                plays: flag,
+            },
+        );
         assert!(
             dividers_are_clean(&strip, |e| matches!(e, StripContextEntry::Separator)),
             "strip ({flag}): {strip:?}"
@@ -333,10 +338,13 @@ fn every_menu_divider_separates_two_groups() {
         }
     }
     // The Metadata Strip pane: the strip's song actions, then its settings.
-    for (is_radio, has_local_path) in [(false, false), (false, true), (true, false)] {
+    for (is_radio, there) in [(false, false), (false, true), (true, false)] {
         let rows: Vec<bool> = strip_menu_rows(
             is_radio,
-            has_local_path,
+            crate::widgets::context_menu::StripOffers {
+                folder: there,
+                plays: there,
+            },
             app.pane_setting_menu(PanelKind::MetadataStrip),
         )
         .iter()
@@ -410,9 +418,14 @@ fn playlist_queue_and_strip_menus_offer_instant_mix() {
     );
     for flag in [false, true] {
         assert!(
-            crate::widgets::context_menu::strip_entries(flag)
-                .iter()
-                .any(|e| matches!(e, StripContextEntry::InstantMix))
+            crate::widgets::context_menu::strip_entries(
+                crate::widgets::context_menu::StripOffers {
+                    folder: flag,
+                    plays: flag
+                }
+            )
+            .iter()
+            .any(|e| matches!(e, StripContextEntry::InstantMix))
         );
     }
 }

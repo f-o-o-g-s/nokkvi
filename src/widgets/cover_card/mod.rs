@@ -211,8 +211,7 @@ pub(crate) struct CoverCardData<'a> {
     /// A menu is open anywhere: the press that closes it reaches the card too
     /// (`menu_dismiss`), and must not run the title's click.
     pub menu_open: bool,
-    /// A local music path is set (the song menu's Show in File Manager).
-    pub has_local_path: bool,
+    pub song_offers: crate::widgets::context_menu::StripOffers,
     pub ground: CardGround,
     /// The playing cover: the small one on every surface, and Frosted's
     /// ground.

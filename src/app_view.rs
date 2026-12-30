@@ -1076,7 +1076,7 @@ impl Nokkvi {
                         Some(widgets::PlayerBarMessage::StripClicked),
                     ),
                     player_bar_data.is_radio,
-                    !self.settings.local_music_path.is_empty(),
+                    self.strip_offers(),
                     self.is_current_track_starred(),
                     strip_context_state(&self.open_menu),
                     widgets::PlayerBarMessage::StripContextAction,
@@ -1130,7 +1130,7 @@ impl Nokkvi {
             let wrapped: Element<'_, Message> = widgets::context_menu::wrap_strip_context_menu(
                 strip,
                 player_bar_data.is_radio,
-                !self.settings.local_music_path.is_empty(),
+                self.strip_offers(),
                 self.is_current_track_starred(),
                 strip_context_state(&self.open_menu),
                 Message::StripContextAction,
@@ -1577,7 +1577,7 @@ impl Nokkvi {
                 &crate::app_message::ContextMenuId::CoverCardSong,
             ),
             menu_open: self.open_menu.is_some(),
-            has_local_path: !self.settings.local_music_path.is_empty(),
+            song_offers: self.strip_offers(),
             ground: self.cover_card_ground(host),
             cover: self.cover_card_cover(std::time::Instant::now()),
             room: site.room(),
@@ -3560,6 +3560,7 @@ impl Nokkvi {
                     .view()
                     .is_some_and(|view| self.toolbar_on_line_on(view, line)),
             select_visible,
+            filter_bar: page == LibraryPage::History && self.history.one_song().is_some(),
         }
     }
 
@@ -3949,10 +3950,10 @@ impl Nokkvi {
             bitrate_kbps: self.playback.bitrate,
             window_width: effective_width,
             settings_open: self.current_view == View::Settings,
-            local_music_path: if song {
-                self.settings.local_music_path.clone()
+            song_offers: if song {
+                self.strip_offers()
             } else {
-                String::new()
+                Default::default()
             },
             is_current_starred: song && self.is_current_track_starred(),
             radio_name,

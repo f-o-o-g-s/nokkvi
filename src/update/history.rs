@@ -38,7 +38,9 @@ use crate::{
         components::{ArtworkGate, ReplaceWith, RowItems, song_cover_entry, song_cover_tasks},
         list_target::{ListTarget, RowKeys},
     },
-    views::{CommonViewAction, HistoryAction, HistoryMessage, history::batch_item},
+    views::{
+        CommonViewAction, HistoryAction, HistoryMessage, history::batch_item, row_menu::PlaysOf,
+    },
     widgets::{
         SlotListPageState,
         list_layout::{ListItem, ListShape, RowKind},
@@ -468,7 +470,7 @@ impl Nokkvi {
         if menu_on.is_some_and(|row| moved.same.get(&row) != Some(&row)) {
             self.open_menu = None;
         }
-        self.history_covers_for_slots()
+        self.history_covers()
     }
 
     /// Another search: its rows from the top.
@@ -478,7 +480,7 @@ impl Nokkvi {
         self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.start_over();
-        self.history_covers_for_slots()
+        self.history_covers()
     }
 
     /// Fold `day`, or unfold it, with the cursor on its heading. A list keeps
@@ -495,7 +497,7 @@ impl Nokkvi {
         self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.renumber_cursor(heading);
-        self.history_covers_for_slots()
+        self.history_covers()
     }
 
     /// Open the run at `row`, or close it: like [`Self::toggle_history_day`].
@@ -506,7 +508,7 @@ impl Nokkvi {
         self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.renumber_cursor(row);
-        self.history_covers_for_slots()
+        self.history_covers()
     }
 
     /// Take the choice between a row per play and one for an album's plays in
@@ -519,13 +521,42 @@ impl Nokkvi {
         self.history_rows_changed()
     }
 
-    /// A list asks for its covers once its new rows are laid out
-    /// (`ListTarget::on_show`); slots ask here.
-    fn history_covers_for_slots(&mut self) -> Task<Message> {
-        if self.settings.library_lists.has(LibraryList::History)
-            || !self.view_on_screen(View::History)
-        {
+    /// Show Plays: the History view with the plays of one song alone, the
+    /// newest first. A search made there before would hide some of them.
+    pub(crate) fn show_plays_of(&mut self, of: PlaysOf) -> Task<Message> {
+        self.history.show_plays_of(Some(of));
+        self.history_page.common.search_query.clear();
+        let covers = self.history_search_changed();
+        if self.current_view == View::History && !self.theater.active {
+            return covers;
+        }
+        Task::batch([covers, self.handle_switch_view(View::History)])
+    }
+
+    /// Everything again, with the cursor on the play it was on, in the middle
+    /// of what was played around it.
+    pub(crate) fn show_all_plays(&mut self) -> Task<Message> {
+        let common = &mut self.history_page.common;
+        let on = common.slot_list.cursor();
+        self.history.show_plays_of(None);
+        let moved = (self.history).rebuild_following(&common.search_query, [on]);
+        let row = (moved.same.get(&on))
+            .or_else(|| moved.near.get(&on))
+            .map_or(0, |row| *row);
+        common.clear_selection_for_refresh();
+        common.handle_centre_offset(row, self.history.rows.len());
+        self.history_covers()
+    }
+
+    /// The covers new rows need: the thumbnails, and the full-size one of the row
+    /// at the cursor. A list asks for its thumbnails itself once its rows are
+    /// laid out (`ListTarget::on_show`).
+    fn history_covers(&mut self) -> Task<Message> {
+        if !self.view_on_screen(View::History) {
             return Task::none();
+        }
+        if self.settings.library_lists.has(LibraryList::History) {
+            return (self.center_large_artwork_load_task(View::History)).unwrap_or_else(Task::none);
         }
         self.prefetch_view_artwork(View::History)
     }
@@ -606,7 +637,7 @@ impl Nokkvi {
             return task;
         }
         if let HistoryMessage::List(pick) = msg {
-            return Task::batch([self.handle_list_menu(pick), self.history_covers_for_slots()]);
+            return Task::batch([self.handle_list_menu(pick), self.history_covers()]);
         }
         match msg {
             HistoryMessage::DayPicker(message) => return self.handle_day_picker(message),
@@ -615,6 +646,7 @@ impl Nokkvi {
                 return self.handle_day_picker(DayPickerMessage::Counted(month, plays));
             }
             HistoryMessage::JumpToDay(day) => return self.jump_to_history_day(day),
+            HistoryMessage::ShowAllPlays => return self.show_all_plays(),
             _ => {}
         }
         match self.history_page.update(msg, &self.history) {

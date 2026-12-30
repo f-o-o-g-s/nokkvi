@@ -1155,6 +1155,20 @@ impl Nokkvi {
         crate::widgets::context_menu::RowMenus {
             open: self.open_menu.as_ref(),
             quick_add: self.quick_add_playlist().map(|(_, name)| name),
+            play_log: self.shows_play_log(),
+        }
+    }
+
+    /// Whether the server is known to keep a play log an app can read.
+    pub(crate) fn shows_play_log(&self) -> bool {
+        self.rules_editor.caps_state.caps().play_log
+    }
+
+    /// What the playing song's menus offer here.
+    pub(crate) fn strip_offers(&self) -> crate::widgets::context_menu::StripOffers {
+        crate::widgets::context_menu::StripOffers {
+            folder: !self.settings.local_music_path.is_empty(),
+            plays: self.shows_play_log(),
         }
     }
 
@@ -1743,6 +1757,16 @@ impl Nokkvi {
     }
 
     /// Open the currently playing track's folder in the file manager.
+    /// The strip's Show Plays: the playing queue song's.
+    pub(crate) fn show_plays_for_playing_track(&mut self) -> Task<Message> {
+        let Some(song_id) = self.playing().song_id().map(str::to_owned) else {
+            self.toast_warn("No track is currently playing");
+            return Task::none();
+        };
+        let title = self.playing_text().title.to_owned();
+        self.show_plays_of(crate::views::row_menu::PlaysOf { song_id, title })
+    }
+
     pub(crate) fn handle_show_in_folder_for_playing_track(&mut self) -> Task<Message> {
         let Some(song_id) = self.playing().song_id().map(str::to_owned) else {
             self.toast_warn("No track is currently playing");

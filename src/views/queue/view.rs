@@ -443,12 +443,17 @@ fn queue_menu<'a>(
     act: impl Fn(QueueContextEntry) -> QueueMessage + Clone + 'a,
 ) -> Element<'a, QueueMessage> {
     use crate::widgets::context_menu::{
-        LibraryContextEntry, context_menu, menu_button, menu_separator, with_quick_add,
+        LibraryContextEntry, context_menu, menu_button, menu_separator, offered, with_quick_add,
     };
 
     let (cm_open, cm_position) = crate::widgets::context_menu::open_state_for(menus.open, &cm_id);
     let entries = with_quick_add(
-        entries,
+        offered(entries, menus, |entry| {
+            matches!(
+                entry,
+                QueueContextEntry::Library(LibraryContextEntry::ShowPlays)
+            )
+        }),
         menus.quick_add,
         |entry| {
             matches!(
@@ -1848,7 +1853,17 @@ mod tests {
             crate::views::queue::queue_row_entries(),
             crate::views::queue::queue_album_entries(),
         ] {
-            for quick_add in [Some("Gym"), None] {
+            // A server without a play log (here beside no default playlist)
+            // has no Show Plays; an album's header never has.
+            let is_row = entries.iter().any(|entry| {
+                matches!(
+                    entry,
+                    crate::views::queue::QueueContextEntry::Library(
+                        crate::widgets::context_menu::LibraryContextEntry::GetInfo
+                    )
+                )
+            });
+            for (quick_add, play_log) in [(Some("Gym"), true), (None, false)] {
                 let menu = queue_menu(
                     iced::widget::Space::new().width(300).height(40).boxed(),
                     entries.clone(),
@@ -1856,6 +1871,7 @@ mod tests {
                     RowMenus {
                         open: Some(&open),
                         quick_add,
+                        play_log,
                     },
                     |entry| QueueMessage::ContextMenuAction(4, entry),
                 );
@@ -1865,6 +1881,8 @@ mod tests {
                     let says = format!("ContextMenuAction(4, Library({entry}))");
                     sent.iter().position(|sent| *sent == says)
                 };
+                let plays = at("ShowPlays").is_some();
+                assert_eq!(plays, is_row && play_log, "{sent:?}");
                 let ask = at("AddToPlaylist").expect("Add to Playlist");
                 // A message that closes the menu follows each pick.
                 let quick = quick_add.map(|_| ask - 2);

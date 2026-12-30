@@ -1110,6 +1110,42 @@ fn the_cover_pane_names_a_day() {
     assert_eq!(shown(&app).as_deref(), Some("s0"));
 }
 
+/// Rows that change under the cursor bring the cover of the row it is on then,
+/// in both looks: a fold, a day taken in the calendar, Show Plays and back.
+#[test]
+fn whatever_moves_the_cursor_asks_for_its_cover() {
+    use crate::app_message::ArtworkMessage;
+    for as_list in [true, false] {
+        let mut session = Session::start();
+        let app = &mut session.app;
+        app.current_view = View::History;
+        app.window.width = 1600.0;
+        app.window.height = 900.0;
+        app.history = history_of(&TWO_DAYS);
+        for id in ["s0", "s1", "s2"] {
+            (app.history).update_song(id, |song| song.album_id = Some(format!("of-{id}")));
+        }
+        app.settings
+            .library_lists
+            .set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        for (does, cover) in [
+            (HistoryMessage::JumpToDay(history_day(8)), "of-s0"),
+            (HistoryMessage::ToggleSection(0), "of-s0"),
+            (HistoryMessage::ContextMenuAction(3, SHOW_PLAYS), "of-s2"),
+            // On the heading of the 8th, where s0 is the newest.
+            (HistoryMessage::ShowAllPlays, "of-s0"),
+        ] {
+            let how = format!("{does:?}, as list {as_list}");
+            let sent = session.send(Message::History(does));
+            let asked = sent.iter().any(|message| {
+                matches!(message, Message::Artwork(ArtworkMessage::LoadLarge(key)) if key == cover)
+            });
+            assert!(asked, "{how}: {sent:?}");
+        }
+    }
+}
+
 /// A run names its album, and says when it was played.
 #[test]
 fn the_cover_pane_names_a_run() {
@@ -1476,7 +1512,7 @@ fn random_moves_never_leave_the_history_broken() {
         let mut trail = format!("seed {seed}");
         for _ in 0..120 {
             let row = dice.below(app.history.rows.len().max(1));
-            let step = dice.below(13);
+            let step = dice.below(16);
             trail.push_str(&format!(" | {step}:{row}"));
             let message = match step {
                 0 => slot(SlotListPageMessage::NavigateUp),
@@ -1492,6 +1528,12 @@ fn random_moves_never_leave_the_history_broken() {
                     let query = ["", "", "song s1", "song", "none"][dice.below(5)];
                     slot(SlotListPageMessage::SearchQueryChanged(query.to_owned()))
                 }
+                12 => Message::History(HistoryMessage::ShowAllPlays),
+                13 => {
+                    let menu = LibraryContextEntry::ShowPlays;
+                    Message::History(HistoryMessage::ContextMenuAction(row, menu))
+                }
+                14 => Message::Hotkey(HotkeyMessage::ClearSearch),
                 _ => Message::History(HistoryMessage::JumpToDay(history_day(
                     20 + dice.below(9) as i64,
                 ))),
@@ -1514,4 +1556,165 @@ fn random_moves_never_leave_the_history_broken() {
             assert!(marker || plays, "{trail}");
         }
     }
+}
+
+// ============================================================================
+// Show Plays
+// ============================================================================
+
+const SHOW_PLAYS: LibraryContextEntry = LibraryContextEntry::ShowPlays;
+
+/// Pick Show Plays on `row` of the History.
+fn show_plays(app: &mut Nokkvi, row: usize) {
+    let pick = HistoryMessage::ContextMenuAction(row, SHOW_PLAYS);
+    let _ = app.update(Message::History(pick));
+    app.resync_slot_counts();
+}
+
+/// Show Plays on a play leaves that song's, in the days they were on, whatever
+/// was folded or searched before. The calendar counts them alone, and a search
+/// looks among them.
+#[test]
+fn show_plays_leaves_one_songs_plays() {
+    let mut app = app_with(&TWO_DAYS);
+    app.history.toggle_day(history_day(8));
+    let query = SlotListPageMessage::SearchQueryChanged("song".to_owned());
+    let _ = app.update(slot(query));
+    show_plays(&mut app, 1);
+    assert_eq!(rows(&app.history), ["9", "s0", "8", "s0"]);
+    assert_eq!((app.history.known, app.history.shown.len()), (2, 2));
+    assert_eq!(app.history_page.common.search_query, "");
+    assert_eq!(cursor(&app).as_deref(), Some("9"));
+    assert_eq!(open_calendar(&mut app).1, [Some(1), Some(1)]);
+    let query = SlotListPageMessage::SearchQueryChanged("song s1".to_owned());
+    let _ = app.update(slot(query));
+    assert!(app.history.rows.is_empty(), "{:?}", rows(&app.history));
+}
+
+/// Escape and the bar bring everything back, with the cursor on the same play
+/// and the folds of before. A search being typed goes first.
+#[test]
+fn escape_and_the_bar_show_all_plays_again() {
+    let bar = || Message::History(HistoryMessage::ShowAllPlays);
+    let escape = || Message::Hotkey(HotkeyMessage::ClearSearch);
+    for clear in [bar, escape] {
+        let mut app = app_with(&[("s0", 9), ("s1", 9), ("s1", 8), ("s0", 8), ("s2", 7)]);
+        app.history.toggle_day(history_day(7));
+        app.history.rebuild("");
+        show_plays(&mut app, 1);
+        aim(&mut app, 3);
+        let _ = app.update(clear());
+        assert!(app.history.one_song().is_none());
+        let all = ["9", "s0", "s1", "8", "s1", "s0", "7-"];
+        assert_eq!(rows(&app.history), all);
+        let total = all.len();
+        let on = app.history_page.common.get_center_item_index(total);
+        assert_eq!(on, Some(5));
+    }
+    let mut app = app_with(&TWO_DAYS);
+    show_plays(&mut app, 1);
+    app.history_page.common.search_input_focused = true;
+    let _ = app.update(escape());
+    assert!(app.history.one_song().is_some(), "the field let go");
+    let _ = app.update(escape());
+    assert!(app.history.one_song().is_none());
+}
+
+/// Every row is the one song then: Enter plays it once, not once a play.
+#[test]
+fn a_play_under_show_plays_is_the_song_once() {
+    let mut app = app_with(&TWO_DAYS);
+    show_plays(&mut app, 1);
+    assert_eq!(app.history.plays_from(1, HISTORY_PLAY_CAP).len(), 1);
+}
+
+/// From a song row anywhere it opens the History on that song.
+#[test]
+fn show_plays_opens_the_history_from_other_views() {
+    use crate::{
+        test_helpers::{make_queue_song, make_song, seed_songs},
+        views::{QueueMessage, SongsMessage, queue::QueueContextEntry},
+        widgets::context_menu::StripContextEntry,
+    };
+    let asks = [
+        Message::Songs(SongsMessage::ContextMenuAction(0, SHOW_PLAYS)),
+        Message::Queue(QueueMessage::ContextMenuAction(
+            0,
+            QueueContextEntry::Library(SHOW_PLAYS),
+        )),
+        Message::StripContextAction(StripContextEntry::ShowPlays),
+    ];
+    for ask in asks {
+        let mut app = app_with(&TWO_DAYS);
+        app.current_view = View::Songs;
+        seed_songs(&mut app, vec![make_song("s2", "Song s2", "Band")]);
+        app.library.queue_songs = vec![make_queue_song("s2", "Song s2", "Band", "Album")].into();
+        app.scrobble.tracked_song_id = Some("s2".to_owned());
+        app.playback.title = "Song s2".to_owned();
+        let said = format!("{ask:?}");
+        let mut next = vec![ask];
+        while let Some(message) = next.pop() {
+            next.extend(ready(app.update(message)));
+        }
+        assert_eq!(app.current_view, View::History, "{said}");
+        assert_eq!(rows(&app.history), ["8", "s2"], "{said}");
+        let title = app.history.one_song().map(|of| of.title.as_str());
+        assert_eq!(title, Some("Song s2"), "{said}");
+    }
+}
+
+/// A server without a play log has no Show Plays anywhere, and neither has a
+/// station.
+#[test]
+fn show_plays_needs_a_play_log() {
+    use nokkvi_data::types::smart_criteria::ServerCaps;
+
+    use crate::{
+        state::CapsState,
+        widgets::context_menu::{StripContextEntry, StripMenuRow, offered, strip_menu_rows},
+    };
+    let mut app = app_with(&TWO_DAYS);
+    for (version, there) in [
+        (None, false),
+        (Some("0.63.2"), false),
+        (Some("0.64.0"), true),
+    ] {
+        app.rules_editor.caps_state = version.map_or(CapsState::Unfetched, |version| {
+            CapsState::Fetched(ServerCaps::from_version_str(version))
+        });
+        let entries = vec![LibraryContextEntry::GetInfo, SHOW_PLAYS];
+        let row = offered(entries, app.row_menus(), |entry| {
+            matches!(entry, LibraryContextEntry::ShowPlays)
+        });
+        assert_eq!(row.len() == 2, there, "{version:?}");
+        for radio in [false, true] {
+            let strip = strip_menu_rows::<Message>(radio, app.strip_offers(), Vec::new());
+            let has = strip
+                .iter()
+                .any(|row| matches!(row, StripMenuRow::Action(StripContextEntry::ShowPlays)));
+            assert_eq!(has, there && !radio, "{version:?}, radio {radio}");
+        }
+    }
+}
+
+/// The bar over the rows names the song, is as high as the list's chrome says,
+/// and a press on it takes the filter off.
+#[tokio::test]
+async fn the_bar_names_the_song_and_takes_the_filter_off() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let bar = crate::views::history::plays_of_bar("Abyss");
+    let mut hand = crate::test_helpers::Hand::new(&renderer, bar, (600.0, 24.0));
+    for says in ["Plays of", "Abyss"] {
+        assert_eq!(format!("{:?}", hand.click_on(says)), "[ShowAllPlays]");
+    }
+    let mut app = app_with(&TWO_DAYS);
+    let page = crate::app_view::LibraryPage::History;
+    assert!(!app.library_page_chrome(page).filter_bar);
+    show_plays(&mut app, 1);
+    let mut chrome = app.library_page_chrome(page);
+    assert!(chrome.filter_bar);
+    let with = chrome.height();
+    chrome.filter_bar = false;
+    let bar = with - chrome.height();
+    assert_eq!(bar, crate::widgets::slot_list::SELECT_HEADER_HEIGHT);
 }

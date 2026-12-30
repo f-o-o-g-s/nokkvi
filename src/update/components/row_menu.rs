@@ -27,6 +27,7 @@ impl Nokkvi {
             RowAction::AddToPlaylist(payload) => self.handle_add_batch_to_playlist(payload, None),
             RowAction::AddToMix(seeds) => self.add_seeds_to_mix(seeds),
             RowAction::InstantMix(request) => self.start_instant_mix(request),
+            RowAction::ShowPlays(of) => self.show_plays_of(of),
             RowAction::ShowInfo(InfoTarget::Item(item)) => {
                 self.handle_info_modal(InfoModalMessage::Open(item))
             }

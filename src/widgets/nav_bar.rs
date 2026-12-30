@@ -618,8 +618,8 @@ pub(crate) struct NavBarViewData {
     pub window_width: f32,
     /// Whether the settings view is currently open (disables nav tab highlighting)
     pub settings_open: bool,
-    /// Local music path for "Show in File Manager" (empty = not configured)
-    pub local_music_path: String,
+    /// What the playing song's menu offers here.
+    pub song_offers: super::context_menu::StripOffers,
     /// Whether the currently playing track is starred
     pub is_current_starred: bool,
     pub radio_name: Option<String>,
@@ -2977,7 +2977,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 super::context_menu::wrap_strip_context_menu(
                     clickable.boxed(),
                     data.radio_name.is_some(),
-                    !data.local_music_path.is_empty(),
+                    data.song_offers,
                     data.is_current_starred,
                     (data.strip_context_open, data.strip_context_position),
                     NavBarMessage::StripContextAction,

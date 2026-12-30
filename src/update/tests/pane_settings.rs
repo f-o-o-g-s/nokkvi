@@ -152,7 +152,7 @@ fn text(lines: &[&str]) -> Vec<String> {
 fn strip_pane_settings(app: &crate::Nokkvi, is_radio: bool) -> Vec<PanelMenuEntry<Message>> {
     crate::widgets::context_menu::strip_menu_rows(
         is_radio,
-        false,
+        Default::default(),
         app.pane_setting_menu(PanelKind::MetadataStrip),
     )
     .into_iter()
@@ -1288,12 +1288,16 @@ fn the_metadata_strip_pane_lists_the_strips_settings_under_the_song_actions() {
     ]);
 
     // Under the song's actions, divided from them.
+    let offers = crate::widgets::context_menu::StripOffers {
+        folder: true,
+        plays: true,
+    };
     let rows = crate::widgets::context_menu::strip_menu_rows(
         false,
-        true,
+        offers,
         app.pane_setting_menu(PanelKind::MetadataStrip),
     );
-    let actions = crate::widgets::context_menu::strip_entries(true).len();
+    let actions = crate::widgets::context_menu::strip_entries(offers).len();
     assert!(
         rows[..actions]
             .iter()
@@ -1532,10 +1536,13 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
     let app = test_app();
 
     // The strip on a bar: the song's actions and nothing else.
-    for (is_radio, has_local_path) in [(false, false), (false, true), (true, true)] {
+    for (is_radio, there) in [(false, false), (false, true), (true, true)] {
         let bar = crate::widgets::context_menu::strip_menu_rows::<Message>(
             is_radio,
-            has_local_path,
+            crate::widgets::context_menu::StripOffers {
+                folder: there,
+                plays: there,
+            },
             Vec::new(),
         );
         assert!(

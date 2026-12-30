@@ -54,6 +54,28 @@ pub struct RowMenus<'a> {
     /// (`Nokkvi::quick_add_target`): every menu that offers Add to Playlist
     /// then offers that playlist by name above it.
     pub quick_add: Option<&'a str>,
+    /// The server keeps a play log (`Nokkvi::shows_play_log`): without one
+    /// [`offered`] takes Show Plays out of the menus.
+    pub play_log: bool,
+}
+
+/// What the playing song's menus can offer beyond what is always there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StripOffers {
+    /// Show in File Manager: a local music path is set.
+    pub folder: bool,
+    /// Show Plays: the server keeps a play log.
+    pub plays: bool,
+}
+
+/// A menu's `entries` less Show Plays where the server keeps no play log.
+pub(crate) fn offered<T>(
+    mut entries: Vec<T>,
+    menus: RowMenus<'_>,
+    is_show_plays: impl Fn(&T) -> bool,
+) -> Vec<T> {
+    entries.retain(|entry| menus.play_log || !is_show_plays(entry));
+    entries
 }
 
 /// Context menu entries shared across all library views (albums, songs, artists, genres, playlists).
@@ -78,6 +100,9 @@ pub enum LibraryContextEntry {
     /// Add this row (or the multi-selection) to the Trawl crate as seeds.
     AddToMix,
     Separator,
+    /// The History view with the plays of this song alone. A song row's, and
+    /// only where the server keeps a play log ([`offered`]).
+    ShowPlays,
     GetInfo,
     ShowInFolder,
     /// Open Find Similar panel for this song/album/artist
@@ -116,6 +141,7 @@ impl LibraryContextEntry {
             | Self::AddToPlaylist
             | Self::AddToMix => true,
             Self::Separator
+            | Self::ShowPlays
             | Self::GetInfo
             | Self::ShowInFolder
             | Self::FindSimilar
@@ -246,8 +272,12 @@ const SONG_PANELS: &[LibraryContextEntry] = &[
     LibraryContextEntry::SimilarArtists,
 ];
 
+const SHOW_PLAYS_ICON: &str = "assets/icons/clock.svg";
+const SHOW_PLAYS_LABEL: &str = "Show Plays";
+
 /// About the song row itself.
 const SONG_ABOUT: &[LibraryContextEntry] = &[
+    LibraryContextEntry::ShowPlays,
     LibraryContextEntry::GetInfo,
     LibraryContextEntry::ShowInFolder,
 ];
@@ -304,6 +334,7 @@ pub(crate) fn similar_entries() -> Vec<LibraryContextEntry> {
             LibraryContextEntry::SimilarArtists,
         ],
         &[
+            LibraryContextEntry::ShowPlays,
             LibraryContextEntry::GetInfo,
             LibraryContextEntry::ShowInFolder,
         ],
@@ -390,6 +421,11 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             on_action(LibraryContextEntry::AddToMix),
         ),
         LibraryContextEntry::Separator => menu_separator(),
+        LibraryContextEntry::ShowPlays => menu_button(
+            Some(SHOW_PLAYS_ICON),
+            SHOW_PLAYS_LABEL,
+            on_action(LibraryContextEntry::ShowPlays),
+        ),
         LibraryContextEntry::GetInfo => menu_button(
             Some("assets/icons/info.svg"),
             "Get Info",
@@ -465,6 +501,7 @@ pub enum StripContextEntry {
     Separator,
     CopyTrackInfo,
     ToggleStar,
+    ShowPlays,
     ShowInFolder,
     /// A mix like the song the strip names: it keeps its place (playing, or
     /// resumed from a pause) and the mix replaces the rest of the queue.
@@ -475,21 +512,16 @@ pub enum StripContextEntry {
 
 /// Build strip context menu entries, grouped like the row menus: where to
 /// go, what plays now, what opens a panel, then the track itself.
-/// `has_local_path`: true if `local_music_path` is configured (shows "Show in File Manager").
-pub(crate) fn strip_entries(has_local_path: bool) -> Vec<StripContextEntry> {
-    let folder: &[StripContextEntry] = if has_local_path {
-        &[StripContextEntry::ShowInFolder]
-    } else {
-        &[]
-    };
-    let track = [
-        &[
-            StripContextEntry::CopyTrackInfo,
-            StripContextEntry::ToggleStar,
-        ],
-        folder,
+pub(crate) fn strip_entries(offers: StripOffers) -> Vec<StripContextEntry> {
+    let track: Vec<_> = [
+        (true, StripContextEntry::CopyTrackInfo),
+        (true, StripContextEntry::ToggleStar),
+        (offers.plays, StripContextEntry::ShowPlays),
+        (offers.folder, StripContextEntry::ShowInFolder),
     ]
-    .concat();
+    .into_iter()
+    .filter_map(|(there, entry)| there.then_some(entry))
+    .collect();
     join_groups(
         &[
             &[
@@ -518,13 +550,13 @@ pub(crate) enum StripMenuRow<Message> {
 /// strip on a bar and the Track Info panel pass no settings.
 pub(crate) fn strip_menu_rows<Message>(
     is_radio: bool,
-    has_local_path: bool,
+    offers: StripOffers,
     settings: Vec<Vec<PanelMenuEntry<Message>>>,
 ) -> Vec<StripMenuRow<Message>> {
     let actions = if is_radio {
         Vec::new()
     } else {
-        strip_entries(has_local_path)
+        strip_entries(offers)
     };
     let settings = join_panel_groups_under(!actions.is_empty(), settings);
     actions
@@ -559,6 +591,11 @@ pub(crate) fn strip_entry_view<'a, Message: Clone + 'a>(
             on_action(StripContextEntry::GoToArtist),
         ),
         StripContextEntry::Separator => menu_separator(),
+        StripContextEntry::ShowPlays => menu_button(
+            Some(SHOW_PLAYS_ICON),
+            SHOW_PLAYS_LABEL,
+            on_action(StripContextEntry::ShowPlays),
+        ),
         StripContextEntry::CopyTrackInfo => menu_button(
             Some("assets/icons/copy.svg"),
             "Copy Track Info",
@@ -1241,6 +1278,9 @@ where
     Message: Clone + 'a,
 {
     let (cm_open, cm_position) = open_state_for(menus.open, &cm_id);
+    let entries = offered(entries, menus, |entry| {
+        matches!(entry, LibraryContextEntry::ShowPlays)
+    });
     let entries = with_quick_add(
         entries,
         menus.quick_add,
@@ -1280,7 +1320,7 @@ where
 pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
     base: Element<'a, Message>,
     is_radio: bool,
-    has_local_path: bool,
+    offers: StripOffers,
     is_starred: bool,
     open_state: (bool, Option<Point>),
     on_action: fn(StripContextEntry) -> Message,
@@ -1290,7 +1330,7 @@ pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
         crate::app_message::ContextMenuId::Strip,
         base,
         is_radio,
-        has_local_path,
+        offers,
         is_starred,
         open_state,
         on_action,
@@ -1317,14 +1357,14 @@ pub(crate) fn wrap_strip_context_menu_as<'a, Message: Clone + 'a>(
     id: crate::app_message::ContextMenuId,
     base: Element<'a, Message>,
     is_radio: bool,
-    has_local_path: bool,
+    offers: StripOffers,
     is_starred: bool,
     open_state: (bool, Option<Point>),
     on_action: fn(StripContextEntry) -> Message,
     on_set_open_menu: fn(Option<crate::app_message::OpenMenu>) -> Message,
     settings: Vec<Vec<PanelMenuEntry<Message>>>,
 ) -> Element<'a, Message> {
-    let rows = strip_menu_rows(is_radio, has_local_path, settings);
+    let rows = strip_menu_rows(is_radio, offers, settings);
     if rows.is_empty() {
         return base;
     }
@@ -2231,6 +2271,7 @@ mod tests {
             ("Add to Queue", Row::AddToQueue),
             ("Add to Playlist", Row::AddToPlaylist),
             ("Add to Mix", Row::AddToMix),
+            ("Show Plays", Row::ShowPlays),
             ("Get Info", Row::GetInfo),
             ("Show in File Manager", Row::ShowInFolder),
             ("Find Similar", Row::FindSimilar),
@@ -2290,6 +2331,25 @@ mod tests {
             },
             position: Point::new(5.0, 5.0),
         };
+        // Show Plays goes where the server keeps no play log.
+        for play_log in [false, true] {
+            let row = wrap_library_row(
+                View::Songs,
+                4,
+                iced::widget::Space::new().width(300).height(40).boxed(),
+                song_entries_with_folder(),
+                RowMenus {
+                    open: Some(&open),
+                    quick_add: None,
+                    play_log,
+                },
+                |row, entry| format!("{row} {entry:?}"),
+                |_| "closed".to_string(),
+            );
+            let sent = Hand::new(&renderer, row, (300.0, 600.0)).down(None);
+            assert!(sent.contains(&"4 GetInfo".to_string()), "{sent:?}");
+            assert_eq!(sent.contains(&"4 ShowPlays".to_string()), play_log);
+        }
         for (quick_add, adds) in [
             (
                 Some("Gym"),
@@ -2305,6 +2365,7 @@ mod tests {
                 RowMenus {
                     open: Some(&open),
                     quick_add,
+                    play_log: true,
                 },
                 |row, entry| format!("{row} {entry:?}"),
                 |_| "closed".to_string(),

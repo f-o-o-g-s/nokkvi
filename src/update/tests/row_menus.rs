@@ -537,7 +537,8 @@ fn batch_ids(action: &RowAction) -> Option<Vec<String>> {
             MixSeeds::Items(items) => keys(items),
             MixSeeds::QueueSongs(ids) => ids.clone(),
         }),
-        RowAction::ShowInfo(_)
+        RowAction::ShowPlays(_)
+        | RowAction::ShowInfo(_)
         | RowAction::ShowInFolder(_)
         | RowAction::FindSimilar { .. }
         | RowAction::TopSongs { .. }

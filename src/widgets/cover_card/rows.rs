@@ -359,7 +359,7 @@ pub(super) fn song(
         ContextMenuId::CoverCardSong,
         lines.boxed(),
         bar.radio_name.is_some(),
-        data.has_local_path,
+        data.song_offers,
         data.song.as_ref().is_some_and(|song| song.starred),
         data.song_menu,
         PlayerBarMessage::StripContextAction,

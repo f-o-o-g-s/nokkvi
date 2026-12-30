@@ -29,7 +29,7 @@ use tracing::debug;
 
 use crate::{
     state::{RevisedRows, StaleDropGen},
-    views::song_cover_key,
+    views::{row_menu::PlaysOf, song_cover_key},
     widgets::count_with_commas,
 };
 
@@ -115,8 +115,10 @@ pub struct HistoryState {
     /// The days folded in the search made now. A search starts unfolded, or it
     /// would hide what it found.
     folded_in_search: HashSet<Day>,
-    /// The rows are those of a search.
-    searched: bool,
+    /// The one song whose plays are shown (Show Plays).
+    one_song: Option<PlaysOf>,
+    /// The rows are those of a search, or one song's.
+    narrowed: bool,
     /// Plays of one album in a row are one row (the columns menu's Albums
     /// Played in a Row).
     pub shows_runs: bool,
@@ -163,7 +165,7 @@ impl HistoryState {
 
     /// Whether the view has nothing to show but that it is loading.
     pub fn shows_loading(&self) -> bool {
-        self.known == 0 && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
+        self.plays.is_empty() && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
     }
 
     /// Take `plays` as the log and note the songs it names that are not held.
@@ -194,7 +196,7 @@ impl HistoryState {
 
     /// The next songs to ask for; empty once all have been.
     pub fn next_songs(&mut self) -> Vec<String> {
-        let chunk = if self.known == 0 {
+        let chunk = if self.songs.is_empty() {
             FIRST_SONGS
         } else {
             MORE_SONGS
@@ -280,18 +282,19 @@ impl HistoryState {
     /// Work the rows out again for the search `query`.
     pub fn rebuild(&mut self, query: &str) {
         let start = Instant::now();
-        self.searched = !query.trim().is_empty();
+        self.narrowed = self.one_song.is_some() || !query.trim().is_empty();
         let built = build_rows(
             &self.plays,
             &self.songs,
             HistoryFilter {
                 query,
-                folded: if self.searched {
+                folded: if self.narrowed {
                     &self.folded_in_search
                 } else {
                     &self.folded
                 },
                 runs: self.shows_runs.then_some(&self.open_runs),
+                song: self.one_song.as_ref().map(|of| of.song_id.as_str()),
             },
         );
         self.rows = built.rows.into();
@@ -475,13 +478,24 @@ impl HistoryState {
             .position(|row| matches!(row, HistoryRow::Day { day, .. } if *day == wanted))
     }
 
+    /// The song whose plays alone are shown.
+    pub fn one_song(&self) -> Option<&PlaysOf> {
+        self.one_song.as_ref()
+    }
+
+    /// Show the plays of one song alone, all unfolded, or everything again.
+    pub fn show_plays_of(&mut self, song: Option<PlaysOf>) {
+        self.one_song = song;
+        self.search_changed();
+    }
+
     /// Another search, or none: its days are all unfolded.
     pub fn search_changed(&mut self) {
         self.folded_in_search.clear();
     }
 
     fn folds(&mut self) -> &mut HashSet<Day> {
-        if self.searched {
+        if self.narrowed {
             &mut self.folded_in_search
         } else {
             &mut self.folded
@@ -668,8 +682,10 @@ impl HistoryState {
 
     /// The songs of the plays on show from row `index` down, those of a closed
     /// run too, a repeat as often as it was played, `most` at the most. A song
-    /// whose file is gone is left out.
+    /// whose file is gone is left out. Under Show Plays every row is the one
+    /// song, which plays once.
     pub fn plays_from(&self, index: usize, most: usize) -> Vec<Song> {
+        let most = if self.one_song.is_some() { 1 } else { most };
         (self.rows.iter().skip(index))
             .filter(|row| row.takes_tick())
             .flat_map(|row| self.plays_of_row(row))

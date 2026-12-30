@@ -273,6 +273,7 @@ impl SimilarPage {
             | Entry::AddToPlaylist
             | Entry::AddToMix
             | Entry::Separator
+            | Entry::ShowPlays
             | Entry::GetInfo
             | Entry::ShowInFolder
             | Entry::FindSimilar

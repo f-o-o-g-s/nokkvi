@@ -45,6 +45,8 @@ pub enum RowAction {
     AddToMix(Vec<TrawlSeed>),
     /// A mix like the rows replaces the queue (`update/instant_mix.rs`).
     InstantMix(MixRequest),
+    /// Show Plays: the History view with the plays of the clicked song.
+    ShowPlays(PlaysOf),
     /// Get Info on the clicked row.
     ShowInfo(InfoTarget),
     /// Show in File Manager for the clicked row.
@@ -58,6 +60,13 @@ pub enum RowAction {
     },
     /// The Similar Artists modal for the clicked row's artist.
     SimilarArtists(ArtistRef),
+}
+
+/// The song whose plays alone the History view shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaysOf {
+    pub song_id: String,
+    pub title: String,
 }
 
 /// What Get Info shows.
@@ -276,6 +285,20 @@ pub(crate) fn row_action(
             (!seeds.is_empty()).then_some(RowAction::AddToMix(seeds))
         }
         Entry::InstantMix => mix_request(targets).map(RowAction::InstantMix),
+        Entry::ShowPlays => match row {
+            MenuRow::Song(song) => {
+                let (id, title, ..) = song.fields();
+                Some(RowAction::ShowPlays(PlaysOf {
+                    song_id: id.to_owned(),
+                    title: title.to_owned(),
+                }))
+            }
+            MenuRow::Album { .. }
+            | MenuRow::Artist(_)
+            | MenuRow::Genre(_)
+            | MenuRow::Playlist(_)
+            | MenuRow::Section => None,
+        },
         Entry::GetInfo => info_target(row).map(RowAction::ShowInfo),
         Entry::ShowInFolder => folder_target(row).map(RowAction::ShowInFolder),
         Entry::FindSimilar => {

@@ -1875,6 +1875,9 @@ pub struct SlotListChrome {
     pub header_on_line: bool,
     /// Whether the multi-select column's select-all bar is showing.
     pub select_visible: bool,
+    /// Whether the bar that names what the rows are narrowed to is showing
+    /// (History's "Plays of"), as high as the select-all bar.
+    pub filter_bar: bool,
     /// Whether that pane is one of a custom layout's (`PaneBox::in_pane`):
     /// Auto's artwork column then never stacks above the list
     /// (`BaseSlotListLayoutConfig::in_pane`). The page's `view()` forwards it
@@ -1890,8 +1893,8 @@ pub struct SlotListChrome {
 }
 
 impl SlotListChrome {
-    /// Chrome before the vertical artwork: the view header plus the
-    /// select-all bar. The page feeds it to
+    /// Chrome before the vertical artwork: the view header, the filter bar and
+    /// the select-all bar. The page feeds it to
     /// `BaseSlotListLayoutConfig.slot_list_chrome`. A new bar stacked above a
     /// library page's list is counted here.
     pub(crate) fn height(&self) -> f32 {
@@ -1899,7 +1902,11 @@ impl SlotListChrome {
             self.toolbar_collapsed,
             self.header_on_line,
             self.select_visible,
-        )
+        ) + if self.filter_bar {
+            SELECT_HEADER_HEIGHT
+        } else {
+            0.0
+        }
     }
 
     /// The chrome plus the artwork stacked above the list at this pane size:

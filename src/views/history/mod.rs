@@ -32,6 +32,8 @@ mod view;
 pub(crate) use update::batch_item;
 #[cfg(test)]
 pub(crate) use view::calendar;
+#[cfg(test)]
+pub(crate) use view::plays_of_bar;
 
 #[derive(Debug)]
 pub struct HistoryPage {
@@ -98,6 +100,8 @@ pub enum HistoryMessage {
     NavigateAndExpandAlbum(String),
     NavigateAndExpandArtist(String),
     NavigateAndExpandGenre(String),
+    /// Take Show Plays' filter off: everything again.
+    ShowAllPlays,
     /// Albums Played in a Row: one row for them, or a row each.
     ShowRuns(bool),
     ToggleColumnVisible(HistoryColumn),

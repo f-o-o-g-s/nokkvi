@@ -403,7 +403,11 @@ pub(crate) fn queue_row_entries() -> Vec<QueueContextEntry> {
                 Library(Entry::TopSongs),
                 Library(Entry::SimilarArtists),
             ],
-            &[Library(Entry::GetInfo), Library(Entry::ShowInFolder)],
+            &[
+                Library(Entry::ShowPlays),
+                Library(Entry::GetInfo),
+                Library(Entry::ShowInFolder),
+            ],
             &[QueueContextEntry::OpenBrowsingPanel],
         ],
         &QueueContextEntry::Separator,

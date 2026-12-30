@@ -291,6 +291,7 @@ impl Nokkvi {
                     }
                     StripContextEntry::CopyTrackInfo => self.strip_copy_track_info(),
                     StripContextEntry::ToggleStar => self.handle_toggle_star_for_playing_track(),
+                    StripContextEntry::ShowPlays => self.show_plays_for_playing_track(),
                     StripContextEntry::ShowInFolder => {
                         self.handle_show_in_folder_for_playing_track()
                     }

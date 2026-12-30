@@ -55,6 +55,65 @@ const PLAYS_PORTION: u16 = 13;
 const DURATION_PORTION: u16 = 10;
 const LOVE_PORTION: u16 = 5;
 
+/// The bar over the rows while they are one song's plays: its name on a button
+/// that shows everything again.
+pub(crate) fn plays_of_bar<'a>(title: &str) -> Element<'a, HistoryMessage> {
+    use widgets::slot_list::SELECT_HEADER_HEIGHT;
+    const LETTERS: f32 = 12.0;
+    const ICON: f32 = 13.0;
+    /// The button without its title.
+    const AROUND: f32 = 140.0;
+    let title = title.to_owned();
+    let bar = iced::widget::responsive(move |size| {
+        let icon = |path, ink| {
+            crate::embedded_svg::svg_widget(path)
+                .width(Length::Fixed(ICON))
+                .height(Length::Fixed(ICON))
+                .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) })
+                .boxed()
+        };
+        let name = slot_list_text(title.clone(), LETTERS, theme::fg0());
+        let line = Row::<Element<'_, HistoryMessage>>::new()
+            .push(icon("assets/icons/clock.svg", theme::accent_bright()))
+            .push(slot_list_text("Plays of", LETTERS, theme::fg3()).boxed())
+            .push(
+                container(name)
+                    .width(Length::Shrink.max((size.width - AROUND).max(40.0)))
+                    .boxed(),
+            )
+            .push(icon("assets/icons/x.svg", theme::fg3()))
+            .spacing(6.0)
+            .align_y(Alignment::Center)
+            .height(Length::Fill)
+            .padding([0.0, 8.0]);
+        let button = container(line)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg1().into()),
+                border: iced::Border {
+                    radius: theme::ui_radius_sm(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        let button = iced::widget::mouse_area(widgets::hover_overlay::HoverOverlay::new(button))
+            .on_press(HistoryMessage::ShowAllPlays)
+            .interaction(iced::mouse::Interaction::Pointer);
+        container(button)
+            .padding([2.0, 4.0])
+            .height(Length::Fill)
+            .boxed()
+    });
+    container(bar)
+        .height(Length::Fixed(SELECT_HEADER_HEIGHT))
+        .width(Length::Fill)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_soft().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
 /// The calendar that jumps to a day. Its days are those on show, so a search
 /// lights the days it found something on.
 pub(crate) fn calendar<'a>(page: &HistoryToolbarData<'a>) -> HeaderMenu<'a, HistoryMessage> {
@@ -178,6 +237,10 @@ impl HistoryPage {
         let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
             self.toolbar(&data)
         });
+        let header = match data.history.one_song() {
+            Some(of) => column![header, plays_of_bar(&of.title)].boxed(),
+            None => header,
+        };
         let header = widgets::slot_list::compose_header_with_select(
             data.chrome.select_visible,
             self.select_all_state(data.history),
@@ -231,6 +294,9 @@ impl HistoryPage {
         }
         if history.known > 0 {
             return self.common.empty_message(Noun::PLAY);
+        }
+        if let (HistoryLoad::Ready, Some(of)) = (history.load, history.one_song()) {
+            return format!("No plays of \"{}\" in the server's log.", of.title);
         }
         match history.load {
             HistoryLoad::ServerTooOld => {

@@ -206,6 +206,8 @@ impl Nokkvi {
         // A view opened over the panes of a layout without a main pane gives
         // them back once it has nothing of its own left to back out of.
         let zoomed = self.main_view_zoomed();
+        let one_songs_plays =
+            self.current_view == View::History && self.history.one_song().is_some();
         if let Some(page) = self.current_view_page_mut() {
             // If there's an active multi-selection, Escape clears it first
             if !page.common().slot_list.selected_indices.is_empty() {
@@ -226,6 +228,10 @@ impl Nokkvi {
             page.common_mut().search_input_focused = false;
             if remote && was_typing {
                 return crate::update::components::unfocus_all();
+            }
+            // Then the History's Show Plays; a search in it stays.
+            if one_songs_plays && !was_typing {
+                return self.show_all_plays();
             }
             if zoomed {
                 return self.unzoom_main_view();
