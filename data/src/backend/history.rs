@@ -8,7 +8,13 @@
 //! ([`AppService::play_log_news`]). The songs are the slow part (a request per
 //! hundred), and what the kept file saves.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 use anyhow::{Context, Result};
 
@@ -64,9 +70,12 @@ impl AppService {
         whole_log(&self.scrobble_log_api().await?).await
     }
 
-    /// What changed since the `held` rows whose highest id is `top`.
-    pub async fn play_log_news(&self, top: i64, held: usize) -> Result<LogNews> {
-        log_news(&self.scrobble_log_api().await?, top, held).await
+    /// The log now, for one that `held` is the whole of so far; `None` when
+    /// nothing changed.
+    pub async fn play_log_news(&self, held: &[Play]) -> Result<Option<Vec<Play>>> {
+        let top = held.iter().filter_map(row_id).max().unwrap_or(0);
+        let news = log_news(&self.scrobble_log_api().await?, top, held.len()).await?;
+        Ok(with_news(held, news))
     }
 
     /// The songs named by `ids`; one the server no longer has is left out.
@@ -81,12 +90,47 @@ impl AppService {
 }
 
 async fn whole_log(api: &ScrobbleLogApi) -> Result<Vec<Scrobble>> {
-    let (mut rows, _) =
-        pagination::fetch_all_pages(FULL_LOAD_PAGE_SIZE, |start, end| api.page(start, end)).await?;
+    read_whole(|start, end| api.page(start, end)).await
+}
+
+async fn read_whole<F, Fut>(page: F) -> Result<Vec<Scrobble>>
+where
+    F: Fn(u32, u32) -> Fut,
+    Fut: Future<Output = Result<(Vec<Scrobble>, usize)>>,
+{
+    let (rows, shrank) = read_through(&page).await?;
+    if !shrank {
+        return Ok(rows);
+    }
+    // Rows deleted between two pages (a scan that dropped a song) moved the
+    // rest up, and the next page started past some of them.
+    tracing::debug!("The play log lost rows while it was read; reading it again");
+    Ok(read_through(&page).await?.0)
+}
+
+/// The log page by page, and whether the server had fewer rows at one page than
+/// at the one before. The rows read can't tell: those deleted are among them.
+async fn read_through<F, Fut>(page: &F) -> Result<(Vec<Scrobble>, bool)>
+where
+    F: Fn(u32, u32) -> Fut,
+    Fut: Future<Output = Result<(Vec<Scrobble>, usize)>>,
+{
+    let (last, shrank) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let (mut rows, _) = pagination::fetch_all_pages(FULL_LOAD_PAGE_SIZE, |start, end| {
+        let (last, shrank, answer) = (&last, &shrank, page(start, end));
+        async move {
+            let (rows, total) = answer.await?;
+            if total < last.swap(total, Ordering::Relaxed) {
+                shrank.store(true, Ordering::Relaxed);
+            }
+            Ok((rows, total))
+        }
+    })
+    .await?;
     // A play that lands between two pages pushes a row onto the next one too.
     rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.id));
     rows.dedup_by_key(|row| row.id);
-    Ok(rows)
+    Ok((rows, shrank.into_inner()))
 }
 
 async fn log_news(api: &ScrobbleLogApi, top: i64, held: usize) -> Result<LogNews> {
@@ -104,6 +148,31 @@ async fn log_news(api: &ScrobbleLogApi, top: i64, held: usize) -> Result<LogNews
     whole_log(api).await.map(LogNews::Replaced)
 }
 
+fn row_id(play: &Play) -> Option<i64> {
+    match play.id {
+        PlayId::Server(id) => Some(id),
+        PlayId::Listen { .. } => None,
+    }
+}
+
+fn with_news(held: &[Play], news: LogNews) -> Option<Vec<Play>> {
+    match news {
+        LogNews::Added(rows) if rows.is_empty() => None,
+        LogNews::Added(rows) => {
+            let mut plays = plays_of(rows);
+            plays.extend_from_slice(held);
+            newest_first(&mut plays);
+            Some(plays)
+        }
+        LogNews::Replaced(rows) => Some(plays_of(rows)),
+    }
+}
+
+/// Two of one second stand in the order they reached the server.
+fn newest_first(plays: &mut [Play]) {
+    plays.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+}
+
 /// The log's rows as plays, the newest first; two of one second in the order
 /// they reached the server.
 pub fn plays_of(rows: Vec<Scrobble>) -> Vec<Play> {
@@ -115,7 +184,7 @@ pub fn plays_of(rows: Vec<Scrobble>) -> Vec<Play> {
             track: PlayTrack::Library(row.media_file_id),
         })
         .collect();
-    plays.sort_unstable_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+    newest_first(&mut plays);
     plays
 }
 
@@ -195,6 +264,39 @@ mod tests {
         assert_eq!(server.requests().len(), 2);
     }
 
+    /// A scan that drops a song deletes its plays: gone between two pages, they
+    /// move the rest up, and the next page starts past plays that are there.
+    #[tokio::test]
+    async fn a_log_that_shrinks_while_it_is_read_is_read_again() {
+        let all = i64::from(FULL_LOAD_PAGE_SIZE) + 10;
+        let asked = AtomicUsize::new(0);
+        let rows = read_whole(|start, end| {
+            // The four newest leave after the first page.
+            let gone = if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+                0
+            } else {
+                4
+            };
+            let log: Vec<Scrobble> = (1..=all - gone)
+                .rev()
+                .map(|id| Scrobble {
+                    id,
+                    media_file_id: "s".to_owned(),
+                    submission_time: id,
+                })
+                .collect();
+            let page = (log.iter().skip(start as usize))
+                .take((end - start) as usize)
+                .cloned()
+                .collect();
+            std::future::ready(Ok((page, log.len())))
+        })
+        .await
+        .unwrap();
+        assert_eq!(ids(&rows), (1..=all - 4).rev().collect::<Vec<_>>());
+        assert_eq!(asked.into_inner(), 4, "two pages, twice");
+    }
+
     #[tokio::test]
     async fn only_new_plays_are_read_while_the_rest_adds_up() {
         let (server, api) = log_server(&[1, 2, 5, 9, 11]).await;
@@ -269,6 +371,26 @@ mod tests {
         let mut back = rows_of(&plays);
         back.sort_unstable_by_key(|row| std::cmp::Reverse(row.id));
         assert_eq!(back, rows);
+    }
+
+    /// New rows go where they were played, not on top: a phone hands in what it
+    /// played offline later.
+    #[test]
+    fn new_rows_join_the_held_ones_by_time() {
+        let row = |id, at| Scrobble {
+            id,
+            media_file_id: format!("s{id}"),
+            submission_time: at,
+        };
+        let held = plays_of(vec![row(3, 300), row(2, 200)]);
+        assert_eq!(with_news(&held, LogNews::Added(Vec::new())), None);
+        let added = LogNews::Added(vec![row(5, 250), row(4, 400)]);
+        let ids: Vec<_> = (with_news(&held, added).unwrap().iter())
+            .filter_map(row_id)
+            .collect();
+        assert_eq!(ids, [4, 3, 5, 2]);
+        let reset = with_news(&held, LogNews::Replaced(vec![row(1, 500)])).unwrap();
+        assert_eq!(reset.iter().filter_map(row_id).collect::<Vec<_>>(), [1]);
     }
 
     /// Answers come in the server's order and leave out unknown songs.

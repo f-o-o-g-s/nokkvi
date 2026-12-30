@@ -159,7 +159,7 @@ impl Day {
         Self::new(date.year(), date.month(), date.day())
     }
 
-    fn date(self) -> Option<NaiveDate> {
+    pub(super) fn date(self) -> Option<NaiveDate> {
         NaiveDate::from_ymd_opt(self.year, self.month, self.day)
     }
 }
@@ -222,7 +222,7 @@ impl DaySpan {
     }
 }
 
-fn local(at: i64) -> Option<DateTime<Local>> {
+pub(super) fn local(at: i64) -> Option<DateTime<Local>> {
     Some(DateTime::from_timestamp(at, 0)?.with_timezone(&Local))
 }
 

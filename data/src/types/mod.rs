@@ -17,6 +17,7 @@ pub mod error;
 pub mod filter;
 pub mod genre;
 pub mod history;
+pub mod history_facts;
 pub mod history_match;
 pub mod history_rows;
 pub mod hotkey_config;

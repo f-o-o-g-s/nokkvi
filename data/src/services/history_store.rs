@@ -30,6 +30,11 @@ const MAGIC: &[u8; 4] = b"NKHL";
 /// Goes up with any change to [`KeptLog`]'s layout, `Song`'s included.
 const VERSION: u8 = 1;
 
+/// More than any log comes to. bincode sets aside what a text or list says it
+/// needs before it looks for it, and a damaged length can say terabytes, which
+/// ends the app.
+const MOST_BYTES: usize = 512 << 20;
+
 /// What one account's file holds.
 #[derive(Debug, Clone, Default, bincode_next::Encode, bincode_next::Decode)]
 pub struct KeptLog {
@@ -107,7 +112,30 @@ impl HistoryStore {
     pub fn delete_and_close(&self) -> Result<()> {
         let mut closed = self.closed.lock();
         *closed = true;
-        remove(&self.path)
+        remove(&self.path)?;
+        self.remove_leftovers()
+    }
+
+    /// Delete what an app that ended in the middle of a save left: a part of
+    /// the log, under that run's process id.
+    fn remove_leftovers(&self) -> Result<()> {
+        let (Some(dir), Some(account)) = (self.path.parent(), self.path.file_stem()) else {
+            return Ok(());
+        };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e).with_context(|| format!("read {}", dir.display())),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let half_written = path.extension().is_some_and(|ext| ext == "tmp")
+                && path.file_stem().map(Path::new).and_then(Path::file_stem) == Some(account);
+            if half_written {
+                remove(&path)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -144,8 +172,8 @@ fn encode(log: &KeptLog) -> Result<Vec<u8>> {
 
 fn decode(bytes: &[u8]) -> Option<KeptLog> {
     let body = bytes.strip_prefix(MAGIC)?.strip_prefix(&[VERSION])?;
-    let (log, read) =
-        bincode_next::decode_from_slice(body, bincode_next::config::standard()).ok()?;
+    let config = bincode_next::config::standard().with_limit::<MOST_BYTES>();
+    let (log, read) = bincode_next::decode_from_slice(body, config).ok()?;
     (read == body.len()).then_some(log)
 }
 
@@ -228,6 +256,69 @@ mod tests {
             std::fs::write(&store.path, bytes).unwrap();
             assert!(store.load().is_none());
         }
+    }
+
+    /// A length nothing can hold must not be set aside: that ends the app, and
+    /// again at every opening of the view. (Undone, this test does not fail:
+    /// the whole test run aborts.)
+    #[test]
+    fn a_length_gone_wrong_reads_as_nothing_kept() {
+        let mut bytes = [MAGIC.as_slice(), &[VERSION]].concat();
+        // bincode's mark for a 64-bit number, then the number of rows.
+        bytes.push(253);
+        bytes.extend_from_slice(&(1_u64 << 44).to_le_bytes());
+        bytes.extend_from_slice(&[1; 64]);
+        assert!(decode(&bytes).is_none());
+    }
+
+    /// GOLDEN: the layout on disk, every field of a kept song at a value of its
+    /// own. When it fails, `KeptLog`, `HistorySong` or `Song` has changed
+    /// shape: raise [`VERSION`], or files of the version before are read
+    /// wrongly, and then write the new sum here.
+    #[test]
+    fn the_kept_layout_changes_only_with_its_version() {
+        let song: Song = serde_json::from_value(serde_json::json!({
+            "id": "s1", "title": "Night Bus", "artist": "The Examples", "artistId": "ar1",
+            "album": "Demo Tape", "albumId": "al1", "coverArt": "mf-s1", "duration": 201,
+            "trackNumber": 2, "discNumber": 3, "year": 2024, "genre": "Test", "path": "a/b.flac",
+            "size": 70_000, "bitRate": 900, "starred": true, "playCount": 5, "bpm": 120,
+            "channels": 6, "comment": "left out", "rating": 4, "albumArtist": "Various",
+            "suffix": "flac", "sampleRate": 44_100, "createdAt": "2024-01-01",
+            "playDate": "2024-02-02", "compilation": true, "bitDepth": 16,
+            "updatedAt": "2024-03-03", "original_position": 8,
+            "replayGain": {"albumGain": -7.5, "trackGain": -6.5, "albumPeak": 0.9, "trackPeak": 0.8},
+        }))
+        .unwrap();
+        let mut log = log();
+        let kept = HistorySong::new(song, true, Some("mbid-1".to_owned()));
+        log.songs = HashMap::from([("s1".to_owned(), Arc::new(kept))]);
+        let sum = crate::utils::hash::hex_md5(&format!("{:?}", encode(&log).unwrap()));
+        assert_eq!(
+            (VERSION, sum.as_str()),
+            (1, "5ff9c048d6ff7cba53dbc22e1028bf3f")
+        );
+    }
+
+    /// An app that was killed in the middle of a save leaves the log in a file
+    /// of its own name; signing out deletes that too, and no other account's.
+    #[test]
+    fn signing_out_deletes_what_a_broken_save_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ann, ben) = (store(dir.path(), "ann"), store(dir.path(), "ben"));
+        ann.save(&log()).unwrap();
+        ben.save(&log()).unwrap();
+        let bens = ben.path.with_extension("77.tmp");
+        std::fs::write(ann.path.with_extension("77.tmp"), "half a log").unwrap();
+        std::fs::write(&bens, "half a log").unwrap();
+        ann.delete_and_close().unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        left.sort();
+        let mut wanted = [ben.path, bens];
+        wanted.sort();
+        assert_eq!(left, wanted);
     }
 
     /// The join of a big log can outlive a sign-out: what it saves then must
