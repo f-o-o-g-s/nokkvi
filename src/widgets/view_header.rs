@@ -869,6 +869,7 @@ pub(crate) fn view_header_with_identity<
 
     let count_text = filling_label(
         still_filling,
+        total_count,
         count_label(
             filtered_count,
             total_count,
@@ -1779,6 +1780,7 @@ impl CountStripParts {
         // tabs too: "500 of 1703 · 19d 1h" read as two unclear numbers.
         let count = filling_label(
             config.still_filling,
+            config.total_count,
             count_label(
                 config.filtered_count,
                 config.total_count,
@@ -1851,8 +1853,11 @@ fn collapsed_separator<'a, Message: 'a>() -> Element<'a, Message> {
 }
 
 /// `count` under a list whose first load still runs ([`ViewHeaderConfig::still_filling`]).
-fn filling_label(still_filling: bool, count: String) -> String {
-    if still_filling {
+/// Before the first of its rows there is nothing to count.
+fn filling_label(still_filling: bool, total: usize, count: String) -> String {
+    if still_filling && total == 0 {
+        "Loading...".to_owned()
+    } else if still_filling {
         format!("Loading... {count}")
     } else {
         count
@@ -2042,10 +2047,19 @@ mod tests {
     #[test]
     fn a_list_that_is_still_filling_says_so() {
         assert_eq!(
-            filling_label(true, "435 plays".into()),
+            filling_label(true, 435, "435 plays".into()),
             "Loading... 435 plays"
         );
-        assert_eq!(filling_label(false, "435 plays".into()), "435 plays");
+        // Nothing is there yet to count.
+        assert_eq!(
+            filling_label(true, 0, count_label(0, 0, Noun::PLAY, false)),
+            "Loading..."
+        );
+        assert_eq!(
+            filling_label(true, 484, count_label(0, 484, Noun::PLAY, true)),
+            "Loading... 0 of 484 plays"
+        );
+        assert_eq!(filling_label(false, 435, "435 plays".into()), "435 plays");
     }
 
     #[test]
