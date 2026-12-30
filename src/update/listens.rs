@@ -53,13 +53,15 @@ impl Nokkvi {
         if was.is_none() || was == token {
             return Task::none();
         }
-        let back = if self.history.is_listens() {
+        // Before the server's log is shown: where that has not been read, reading
+        // it settles the source again, and ListenBrainz's comes straight back.
+        let on_show = self.history.is_listens();
+        self.history.forget_listens();
+        if on_show {
             self.show_history_source(HistorySource::Server)
         } else {
             Task::none()
-        };
-        self.history.forget_aside();
-        back
+        }
     }
 
     /// The source picked in the columns menu.

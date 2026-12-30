@@ -284,9 +284,27 @@ impl HistoryState {
         self.narrowed
     }
 
-    /// The listens held aside are another user's, or nobody's any more.
-    pub fn forget_aside(&mut self) {
-        self.aside = None;
+    /// The listens held, on show or aside, are another user's, or nobody's any
+    /// more. On show they leave a ListenBrainz log nothing was read of; the
+    /// songs stay, which are the library's.
+    pub fn forget_listens(&mut self) {
+        if !self.is_listens() {
+            self.aside = None;
+            return;
+        }
+        let mut generation = self.generation;
+        generation.bump();
+        *self = Self {
+            source: self.source,
+            aside: self.aside.take(),
+            listens_token: self.listens_token,
+            songs: std::mem::take(&mut self.songs),
+            checked: std::mem::take(&mut self.checked),
+            shows_runs: self.shows_runs,
+            generation,
+            check: self.check,
+            ..Self::default()
+        };
     }
 
     /// Take the listens read for `aim`.

@@ -171,6 +171,38 @@ fn another_token_forgets_the_listens() {
     }
 }
 
+/// The same with the server's log not read yet: showing it starts its load,
+/// which goes straight back to ListenBrainz. The view then reads the new
+/// user's, and none of the old one's stay under them.
+#[test]
+fn another_token_forgets_the_listens_before_the_servers_log_was_read() {
+    for load in [HistoryLoad::Idle, HistoryLoad::Failed] {
+        let mut app = home_app();
+        app.current_view = View::History;
+        app.history.listens_token = Some(1);
+        app.settings.history_source = HistorySource::ListenBrainz;
+        app.history.load = load;
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+        let first = page(&app, ListensAim::Newest, listens(28, 100), false);
+        let _ = app.update(first.clone());
+        assert_eq!(app.history.plays.len(), 100, "precondition");
+
+        let _ = app.take_listens_token(Some(2));
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+        assert!(app.history.plays.is_empty(), "{load:?}: the old user's");
+        assert!(app.history.rows.is_empty());
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+        // One of the old user's still on its way.
+        let _ = app.update(first);
+        assert!(app.history.plays.is_empty(), "{load:?}: a late one");
+        let theirs = page(&app, ListensAim::Newest, listens(27, 3), true);
+        let _ = app.update(theirs);
+        assert_eq!(app.history.plays.len(), 3);
+    }
+}
+
 /// A pick is saved, and each log is as it was left on coming back.
 #[test]
 fn the_picked_source_is_saved_and_each_keeps_its_plays() {
