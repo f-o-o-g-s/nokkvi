@@ -271,6 +271,162 @@ async fn a_right_click_beside_a_panes_cover_opens_the_panes_menu() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A view's own artwork column opens its menu wherever it is right-clicked,
+/// beside a square cover as well as on it; the views whose cover has no menu
+/// have none beside it either.
+#[tokio::test]
+async fn a_right_click_beside_a_columns_cover_opens_the_views_menu() {
+    use nokkvi_data::types::player_settings::ArtworkColumnMode;
+
+    let renderer = software_renderer().await;
+    let mut app = home_app();
+    seed_albums(&mut app, albums_indexed(3));
+    seed_songs(&mut app, songs_indexed(3));
+    seed_artists(&mut app, artists_indexed(3));
+    seed_genres(&mut app, genres_indexed(3));
+    app.library
+        .playlists
+        .set_from_vec(vec![make_playlist("p1", "Mix")]);
+    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")].into();
+    app.library.radio_stations = vec![nokkvi_data::types::radio_station::RadioStation {
+        id: "r1".into(),
+        name: "Station".into(),
+        stream_url: "http://example.invalid/stream".into(),
+        home_page_url: None,
+        cover_art: None,
+    }]
+    .into();
+    // The middle of each mode's column, and how far from there its ends are.
+    // Auto's column is always as wide as it is high, so its cover reaches them.
+    let sideways = iced::Vector::new(1.0, 0.0);
+    let upright = iced::Vector::new(0.0, 1.0);
+    let shapes = [
+        (
+            ArtworkColumnMode::AlwaysNative,
+            Size::new(1600.0, 1000.0),
+            Point::new(1280.0, 500.0),
+            upright * 494.0,
+        ),
+        (
+            ArtworkColumnMode::Auto,
+            Size::new(2000.0, 1000.0),
+            Point::new(1500.0, 500.0),
+            upright * 494.0,
+        ),
+        (
+            ArtworkColumnMode::AlwaysVerticalNative,
+            Size::new(1600.0, 1000.0),
+            Point::new(800.0, 250.0),
+            sideways * 794.0,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (mode, size, middle, to_the_end) in shapes {
+        theme::set_artwork_column_mode(mode);
+        for (view, has_menu) in [
+            (View::Queue, true),
+            (View::Albums, true),
+            (View::Songs, true),
+            (View::Playlists, true),
+            (View::Radios, true),
+            (View::Artists, false),
+            (View::Genres, false),
+        ] {
+            app.current_view = view;
+            app.sync_main_view();
+            let _ = app.handle_window_resized(size.width, size.height);
+            settle(&mut app);
+            for (place, at) in [
+                ("before the cover", middle - to_the_end),
+                ("on the cover", middle),
+                ("after the cover", middle + to_the_end),
+            ] {
+                let sent = right_click(&app, at, &renderer);
+                let opened = format!("{sent:?}");
+                let menu = opens(ContextMenuId::ArtworkPanel(view), at);
+                let menu = format!("{menu:?}");
+                // The view's message carries what the root's would.
+                let right = match (has_menu, sent.len()) {
+                    (true, 1) => opened.contains(menu.trim_start_matches("SetOpenMenu")),
+                    (false, 0) => true,
+                    _ => false,
+                };
+                if !right {
+                    wrong.push(format!("{view:?}, {mode:?}, {place}: {opened}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// In a pane Auto's column is no wider than its square cover, and a change to
+/// it from a wider column with the view on screen puts the cover there: Radios
+/// kept the offset it was centred by.
+#[tokio::test]
+async fn a_columns_cover_moves_with_the_artwork_mode() {
+    use iced::advanced::widget::Tree;
+    use nokkvi_data::types::player_settings::ArtworkColumnMode;
+
+    let mut renderer = software_renderer().await;
+    let mut app = window("row(70, main, lyrics)");
+    app.library.radio_stations = vec![nokkvi_data::types::radio_station::RadioStation {
+        id: "r1".into(),
+        name: "Station".into(),
+        stream_url: "http://example.invalid/stream".into(),
+        home_page_url: None,
+        cover_art: None,
+    }]
+    .into();
+    app.current_view = View::Radios;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(3000.0, 700.0);
+    let room = Size::new(3000, 700);
+    let id = iced::window::Id::unique();
+    let mut kept = Tree::empty();
+    for mode in [ArtworkColumnMode::AlwaysNative, ArtworkColumnMode::Auto] {
+        theme::set_artwork_column_mode(mode);
+        settle(&mut app);
+        let after = picture_after(&mut renderer, app.view(id), &mut kept, room);
+        let fresh = picture(&mut renderer, app.view(id), room);
+        assert!(after == fresh, "{mode:?}: drawn off its place");
+    }
+    let stands = pane_box(&app, PanelKind::Main);
+    let right = stands.x + stands.width;
+    let opened = |x: f32| {
+        let at = Point::new(x, stands.center_y());
+        let sent = right_click(&app, at, &renderer);
+        format!("{sent:?}").contains("ArtworkPanel(Radios)")
+    };
+    assert!(opened(right - stands.height / 2.0), "on the cover");
+    assert!(!opened(right - stands.height - 30.0), "on the list");
+}
+
+/// Theater Mode's icon sits in the corner of the Queue's cover, not of the
+/// column it stands in.
+#[tokio::test]
+async fn the_queues_theater_icon_keeps_to_the_corner_of_its_square_cover() {
+    use nokkvi_data::types::player_settings::ArtworkColumnMode;
+
+    let renderer = software_renderer().await;
+    theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysNative);
+    let mut app = home_app();
+    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")].into();
+    app.current_view = View::Queue;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(1600.0, 1000.0);
+    settle(&mut app);
+    let inset = CORNER_INSET + CORNER_BUTTON_SIZE / 2.0;
+    let enters = |bottom: f32| {
+        let at = Point::new(1600.0 - inset, bottom - inset);
+        let sent = click_on(&app, at, &renderer);
+        format!("{sent:?}").contains("EnterTheater")
+    };
+    // A column 640 wide around a cover as high, less its hairline.
+    assert!(enters(500.0 + 320.0));
+    assert!(!enters(1000.0));
+}
+
 /// Theater Mode's icon sits in the corner of the cover, not of the pane.
 #[tokio::test]
 async fn a_panes_theater_icon_keeps_to_the_corner_of_its_square_cover() {

@@ -1288,7 +1288,9 @@ impl QueuePage {
                     })
             });
 
-        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_visualizer_and_menu;
+        use crate::widgets::base_slot_list_layout::{
+            ArtworkPanelParts, single_artwork_panel_with_visualizer,
+        };
 
         // Build artwork column component — the cover key the refresh action
         // targets (the album id, or the song's own cover under Track Artwork)
@@ -1414,7 +1416,7 @@ impl QueuePage {
         // The Cover Art setting swaps the picture for a black backdrop; the
         // lyrics and visualizer gates above are unaffected.
         let cover_hidden = crate::theme::artwork_cover().hides_cover(false);
-        let panel = single_artwork_panel_with_visualizer_and_menu(
+        let panel = single_artwork_panel_with_visualizer(
             center_artwork_handle.filter(|_| !cover_hidden),
             over_art_overlay,
             over_art_boat,
@@ -1431,24 +1433,28 @@ impl QueuePage {
                 crate::widgets::base_slot_list_layout::ArtworkPlaceholder::Blank
             },
             crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
-            panel_menu_entries,
-            artwork_menu_open,
-            artwork_menu_position,
-            on_artwork_menu_change,
         );
         // Theater Mode's way in: an expand icon revealed while the cursor is
-        // over the cover. `hover` is the OUTERMOST wrapper so the panel's
-        // right-click menu (inside) keeps working; the icon's own
-        // `mouse_area` captures only its left press.
+        // over the cover, in the cover's corner. The right-click menu goes
+        // around it and the whole column.
+        let panel = iced::widget::hover(
+            panel,
+            crate::widgets::theater_corner::enter_layer(
+                QueueMessage::EnterTheater,
+                data.theater_corner_rise,
+            ),
+        )
+        .boxed();
         let artwork_content = Some(
-            iced::widget::hover(
+            ArtworkPanelParts {
                 panel,
-                crate::widgets::theater_corner::enter_layer(
-                    QueueMessage::EnterTheater,
-                    data.theater_corner_rise,
-                ),
-            )
-            .boxed(),
+                menu: panel_menu_entries,
+            }
+            .with_menu(
+                artwork_menu_open,
+                artwork_menu_position,
+                on_artwork_menu_change,
+            ),
         );
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(

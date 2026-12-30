@@ -1025,53 +1025,46 @@ pub(crate) fn centred_on_field<'a, Message: 'a>(
         .boxed()
 }
 
-/// Artwork panel with the active visualizer overlaid on the cover (when
-/// `over_art` is `Some`) plus a right-click menu built from `menu_entries`.
-/// Used by the Queue now-playing panel for the over-cover visualizer placement
-/// (any mode placed there).
-/// The tuple carries the cloned visualizer and which widget mode to draw; `boat`
-/// adds the surfing-boat overlay on top when Lines rides over the cover.
-/// `placeholder` controls the art-less fill (e.g. Radios passes `RadioTower` so
-/// the tower glyph shows under the visualizer instead of a blank square).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one argument per optional panel layer (visualizer, boat, lyrics) plus the panel menu's state and callbacks"
-)]
-pub(crate) fn single_artwork_panel_with_visualizer_and_menu<'a, Message: Clone + 'a + 'static>(
-    artwork_handle: Option<&'a iced::widget::image::Handle>,
-    over_art: Option<(
-        crate::widgets::visualizer::Visualizer,
-        crate::widgets::visualizer::VisualizationMode,
-        f32,
-    )>,
-    boat: Option<OverCoverBoat<'a>>,
-    lyrics: Option<crate::widgets::lyrics_viewport::LyricsPanelData<'a>>,
-    // `lyrics_on_wheel`: wheel callback for a PLAIN lyric sheet — a plain `fn`
-    // pointer beside the panel data, because `LyricsPanelData` carries no
-    // message type and must stay `Copy`. `None` on every panel but the Queue's
-    // now-playing cover.
-    lyrics_on_wheel: Option<fn(f32) -> Message>,
-    placeholder: ArtworkPlaceholder,
-    shape: PanelShape,
-    menu_entries: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
-    is_open: bool,
-    open_position: Option<iced::Point>,
-    on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
-) -> Element<'a, Message> {
-    let panel = single_artwork_panel_with_visualizer(
-        artwork_handle,
-        over_art,
-        boat,
-        lyrics,
-        lyrics_on_wheel,
-        placeholder,
-        shape,
-    );
-    wrap_with_panel_menu(panel, menu_entries, is_open, open_position, on_open_change)
+/// What a view hands its artwork column: the panel, and the panel's right-click
+/// menu. The two stay apart until the layout has placed the panel: at Native
+/// Shape the panel is a square, centred in a column that is rarely one, and
+/// the menu goes around the whole column ([`Self::placed`]).
+pub(crate) struct ColumnArtwork<'a, Message> {
+    panel: Element<'a, Message>,
+    menu: Option<WrapInMenu<'a, Message>>,
 }
 
-/// [`single_artwork_panel_with_visualizer_and_menu`] without the menu: the
-/// cover under its layers.
+/// Puts a panel's menu around what it is given.
+type WrapInMenu<'a, Message> = Box<dyn FnOnce(Element<'a, Message>) -> Element<'a, Message> + 'a>;
+
+/// A panel that has no menu.
+impl<'a, Message> From<Element<'a, Message>> for ColumnArtwork<'a, Message> {
+    fn from(panel: Element<'a, Message>) -> Self {
+        Self { panel, menu: None }
+    }
+}
+
+impl<'a, Message> ColumnArtwork<'a, Message> {
+    /// The panel where `place` puts it, under its menu.
+    fn placed(
+        self,
+        place: impl FnOnce(Element<'a, Message>) -> Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let column = place(self.panel);
+        match self.menu {
+            Some(wrap) => wrap(column),
+            None => column,
+        }
+    }
+}
+
+/// [`single_artwork_panel`] with the layers drawn over a playing cover: the
+/// active visualizer (when `over_art` is `Some`; the tuple carries the cloned
+/// visualizer and which widget mode to draw), the surfing boat when Lines rides
+/// there, and the lyrics. `placeholder` is what an art-less cover shows (the
+/// tower glyph on a station's). `lyrics_on_wheel` is the wheel's callback over a
+/// PLAIN lyric sheet, a plain `fn` beside the panel data because
+/// `LyricsPanelData` carries no message type and must stay `Copy`.
 pub(crate) fn single_artwork_panel_with_visualizer<'a, Message: 'a + 'static>(
     artwork_handle: Option<&'a iced::widget::image::Handle>,
     over_art: Option<(
@@ -1181,7 +1174,7 @@ pub(crate) fn single_artwork_panel_with_pill<'a, Message: Clone + 'a + 'static>(
 
 /// A view's artwork panel in two parts: the panel, and the rows of its
 /// right-click menu (none for a panel that has no menu). The view's own
-/// artwork column puts the menu on the panel under the view's menu id
+/// artwork column takes the menu under the view's menu id
 /// ([`Self::with_menu`]); the pane layout's Browsing Art pane lists the rows in
 /// the pane's menu, ahead of the pane's settings, so the pane has one menu
 /// whichever view it follows.
@@ -1199,20 +1192,21 @@ impl<'a, Message: Clone + 'a> ArtworkPanelParts<'a, Message> {
         }
     }
 
-    /// The panel under its own menu (the bare panel when it has no rows).
+    /// The view's own artwork column: the panel, and its menu for the whole
+    /// column (none when it has no rows).
     pub(crate) fn with_menu(
         self,
         is_open: bool,
         open_position: Option<iced::Point>,
         on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
-    ) -> Element<'a, Message> {
-        wrap_with_panel_menu(
-            self.panel,
-            self.menu,
-            is_open,
-            open_position,
-            on_open_change,
-        )
+    ) -> ColumnArtwork<'a, Message> {
+        let Self { panel, menu } = self;
+        ColumnArtwork {
+            panel,
+            menu: Some(Box::new(move |column| {
+                wrap_with_panel_menu(column, menu, is_open, open_position, on_open_change)
+            })),
+        }
     }
 }
 
@@ -1400,7 +1394,7 @@ pub(crate) fn base_slot_list_layout<'a, Message: 'a>(
     config: &BaseSlotListLayoutConfig,
     header: Element<'a, Message>,
     slot_list_content: Element<'a, Message>,
-    artwork_content: Option<Element<'a, Message>>,
+    artwork_content: Option<impl Into<ColumnArtwork<'a, Message>>>,
 ) -> Element<'a, Message> {
     base_slot_list_layout_with_handle::<
         Message,
@@ -1427,7 +1421,7 @@ pub(crate) fn base_slot_list_layout_with_handle<'a, Message, F, G>(
     config: &BaseSlotListLayoutConfig,
     header: Element<'a, Message>,
     slot_list_content: Element<'a, Message>,
-    artwork_content: Option<Element<'a, Message>>,
+    artwork_content: Option<impl Into<ColumnArtwork<'a, Message>>>,
     on_drag: Option<F>,
     on_drag_vertical: Option<G>,
 ) -> Element<'a, Message>
@@ -1439,6 +1433,7 @@ where
     let layout = resolve_artwork_layout(config);
 
     if let (Some(layout), Some(artwork)) = (layout, artwork_content) {
+        let artwork = artwork.into();
         match layout.orientation {
             ArtworkOrientation::Horizontal => {
                 // Always-Vertical* modes never resolve to Horizontal; the
@@ -1485,7 +1480,7 @@ fn horizontal_layout<'a, Message, F>(
     layout: ArtworkLayout,
     header: Element<'a, Message>,
     slot_list_content: Element<'a, Message>,
-    artwork: Element<'a, Message>,
+    artwork: ColumnArtwork<'a, Message>,
     on_drag: Option<F>,
 ) -> Element<'a, Message>
 where
@@ -1504,8 +1499,14 @@ where
     // With the player bar lowered, the slot-list column's width is pinned
     // instead (it must meet the bar `home_view` draws at that width), so the
     // panel fills whatever the row leaves, centered on the artwork backdrop
-    // in both modes.
-    let artwork_side_inner: Element<'a, Message> = if is_always || lowered_list_width.is_some() {
+    // in both modes. The panel's menu is the whole side's.
+    let artwork_side_inner = artwork.placed(|artwork| {
+        if !is_always && lowered_list_width.is_none() {
+            // As large as the panel, but a container still: where it comes and
+            // goes under the menu, iced keeps the widget's node and with it
+            // the offset the wider column centred the panel by.
+            return container(artwork).boxed();
+        }
         container(artwork)
             .width(if lowered_list_width.is_some() {
                 Length::Fill
@@ -1520,9 +1521,7 @@ where
                 ..Default::default()
             })
             .boxed()
-    } else {
-        artwork
-    };
+    });
 
     // Drag handle only in always modes — suppressed in Auto.
     let handle: Option<Element<'a, Message>> = if is_always {
@@ -1622,7 +1621,7 @@ fn vertical_layout<'a, Message, G>(
     layout: ArtworkLayout,
     header: Element<'a, Message>,
     slot_list_content: Element<'a, Message>,
-    artwork: Element<'a, Message>,
+    artwork: ColumnArtwork<'a, Message>,
     on_drag_vertical: Option<G>,
 ) -> Element<'a, Message>
 where
@@ -1634,16 +1633,20 @@ where
     // fills the rect via ContentFit. The vertical Auto-mode resolver
     // guarantees `extent == inset_width` so Square fills without
     // letterboxing; Always-Vertical* modes accept letterboxing as the
-    // user-opted-in tradeoff for a fixed-height artwork.
-    let artwork_panel = container(artwork)
-        .width(Length::Fill)
-        .height(Length::Fixed(layout.extent))
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(|_| container::Style {
-            background: Some(artwork_outer_bg().into()),
-            ..Default::default()
-        });
+    // user-opted-in tradeoff for a fixed-height artwork, and the panel's menu
+    // is the whole row's.
+    let artwork_panel = artwork.placed(|artwork| {
+        container(artwork)
+            .width(Length::Fill)
+            .height(Length::Fixed(layout.extent))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(|_| container::Style {
+                background: Some(artwork_outer_bg().into()),
+                ..Default::default()
+            })
+            .boxed()
+    });
 
     // Drag handle only in Always-Vertical* modes — Auto's vertical fallback
     // sizes the artwork itself and suppresses the handle.
@@ -1662,7 +1665,7 @@ where
     // The artwork runs edge-to-edge horizontally (matches the slot rows'
     // zero-pad geometry) and flush against the chrome above; the handle's
     // grab strip covers its bottom edge.
-    let artwork_side = with_resize_handle(artwork_panel.boxed(), handle);
+    let artwork_side = with_resize_handle(artwork_panel, handle);
 
     // Pin the slot-list rect to a Fixed height that matches what
     // `SlotListConfig::with_dynamic_slots` budgeted for. The view passes

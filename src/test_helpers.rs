@@ -634,15 +634,27 @@ pub(crate) async fn software_renderer() -> iced::Renderer {
 /// The picture `element` draws in `size`, as rgba.
 pub(crate) fn picture<M>(
     renderer: &mut iced::Renderer,
+    element: iced::Element<'_, M>,
+    size: iced::Size<u32>,
+) -> Vec<u8> {
+    picture_after(renderer, element, &mut Tree::empty(), size)
+}
+
+/// [`picture`] over the widget `tree` of the frame before, as the window
+/// keeps it, which is left as this frame has it.
+pub(crate) fn picture_after<M>(
+    renderer: &mut iced::Renderer,
     mut element: iced::Element<'_, M>,
+    tree: &mut Tree,
     size: iced::Size<u32>,
 ) -> Vec<u8> {
     use iced::advanced::{Layout, Renderer as _, Widget as _, renderer};
     let room = iced::Size::new(size.width as f32, size.height as f32);
-    let tree = mount(renderer, &mut element, room);
+    tree.diff(&mut element);
+    element.layout(tree, renderer, &Limits::new(iced::Size::ZERO, room));
     renderer.reset(iced::Rectangle::with_size(room));
     element.draw(
-        &tree,
+        tree,
         renderer,
         &iced::Theme::Dark,
         &renderer::Style {
