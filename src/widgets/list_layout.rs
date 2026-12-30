@@ -49,7 +49,7 @@ impl ListMetrics {
     /// The height of a row of this kind, a parent's while it is closed.
     fn height_of(&self, kind: RowKind) -> f32 {
         match kind {
-            RowKind::Row => self.song,
+            RowKind::Row | RowKind::Day => self.song,
             RowKind::Nested | RowKind::Section => self.grouped_song,
         }
     }
@@ -76,6 +76,10 @@ pub enum RowKind {
     Nested,
     /// A heading among an open parent's rows ("Appears On").
     Section,
+    /// A heading over the view's own rows, up to the next `Day`: History's
+    /// days. Any number of them can have their rows showing, which stay as
+    /// tall as they are on their own; one folded away has none.
+    Day,
 }
 
 /// What the layout needs to know of one item.
@@ -189,9 +193,19 @@ impl ListLayout {
         let mut bottom = 0.0;
         let mut start = 0;
         while start < items.len() {
+            if items[start].kind == RowKind::Day {
+                let rows = items[start + 1..]
+                    .iter()
+                    .take_while(|item| item.kind != RowKind::Day)
+                    .count();
+                let end = start + 1 + rows;
+                layout.push_day(start, &items[start + 1..end], &mut bottom);
+                start = end;
+                continue;
+            }
             let own_rows = items[start + 1..]
                 .iter()
-                .take_while(|item| item.kind != RowKind::Row)
+                .take_while(|item| matches!(item.kind, RowKind::Nested | RowKind::Section))
                 .count();
             if (items[start].open || own_rows > 0) && items[start].kind == RowKind::Row {
                 let end = start + 1 + own_rows;
@@ -275,6 +289,24 @@ impl ListLayout {
         let header_row = self.rows.len();
         self.push_song(lead, None, self.metrics.open(), bottom);
         self.push_group(lead + 1, rows, group, bottom);
+        self.groups.push(ListGroup {
+            lead: Some(lead),
+            items: lead + 1..lead + 1 + rows.len(),
+            seconds: rows.iter().map(|row| u64::from(row.seconds)).sum(),
+            header_row,
+            end_row: self.rows.len(),
+        });
+    }
+
+    /// The day `lead` and its `rows` right under it.
+    fn push_day(&mut self, lead: usize, rows: &[ListItem<'_>], bottom: &mut f64) {
+        let group = self.groups.len();
+        let header_row = self.rows.len();
+        let height = self.metrics.song;
+        self.push_song(lead, None, height, bottom);
+        for item in lead + 1..lead + 1 + rows.len() {
+            self.push_song(item, Some(group), height, bottom);
+        }
         self.groups.push(ListGroup {
             lead: Some(lead),
             items: lead + 1..lead + 1 + rows.len(),
@@ -1065,6 +1097,76 @@ mod tests {
         assert!(view.reveal(3));
         assert_eq!(view.row_y(2), 0.0, "the parent's own row is back");
         assert!(view.sticky_header().is_none());
+    }
+
+    /// `days[n]` plays under each day, each play of an album of its own disc,
+    /// which would split a run into discs anywhere else.
+    fn day_rows(days: &[usize]) -> Vec<ListItem<'static>> {
+        let mut rows = Vec::new();
+        for (day, plays) in days.iter().enumerate() {
+            rows.push(ListItem {
+                key: 1000 + day as u64,
+                kind: RowKind::Day,
+                ..ListItem::default()
+            });
+            let first = rows.len();
+            rows.extend((0..*plays).map(|n| ListItem {
+                key: (first + n) as u64,
+                album_id: "one album",
+                disc: Some(n as u32),
+                seconds: 60,
+                ..ListItem::default()
+            }));
+        }
+        rows
+    }
+
+    /// The last play of a day used to become the parent of the next day's
+    /// heading. Every day leads its own plays, which stay as tall as lone rows
+    /// in both row heights, with no album headers and no disc lines.
+    #[test]
+    fn every_day_leads_its_own_plays() {
+        for metrics in [ONE_LINE, METRICS] {
+            for grouped in [false, true] {
+                let layout = ListLayout::new(&day_rows(&[2, 0, 3]), metrics, grouped);
+                assert_eq!(layout.rows().len(), 8, "no row that is not an item");
+                let groups: Vec<_> = (layout.groups().iter())
+                    .map(|group| (group.lead, group.items.clone(), group.seconds))
+                    .collect();
+                assert_eq!(
+                    groups,
+                    [
+                        (Some(0), 1..3, 120),
+                        (Some(3), 4..4, 0),
+                        (Some(4), 5..8, 180)
+                    ]
+                );
+                for row in 0..8 {
+                    assert_eq!(layout.row_height(row), metrics.song, "row {row}");
+                }
+                assert_eq!(layout.group_of(2), Some(0));
+                assert_eq!(layout.group_of(4), None, "a day is no play");
+            }
+        }
+    }
+
+    /// The day on top stays there while its plays pass, and the next pushes
+    /// it out; a folded one is never held.
+    #[test]
+    fn a_day_is_held_over_its_plays() {
+        let layout = Arc::new(ListLayout::new(&day_rows(&[4, 0, 9]), ONE_LINE, false));
+        let mut view = ListViewport::new(layout, 100.0);
+        let held = |view: &ListViewport| view.sticky_header().map(|held| (held.group, held.y));
+        view.set_scroll(60.0);
+        assert_eq!(held(&view), Some((0, 0.0)));
+        view.set_scroll(135.0);
+        assert_eq!(held(&view), Some((0, -15.0)), "pushed out by the next day");
+        view.set_scroll(152.0);
+        assert_eq!(held(&view), None, "a folded day");
+        view.set_scroll(200.0);
+        assert_eq!(held(&view), Some((2, 0.0)));
+        assert!(view.reveal(6), "its first play, clear of the held day");
+        assert_eq!(view.row_y(6), 0.0, "the day itself, in its place");
     }
 
     /// Rows with no parent above them (rows that broke off mid-change) still
