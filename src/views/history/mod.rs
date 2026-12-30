@@ -96,7 +96,12 @@ pub enum HistoryMessage {
     SlotList(SlotListPageMessage),
     ClickSetRating(usize, usize),
     ClickToggleStar(usize),
+    /// Run a menu entry on this row: a click on its title, or a key.
     ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
+    /// Picked in the open row menu: for the row it hangs from by now, which
+    /// need not be the number it had when it was drawn. Turned into the one
+    /// above at the root.
+    MenuPick(crate::widgets::context_menu::LibraryContextEntry),
     /// A click on the chevron of the day heading at this row.
     ToggleSection(usize),
     /// Shift+Enter: fold or unfold the day the cursor is in.

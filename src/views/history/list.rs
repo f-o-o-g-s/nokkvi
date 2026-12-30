@@ -138,7 +138,8 @@ pub(super) fn row_with_menu<'a>(
         button,
         entries,
         from.menus,
-        HistoryMessage::ContextMenuAction,
+        // The row's number can be another play's before the pick is heard.
+        |_, entry| HistoryMessage::MenuPick(entry),
         HistoryMessage::SetOpenMenu,
     )
 }

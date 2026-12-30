@@ -451,6 +451,21 @@ impl Nokkvi {
         )
     }
 
+    /// The row the open row menu hangs from.
+    pub(crate) fn history_menu_row(&self) -> Option<usize> {
+        match self.open_menu {
+            Some(OpenMenu::Context {
+                id:
+                    ContextMenuId::LibraryRow {
+                        view: View::History,
+                        item_index,
+                    },
+                ..
+            }) => Some(item_index),
+            _ => None,
+        }
+    }
+
     /// The plays, their songs or how they are listed changed: work the rows out
     /// again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
@@ -461,20 +476,10 @@ impl Nokkvi {
     /// without being new, `from_top` is false, and a view at its top stays on
     /// the rows it has.
     pub(super) fn lay_history_out(&mut self, from_top: bool) -> Task<Message> {
+        let menu_on = self.history_menu_row();
         let common = &mut self.history_page.common;
         let history = &mut self.history;
         let mut places = common.slot_list.places_on_record();
-        let menu_on = match self.open_menu {
-            Some(OpenMenu::Context {
-                id:
-                    ContextMenuId::LibraryRow {
-                        view: View::History,
-                        item_index,
-                    },
-                ..
-            }) => Some(item_index),
-            _ => None,
-        };
         places.extend(menu_on);
         let dragged = (self.cross_pane_drag.source == Some(DragSource::History))
             .then_some(self.cross_pane_drag.pressed_item)
@@ -486,6 +491,11 @@ impl Nokkvi {
             .map(|list| list.viewport().visible_items().start);
         places.extend(top_row);
         let ticked = common.activation_batch().is_some();
+        let total = history.rows.len();
+        let menu_slot = menu_on.and_then(|row| {
+            let slots = &common.slot_list;
+            (0..slots.slot_count).find(|slot| slots.slot_to_item_index(*slot, total) == Some(row))
+        });
         let moved = history.rebuild_following(&common.search_query, places);
         let last = history.rows.len().saturating_sub(1);
         let cursor = |place: usize| {
@@ -522,17 +532,61 @@ impl Nokkvi {
                 self.cancel_cross_pane_drag();
             }
         }
-        if menu_on.is_some_and(|row| moved.same.get(&row) != Some(&row)) {
-            self.open_menu = None;
+        if let Some(row) = menu_on {
+            match moved.same.get(&row) {
+                Some(&now) => {
+                    self.history_menu_goes_to(now);
+                    self.keep_history_row_in_sight(row, now, menu_slot);
+                }
+                None => self.open_menu = None,
+            }
         }
         self.history_covers()
     }
 
+    /// The open row menu hangs from row `now` by this time.
+    fn history_menu_goes_to(&mut self, now: usize) {
+        if let Some(OpenMenu::Context {
+            id: ContextMenuId::LibraryRow { item_index, .. },
+            ..
+        }) = &mut self.open_menu
+        {
+            *item_index = now;
+        }
+    }
+
+    /// The row with the open menu, at `was` and in `slot` before, is at `now`:
+    /// leave it where it stood. A menu is drawn by its row, so one that slid
+    /// out at the bottom, which only a view at its very top lets rows do, would
+    /// take the menu off the screen.
+    fn keep_history_row_in_sight(&mut self, was: usize, now: usize, slot: Option<usize>) {
+        let total = self.history.rows.len();
+        let slots = &mut self.history_page.common.slot_list;
+        if slots.list().is_some() {
+            if slots.shows_item(was, total) {
+                slots.hold_row(was, now);
+            }
+        } else if let Some(slot) = slot
+            && !slots.shows_item(now, total)
+        {
+            slots.lead_with(now.saturating_sub(slot), slots.cursor(), total);
+        }
+    }
+
+    /// Work the rows out again for a step of the user's own (a search, a fold,
+    /// a jump). A row menu closes with it, as with a view switch.
+    fn relist_history(&mut self) {
+        if self.history_menu_row().is_some() {
+            self.open_menu = None;
+        }
+        (self.history).rebuild(&self.history_page.common.search_query);
+    }
+
     /// Another search: its rows from the top.
     pub(super) fn history_search_changed(&mut self) -> Task<Message> {
-        let common = &mut self.history_page.common;
         self.history.search_changed();
-        self.history.rebuild(&common.search_query);
+        self.relist_history();
+        let common = &mut self.history_page.common;
         common.clear_selection_for_refresh();
         common.slot_list.start_over();
         self.history_covers()
@@ -547,9 +601,9 @@ impl Nokkvi {
             return Task::none();
         };
         self.history.toggle_day(day);
+        (self.history_page.common.slot_list).hold_row(heading, heading);
+        self.relist_history();
         let common = &mut self.history_page.common;
-        common.slot_list.hold_row(heading, heading);
-        self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.renumber_cursor(heading);
         self.history_covers()
@@ -558,9 +612,9 @@ impl Nokkvi {
     /// Open the run at `row`, or close it: like [`Self::toggle_history_day`].
     fn toggle_history_run(&mut self, row: usize) -> Task<Message> {
         self.history.toggle_run(row);
+        self.history_page.common.slot_list.hold_row(row, row);
+        self.relist_history();
         let common = &mut self.history_page.common;
-        common.slot_list.hold_row(row, row);
-        self.history.rebuild(&common.search_query);
         common.clear_selection_for_refresh();
         common.slot_list.renumber_cursor(row);
         self.history_covers()
@@ -592,6 +646,9 @@ impl Nokkvi {
     /// Everything again, with the cursor on the play it was on, in the middle
     /// of what was played around it.
     pub(crate) fn show_all_plays(&mut self) -> Task<Message> {
+        if self.history_menu_row().is_some() {
+            self.open_menu = None;
+        }
         let common = &mut self.history_page.common;
         let on = common.slot_list.cursor();
         self.history.show_plays_of(None);
@@ -651,10 +708,10 @@ impl Nokkvi {
             return Task::none();
         };
         if self.history.unfold(day) {
-            self.history.rebuild(&self.history_page.common.search_query);
+            self.relist_history();
         }
         if self.history.open_run_of(song_id) {
-            self.history.rebuild(&self.history_page.common.search_query);
+            self.relist_history();
         }
         let Some(row) = self.history.row_of_song(song_id) else {
             return Task::none();
@@ -680,7 +737,7 @@ impl Nokkvi {
     /// play.
     pub(super) fn jump_to_history_day(&mut self, day: Day) -> Task<Message> {
         if self.history.unfold(day) {
-            self.history.rebuild(&self.history_page.common.search_query);
+            self.relist_history();
         }
         let Some(heading) = self.history.row_of_day(day) else {
             return Task::none();
@@ -717,6 +774,14 @@ impl Nokkvi {
             HistoryMessage::ShowAllPlays => return self.show_all_plays(),
             _ => {}
         }
+        let msg = match msg {
+            // Closed since the press: its play is gone.
+            HistoryMessage::MenuPick(entry) => match self.history_menu_row() {
+                Some(row) => HistoryMessage::ContextMenuAction(row, entry),
+                None => return Task::none(),
+            },
+            msg => msg,
+        };
         match self.history_page.update(msg, &self.history) {
             HistoryAction::Common(CommonViewAction::SearchChanged) => self.history_search_changed(),
             HistoryAction::Common(CommonViewAction::RefreshViewData) => self.handle_load_history(),

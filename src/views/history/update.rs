@@ -114,6 +114,7 @@ impl HistoryPage {
             // Run at the root before the page sees them.
             | HistoryMessage::SetOpenMenu(_)
             | HistoryMessage::PickSource(_)
+            | HistoryMessage::MenuPick(_)
             | HistoryMessage::List(_)
             | HistoryMessage::ShowAllPlays
             | HistoryMessage::DayPicker(_)

@@ -6,7 +6,9 @@ use std::sync::Arc;
 use nokkvi_data::{
     services::api::test_server::Recorded,
     types::{
-        day_picker::DayPickerMessage, history::Day, history_rows::HistoryRow,
+        day_picker::DayPickerMessage,
+        history::{Day, Play},
+        history_rows::HistoryRow,
         library_lists::LibraryList,
     },
 };
@@ -983,29 +985,140 @@ fn rows_that_come_in_leave_the_slots_and_the_marked_row() {
     assert!(app.history_page.common.activation_batch().is_none());
 }
 
-/// A row's menu names its row by number: it closes when another row took it.
-#[test]
-fn a_row_menu_closes_when_its_row_moves() {
-    use crate::app_message::{ContextMenuId, OpenMenu};
-    let menu = |item_index| {
-        Some(OpenMenu::Context {
-            id: ContextMenuId::LibraryRow {
-                view: View::History,
-                item_index,
-            },
-            position: iced::Point::ORIGIN,
-        })
+/// Right-click on `row`.
+fn open_row_menu(app: &mut Nokkvi, row: usize) {
+    let menu = OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::LibraryRow {
+            view: View::History,
+            item_index: row,
+        },
+        position: iced::Point::ORIGIN,
     };
-    for (row, stays) in [(1, true), (2, true), (3, false), (4, false)] {
-        let mut app = app_with(&[("s0", 9), ("s1", 9), ("s2", 9), ("s0", 8), ("s2", 8)]);
-        app.open_menu = menu(row);
-        let mut plays = (*app.history.plays).clone();
-        // The third play of the 9th is gone.
-        plays.remove(2);
-        let generation = app.history.generation.current();
-        let result = Ok(Some(Arc::new(plays)));
-        let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
-        assert_eq!(app.open_menu.is_some(), stays, "row {row}");
+    let _ = app.update(Message::History(HistoryMessage::SetOpenMenu(Some(menu))));
+}
+
+/// The row the open menu hangs from, by what it says.
+fn menu_on(app: &Nokkvi) -> Option<String> {
+    let row = app.history_menu_row()?;
+    rows(&app.history).get(row).cloned()
+}
+
+/// The log becomes `plays`, as a look for news answers it.
+fn news(app: &mut Nokkvi, plays: Vec<Play>) {
+    let generation = app.history.generation.current();
+    let result = Ok(Some(Arc::new(plays)));
+    let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+}
+
+/// The log with a play of `song` on the 9th on top.
+fn one_more(app: &mut Nokkvi, song: &str) -> Vec<Play> {
+    let mut log = history_of(&[(song, 9)]);
+    let mut plays = (*log.plays).clone();
+    plays[0].id = nokkvi_data::types::history::PlayId::Server(500);
+    plays.extend(app.history.plays.iter().cloned());
+    app.history.songs.extend(log.songs.drain());
+    plays
+}
+
+/// An open row menu stays on its play when rows come in or go, and closes only
+/// with it: closed under the pointer, the click meant for it played a row.
+#[test]
+fn a_row_menu_follows_its_play() {
+    let plays = [("s0", 9), ("s1", 9), ("s2", 9), ("s3", 8), ("s4", 8)];
+    for (row, on) in [(1, "s0"), (2, "s1"), (4, "8"), (5, "s3")] {
+        let mut app = app_with(&plays);
+        open_row_menu(&mut app, row);
+        assert_eq!(menu_on(&app).as_deref(), Some(on));
+        let more = one_more(&mut app, "s9");
+        news(&mut app, more);
+        assert_eq!(rows(&app.history)[..3], ["9", "s9", "s0"]);
+        assert_eq!(menu_on(&app).as_deref(), Some(on), "one came in");
+        // Then the third play of the 9th goes: s2's place is another's.
+        let mut fewer = (*app.history.plays).clone();
+        fewer.remove(3);
+        news(&mut app, fewer);
+        assert_eq!(menu_on(&app).as_deref(), Some(on), "one went");
+    }
+    let mut app = app_with(&plays);
+    open_row_menu(&mut app, 3);
+    let mut fewer = (*app.history.plays).clone();
+    fewer.remove(2);
+    news(&mut app, fewer);
+    assert!(app.open_menu.is_none(), "its own play is gone");
+}
+
+/// What is picked in the menu is for the play it was opened on, also when the
+/// pick was made on rows drawn before others came in.
+#[test]
+fn a_picked_entry_is_for_the_play_the_menu_was_opened_on() {
+    let mut app = app_with(&TWO_DAYS);
+    open_row_menu(&mut app, 2);
+    let more = one_more(&mut app, "s9");
+    news(&mut app, more);
+    let pick = Message::History(HistoryMessage::MenuPick(LibraryContextEntry::ShowPlays));
+    let _ = app.update(pick);
+    let of = app.history.one_song().map(|of| of.song_id.clone());
+    assert_eq!(of.as_deref(), Some("s1"));
+
+    // With its play gone there is nothing left to pick for.
+    let mut app = app_with(&TWO_DAYS);
+    open_row_menu(&mut app, 2);
+    let mut fewer = (*app.history.plays).clone();
+    fewer.remove(1);
+    news(&mut app, fewer);
+    let _ = app.update(Message::History(HistoryMessage::MenuPick(
+        LibraryContextEntry::ShowPlays,
+    )));
+    assert!(app.history.one_song().is_none());
+}
+
+/// Under an open menu the rows on screen stand still at the very top too: a
+/// row that slid out at the bottom took its menu with it.
+#[test]
+fn rows_stand_still_under_a_menu_on_the_last_row_in_sight() {
+    let plays: Vec<(String, i64)> = (0..60).map(|n| (format!("s{n}"), 9)).collect();
+    let plays: Vec<(&str, i64)> = (plays.iter()).map(|(s, day)| (s.as_str(), *day)).collect();
+    for as_list in [false, true] {
+        let mut app = app_with(&plays);
+        app.settings
+            .library_lists
+            .set(LibraryList::History, as_list);
+        app.resync_slot_counts();
+        let total = app.history.rows.len();
+        let slots = &app.history_page.common.slot_list;
+        let last = match slots.list() {
+            Some(list) => list.viewport().visible_items().end - 1,
+            None => slots
+                .slot_to_item_index(slots.slot_count - 1, total)
+                .expect("a row"),
+        };
+        open_row_menu(&mut app, last);
+        let on = menu_on(&app);
+        let more = one_more(&mut app, "s99");
+        news(&mut app, more);
+        app.resync_slot_counts();
+        assert_eq!(menu_on(&app), on);
+        let row = app.history_menu_row().expect("open");
+        let slots = &app.history_page.common.slot_list;
+        assert_eq!(row, last + 1);
+        assert!(slots.shows_item(row, total + 1), "list: {as_list}");
+        assert_eq!(slots.cursor(), 0, "the cursor stays, list: {as_list}");
+    }
+}
+
+/// A search or a fold is the user's own next step: the menu goes with the rows
+/// it was opened over.
+#[test]
+fn a_row_menu_closes_when_the_user_changes_the_rows() {
+    for step in [
+        slot(SlotListPageMessage::SearchQueryChanged("s1".to_owned())),
+        Message::History(HistoryMessage::ExpandCenter),
+    ] {
+        let mut app = app_with(&TWO_DAYS);
+        open_row_menu(&mut app, 2);
+        let how = format!("{step:?}");
+        let _ = app.update(step);
+        assert!(app.open_menu.is_none(), "{how}");
     }
 }
 
