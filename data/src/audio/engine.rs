@@ -1394,10 +1394,15 @@ async fn radio_reconnect_loop(
     my_gen: u64,
     waits: &[std::time::Duration],
     reconnect_url: &str,
+    output_format: &AudioFormat,
 ) -> RadioReconnectOutcome {
     tracing::warn!("📻 [DECODE LOOP] Radio stream dropped, attempting reconnect...");
-    // The output was built in this format and keeps running in it.
-    let output_format = decoder_guard.format().clone();
+    // The output was built in this format and keeps running in it. A decoder
+    // that an earlier attempt closed has none: then it is the engine's.
+    let output_format = match decoder_guard.format() {
+        format if format.is_valid() => format.clone(),
+        _ => output_format.clone(),
+    };
     // CRITICAL: Drop decoder_guard BEFORE sleeping!
     // Holding this lock during the backoff would deadlock the UI tick
     // (which reads position/duration via decoder.lock()).
@@ -3069,6 +3074,7 @@ impl CustomAudioEngine {
         let gapless_info = self.gapless_transition_info.clone();
         let reconnect_url = self.source.clone();
         let reconnect_waits = self.station_reconnect_waits;
+        let output_format = self.current_format.clone();
 
         // Capture the renderer's consume-notify so the write-retry loop can
         // await it instead of busy-sleeping. The Arc is stable across seek /
@@ -3266,6 +3272,7 @@ impl CustomAudioEngine {
                             my_gen,
                             reconnect_waits,
                             &reconnect_url,
+                            &output_format,
                         )
                         .await
                         {
@@ -11440,6 +11447,7 @@ mod tests {
         let my_gen = decode_gen.current();
 
         let guard = decoder.lock().await;
+        let output_format = AudioFormat::invalid();
         let (outcome, ()) = tokio::join!(
             radio_reconnect_loop(
                 &decoder,
@@ -11447,7 +11455,8 @@ mod tests {
                 &decode_gen,
                 my_gen,
                 STATION_RECONNECT_WAITS,
-                &url
+                &url,
+                &output_format,
             ),
             async {
                 // The user switches stations during the first backoff sleep.
@@ -11488,6 +11497,7 @@ mod tests {
             decode_gen.current(),
             STATION_RECONNECT_WAITS,
             &url,
+            &AudioFormat::invalid(),
         )
         .await;
 
@@ -11524,6 +11534,7 @@ mod tests {
             my_gen,
             STATION_RECONNECT_WAITS,
             &url,
+            &AudioFormat::invalid(),
         )
         .await;
 
@@ -11542,11 +11553,24 @@ mod tests {
         Arc<AtomicU32>,
         rodio::mixer::MixerSource,
     ) {
-        use crate::audio::decoder::tests::{LEFT_TONE_44K, spawn_ogg_station};
+        use crate::audio::decoder::tests::LEFT_TONE_44K;
+        // An empty body can't be opened, as no answer at all.
+        engine_on_a_station(vec![LEFT_TONE_44K.to_vec(), Vec::new()]).await
+    }
+
+    /// [`engine_on_a_station_that_dies`] with what each connection gets, the
+    /// last one's for all that follow.
+    async fn engine_on_a_station(
+        bodies: Vec<Vec<u8>>,
+    ) -> (
+        Arc<tokio::sync::Mutex<CustomAudioEngine>>,
+        Arc<AtomicU32>,
+        rodio::mixer::MixerSource,
+    ) {
+        use crate::audio::decoder::tests::spawn_ogg_station;
 
         const WAITS: [std::time::Duration; 3] = [std::time::Duration::from_millis(150); 3];
-        // An empty body can't be opened, as no answer at all.
-        let url = spawn_ogg_station(vec![LEFT_TONE_44K.to_vec(), Vec::new()]).await;
+        let url = spawn_ogg_station(bodies).await;
         let engine = Arc::new(tokio::sync::Mutex::new(CustomAudioEngine::new()));
         let ended = Arc::new(AtomicU32::new(0));
         let mixer = {
@@ -11599,23 +11623,62 @@ mod tests {
         assert_eq!(ended.load(Ordering::SeqCst), 0, "no track ended");
     }
 
+    /// Whether the decoder of `engine` is open (or closed) within a few seconds.
+    async fn decoder_gets(engine: &tokio::sync::Mutex<CustomAudioEngine>, open: bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let decoder = engine.lock().await.decoder.clone();
+        while decoder.lock().await.is_initialized() != open {
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        true
+    }
+
+    async fn pause_and_play_once_it_is_away(engine: &tokio::sync::Mutex<CustomAudioEngine>) {
+        assert!(decoder_gets(engine, false).await, "one attempt failed");
+        let mut engine = engine.lock().await;
+        engine.pause();
+        engine.play().await.expect("a resume");
+    }
+
+    /// The Play's loop meets a decoder the failed attempt closed, which has no
+    /// format any more. The output still runs in the first one, and a station
+    /// back in another (mono, 48 kHz) would play at nearly double speed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_back_after_a_pause_keeps_the_format_the_output_runs_in() {
+        use crate::audio::decoder::tests::{LEFT_TONE_44K, MONO_TONE_48K};
+        let away = Vec::new;
+        let bodies = vec![
+            LEFT_TONE_44K.to_vec(),
+            away(),
+            away(),
+            MONO_TONE_48K.to_vec(),
+        ];
+        let (engine, _ended, _mixer) = engine_on_a_station(bodies).await;
+        let runs_in = engine.lock().await.current_format.clone();
+        assert_eq!(
+            (runs_in.sample_rate(), runs_in.channel_count()),
+            (44_100, 2)
+        );
+        pause_and_play_once_it_is_away(&engine).await;
+
+        let is_back = decoder_gets(&engine, true).await;
+        let decoder = engine.lock().await.decoder.clone();
+        let hands_over = decoder.lock().await.format().clone();
+        engine.lock().await.stop().await;
+        assert!(is_back, "the station is back");
+        assert_eq!(hands_over, runs_in);
+    }
+
     /// A pause and a Play while the station is out of reach start another
     /// decode loop, on a decoder the last attempt closed. It goes on trying,
     /// or the silence would last.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_play_while_a_station_is_away_goes_on_trying() {
         let (engine, _ended, _mixer) = engine_on_a_station_that_dies().await;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let decoder = engine.lock().await.decoder.clone();
-        while decoder.lock().await.is_initialized() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        assert!(!decoder.lock().await.is_initialized(), "one attempt failed");
-        {
-            let mut engine = engine.lock().await;
-            engine.pause();
-            engine.play().await.expect("a resume");
-        }
+        pause_and_play_once_it_is_away(&engine).await;
 
         let stopped = stops_by_itself(&engine).await;
         let told = engine.lock().await.take_station_lost();
