@@ -282,7 +282,6 @@ impl Nokkvi {
             Message::Navigation(nav) => self.handle_navigation(nav),
             Message::LibraryChanged(change) => {
                 self.history_hears(&change);
-                self.stats.marks.hears(&change);
                 self.handle_library_changed(change)
             }
             Message::DiscordCover { album_id, answer } => {

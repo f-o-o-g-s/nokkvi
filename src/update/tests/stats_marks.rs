@@ -1,11 +1,17 @@
 //! Loving and rating what the ring is on in Stats, by its keys.
 
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
+    services::api::test_server::{NO_ANSWER, Recorded},
     types::{ItemKind, history_rows::Whose, stats::sample},
 };
+use parking_lot::Mutex;
 
 use super::{
     recap::toasts,
@@ -22,23 +28,112 @@ use crate::{
     },
 };
 
-/// The made-up 2026 with a server behind it. Everything there is loved and has
-/// two stars, unless the server is down.
-fn session(is_up: bool) -> Session {
-    let mut session = Session::serving(move |request| {
-        let is_read = ["/api/artist/", "/api/album/"]
-            .iter()
-            .any(|path| request.path.starts_with(path));
-        is_read.then(|| {
-            let id = request.path.rsplit('/').next().unwrap_or_default();
-            let row = serde_json::json!({"id": id, "name": id, "starred": true, "rating": 2});
-            (if is_up { 200 } else { 500 }, row.to_string())
-        })
-    });
+/// What the server has of a love and a rating, whatever nokkvi holds: here
+/// everything is loved and has two stars until it is told otherwise.
+#[derive(Default)]
+struct OnServer {
+    marks: HashMap<String, (bool, u32)>,
+    /// Reads fail.
+    is_down: bool,
+    /// Reads get no answer at all.
+    is_silent: bool,
+    /// Loves and ratings are refused.
+    refuses: bool,
+}
+
+impl OnServer {
+    fn of(&mut self, id: &str) -> &mut (bool, u32) {
+        self.marks.entry(id.to_owned()).or_insert((true, 2))
+    }
+
+    /// The answer to `request`, where it is about a love or a rating.
+    fn answer(&mut self, request: &Recorded) -> Option<(u16, String)> {
+        let path = request.path.as_str();
+        if let Some(call) = path.strip_prefix("/rest/") {
+            if !["star", "unstar", "setRating"].contains(&call) {
+                return None;
+            }
+            if self.refuses {
+                return Some((500, String::new()));
+            }
+            let rating = request.param("rating").and_then(|it| it.parse().ok());
+            let mark = self.of(&request.param("id")?);
+            match rating {
+                Some(rating) => mark.1 = rating,
+                None => mark.0 = call == "star",
+            }
+            return None;
+        }
+        let one = (path.strip_prefix("/api/artist/")).or_else(|| path.strip_prefix("/api/album/"));
+        let songs = (path == "/api/song").then(|| {
+            (request.query.split('&'))
+                .filter_map(|pair| pair.strip_prefix("id="))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        // The made-up ids have spaces.
+        let ids = (one.map(|id| vec![id.replace("%20", " ")])).or(songs)?;
+        if self.is_silent {
+            return Some((NO_ANSWER, String::new()));
+        }
+        if self.is_down {
+            return Some((500, String::new()));
+        }
+        let mut rows: Vec<_> = (ids.iter())
+            .map(|id| {
+                let (starred, rating) = *self.of(id);
+                let song = sample::input()
+                    .songs
+                    .get(id)
+                    .map(|it| it.song.title.clone());
+                let name = song.unwrap_or_else(|| id.clone());
+                serde_json::json!({
+                    "id": id, "name": name, "title": name, "starred": starred, "rating": rating,
+                })
+            })
+            .collect();
+        let body = if one.is_some() {
+            rows.remove(0)
+        } else {
+            rows.into()
+        };
+        Some((200, body.to_string()))
+    }
+}
+
+type Server = Arc<Mutex<OnServer>>;
+
+/// The made-up 2026 with that server behind it.
+fn session() -> (Session, Server) {
+    let (mut session, server) = marking();
     let shell = session.app.app_service.take();
     session.app = page();
     session.app.app_service = shell;
-    session
+    (session, server)
+}
+
+fn marking() -> (Session, Server) {
+    let server = Server::default();
+    let here = Arc::clone(&server);
+    let session = Session::serving(move |request| here.lock().answer(request));
+    (session, server)
+}
+
+/// Hand every answer on, and theirs, until nothing more comes.
+fn hand_on(session: &mut Session, first: impl IntoIterator<Item = Message>) {
+    let mut next: VecDeque<Message> = first.into_iter().collect();
+    for _ in 0..300 {
+        let Some(message) = next.pop_front() else {
+            return;
+        };
+        next.extend(session.send(message));
+    }
+    panic!("still at it: {next:?}");
+}
+
+/// Press a key and see it through.
+fn all(session: &mut Session, message: Message) {
+    hand_on(session, [message]);
 }
 
 fn key(key: HotkeyMessage) -> Message {
@@ -49,6 +144,14 @@ fn love() -> Message {
     key(HotkeyMessage::ToggleStar)
 }
 
+fn up() -> Message {
+    key(HotkeyMessage::IncreaseRating)
+}
+
+fn down() -> Message {
+    key(HotkeyMessage::DecreaseRating)
+}
+
 /// The ring on the first entry of `tab`, and its id.
 fn on_first(app: &mut Nokkvi, tab: TopTab) -> String {
     let _ = press(app, StatsMessage::PickTab(tab));
@@ -56,128 +159,273 @@ fn on_first(app: &mut Nokkvi, tab: TopTab) -> String {
     app.stats.top()[0].id.clone().expect("an id")
 }
 
-/// `call` and what it carried in `param`, for each time it was asked.
-fn asked(session: &Session, call: &str, param: &str) -> Vec<Option<String>> {
-    let asked = session.asked(call);
-    asked.iter().map(|request| request.param(param)).collect()
-}
-
-fn reads(session: &Session) -> usize {
+/// The loves and ratings the server was sent, in order: `star s1`, `s1 = 4`.
+fn writes(session: &Session) -> Vec<String> {
     let requests = session.server.requests().into_iter();
     requests
-        .filter(|it| it.path.starts_with("/api/artist/") || it.path.starts_with("/api/album/"))
+        .filter_map(|it| {
+            let id = it.param("id").unwrap_or_default();
+            match it.path.strip_prefix("/rest/")? {
+                call @ ("star" | "unstar") => Some(format!("{call} {id}")),
+                "setRating" => Some(format!("{id} = {}", it.param("rating")?)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// How often the server was asked how a thing is marked.
+fn reads(session: &Session) -> usize {
+    let requests = session.server.requests().into_iter();
+    let read = ["/api/artist/", "/api/album/", "/api/song"];
+    requests
+        .filter(|it| read.iter().any(|path| it.path.starts_with(path)))
         .count()
 }
 
-#[test]
-fn the_keys_love_and_rate_the_song_at_the_ring() {
-    let mut session = session(true);
-    let id = on_first(&mut session.app, TopTab::Songs);
-    session.follow(love());
-    assert_eq!(asked(&session, "star", "id"), [Some(id.clone())]);
-    // The next press goes by what the last one did.
-    session.follow(love());
-    assert_eq!(asked(&session, "unstar", "id"), [Some(id.clone())]);
-    // A love gives five stars.
-    session.follow(key(HotkeyMessage::DecreaseRating));
-    let ratings = asked(&session, "setRating", "rating");
-    assert_eq!(ratings.last(), Some(&Some("4".to_owned())), "{ratings:?}");
-    assert!(
-        asked(&session, "setRating", "id")
-            .iter()
-            .all(|it| *it == Some(id.clone()))
-    );
-    assert_eq!(reads(&session), 0, "the log's songs say it themselves");
-    assert_eq!(at_cursor(&session.app), Some(StatsRow::Top(0)));
-}
+/// Three entries with a love and a rating, of each kind.
+const TABS: [TopTab; 3] = [TopTab::Songs, TopTab::Artists, TopTab::Albums];
 
-/// The log has nothing but the id of an artist and an album. The server is asked
-/// once, and what was pressed until it answers counts too.
+/// The kept log knows nothing of a rating given since: one more star than the
+/// server has, never one more than the kept copy.
 #[test]
-fn an_artist_and_an_album_are_asked_about_first() {
-    for tab in [TopTab::Artists, TopTab::Albums] {
-        let mut session = session(true);
+fn a_rating_goes_by_what_the_server_has() {
+    for tab in TABS {
+        let (mut session, server) = session();
         let id = on_first(&mut session.app, tab);
-        let mut answers = session.send(love());
-        for _ in 0..2 {
-            answers.extend(session.send(key(HotkeyMessage::IncreaseRating)));
-        }
-        assert_eq!(reads(&session), 1, "{tab:?}");
-        assert!(session.asked("unstar").is_empty(), "{tab:?}: too early");
-        for answer in answers {
-            session.follow(answer);
-        }
-        // It was loved, with two stars.
-        assert_eq!(asked(&session, "unstar", "id"), [Some(id.clone())]);
-        assert_eq!(asked(&session, "setRating", "id"), [Some(id.clone())]);
-        let rating = asked(&session, "setRating", "rating");
-        assert_eq!(rating, [Some("4".to_owned())], "one change of both presses");
-
-        // From then on it is known.
-        session.follow(love());
-        assert_eq!(asked(&session, "star", "id"), [Some(id)]);
-        assert_eq!(reads(&session), 1, "{tab:?}");
-        assert!(session.asked("unstar").len() == 1);
+        server.lock().marks.insert(id.clone(), (false, 4));
+        all(&mut session, up());
+        assert_eq!(writes(&session), [format!("{id} = 5")], "{tab:?}");
+        all(&mut session, down());
+        assert_eq!(writes(&session)[1..], [format!("{id} = 4")], "{tab:?}");
     }
 }
 
-/// A list that has it loaded knows, and nobody is asked.
+/// A song loved since the log was kept loses its love, and keeps its stars.
 #[test]
-fn what_another_list_has_loaded_is_known() {
-    let mut session = session(true);
-    let artist = on_first(&mut session.app, TopTab::Artists);
-    session.app.library.artists.set_first_page(
-        vec![ArtistUIViewData {
-            id: artist.clone(),
-            rating: Some(5),
-            ..ArtistUIViewData::default()
-        }],
-        1,
-    );
-    session.follow(love());
-    assert_eq!(asked(&session, "star", "id"), [Some(artist)]);
-    let album = on_first(&mut session.app, TopTab::Albums);
-    session.app.library.albums.set_first_page(
-        vec![AlbumUIViewData {
-            id: album.clone(),
-            rating: Some(1),
-            ..AlbumUIViewData::default()
-        }],
-        1,
-    );
-    session.follow(key(HotkeyMessage::IncreaseRating));
-    assert_eq!(asked(&session, "setRating", "id"), [Some(album)]);
-    assert_eq!(asked(&session, "setRating", "rating"), [Some("2".into())]);
-    assert_eq!(reads(&session), 0);
+fn a_loved_song_loses_its_love() {
+    for tab in TABS {
+        let (mut session, server) = session();
+        let id = on_first(&mut session.app, tab);
+        server.lock().marks.insert(id.clone(), (true, 4));
+        all(&mut session, love());
+        assert_eq!(writes(&session), [format!("unstar {id}")], "{tab:?}");
+        assert_eq!(server.lock().marks[&id], (false, 4), "{tab:?}");
+    }
+}
+
+/// Another client changes it while Stats is open, with or without the server
+/// saying so.
+#[test]
+fn a_love_from_elsewhere_counts() {
+    use crate::services::navidrome_sse::LibraryChange;
+    for (tab, kind) in TABS
+        .into_iter()
+        .zip([ItemKind::Song, ItemKind::Artist, ItemKind::Album])
+    {
+        for is_told in [true, false] {
+            let (mut session, server) = session();
+            let id = on_first(&mut session.app, tab);
+            all(&mut session, love());
+            server.lock().marks.insert(id.clone(), (true, 3));
+            if is_told {
+                let news = LibraryChange::for_annotation(kind, id.clone());
+                all(&mut session, Message::LibraryChanged(news));
+            }
+            all(&mut session, love());
+            all(&mut session, up());
+            let sent = [
+                format!("unstar {id}"),
+                format!("unstar {id}"),
+                format!("{id} = 4"),
+            ];
+            assert_eq!(writes(&session), sent, "{tab:?}, told: {is_told}");
+        }
+    }
+}
+
+/// With ListenBrainz's counts on show too, whose lists hold older copies.
+#[test]
+fn listenbrainz_copies_of_a_song_have_no_say() {
+    let (session, server) = marking();
+    let mut session = super::stats_listened::whole_on(session);
+    assert!(session.app.stats.is_listens(), "precondition");
+    let id = on_first(&mut session.app, TopTab::Songs);
+    server.lock().marks.insert(id.clone(), (true, 4));
+    all(&mut session, love());
+    assert_eq!(writes(&session), [format!("unstar {id}")]);
+}
+
+/// A refused change is one the next press knows nothing of: also not when a
+/// phone changes the same thing right after.
+#[test]
+fn a_refused_write_is_not_counted_on() {
+    for tab in TABS {
+        let (mut session, server) = session();
+        let id = on_first(&mut session.app, tab);
+        server.lock().marks.insert(id.clone(), (false, 1));
+        server.lock().refuses = true;
+        all(&mut session, love());
+        assert_eq!(writes(&session), [format!("star {id}")], "{tab:?}");
+        assert_eq!(server.lock().marks[&id], (false, 1), "{tab:?}: no stars");
+        server.lock().refuses = false;
+        server.lock().marks.insert(id.clone(), (true, 3));
+        all(&mut session, love());
+        all(&mut session, up());
+        assert_eq!(
+            writes(&session)[1..],
+            [format!("unstar {id}"), format!("{id} = 4")],
+            "{tab:?}"
+        );
+    }
+}
+
+/// Presses before the answer add up to one change, asked about once.
+#[test]
+fn presses_before_the_answer_add_up() {
+    for tab in TABS {
+        for (keys, sent) in [
+            ([up(), up()], Some("= 4")),
+            ([down(), up()], None),
+            ([love(), love()], None),
+        ] {
+            let (mut session, _) = session();
+            let id = on_first(&mut session.app, tab);
+            let answers: Vec<_> = keys.into_iter().flat_map(|key| session.send(key)).collect();
+            assert_eq!(reads(&session), 1, "{tab:?}");
+            assert!(writes(&session).is_empty(), "{tab:?}: too early");
+            hand_on(&mut session, answers);
+            let sent: Vec<_> = sent.into_iter().map(|it| format!("{id} {it}")).collect();
+            assert_eq!(writes(&session), sent, "{tab:?}");
+        }
+    }
+}
+
+/// The Artists or Albums list lands between two presses: they still cancel out.
+#[test]
+fn a_list_that_lands_between_two_presses_has_no_say() {
+    let (mut session, _) = session();
+    let id = on_first(&mut session.app, TopTab::Artists);
+    let mut answers = session.send(love());
+    let row = ArtistUIViewData {
+        id,
+        ..ArtistUIViewData::default()
+    };
+    session.app.library.artists.set_first_page(vec![row], 1);
+    answers.extend(session.send(love()));
+    hand_on(&mut session, answers);
+    assert_eq!(writes(&session), [""; 0]);
+}
+
+/// A press while a change is on its way waits for it, and is asked about anew.
+/// A love is through once its five stars are: one star less is four then.
+#[test]
+fn a_press_during_a_write_comes_after_it() {
+    let (mut session, server) = session();
+    let id = on_first(&mut session.app, TopTab::Songs);
+    server.lock().marks.insert(id.clone(), (false, 1));
+    let read = session.send(love());
+    let loved: Vec<_> = read.into_iter().flat_map(|it| session.send(it)).collect();
+    let mut late = session.send(down());
+    for answer in loved {
+        late.extend(session.send(answer));
+    }
+    assert_eq!(reads(&session), 1, "the stars are still on their way");
+    hand_on(&mut session, late);
+    let sent = [
+        format!("star {id}"),
+        format!("{id} = 5"),
+        format!("{id} = 4"),
+    ];
+    assert_eq!(writes(&session), sent);
+    assert_eq!(reads(&session), 2);
 }
 
 #[test]
-fn a_server_that_does_not_answer_changes_nothing() {
-    let mut session = session(false);
-    on_first(&mut session.app, TopTab::Artists);
-    let name = session.app.stats.top()[0].name.clone();
-    session.follow(love());
-    assert!(session.asked("star").is_empty() && session.asked("unstar").is_empty());
-    let said = toasts(&session.app);
-    let says = format!("Couldn't read \"{name}\" from the server");
-    assert_eq!(said.last(), Some(&says.as_str()));
-    // The next press asks again.
-    session.follow(love());
-    assert_eq!(reads(&session), 2);
+fn the_keys_go_for_what_is_at_the_ring() {
+    for tab in TABS {
+        let (mut session, _) = session();
+        let id = on_first(&mut session.app, tab);
+        all(&mut session, love());
+        all(&mut session, love());
+        // A song's love gives it five stars.
+        let mut sent = vec![format!("unstar {id}"), format!("star {id}")];
+        if tab == TopTab::Songs {
+            sent.push(format!("{id} = 5"));
+        }
+        assert_eq!(writes(&session), sent, "{tab:?}");
+        assert_eq!(at_cursor(&session.app), Some(StatsRow::Top(0)));
+    }
+}
+
+/// A list that has it loaded may be as old as the log: the server is asked.
+#[test]
+fn what_another_list_has_loaded_has_no_say() {
+    let (mut session, _) = session();
+    let id = on_first(&mut session.app, TopTab::Albums);
+    let row = AlbumUIViewData {
+        id: id.clone(),
+        rating: Some(1),
+        ..AlbumUIViewData::default()
+    };
+    session.app.library.albums.set_first_page(vec![row], 1);
+    all(&mut session, up());
+    assert_eq!(writes(&session), [format!("{id} = 3")]);
+}
+
+#[test]
+fn a_server_that_can_not_say_changes_nothing() {
+    for tab in TABS {
+        let (mut session, server) = session();
+        on_first(&mut session.app, tab);
+        let name = session.app.stats.top()[0].name.clone();
+        server.lock().is_down = true;
+        for press in [love(), up()] {
+            all(&mut session, press);
+            let says = format!("Couldn't read \"{name}\" from the server");
+            assert_eq!(toasts(&session.app).last(), Some(&says.as_str()));
+        }
+        assert_eq!(writes(&session), [""; 0], "{tab:?}");
+        // The next press asks again.
+        assert_eq!(reads(&session), 2, "{tab:?}");
+    }
+}
+
+/// A server that never answers: words, no change, and the keys work again.
+#[test]
+fn an_answer_that_never_comes_changes_nothing() {
+    for tab in TABS {
+        let (mut session, server) = session();
+        let id = on_first(&mut session.app, tab);
+        let name = session.app.stats.top()[0].name.clone();
+        session.app.marks.patience = Duration::from_millis(100);
+        server.lock().is_silent = true;
+        let mut answers = session.send(up());
+        answers.extend(session.send(up()));
+        hand_on(&mut session, answers);
+        assert_eq!(writes(&session), [""; 0], "{tab:?}");
+        let says = format!("Couldn't read \"{name}\" from the server");
+        assert_eq!(toasts(&session.app), [says.as_str()], "{tab:?}");
+
+        server.lock().is_silent = false;
+        session.app.marks.patience = Duration::from_secs(10);
+        all(&mut session, up());
+        assert_eq!(writes(&session), [format!("{id} = 3")], "{tab:?}");
+    }
 }
 
 /// A skipped song no log knows is loved once it was looked up, and the page
 /// remembers that it is.
 #[test]
 fn a_skipped_song_is_loved() {
-    let mut session = session(true);
+    let (mut session, server) = session();
     let mut heard = super::stats_lower::record();
     heard.most_skipped[0].0.id = Some("s9".to_owned());
     heard.most_skipped[0].0.name = "Never Logged".to_owned();
     super::stats_lower::hear(&mut session.app, heard);
     go_to(&mut session.app, StatsRow::Skipped(0));
-    session.follow(love());
-    assert!(session.asked("star").is_empty());
+    all(&mut session, love());
+    assert_eq!(writes(&session), [""; 0]);
     let says = "Can't find \"Never Logged\" on the server";
     assert_eq!(toasts(&session.app).last(), Some(&says));
 
@@ -189,16 +437,16 @@ fn a_skipped_song_is_loved() {
         songs: Ok([("s9".to_owned(), Arc::new(song))].into()),
     };
     session.send(Message::PlayRecord(found));
-    session.follow(love());
-    session.follow(love());
-    assert_eq!(asked(&session, "star", "id"), [Some("s9".to_owned())]);
-    assert_eq!(asked(&session, "unstar", "id"), [Some("s9".to_owned())]);
+    server.lock().marks.insert("s9".to_owned(), (false, 0));
+    all(&mut session, love());
+    all(&mut session, love());
+    assert_eq!(writes(&session), ["star s9", "s9 = 5", "unstar s9"]);
 }
 
 /// The ring is plainly somewhere: "No item selected" would be a lie.
 #[test]
 fn where_nothing_can_be_loved_the_words_say_why() {
-    let mut session = session(true);
+    let (mut session, _) = session();
     let app = &mut session.app;
     let says = |app: &mut Nokkvi| {
         let _ = app.update(love());
@@ -216,7 +464,7 @@ fn where_nothing_can_be_loved_the_words_say_why() {
     let song = &mut Arc::make_mut(stats).songs[0];
     (song.id, song.name) = (None, "Unowned".to_owned());
     assert_eq!(says(app), "\"Unowned\" isn't in your library");
-    assert!(session.asked("star").is_empty());
+    assert_eq!(writes(&session), [""; 0]);
 }
 
 /// The rows' menus are those of the views of their kinds, but for Get Info,
@@ -240,7 +488,7 @@ fn the_menus_are_those_of_the_other_views() {
 
 #[test]
 fn an_artists_menu_shows_their_plays_and_escape_comes_back() {
-    let mut session = session(true);
+    let (mut session, _) = session();
     let id = on_first(&mut session.app, TopTab::Artists);
     let name = session.app.stats.top()[0].name.clone();
     let row = (session.app.stats.rows.iter())
@@ -255,18 +503,4 @@ fn an_artists_menu_shows_their_plays_and_escape_comes_back() {
     let _ = app.handle_back(false);
     assert_eq!(app.current_view, View::Stats);
     assert_eq!(at_cursor(app), Some(StatsRow::Top(0)));
-}
-
-/// Another client's love is heard of: the next press asks again.
-#[test]
-fn a_love_from_elsewhere_is_asked_for_again() {
-    use crate::services::navidrome_sse::LibraryChange;
-    let mut session = session(true);
-    let id = on_first(&mut session.app, TopTab::Artists);
-    session.follow(love());
-    assert_eq!((reads(&session), session.asked("unstar").len()), (1, 1));
-    let news = LibraryChange::for_annotation(ItemKind::Artist, id);
-    session.send(Message::LibraryChanged(news));
-    session.follow(love());
-    assert_eq!((reads(&session), session.asked("unstar").len()), (2, 2));
 }

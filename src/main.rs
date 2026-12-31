@@ -233,6 +233,9 @@ pub struct Nokkvi {
     pub stats_return: Option<crate::state::StatsReturn>,
     /// Your Year.
     pub recap: crate::state::RecapState,
+    /// Love and rating keys pressed in Stats and the History, whose copies are
+    /// old.
+    pub marks: crate::state::Marks,
     pub settings_page: views::SettingsPage,
     pub similar_page: views::SimilarPage,
     pub harbour_page: views::HarbourPage,
@@ -641,6 +644,7 @@ impl Nokkvi {
             history: crate::state::HistoryState::default(),
             stats: crate::state::StatsState::default(),
             stats_return: None,
+            marks: crate::state::Marks::default(),
             recap: crate::state::RecapState::default(),
             settings_page: views::SettingsPage::new(),
             similar_page: views::SimilarPage::new(),

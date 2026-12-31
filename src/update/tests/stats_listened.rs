@@ -46,7 +46,10 @@ fn noon_of(month: u32, day: u32) -> i64 {
 
 /// Stats with ListenBrainz picked and a token set, before any answer.
 fn opened(kind: PeriodKind) -> Session {
-    let mut session = Session::start();
+    opened_on(Session::start(), kind)
+}
+
+fn opened_on(mut session: Session, kind: PeriodKind) -> Session {
     let app = &mut session.app;
     app.current_view = View::Stats;
     (app.window.width, app.window.height) = (1400.0, 1000.0);
@@ -156,7 +159,11 @@ fn hours(from: Day) -> Answer {
 
 /// This year with everything ListenBrainz has.
 fn whole() -> Session {
-    let mut session = opened(PeriodKind::Year);
+    whole_on(Session::start())
+}
+
+pub(super) fn whole_on(session: Session) -> Session {
+    let mut session = opened_on(session, PeriodKind::Year);
     let app = &mut session.app;
     let first = Day::new(2026, 1, 1);
     answer(app, months(2026, 9));

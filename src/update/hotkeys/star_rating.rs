@@ -11,8 +11,8 @@ use tracing::{debug, error};
 use crate::{
     Nokkvi, View,
     app_message::Message,
-    state::{Mark, MarkPress},
-    views::{DiscographyRow, UnreadItem, expansion::SlotListEntry},
+    state::{Mark, MarkPress, UnreadItem},
+    views::{DiscographyRow, expansion::SlotListEntry},
 };
 
 /// Run `$body` once against every in-memory collection that holds the song
@@ -81,8 +81,8 @@ pub(in crate::update) enum CenterItem {
     /// A song, album, artist or (Navidrome 0.64+) playlist: the star and
     /// rating keys act on it.
     Rateable(CenterItemInfo),
-    /// The same, but whether it is loved and how it is rated only the server
-    /// knows: the keys ask it first (Stats' artists and albums).
+    /// The same, but its love and rating here are none or an old copy's: the
+    /// keys ask the server first ([`Nokkvi::press_mark`]).
     Unread(UnreadItem),
     /// A row Shift+A enqueues that nothing stars or rates: a genre parent,
     /// a playlist on a server that doesn't star them, a Harbour item or
@@ -404,7 +404,7 @@ impl Nokkvi {
     fn item_to_mark(&mut self, press: MarkPress) -> Result<CenterItemInfo, Task<Message>> {
         match self.center_item() {
             Some(CenterItem::Rateable(info)) => return Ok(info),
-            Some(CenterItem::Unread(item)) => return Err(self.ask_for_mark(item, press)),
+            Some(CenterItem::Unread(item)) => return Err(self.press_mark(item, press)),
             Some(CenterItem::Named(_)) | None => {}
         }
         if self.current_target_view() == Some(View::Stats) {
@@ -484,7 +484,7 @@ impl Nokkvi {
     /// the server refused never rates.
     pub(crate) fn handle_song_loved(&mut self, song_id: String) -> Task<Message> {
         let local = self.handle_song_rating_updated(song_id.clone(), 5);
-        let sid = song_id.clone();
+        let (sid, loved) = (song_id.clone(), song_id.clone());
         let write = self.shell_task(
             move |shell| async move {
                 let auth_vm = shell.auth().clone();
@@ -521,6 +521,12 @@ impl Nokkvi {
                 )
             },
         );
+        // A key's love is through with its stars.
+        let write = if self.marks.writes_more(ItemKind::Song, &loved) {
+            self.then_written(write, ItemKind::Song, loved)
+        } else {
+            write
+        };
         Task::batch([local, write])
     }
 
@@ -533,9 +539,6 @@ impl Nokkvi {
             "🔄 Updating starred status for album {} to {}",
             album_id, new_starred_status
         );
-        (self.stats.marks).change(ItemKind::Album, &album_id, |mark| {
-            mark.starred = new_starred_status;
-        });
         nokkvi_data::backend::update_starred_in_list(
             &mut self.library.albums,
             &album_id,
@@ -571,9 +574,6 @@ impl Nokkvi {
             "🔄 Updating starred status for artist {} to {}",
             artist_id, new_starred_status
         );
-        (self.stats.marks).change(ItemKind::Artist, &artist_id, |mark| {
-            mark.starred = new_starred_status;
-        });
         nokkvi_data::backend::update_starred_in_list(
             &mut self.library.artists,
             &artist_id,
@@ -730,7 +730,6 @@ impl Nokkvi {
             "🔄 Updating rating for album {} to {}",
             album_id, new_rating
         );
-        (self.stats.marks).change(ItemKind::Album, &album_id, |mark| mark.rating = new_rating);
         let rating_opt = if new_rating == 0 {
             None
         } else {
@@ -772,9 +771,6 @@ impl Nokkvi {
             "🔄 Updating rating for artist {} to {}",
             artist_id, new_rating
         );
-        (self.stats.marks).change(ItemKind::Artist, &artist_id, |mark| {
-            mark.rating = new_rating;
-        });
         let rating_opt = if new_rating == 0 {
             None
         } else {

@@ -603,6 +603,15 @@ pub enum HotkeyMessage {
     /// The server took a love on a song (song_id): rate it five stars,
     /// locally and on the server.
     SongLoved(String),
+    /// How the server has this marked, asked for by a key that loves or rates
+    /// it; `None` where it didn't say.
+    MarkRead(
+        nokkvi_data::types::ItemKind,
+        String,
+        Option<crate::state::Mark>,
+    ),
+    /// The change a key made is through, taken or refused.
+    MarkWritten(nokkvi_data::types::ItemKind, String),
     /// Update starred status locally (album_id, new_starred_status)
     AlbumStarredStatusUpdated(String, bool),
     /// Update starred status locally for artist (artist_id, new_starred_status)

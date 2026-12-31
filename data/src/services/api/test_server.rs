@@ -67,6 +67,10 @@ impl Recorded {
     }
 }
 
+/// A status that is no status: the request gets no answer, and its connection
+/// stays open.
+pub const NO_ANSWER: u16 = 0;
+
 type Handler = dyn Fn(&Recorded) -> (u16, String) + Send + Sync;
 
 pub struct ScriptedServer {
@@ -111,12 +115,17 @@ impl ScriptedServer {
         let handler: Arc<Handler> = Arc::new(handler);
         let seen = requests.clone();
         let task = tokio::spawn(async move {
+            let mut unanswered = Vec::new();
             while let Ok((mut socket, _)) = listener.accept().await {
                 let Some(request) = read_request(&mut socket).await else {
                     continue;
                 };
                 let (status, body) = handler(&request);
                 seen.lock().push(request);
+                if status == NO_ANSWER {
+                    unanswered.push(socket);
+                    continue;
+                }
                 let response = format!(
                     "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\n{extra}\
                      Content-Length: {}\r\nConnection: close\r\n\r\n{body}",

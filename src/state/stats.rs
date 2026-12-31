@@ -19,9 +19,7 @@ use nokkvi_data::{
     utils::noun::Noun,
 };
 
-use super::{
-    HistoryState, Listened, Marks, PanelText, PartState, RevisedRows, counted_words, part_of,
-};
+use super::{HistoryState, Listened, PanelText, PartState, RevisedRows, counted_words, part_of};
 use crate::{
     View,
     widgets::{count_with_commas, format_count_with_commas},
@@ -103,8 +101,6 @@ pub struct StatsState {
     pub panel: Option<(PanelFor, Option<StatsPanel>)>,
     /// The view about to open from here, and the way back.
     pub leaving: Option<StatsReturn>,
-    /// Loves and ratings no other list has.
-    pub marks: Marks,
 }
 
 /// The rows' revision, the cursor's row, its pick inside it, today.
@@ -401,7 +397,6 @@ impl Default for StatsState {
             your_year_fits: false,
             panel: None,
             leaving: None,
-            marks: Marks::default(),
         }
     }
 }

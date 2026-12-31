@@ -1923,6 +1923,7 @@ impl Nokkvi {
             stats: _,
             stats_return: _,
             recap: _,
+            marks: _,
             // The play heard now is this account's.
             play_recorder: _,
             // The root modals, through `ActiveModal::STACK`.
@@ -2037,6 +2038,7 @@ impl Nokkvi {
         self.stats.reset_for_session();
         self.stats_return = None;
         self.recap.close();
+        self.marks = crate::state::Marks::default();
         self.end_recorded_plays();
         self.play_recorder = crate::state::PlayRecorder::default();
         self.song_notifier = crate::state::SongNotifier::default();

@@ -3,8 +3,10 @@
 //! Split into domain-specific submodules:
 //! - `star_rating`: Star/favorite and rating handlers
 //! - `queue`: Queue management (add, remove, clear, shuffle, save, move)
+//! - `marks`: Asking the server for a love and a rating before a key changes them
 //! - `navigation`: Search, sort, and center-on-playing
 
+mod marks;
 pub(crate) mod navigation;
 mod queue;
 mod star_rating;
@@ -321,6 +323,8 @@ impl Nokkvi {
                 self.handle_song_starred_status_updated(song_id, new_starred_status)
             }
             HotkeyMessage::SongLoved(song_id) => self.handle_song_loved(song_id),
+            HotkeyMessage::MarkRead(kind, id, mark) => self.handle_mark_read(kind, &id, mark),
+            HotkeyMessage::MarkWritten(kind, id) => self.handle_mark_written(kind, &id),
             HotkeyMessage::AlbumStarredStatusUpdated(album_id, new_starred_status) => {
                 self.handle_album_starred_status_updated(album_id, new_starred_status)
             }
