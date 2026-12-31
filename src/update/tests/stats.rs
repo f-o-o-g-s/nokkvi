@@ -142,6 +142,59 @@ fn a_song_ahead_of_the_log_is_asked_for_again_with_it() {
     assert_eq!(reads(&session), asked, "known now");
 }
 
+/// A server whose history was switched off: plays still raise a song's count
+/// and date, the log stands. Asking once per state of the log is enough.
+#[test]
+fn a_log_that_stands_still_asks_for_a_song_ahead_of_it_once() {
+    let songs = vec![
+        song("old", 5, history_time(9)),
+        song("clockless", 2, history_time(7)),
+    ];
+    let mut grown = first_rows();
+    grown.insert(0, (5, "clockless", history_time(8) + 60));
+    let steps = vec![(first_rows(), songs.clone()), (grown, songs)];
+    let (mut session, step) = server(steps);
+    settle(&mut session, Message::LoadHistory);
+    assert_eq!(before(&session.app.history, "old"), None);
+    let news = |session: &mut Session| {
+        let asked = session.server.requests().len();
+        session.app.history.server_may_have_news();
+        settle(session, Message::NoOp);
+        let requests = session.server.requests();
+        let reads = requests.iter().skip(asked);
+        reads.filter(|r| r.path == "/api/song").count()
+    };
+    let revision = session.app.history.log_revision();
+    for _ in 0..3 {
+        assert_eq!(news(&mut session), 0, "the same log");
+    }
+    assert_eq!(session.app.history.log_revision(), revision);
+
+    step.store(1, SeqCst);
+    assert_eq!(news(&mut session), 1, "the log moved on");
+    assert_eq!(news(&mut session), 0);
+    assert_eq!(before(&session.app.history, "old"), None, "still ahead");
+}
+
+/// The same answer once more changes no number.
+#[test]
+fn an_answer_that_changes_nothing_leaves_the_numbers_alone() {
+    let mut history = history_of(&[("s0", 9), ("s1", 8)]);
+    let held = history.songs.clone();
+    let ids = || vec!["s0".to_owned(), "s1".to_owned()];
+    history.take_asked_songs(ids(), held.clone());
+    let revision = history.log_revision();
+    history.take_asked_songs(ids(), held.clone());
+    assert_eq!(history.log_revision(), revision);
+    // The server lost one of them, and gave the other another name.
+    let mut other = held;
+    other.remove("s1");
+    let renamed = other.get_mut("s0").expect("held");
+    Arc::make_mut(renamed).song.title = "Another".to_owned();
+    history.take_asked_songs(vec!["s0".to_owned()], other);
+    assert_ne!(history.log_revision(), revision);
+}
+
 /// The log can lose rows, a play can reach it late: neither makes a song heard
 /// before the log. A play counted here says nothing of it at all.
 #[test]

@@ -181,6 +181,11 @@ pub struct HistoryState {
     /// Songs the server was asked for and doesn't know. Not asked for again,
     /// unless it says that they changed.
     unknown: HashSet<String>,
+    /// Songs whose last answer was ahead of the log ([`Self::plays_before_log`]),
+    /// each with the time of the newest row then. Asked for again once the log
+    /// has moved on: one that stands still (its server keeps no history any
+    /// more) would have them read at every look.
+    ahead: HashMap<String, Option<i64>>,
     /// The kept copy on disk is behind what is held here.
     pub unsaved: bool,
     /// The log may have new plays: looked at once the view is on screen and
@@ -482,14 +487,19 @@ impl HistoryState {
     /// Note the songs the log names that are not held, worked out anew at every
     /// look at the log: [`Self::next_songs`] forgets those it hands out,
     /// whatever becomes of the read. The song of Show Plays is one of them,
-    /// played or not. So is one whose answer was ahead of the log
-    /// ([`Self::plays_before_log`]).
+    /// played or not. So is one whose answer was ahead of the log, once that
+    /// has moved on ([`Self::ahead`]).
     pub fn want_missing_songs(&mut self) {
         let mut seen = HashSet::new();
         let one = self.one_song.iter().map(|of| of.song_id.as_str());
+        let newest = self.newest_play();
         let held = |id: &str| {
             let song = self.songs.get(id);
-            song.is_some_and(|song| song.before_log.is_some() || self.is_listens())
+            song.is_some_and(|song| {
+                song.before_log.is_some()
+                    || self.is_listens()
+                    || self.ahead.get(id).is_some_and(|then| *then == newest)
+            })
         };
         self.wanted = one
             .chain(self.plays.iter().filter_map(|play| play.track.song_id()))
@@ -517,18 +527,22 @@ impl HistoryState {
         asked: Vec<String>,
         songs: HashMap<String, Arc<HistorySong>>,
     ) {
-        self.log_revision += u64::from(!asked.is_empty());
+        let known = self.unknown.len();
         let lacking = asked.into_iter().filter(|id| !songs.contains_key(id));
         self.unknown.extend(lacking);
+        self.log_revision += u64::from(self.unknown.len() > known);
         self.take_songs(songs);
     }
 
     pub fn take_songs(&mut self, mut songs: HashMap<String, Arc<HistorySong>>) {
         self.unsaved |= !songs.is_empty();
-        self.log_revision += u64::from(!songs.is_empty());
-        for song in songs.values_mut() {
+        let mut same_numbers = true;
+        for (id, song) in &mut songs {
             self.note_before_log(song);
+            let held = self.songs.get(id);
+            same_numbers &= held.is_some_and(|held| counts_alike(held, song));
         }
+        self.log_revision += u64::from(!same_numbers);
         self.checked.extend(songs.keys().cloned());
         self.songs.extend(songs);
     }
@@ -536,12 +550,18 @@ impl HistoryState {
     /// Note on `song`, as the server just gave it, how often it was played
     /// before there was a log. The true number never grows, so the smallest of
     /// several answers stands.
-    fn note_before_log(&self, song: &mut Arc<HistorySong>) {
+    fn note_before_log(&mut self, song: &mut Arc<HistorySong>) {
         if self.is_listens() {
             return;
         }
         let known = (self.songs.get(&song.song.id)).and_then(|held| held.before_log);
         let before = known.into_iter().chain(self.plays_before_log(song)).min();
+        if before.is_some() {
+            self.ahead.remove(&song.song.id);
+        } else {
+            let newest = self.newest_play();
+            self.ahead.insert(song.song.id.clone(), newest);
+        }
         if song.before_log != before {
             Arc::make_mut(song).before_log = before;
         }
@@ -552,12 +572,15 @@ impl HistoryState {
     /// is on its way into it.
     fn plays_before_log(&self, song: &HistorySong) -> Option<u32> {
         let last = song.song.play_date.as_deref().and_then(unix_of);
-        let newest = self.plays.first().map(|play| play.at);
-        if last > newest {
+        if last > self.newest_play() {
             return None;
         }
         let rows = (self.counts.get(&song.song.id)).map_or(0, |count| count.rows);
         Some(song.song.play_count.unwrap_or(0).saturating_sub(rows))
+    }
+
+    fn newest_play(&self) -> Option<i64> {
+        self.plays.first().map(|play| play.at)
     }
 
     /// A load starts, which reads what the smaller reads were for.
