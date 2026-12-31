@@ -517,14 +517,14 @@ fn selection_json(app: &Nokkvi) -> serde_json::Value {
             "rating": info.rating,
             "starred": info.starred,
         }),
-        // Not known here: the keys ask the server first.
+        // What the row draws, if it does: the keys ask the server first.
         Some(CenterItem::Unread(item)) => json!({
             "view": view,
             "kind": item.kind.to_string(),
             "name": item.name,
             "artist": item.artist,
-            "rating": null,
-            "starred": null,
+            "rating": item.drawn.map(|mark| mark.rating),
+            "starred": item.drawn.map(|mark| mark.starred),
         }),
         Some(CenterItem::Named(name)) => json!({
             "view": view,

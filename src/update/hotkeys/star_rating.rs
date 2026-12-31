@@ -284,14 +284,13 @@ impl Nokkvi {
                     )),
                     HistoryRow::Play(play) | HistoryRow::InRun(play) => {
                         let song = &self.history.song_of(*play)?.song;
-                        Some(CenterItem::Rateable(CenterItemInfo {
-                            id: song.id.clone(),
-                            name: song.title.clone(),
-                            artist: song.artist.clone(),
-                            artist_id: song.artist_id.clone(),
-                            starred: song.starred,
-                            rating: song.rating.unwrap_or(0),
-                            kind: ItemKind::Song,
+                        // Kept with the log, and read again only once it shows.
+                        Some(CenterItem::Unread(UnreadItem {
+                            drawn: Some(Mark {
+                                starred: song.starred,
+                                rating: song.rating.unwrap_or(0),
+                            }),
+                            ..UnreadItem::song(song)
                         }))
                     }
                 }

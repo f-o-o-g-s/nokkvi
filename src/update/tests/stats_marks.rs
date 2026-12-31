@@ -21,7 +21,9 @@ use crate::{
     Nokkvi, View,
     app_message::{HotkeyMessage, Message, PlayRecordMessage},
     state::{StatsRow, TopTab},
+    test_helpers::history_of,
     test_session::Session,
+    update::hotkeys::CenterItem,
     views::{StatsMessage, top_entries},
     widgets::context_menu::{
         LibraryContextEntry, artist_entries, library_entries_with_folder, song_entries_with_folder,
@@ -503,4 +505,49 @@ fn an_artists_menu_shows_their_plays_and_escape_comes_back() {
     let _ = app.handle_back(false);
     assert_eq!(app.current_view, View::Stats);
     assert_eq!(at_cursor(app), Some(StatsRow::Top(0)));
+}
+
+// ── The History, whose songs come off the same disk ─────────────────────────
+
+/// The History as it was kept, the cursor on its first play, before or after
+/// its songs were read again; `false`: the read failed.
+fn history(is_checked: Option<bool>) -> (Session, Server) {
+    let (mut session, server) = marking();
+    session.app.current_view = View::History;
+    session.app.window.width = 1000.0;
+    session.app.window.height = 800.0;
+    session.app.history = history_of(&[("s1", 9)]);
+    session.app.history.songs_due = is_checked.is_some();
+    let total = session.app.history.rows.len();
+    let common = &mut session.app.history_page.common;
+    common.handle_centre_offset(1, total);
+    if let Some(comes) = is_checked {
+        server.lock().is_down = !comes;
+        all(&mut session, Message::NoOp);
+        server.lock().is_down = false;
+    }
+    (session, server)
+}
+
+#[test]
+fn the_historys_keys_go_by_what_the_server_has() {
+    for is_checked in [None, Some(false), Some(true)] {
+        for (press, sent) in [(up(), "s1 = 5"), (love(), "unstar s1")] {
+            let (mut session, server) = history(is_checked);
+            server.lock().marks.insert("s1".to_owned(), (true, 4));
+            all(&mut session, press);
+            assert_eq!(writes(&session), [sent], "checked: {is_checked:?}");
+        }
+    }
+}
+
+/// A script that asks for the row still gets what the row draws.
+#[test]
+fn a_history_row_still_says_what_it_draws() {
+    let (session, _) = history(Some(true));
+    let Some(CenterItem::Unread(item)) = session.app.center_item() else {
+        panic!("a song");
+    };
+    let drawn = item.drawn.expect("hearts and stars");
+    assert_eq!((drawn.starred, drawn.rating), (true, 2));
 }

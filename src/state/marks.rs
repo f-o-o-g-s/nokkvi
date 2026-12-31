@@ -55,6 +55,9 @@ pub struct UnreadItem {
     /// The artist of a song or an album, and their id where it is known.
     pub artist: String,
     pub artist_id: Option<String>,
+    /// How its row draws it, for whoever only wants to read that; `None` where
+    /// the row says nothing of it.
+    pub drawn: Option<Mark>,
 }
 
 impl UnreadItem {
@@ -65,6 +68,7 @@ impl UnreadItem {
             name: song.title.clone(),
             artist: song.artist.clone(),
             artist_id: song.artist_id.clone(),
+            drawn: None,
         }
     }
 }
@@ -188,6 +192,7 @@ mod tests {
             name: "Song".to_owned(),
             artist: String::new(),
             artist_id: None,
+            drawn: None,
         }
     }
 
