@@ -5,7 +5,8 @@ paths:
   - "src/update/tests/{history,listens}.rs"
   - "data/src/backend/{history,listens}.rs"
   - "data/src/services/history_store.rs"
-  - "data/src/services/api/{scrobble_log,listenbrainz_listens}.rs"
+  - "data/src/services/api/scrobble_log.rs"
+  - "data/src/services/listenbrainz_history.rs"
   - "data/src/types/{history,history_rows,history_facts}.rs"
 ---
 # History
@@ -25,17 +26,17 @@ The server's play log (`/api/scrobble`, Navidrome 0.64), newest first, under a l
 - **A log that couldn't be read has no count** (`Counted::Failed`, `view_header.rs`): the empty view says why, and "0 plays" beside it would be wrong.
 - **The cover pane's words are worked out in `settle_panel`**, once per row, log and day, never in `view()`: they walk the whole log.
 - **The calendar waits for the first load**: while the log is `filling` a month it asks for gets no answer and reads "Loading..."; the end of any load, a failed one too, sends `DayPickerMessage::Grown` (`recount_calendar`) with the days there are now, and every month is counted again.
-- **What the rows are narrowed to is a `HistoryFilter`**: the search, the folds, the open runs and the one song of Show Plays (`one_song`). `known`, the counts, the days and so the calendar follow it. A search and Show Plays start unfolded with folds of their own (`search_changed`), have no runs, and put the cursor on the first play (`first_hit`): on its day's heading Enter folded what was found.
+- **What the rows are narrowed to is a `HistoryFilter`**: the search, the folds, the open runs and whose plays Show Plays shows (`one_song`: a song, or an artist from Stats, by every song that credits them). `known`, the counts, the days and so the calendar follow it. A search and Show Plays start unfolded with folds of their own (`search_changed`), have no runs, and put the cursor on the first play (`first_hit`): on its day's heading Enter folded what was found.
 - **A cleared search leads back** (`history_searched`): to the play the cursor was moved to among the hits, else to where the view stood (`before_search`, a `Place`: rows by what they are, as the log can grow meanwhile). Show Plays picked under a search keeps it in `search_left` and gives it back.
 - **Headings and open runs take no tick** (`HistoryRow::takes_tick`): a selection is exactly the ticked plays; a closed run stands for its own. A day's or run's menu, Shift+A and a drag still mean all its plays (`songs_for`: each song once, oldest first).
 - **Albums Played in a Row** (`history_show_runs`, off by default): three plays or more of one album in a day are a `Run`, an open one is followed by its `InRun` rows. A run is named by its oldest play, since new ones come at its other end, and names the album's artist; `place_now` finds the run or day a play went into.
 - **The slots choose their columns as the list does** (`SlotLine`, by `song_columns`): in a narrow row they leave in the list's order, and a length, a clock time and a heart keep the width they need.
 - **Folding keeps the heading in place**: `toggle_history_day` / `toggle_history_run` hold the row (`hold_row`) and put the cursor on it.
-- **Show Plays' bar** stands between the header and the select-all bar and is counted in `SlotListChrome::height` (`filter_bar`). A click on it or Escape shows everything again, or the search it was picked under, on the same play (`show_all_plays`); a click's marker costs no Escape of its own. Enter under it plays the song once. A song never played is read like a missing one, for its cover and words beside the empty list (`cover_song`); "No plays yet" waits for the log itself (`shows_loading`).
+- **Show Plays' bar** stands between the header and the select-all bar and is counted in `SlotListChrome::height` (`filter_bar`). A click on it or Escape shows everything again, or the search it was picked under, on the same play (`show_all_plays`); a click's marker costs no Escape of its own. Enter among one song's plays plays it once. A song never played is read like a missing one, for its cover and words beside the empty list (`cover_song`); "No plays yet" waits for the log itself (`shows_loading`).
 
 ## ListenBrainz's plays (`update/listens.rs`, `state/listens.rs`)
 
-- **Two logs, one on show**: `HistoryState::show_source` swaps the whole state with the one in `aside` and bumps the shared generation, so an answer on its way reaches neither. What changes a song goes to both (`update_song`), a play the server may have logged to the server's (`server_may_have_news`), and only the server's log is written to the kept file.
+- **Two logs, one on show**: `HistoryState::show_source` swaps the whole state with the one in `aside` and bumps the shared generation, so an answer on its way reaches neither. What changes a song goes to both (`update_song`), a play the server may have logged to the server's (`server_may_have_news`), and only the server's log is written to the kept file. For Stats the server's log reads its news where it lies aside (`HistoryLoaderMessage::Aside`).
 - **`settle_history_source` decides which**, after every message: the saved `history_source`, but the server's without a token (`listens_token`) and under Show Plays, which knows songs by the server's ids. The saved pick stays through both.
 - **The listens held are one stretch without gaps** (`Listens`), read on at either end as the rows run out (`read_more_listens`), one read at a time, never under a search, and resting after a failure, twice as long each time up to 5 minutes. ListenBrainz takes one request a second.
 - **A read nobody waits for ends** (`Listens::reads` keeps its task's handle): one left in line would hold up the next. The page the rows run out for goes before a look at what is new (`check_new_listens`, `read_more_listens`).
