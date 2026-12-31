@@ -125,8 +125,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # overlays) and wgpu 30.
 # iced's own defaults, minus `linux-theme-detection`: nokkvi draws its own
 # themes and never asks for the system's, and that feature's crate (`mundy`)
-# still needs zbus 5, which has RUSTSEC-2026-0724. When bumping iced, compare
-# this list with its `default` features.
+# would build a second zbus (5.x) beside ours. When bumping iced, compare this
+# list with its `default` features.
 iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "wayland-dlopen", "wayland-decorations", "tokio", "image-without-codecs", "svg", "advanced", "canvas", "sipper", "fira-sans", "advanced-shaping"] }
 lru = "0.18"
 # Every default format except `avif` (the rav1e AVIF *encoder*; decoding AVIF is
@@ -153,9 +153,9 @@ ksni = "0.4"
 # Desktop notifications via org.freedesktop.Notifications. zbus is already in
 # the dependency graph (pulled by mpris-server + ksni); this promotes it to a
 # direct dep so the notification service can hand-roll a Notify proxy. The
-# tokio transport matches iced's runtime (the subscription runs on it). 6.9.0 is
-# the first release without RUSTSEC-2026-0724.
-zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy"] }
+# tokio transport matches iced's runtime (the subscription runs on it). 6.10.0 is
+# the first 6.x release without RUSTSEC-2026-0740.
+zbus = { version = "6.10", default-features = false, features = ["tokio", "proxy"] }
 notify = "8"
 parking_lot = "0.12.5"
 arc-swap = "1.7"

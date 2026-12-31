@@ -38,6 +38,7 @@ All notable changes to this project will be documented in this file.
 - Saving a large queue as a playlist, or pushing it to the server, waits until all its songs have loaded.
 - When a large queue stops loading partway, Nokkvi says how many songs came in.
 - With every library checked in the library picker, a click unchecks that one instead of leaving only it on.
+- A broken message from another program can no longer cut Nokkvi off from media keys and the tray or use up gigabytes of memory (RUSTSEC-2026-0740).
 
 ### Removed
 
