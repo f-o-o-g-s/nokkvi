@@ -134,9 +134,15 @@ impl Period {
         }
     }
 
-    /// Its name where it has a place of its own to fit in, and the shortest it
-    /// can have: "Dec 27 to Jan 2, 2027" and "Dec 27 to Jan 2".
-    pub fn short_labels(self) -> [String; 2] {
+    /// Its name where it has a place of its own to fit in, the longest first:
+    /// "Dec 27 to Jan 2, 2027", "Dec 27 to Jan 2" and "Dec 27-Jan 2".
+    pub fn short_labels(self) -> [String; 3] {
+        let [long, short] = self.two_labels();
+        let shortest = short.replace(" to ", "-");
+        [long, short, shortest]
+    }
+
+    fn two_labels(self) -> [String; 2] {
         match self {
             Self::Week(sunday) => {
                 let saturday = plus(sunday, 6);
@@ -415,12 +421,15 @@ mod tests {
         let new_year = Period::Week(Day::new(2026, 12, 27));
         assert_eq!(
             names(new_year),
-            ["Dec 27 to Jan 2, 2027", "Dec 27 to Jan 2"]
+            ["Dec 27 to Jan 2, 2027", "Dec 27 to Jan 2", "Dec 27-Jan 2"]
         );
         let one_month = Period::Week(Day::new(2026, 12, 20));
-        assert_eq!(names(one_month), ["Dec 20 to 26, 2026", "Dec 20 to 26"]);
+        assert_eq!(
+            names(one_month),
+            ["Dec 20 to 26, 2026", "Dec 20 to 26", "Dec 20-26"]
+        );
         let september = Period::Month(Month::new(2026, 9));
-        assert_eq!(names(september), ["September 2026", "Sep 2026"]);
+        assert_eq!(names(september), ["September 2026", "Sep 2026", "Sep 2026"]);
         assert_eq!(new_year.alike().len(), 24);
         assert!(
             new_year

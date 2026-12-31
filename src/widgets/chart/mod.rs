@@ -89,7 +89,18 @@ impl ChartLook {
 
     /// The mark under the pointer, where none is picked.
     fn pointed(&self, mark: Color) -> Color {
-        mix(mark, self.picked_ink, 0.3)
+        pointed(mark, self.picked_ink, self.empty)
+    }
+}
+
+/// `mark` toward the `ink`, or away from it where it is nearly that already: a
+/// grey cover's accent is as light as the text.
+fn pointed(mark: Color, ink: Color, empty: Color) -> Color {
+    let nearer = mix(mark, ink, 0.3);
+    if theme::contrast_ratio(nearer, mark) >= 1.2 {
+        nearer
+    } else {
+        mix(mark, empty, 0.3)
     }
 }
 
@@ -668,6 +679,20 @@ mod tests {
             assert!(apart >= 1.5, "{name} {mode}: {apart:.2}");
             let there = theme::contrast_ratio(rest, palette.bg0);
             assert!(there >= 1.25, "{name} {mode}: {there:.2} on the ground");
+        }
+    }
+
+    /// The one under the pointer too, also where a grey cover gives the accent.
+    #[test]
+    fn the_bar_under_the_pointer_stands_out_in_every_theme() {
+        for (name, mode, palette) in crate::theme::tests::all_builtin_palettes() {
+            let grey = |of: Color| Color::from_rgb(of.g, of.g, of.g);
+            let accents = [palette.accent, grey(palette.fg2), grey(palette.fg0)];
+            for accent in accents {
+                let pointed = pointed(accent, palette.fg0, palette.bg1);
+                let apart = theme::contrast_ratio(pointed, accent);
+                assert!(apart >= 1.2, "{name} {mode} {accent:?}: {apart:.2}");
+            }
         }
     }
 

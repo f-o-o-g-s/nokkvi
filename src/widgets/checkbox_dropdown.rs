@@ -214,7 +214,8 @@ pub(crate) struct HeaderMenu<'a, Message> {
     /// Sent with the button's bounds when a press opens the menu (the overlay
     /// hangs from them) and with `None` when it closes.
     pub on_open_change: Box<dyn Fn(Option<Rectangle>) -> Message + 'a>,
-    /// Those bounds while the menu is open.
+    /// Those bounds while the menu is open. Empty ones, of a menu that a key
+    /// opened: it hangs from its own trigger.
     pub open_at: Option<Rectangle>,
 }
 
@@ -424,7 +425,10 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
         )
     }
 
-    fn under(self, trigger: Element<'a, Message>) -> CheckboxDropdown<'a, usize, Message> {
+    pub(crate) fn under(
+        self,
+        trigger: Element<'a, Message>,
+    ) -> CheckboxDropdown<'a, usize, Message> {
         let Self {
             icon: _,
             label: _,
@@ -1458,6 +1462,18 @@ where
         tree.size = tree.children[0].size;
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut widget::Tree,
+        layout: Layout,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.trigger
+            .operate(&mut tree.children[0], layout, viewport, renderer, operation);
+    }
+
     fn draw(
         &self,
         tree: &widget::Tree,
@@ -1568,7 +1584,13 @@ where
                 self.edge,
                 &*self.on_item_toggle,
                 &*self.on_open_change,
-                self.trigger_bounds,
+                (self.trigger_bounds).map(|at| {
+                    if at == Rectangle::default() {
+                        layout.bounds()
+                    } else {
+                        at
+                    }
+                }),
                 translation,
                 self.close_on_click,
                 renderer,

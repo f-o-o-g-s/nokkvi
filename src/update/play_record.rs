@@ -7,8 +7,12 @@
 use std::sync::Arc;
 
 use iced::Task;
-use nokkvi_data::types::{history::Day, play_record::Heard, stats::Period};
-use tracing::warn;
+use nokkvi_data::types::{
+    history::Day,
+    play_record::{Heard, RecordStats},
+    stats::Period,
+};
+use tracing::{debug, warn};
 
 use crate::{
     Nokkvi,
@@ -166,6 +170,26 @@ impl Nokkvi {
         )
     }
 
+    /// A song that is always skipped never gets into the server's log, which the
+    /// page has its covers from.
+    fn look_up_skipped_songs(&mut self) -> Task<Message> {
+        let asked = self.stats.skipped_unknown(&self.history);
+        if asked.is_empty() {
+            return Task::none();
+        }
+        self.stats.skipped_asked.extend(asked.iter().cloned());
+        let ids = asked.clone();
+        self.shell_task(
+            move |shell| async move { shell.history_songs(&ids).await },
+            move |songs| {
+                Message::PlayRecord(PlayRecordMessage::SkippedSongs {
+                    asked,
+                    songs: songs.map_err(|e| format!("{e:#}")),
+                })
+            },
+        )
+    }
+
     /// Delete the account's record. What plays now starts over at 0. The
     /// question comes before this.
     pub fn clear_play_record(&mut self) -> Task<Message> {
@@ -187,14 +211,34 @@ impl Nokkvi {
                 match record {
                     Ok(record) if period == self.stats.period => {
                         self.stats.record = Some((period, record));
+                        return self.look_up_skipped_songs();
                     }
                     Ok(_) => {}
                     Err(e) => warn!(" [PLAY RECORD] Can't be read: {e}"),
                 }
                 Task::none()
             }
+            PlayRecordMessage::SkippedSongs { asked, songs } => {
+                match songs {
+                    Ok(songs) => {
+                        self.stats.skipped_songs.extend(songs);
+                        // Their covers are asked for with the rows.
+                        self.change_stats(|_| {});
+                    }
+                    Err(e) => {
+                        debug!(" [PLAY RECORD] No look at the skipped songs: {e}");
+                        for id in asked {
+                            self.stats.skipped_asked.remove(&id);
+                        }
+                    }
+                }
+                Task::none()
+            }
             PlayRecordMessage::Cleared(Ok(())) => {
-                self.stats.record = None;
+                // An empty one until the next read: without any, the part of the
+                // page with the ring would be gone.
+                let empty = Arc::new(RecordStats::default());
+                self.stats.record = Some((self.stats.period, empty));
                 self.toast_success("Listening record cleared");
                 self.read_play_record(self.stats.period)
             }

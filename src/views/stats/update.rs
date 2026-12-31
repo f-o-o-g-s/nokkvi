@@ -38,12 +38,14 @@ impl StatsPage {
             StatsMessage::PressBar(bar) => StatsAction::PressBar(bar),
             StatsMessage::PointBar(bar) => {
                 stats.pointed = bar;
+                stats.keys_in = None;
                 StatsAction::None
             }
             StatsMessage::PickTab(tab) => StatsAction::PickTab(tab),
             StatsMessage::PressHour(hour) => StatsAction::PressHour(hour),
             StatsMessage::PointHour(hour) => {
                 stats.hour_pointed = hour;
+                stats.keys_in = None;
                 StatsAction::None
             }
             StatsMessage::YourYear => StatsAction::YourYear,

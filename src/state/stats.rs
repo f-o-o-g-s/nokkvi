@@ -1,6 +1,10 @@
 //! The Stats view's numbers and which period they are of.
 
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use nokkvi_data::{
     backend::listened_stats::ListenedPart,
@@ -76,6 +80,14 @@ pub struct StatsState {
     pub hour: Option<usize>,
     /// The hour under the pointer.
     pub hour_pointed: Option<usize>,
+    /// The chart Left or Right moved in since the pointer last did: its heading
+    /// is about the ring, not about what the pointer was left on.
+    pub keys_in: Option<StatsRow>,
+    /// The skipped songs that the server's log doesn't know, looked up for
+    /// their covers.
+    pub skipped_songs: HashMap<String, Arc<HistorySong>>,
+    /// Those that were asked for.
+    pub skipped_asked: HashSet<String>,
     /// What the play record was last read for.
     pub record_asked: Option<RecordAsk>,
     /// The play record the rows were laid out with.
@@ -94,7 +106,7 @@ pub struct StatsState {
 type PanelFor = (u64, Option<usize>, usize, Day);
 
 /// What the page's part of the play record hangs on: the period, the log and
-/// the day, and the play that runs. Another play has ended by then.
+/// the day, and how often the record was written (`PlayRecorder::written`).
 pub(crate) type RecordAsk = (StatsStamp, u64);
 
 /// What the recap on offer hangs on: the newest year it may be of, and the
@@ -114,6 +126,8 @@ pub struct StatsPanel {
 pub enum PeriodPick {
     Kind(PeriodKind),
     Earlier,
+    /// The period's name, which opens the calendar.
+    Days,
     Later,
     /// Your Year.
     YourYear,
@@ -362,6 +376,9 @@ impl Default for StatsState {
             pointed: None,
             hour: None,
             hour_pointed: None,
+            keys_in: None,
+            skipped_songs: HashMap::new(),
+            skipped_asked: HashSet::new(),
             record_asked: None,
             record_laid_out: None,
             your_year: None,
@@ -393,11 +410,49 @@ impl StatsState {
         self.source == HistorySource::ListenBrainz
     }
 
-    /// A song of the page's: ListenBrainz's lists name some the server's log
-    /// lacks.
+    /// A song of the page's: ListenBrainz's lists and Most Skipped name some
+    /// the server's log lacks.
     pub fn song<'a>(&'a self, history: &'a HistoryState, id: &str) -> Option<&'a Arc<HistorySong>> {
         (self.is_listens().then(|| self.listened.song(id)).flatten())
             .or_else(|| history.server_song(id))
+            .or_else(|| self.skipped_songs.get(id))
+    }
+
+    /// The skipped songs on show that nothing on the page knows and nobody
+    /// asked for yet.
+    pub fn skipped_unknown(&self, history: &HistoryState) -> Vec<String> {
+        let skipped = self.own_record().into_iter();
+        (skipped.flat_map(|record| record.most_skipped.iter().take(FEW_SHOWN)))
+            .filter_map(|(song, _)| song.id.clone())
+            .filter(|id| self.song(history, id).is_none() && !self.skipped_asked.contains(id))
+            .collect()
+    }
+
+    /// The bar the chart's heading is about: the one under the pointer or, with
+    /// the ring on the chart, the picked one. The last to move has the say.
+    pub fn bar_named(&self, has_ring: bool) -> Option<usize> {
+        self.named(StatsRow::Chart, self.pointed, self.bar_picked(), has_ring)
+    }
+
+    /// [`Self::bar_named`] for the hours.
+    pub fn hour_named(&self, has_ring: bool) -> Option<usize> {
+        let picked = self.hour_picked();
+        self.named(StatsRow::Hours, self.hour_pointed, picked, has_ring)
+    }
+
+    fn named(
+        &self,
+        chart: StatsRow,
+        pointed: Option<usize>,
+        picked: Option<usize>,
+        has_ring: bool,
+    ) -> Option<usize> {
+        let picked = picked.filter(|_| has_ring);
+        if self.keys_in == Some(chart) {
+            picked.or(pointed)
+        } else {
+            pointed.or(picked)
+        }
     }
 
     /// The numbers over the chart: of ListenBrainz's, those it has.
@@ -708,6 +763,10 @@ impl StatsState {
         if earlier {
             picks.push(PeriodPick::Earlier);
         }
+        // ListenBrainz counts for its own periods alone.
+        if !self.is_listens() {
+            picks.push(PeriodPick::Days);
+        }
         if later {
             picks.push(PeriodPick::Later);
         }
@@ -784,6 +843,7 @@ impl StatsState {
         self.pointed = None;
         self.hour = None;
         self.hour_pointed = None;
+        self.keys_in = None;
         self.record = None;
         self.record_asked = None;
     }
@@ -1079,14 +1139,18 @@ pub(crate) fn new_artists_note(count: u32) -> String {
     format!("{count} you had not played before")
 }
 
-/// Time really heard: "31 h 12 min", "12 min", "40 s". Never beside a "~".
+/// Time really heard: "31 h 12 min", "12 min", "1.6 min", "40 s". Never beside
+/// a "~", and never more than was heard.
 pub(crate) fn time_heard(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     if hours > 0 {
         let hours = format_count_with_commas(u32::try_from(hours).unwrap_or(u32::MAX));
         format!("{hours} h {minutes:02} min")
-    } else if minutes > 0 {
+    } else if minutes >= 10 || (minutes > 0 && seconds % 60 < 6) {
         format!("{minutes} min")
+    } else if minutes > 0 {
+        // Few of them grow slowly.
+        format!("{minutes}.{} min", seconds % 60 / 6)
     } else {
         format!("{seconds} s")
     }

@@ -30,6 +30,7 @@ pub(crate) use page::PeriodBar;
 #[cfg(test)]
 pub(crate) use page::top_entries;
 pub(crate) use sizes::StatsSizes;
+pub(crate) use view::span_menu;
 
 #[derive(Debug)]
 pub struct StatsPage {

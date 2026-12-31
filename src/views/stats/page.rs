@@ -13,7 +13,11 @@ use nokkvi_data::{
     utils::noun::Noun,
 };
 
-use super::{StatsMessage, StatsPage, StatsViewData, sizes::StatsSizes};
+use super::{
+    StatsMessage, StatsPage, StatsViewData,
+    sizes::StatsSizes,
+    view::{hangs_from_the_name, span_menu},
+};
 use crate::{
     View,
     state::{
@@ -32,6 +36,7 @@ use crate::{
     widgets::{
         self,
         chart::{BarLabel, Bars, ChartLook, Hands, HourGrid, bars, hour_grid},
+        checkbox_dropdown::HeaderMenu,
         context_menu::{
             artist_entries, batch_entries, day_entries, library_entries_with_folder,
             song_entries_with_folder, wrap_library_row,
@@ -76,7 +81,7 @@ fn step_size(sizes: &StatsSizes) -> f32 {
 /// the same place, so that the arrows stay where they are.
 pub(crate) struct PeriodBar {
     /// The period's name, or what stands there for all of the log.
-    name: String,
+    pub name: String,
     pub name_width: f32,
     /// There is room for the recap's button beside everything else.
     pub has_your_year: bool,
@@ -111,17 +116,15 @@ impl PeriodBar {
             // ListenBrainz counts all time by years.
             (Period::AllTime, Some(first)) if state.is_listens() => {
                 let since = format!("Since {}", first.year);
-                [since.clone(), since]
+                [since.clone(), since.clone(), since]
             }
             (Period::AllTime, Some(first)) => {
-                let [_, short] = Period::Month(Month::of(first)).short_labels();
+                let [_, _, short] = Period::Month(Month::of(first)).short_labels();
                 let short = short.get(..3).unwrap_or(&short);
-                [
-                    format!("Since {}", long_date(first)),
-                    format!("Since {short} {}, {}", first.day, first.year),
-                ]
+                let short = format!("Since {short} {}, {}", first.day, first.year);
+                [format!("Since {}", long_date(first)), short.clone(), short]
             }
-            (Period::AllTime, None) => [String::new(), String::new()],
+            (Period::AllTime, None) => Default::default(),
             (period, _) => period.short_labels(),
         };
         let widest = |which: usize| {
@@ -134,7 +137,9 @@ impl PeriodBar {
                 .fold(0.0, f32::max)
                 + 8.0
         };
-        let which = usize::from(arrows + widest(0) > room);
+        let which = (0..2)
+            .find(|which| arrows + widest(*which) <= room)
+            .unwrap_or(2);
         // Even the shortest is cut before an arrow goes.
         let name_width = widest(which).min((room - arrows).max(0.0));
         Self {
@@ -256,11 +261,8 @@ impl StatsPage {
 /// click on the ring's row, is Enter too, which presses what was picked last.
 fn row_press(row: &StatsRow) -> RowPress {
     match row {
-        StatsRow::Top(_)
-        | StatsRow::ShowMore
-        | StatsRow::NewArtist(_)
-        | StatsRow::Skipped(_)
-        | StatsRow::ClearRecord => RowPress::Plays,
+        StatsRow::Top(_) | StatsRow::NewArtist(_) | StatsRow::Skipped(_) => RowPress::Plays,
+        StatsRow::ShowMore | StatsRow::ClearRecord => RowPress::Acts,
         StatsRow::Period
         | StatsRow::Tiles
         | StatsRow::Chart
@@ -318,18 +320,19 @@ impl<'a> Drawn<'a> {
                 ..container::Style::default()
             });
         // All of the log has no neighbours.
+        let on_name = picked == Some(PeriodPick::Days);
         let steps = if state.period == Period::AllTime {
-            container(slot_list_text(name, self.sizes.small, theme::fg3()))
+            let label = container(slot_list_text(name, self.sizes.small, theme::fg3()))
                 .width(Length::Fixed(widest))
-                .align_x(Alignment::End)
-                .boxed()
+                .align_x(Alignment::End);
+            self.named_days(label.boxed(), on_name)
         } else {
             let label = container(Self::bold(name, self.sizes.title, theme::fg0()))
                 .width(Length::Fixed(widest))
                 .align_x(Alignment::Center);
             Row::<Element<'a, StatsMessage>>::new()
                 .push(step(PeriodPick::Earlier, "assets/icons/chevron-left.svg"))
-                .push(label.boxed())
+                .push(self.named_days(label.boxed(), on_name))
                 .push(step(PeriodPick::Later, "assets/icons/chevron-right.svg"))
                 .align_y(Alignment::Center)
                 .boxed()
@@ -349,6 +352,51 @@ impl<'a> Drawn<'a> {
             .align_y(Alignment::Center);
         let bar = Self::ringed(line.boxed(), Some(theme::bg0()), ctx);
         self.over_note(StatsRow::Period, bar)
+    }
+
+    /// The period's name, under which the calendar opens where days can be
+    /// picked.
+    fn named_days(
+        &self,
+        name: Element<'a, StatsMessage>,
+        picked: bool,
+    ) -> Element<'a, StatsMessage> {
+        if self.state.is_listens() {
+            return name;
+        }
+        let radius = theme::ui_radius_sm();
+        let line = if picked {
+            theme::accent_bright()
+        } else {
+            Color::TRANSPARENT
+        };
+        let name = container(name)
+            .padding([3.0, 0.0])
+            .style(move |_theme| container::Style {
+                border: Border {
+                    color: line,
+                    width: 1.0,
+                    radius,
+                },
+                ..container::Style::default()
+            });
+        let mut menu = HeaderMenu::days(
+            "",
+            "",
+            View::Stats,
+            self.menus.open.filter(|menu| hangs_from_the_name(menu)),
+            // The press below opens it.
+            || span_menu((Day::today(), Day::today()), None),
+            StatsMessage::SetOpenMenu,
+            StatsMessage::DayPicker,
+        );
+        menu.on_open_change = Box::new(|opens| {
+            opens.map_or(StatsMessage::SetOpenMenu(None), |_| {
+                StatsMessage::PressPeriod(PeriodPick::Days)
+            })
+        });
+        menu.under(HoverOverlay::new(name).border_radius(radius).boxed())
+            .boxed()
     }
 
     /// The `row` as it is drawn, over the plain words that belong to it.
@@ -664,7 +712,8 @@ impl<'a> Drawn<'a> {
         };
         let picked = self.state.hour_picked().filter(|_| ctx.is_center);
         let pointed = self.state.hour_pointed;
-        let says = match (pointed.or(picked), self.state.most_hour()) {
+        let named = self.state.hour_named(ctx.is_center);
+        let says = match (named, self.state.most_hour()) {
             (Some(hour), _) => {
                 let plays = self.state.plays_at(hour) as usize;
                 let plays = widgets::count_with_commas(plays, Noun::PLAY);
@@ -823,7 +872,7 @@ impl<'a> Drawn<'a> {
         let title = (stats.bars.first()).map_or("Plays", |bar| BarSpan::of(bar).title());
         let picked = self.state.bar_picked().filter(|_| ctx.is_center);
         let pointed = self.state.pointed;
-        let value = (pointed.or(picked)).and_then(|bar| stats.bars.get(bar));
+        let value = (self.state.bar_named(ctx.is_center)).and_then(|bar| stats.bars.get(bar));
         let value = value.map(|bar| {
             let plays = widgets::count_with_commas(bar.plays as usize, Noun::PLAY);
             format!("{}: {plays}", bar_name(bar, period))
@@ -973,7 +1022,8 @@ impl<'a> Drawn<'a> {
     ) -> Element<'a, StatsMessage> {
         let entries = match row {
             StatsRow::MostPlayed | StatsRow::NewArtists | StatsRow::MostSkipped
-                if !self.state.entries_under(row).is_empty() =>
+                if (self.state.entries_under(row).iter())
+                    .any(|entry| entry.ranked.id.is_some()) =>
             {
                 day_entries()
             }

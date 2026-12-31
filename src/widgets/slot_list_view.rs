@@ -57,6 +57,8 @@ impl HoveredSlot {
 pub struct ListSource {
     /// The rows' revision and the open parent's rows' (`ListTarget::revision`).
     pub revision: (u64, u64),
+    /// `ListTarget::look`.
+    pub look: u64,
     /// The search that picked the rows shown.
     pub search: String,
     pub metrics: ListMetrics,
@@ -297,8 +299,8 @@ impl SlotListView {
                 // cursor that showed stays on show, as through a resize.
                 let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
                 let was_missing = list.viewport.layout().missing();
-                let reshaped =
-                    (list.source.metrics, list.source.grouped) != (source.metrics, source.grouped);
+                let shape = |of: &ListSource| (of.metrics, of.grouped, of.look);
+                let reshaped = shape(&list.source) != shape(&source);
                 if reshaped {
                     // Rows of other heights: that place is another one now.
                     list.opened = None;

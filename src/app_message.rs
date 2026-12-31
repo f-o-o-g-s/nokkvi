@@ -303,6 +303,18 @@ pub enum PlayRecordMessage {
         period: nokkvi_data::types::stats::Period,
         record: Result<std::sync::Arc<nokkvi_data::types::play_record::RecordStats>, String>,
     },
+    /// The skipped songs that the server's log doesn't know, by id, or why they
+    /// couldn't be looked up.
+    SkippedSongs {
+        asked: Vec<String>,
+        songs: Result<
+            std::collections::HashMap<
+                String,
+                std::sync::Arc<nokkvi_data::types::history::HistorySong>,
+            >,
+            String,
+        >,
+    },
     /// It was deleted, or why it couldn't be.
     Cleared(Result<(), String>),
 }

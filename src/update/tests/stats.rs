@@ -459,7 +459,7 @@ pub(super) fn page() -> Nokkvi {
 }
 
 /// More songs than a list first shows.
-fn many_songs(stats: &mut Stats) {
+pub(super) fn many_songs(stats: &mut Stats) {
     let first = stats.songs[0].clone();
     stats.songs = (0..25)
         .map(|place| Ranked {
@@ -872,8 +872,13 @@ async fn bare_ground_presses_nothing() {
     let renderer = crate::test_helpers::software_renderer().await;
     let mut app = page();
     let _ = app.update(Message::NoOp);
+    // The period bar has no words of its own: between its chips and the arrows.
+    go_to(&mut app, StatsRow::Period);
+    let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+    let view = app.stats_page.view(&data, None);
+    let sent = Hand::new(&renderer, view, (1400.0, 2000.0)).across(Some("All Time"));
+    assert!(format!("{sent:?}").contains("SetOffset"), "{sent:?}");
     for (row, says) in [
-        (StatsRow::Period, "2026"),
         (StatsRow::Chart, "Plays by Month"),
         (StatsRow::MostPlayed, "Most Played"),
         (StatsRow::Hours, "When You Listen"),
@@ -1111,6 +1116,18 @@ async fn both_arrows_stay_in_their_place() {
         PeriodBar::new(&app.stats, &sizes, None, 1400.0).name_width
     });
     assert_eq!(places[0], places[1]);
+
+    // The narrower, the shorter, and cut only after that.
+    app.stats.period = Period::holding(PeriodKind::Week, Day::new(2026, 12, 30));
+    let mut names: Vec<String> = (300..1000)
+        .rev()
+        .map(|width| PeriodBar::new(&app.stats, &sizes, None, width as f32).name)
+        .collect();
+    names.dedup();
+    assert_eq!(
+        names,
+        ["Dec 27 to Jan 2, 2027", "Dec 27 to Jan 2", "Dec 27-Jan 2"]
+    );
 }
 
 #[tokio::test]

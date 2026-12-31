@@ -18,7 +18,7 @@ use nokkvi_data::{
 use tracing::{debug, error, warn};
 
 use super::{
-    components::{ArtworkGate, song_cover_entry, song_cover_tasks},
+    components::{ArtworkGate, RowItems, song_cover_entry, song_cover_tasks},
     list_target::{ListTarget, RowKeys},
 };
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
         FoundArtist, HistoryMessage, PeriodBar, RecapMessage, RowAction, StatsAction, StatsMessage,
         StatsSizes,
         row_menu::{MenuRow, PlaysOf, SongRow, row_action},
+        span_menu,
     },
     widgets::{
         SlotListPageState,
@@ -85,11 +86,13 @@ impl ListTarget for StatsTarget {
         })
     }
 
-    /// The second number is what else the heights hang on.
     fn revision(app: &Nokkvi) -> (u64, u64) {
+        (app.stats.rows.revision(), 0)
+    }
+
+    fn look(app: &Nokkvi) -> u64 {
         let rounded = u64::from(crate::theme::is_rounded_mode());
-        let look = Self::tiles_in_a_row(app) as u64 * 2 + rounded;
-        (app.stats.rows.revision(), look)
+        Self::tiles_in_a_row(app) as u64 * 2 + rounded
     }
 
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
@@ -234,11 +237,13 @@ impl Nokkvi {
                 let on = self.stats_cursor_is_on(StatsRow::Chart)
                     && self.stats.bar_picked() == Some(bar);
                 self.stats.bar = Some(bar);
+                self.stats.keys_in = None;
                 self.put_stats_cursor(&StopKey::Chart);
                 if on { self.open_bar() } else { Task::none() }
             }
             StatsAction::PressHour(hour) => {
                 self.stats.hour = Some(hour);
+                self.stats.keys_in = None;
                 self.put_stats_cursor(&StopKey::Hours);
                 Task::none()
             }
@@ -254,11 +259,17 @@ impl Nokkvi {
                 let plays = MonthPlays::count(month, days);
                 self.handle_day_picker(DayPickerMessage::Counted(month, Some(plays)))
             }
+            // ListenBrainz counts for its own periods alone.
+            StatsAction::ShowDays(..) if self.stats.is_listens() => Task::none(),
             StatsAction::ShowDays(from, to) => {
                 self.stats.stepped = true;
-                self.stats.period_pick = Some(PeriodPick::Earlier);
+                // Picked under the name, the ring stays on it.
+                let on_name = self.stats.period_pick == Some(PeriodPick::Days);
                 self.stats.show_period(Period::Days { from, to });
-                self.turn_from_a_dead_end(PeriodPick::Earlier, Day::today());
+                if !on_name {
+                    self.stats.period_pick = Some(PeriodPick::Earlier);
+                    self.turn_from_a_dead_end(PeriodPick::Earlier, Day::today());
+                }
                 Task::none()
             }
             StatsAction::PickTab(tab) => {
@@ -370,6 +381,7 @@ impl Nokkvi {
                 let bars = self.stats.stats().map_or(0, |stats| stats.bars.len());
                 let bars: Vec<usize> = (0..bars).collect();
                 self.stats.bar = step(&bars, self.stats.bar_picked(), forward);
+                self.stats.keys_in = Some(StatsRow::Chart);
             }
             Some(StatsRow::MostPlayed) => {
                 if let Some(tab) = step(self.stats.tabs(), Some(self.stats.tab), forward) {
@@ -379,6 +391,7 @@ impl Nokkvi {
             Some(StatsRow::Hours) => {
                 let hours: Vec<usize> = (0..7 * 24).collect();
                 self.stats.hour = step(&hours, self.stats.hour_picked(), forward);
+                self.stats.keys_in = Some(StatsRow::Hours);
             }
             Some(
                 StatsRow::Top(_)
@@ -408,6 +421,9 @@ impl Nokkvi {
     /// page opens on from now on; a step back in time is not.
     pub(crate) fn press_period(&mut self, pick: PeriodPick, today: Day) -> Task<Message> {
         self.stats.period_pick = Some(pick);
+        if pick == PeriodPick::Days {
+            return self.open_days();
+        }
         let reach = self.history.log_reach();
         if let PeriodPick::Kind(kind) = pick
             && self.settings.stats_period != kind
@@ -430,6 +446,7 @@ impl Nokkvi {
             )),
             PeriodPick::Earlier => (self.stats.period).earlier(reach.map_or(today, |it| it.0)),
             PeriodPick::Later => self.stats.period.later(today),
+            PeriodPick::Days => None,
             PeriodPick::YourYear => return self.open_your_year(),
         };
         let Some(period) = period else {
@@ -451,10 +468,23 @@ impl Nokkvi {
             let other = match pick {
                 PeriodPick::Earlier => Some(PeriodPick::Later),
                 PeriodPick::Later => Some(PeriodPick::Earlier),
-                PeriodPick::Kind(_) | PeriodPick::YourYear => None,
+                PeriodPick::Kind(_) | PeriodPick::Days | PeriodPick::YourYear => None,
             };
             self.stats.period_pick = other.filter(|other| picks.contains(other));
         }
+    }
+
+    /// The calendar under the period's name, by a click on it or by Enter.
+    fn open_days(&mut self) -> Task<Message> {
+        let Some(days) = self.stats_days() else {
+            return Task::none();
+        };
+        self.handle_set_open_menu(Some(OpenMenu::Days {
+            view: View::Stats,
+            // Under its own trigger, wherever that is.
+            trigger_bounds: iced::Rectangle::default(),
+            days: Box::new(span_menu(days, self.stats_span())),
+        }))
     }
 
     fn open_your_year(&self) -> Task<Message> {
@@ -723,10 +753,18 @@ impl Nokkvi {
             (None, Some(heading)) => self.stats.entries_under(*heading),
             (None, None) => Vec::new(),
         };
-        let entities: Vec<Entity> = (entries.into_iter())
+        let entities: Vec<Entity> = (entries.iter())
             .filter_map(|entry| self.stats_entity(entry.kind, entry.ranked))
             .collect();
+        let lacked = entries.len() - entities.len();
         let Some(first) = entities.first() else {
+            // Most often a skipped song that is still being looked up.
+            let lost = match &entries[..] {
+                [] => return Task::none(),
+                [entry] => format!("Can't find \"{}\" on the server", entry.ranked.name),
+                _ => "None of these are in your library".to_owned(),
+            };
+            self.toast_warn(lost);
             return Task::none();
         };
         let there: Vec<_> = (entities.iter())
@@ -756,7 +794,18 @@ impl Nokkvi {
         if matches!(action, RowAction::ShowPlays(_)) {
             self.leave_stats_for(View::History, row);
         }
-        self.handle_row_action(action)
+        match action {
+            RowAction::AddToQueue(payload) => {
+                self.add_or_insert_to_queue_task(RowItems::batch(payload).without(lacked))
+            }
+            action => {
+                if lacked > 0 {
+                    let are = if lacked == 1 { "isn't" } else { "aren't" };
+                    self.toast_info(format!("{lacked} of these {are} in your library"));
+                }
+                self.handle_row_action(action)
+            }
+        }
     }
 
     // ── The numbers ─────────────────────────────────────────────────────────
@@ -809,8 +858,8 @@ impl Nokkvi {
         self.stats.record_asked = None;
     }
 
-    /// Read the play record for the period on show, and again as another play
-    /// begins; what came in goes on the page.
+    /// Read the play record for the period on show, and again whenever a play or
+    /// a sitting was written to it; what came in goes on the page.
     fn settle_stats_record(&mut self, today: Day) -> Option<Task<Message>> {
         if self.stats.record_is_news() {
             self.change_stats(|_| {});
@@ -822,12 +871,14 @@ impl Nokkvi {
             log_revision: self.history.log_revision(),
             today,
         };
-        let ask = (stamp, self.scrobble.play.current());
-        if self.stats.record_asked == Some(ask) {
+        if self.stats.record_asked == Some((stamp, self.play_recorder.written())) {
             return None;
         }
-        self.stats.record_asked = Some(ask);
-        Some(self.read_play_record(stamp.period))
+        let read = self.read_play_record(stamp.period);
+        // Counted after it: the read writes down what plays now, and that is no
+        // news to it.
+        self.stats.record_asked = Some((stamp, self.play_recorder.written()));
+        Some(read)
     }
 
     /// Which year's recap the page offers, and whether its period bar has room

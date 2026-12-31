@@ -13,7 +13,7 @@ use nokkvi_data::{
 use super::{StatsMessage, StatsPage, StatsToolbarData, StatsViewData};
 use crate::{
     View,
-    app_message::Message,
+    app_message::{Message, OpenMenu},
     state::HistoryLoad,
     theme,
     views::{history::panel_text, panel_cover, song_cover_key},
@@ -54,15 +54,27 @@ fn calendar<'a>(
         "assets/icons/calendar.svg",
         "Choose Days",
         View::Stats,
-        page.open_menu,
-        move || DayMenu {
-            picker: DayPicker::for_span(first, last, span),
-            on_pick: |from, to| Message::Stats(StatsMessage::ShowDays(from, to)),
-            on_ask: |month| Message::Stats(StatsMessage::CountMonth(month)),
-        },
+        page.open_menu.filter(|menu| !hangs_from_the_name(menu)),
+        move || span_menu((first, last), span),
         StatsMessage::SetOpenMenu,
         StatsMessage::DayPicker,
     )
+}
+
+/// A calendar over `first` to `last` that shows the days picked in it, `span`
+/// marked.
+pub(crate) fn span_menu((first, last): (Day, Day), span: Option<(Day, Day)>) -> DayMenu {
+    DayMenu {
+        picker: DayPicker::for_span(first, last, span),
+        on_pick: |from, to| Message::Stats(StatsMessage::ShowDays(from, to)),
+        on_ask: |month| Message::Stats(StatsMessage::CountMonth(month)),
+    }
+}
+
+/// Which of the two calendars of the page `menu` is: the period bar's was
+/// opened without a place, as a key knows none.
+pub(super) fn hangs_from_the_name(menu: &OpenMenu) -> bool {
+    menu.hangs_from(iced::Rectangle::default())
 }
 
 impl StatsPage {

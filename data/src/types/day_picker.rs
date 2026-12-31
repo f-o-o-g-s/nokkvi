@@ -351,6 +351,10 @@ impl DayPicker {
                 self.asked = Some(month);
                 DayPickerAction::Ask(month)
             }
+            // The other end is the day the span is marked to.
+            DayPickerMessage::PickCursor if self.span_start().is_some() => {
+                self.take(self.named().clamp(self.first, self.last))
+            }
             DayPickerMessage::PickCursor => self.take(self.cursor),
             DayPickerMessage::Pick(day) => self.take(day),
             DayPickerMessage::Point(day) => {
@@ -474,6 +478,14 @@ mod tests {
         // By the keys, from the day clicked, into another month.
         let _ = picker.update(DayPickerMessage::Move(-21));
         let ends = DayPickerAction::PickedSpan(day(11, 27), day(12, 18));
+        assert_eq!(picker.update(DayPickerMessage::PickCursor), ends);
+
+        // With the pointer on a day, Enter takes what is marked.
+        let mut picker = DayPicker::for_span(first, last, None);
+        let _ = picker.update(DayPickerMessage::Pick(day(12, 4)));
+        let _ = picker.update(DayPickerMessage::Point(day(12, 10)));
+        assert_eq!(picker.span(), Some((day(12, 4), day(12, 10))));
+        let ends = DayPickerAction::PickedSpan(day(12, 4), day(12, 10));
         assert_eq!(picker.update(DayPickerMessage::PickCursor), ends);
 
         // One day twice is that day.

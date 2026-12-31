@@ -16,14 +16,21 @@ use nokkvi_data::{
     },
 };
 
-use super::stats::{at_cursor, go_to, page, press};
+use super::{
+    recap::toasts,
+    stats::{TODAY, at_cursor, go_to, page, press},
+};
 use crate::{
     Nokkvi, View,
     app_message::{ListenedAnswer, Message, OpenMenu},
     state::{HistoryLoad, PeriodPick, StatsRow, Tile, TopTab, counted_words},
+    test_helpers::Hand,
     test_session::{Session, ready},
     views::{StatsMessage, history::listens_trouble},
-    widgets::{SlotListPageMessage, month_menu::DayMenu, view_header::ToolbarRoom},
+    widgets::{
+        SlotListPageMessage, base_slot_list_layout::ArtworkBleed,
+        context_menu::LibraryContextEntry, month_menu::DayMenu, view_header::ToolbarRoom,
+    },
 };
 
 type Answer = Result<Option<Counted<ListenedNumbers>>, ListensError>;
@@ -553,4 +560,75 @@ fn the_picked_bar_outlives_a_look_at_another_view() {
     assert!(app.stats.opened, "opened once more");
     assert_eq!(app.stats.bar_picked(), Some(3));
     assert_eq!(asked(app), None, "and nothing is asked for twice");
+}
+
+/// A pick made in the calendar is one of the server's log. The source can change
+/// under it by an edit of config.toml.
+#[test]
+fn another_source_closes_the_calendar() {
+    let mut session = whole();
+    pick(
+        &mut session,
+        StatsMessage::PickSource(HistorySource::Server),
+    );
+    let app = &mut session.app;
+    press(app, StatsMessage::PressPeriod(PeriodPick::Days));
+    assert!(matches!(app.open_menu, Some(OpenMenu::Days { .. })));
+    app.settings.history_source = HistorySource::ListenBrainz;
+    app.settle_stats_source(TODAY);
+    assert!(app.stats.is_listens());
+    assert!(app.open_menu.is_none());
+
+    // One that was on its way finds nothing to pick.
+    let period = app.stats.period;
+    press(
+        app,
+        StatsMessage::ShowDays(Day::new(2026, 12, 3), Day::new(2026, 12, 9)),
+    );
+    assert_eq!(app.stats.period, period);
+}
+
+/// What a heading's menu leaves out, it says.
+#[test]
+fn a_headings_menu_says_what_the_library_lacks() {
+    use LibraryContextEntry::{AddToPlaylist, AddToQueue};
+    let mut session = whole();
+    let heading = (session.app.stats.rows.iter())
+        .position(|row| *row == StatsRow::MostPlayed)
+        .expect("the lists");
+    for (entry, says) in [
+        (AddToPlaylist, "1 of these isn't in your library"),
+        (AddToQueue, "Added 1 song to queue, 1 isn't in your library"),
+    ] {
+        session.app.toast.toasts.clear();
+        let chosen = StatsMessage::ContextMenuAction(heading, entry);
+        session.follow(Message::Stats(chosen));
+        let said = toasts(&session.app);
+        assert!(said.contains(&says), "{said:?}");
+    }
+}
+
+/// With nothing under it in the library a heading has no menu.
+#[tokio::test]
+async fn a_heading_over_nothing_to_play_has_no_menu() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page();
+    let menu = |app: &Nokkvi| {
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        let mut hand = Hand::new(&renderer, view, (1400.0, 2000.0));
+        let right = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right);
+        let at = hand.middle(Some("Most Played"));
+        let sent = hand.gesture(&[(right, at)]);
+        format!("{sent:?}").contains("SetOpenMenu(Some")
+    };
+    let _ = app.update(Message::NoOp);
+    assert!(menu(&app));
+    app.change_stats(|stats| {
+        let shown = Arc::make_mut(&mut stats.shown.as_mut().expect("numbers").1);
+        for song in &mut shown.songs {
+            song.id = None;
+        }
+    });
+    assert!(!menu(&app), "a menu that can do nothing");
 }

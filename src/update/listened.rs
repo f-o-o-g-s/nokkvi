@@ -16,8 +16,8 @@ use nokkvi_data::{
 use tracing::{debug, warn};
 
 use crate::{
-    Nokkvi,
-    app_message::{ListenedAnswer, Message},
+    Nokkvi, View,
+    app_message::{ListenedAnswer, Message, OpenMenu},
     state::{PeriodPick, StatsStamp, Tile, TopTab},
     views::history::listens_trouble,
 };
@@ -44,6 +44,19 @@ impl Nokkvi {
             return;
         }
         self.stats.source = source;
+        // An open calendar is the other source's.
+        let calendar = |menu: &OpenMenu| {
+            matches!(
+                menu,
+                OpenMenu::Days {
+                    view: View::Stats,
+                    ..
+                }
+            )
+        };
+        if self.open_menu.as_ref().is_some_and(calendar) {
+            self.open_menu = None;
+        }
         let kind = self.settings.stats_period;
         match source {
             HistorySource::ListenBrainz => {
@@ -87,7 +100,7 @@ impl Nokkvi {
             PeriodPick::Kind(kind) => Some(StatsRange::this(kind)),
             PeriodPick::Earlier => range.earlier(),
             PeriodPick::Later => range.later(),
-            PeriodPick::YourYear => None,
+            PeriodPick::Days | PeriodPick::YourYear => None,
         };
         if let Some(to) = to.filter(|to| *to != range) {
             self.show_listened(to, matches!(pick, PeriodPick::Kind(_)), today);

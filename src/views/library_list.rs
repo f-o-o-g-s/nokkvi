@@ -28,12 +28,15 @@ use crate::{
     },
 };
 
-/// What a click on a row that is the cursor's already does.
+/// What a click on a row does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowPress {
+    /// Plays or opens it, or takes the cursor there first (Stable Viewport).
     Plays,
-    /// Nothing more than any other click: the Similar tab's.
+    /// Takes the cursor there and nothing more: the Similar tab's.
     Marks,
+    /// It is a button: the first click acts, wherever the cursor is.
+    Acts,
 }
 
 /// The rows under an open one, as their columns are worked out.
@@ -216,6 +219,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
                             primary_slot_button(row, &ctx, self.stable_viewport, self.on_list)
                         }
                         RowPress::Marks => highlight_only_slot_button(row, &ctx, self.on_list),
+                        RowPress::Acts => primary_slot_button(row, &ctx, false, self.on_list),
                     };
                     let button = menu(item, button, &ctx);
                     if self.ticks.select && !ticks(item) {

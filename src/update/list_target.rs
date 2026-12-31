@@ -50,6 +50,11 @@ pub(crate) trait ListTarget {
     /// `RevisedRows::revision`).
     fn revision(app: &Nokkvi) -> (u64, u64);
 
+    /// What else the rows' heights hang on besides their metrics.
+    fn look(_app: &Nokkvi) -> u64 {
+        0
+    }
+
     /// Every row the view shows, in order: `items[i]` is the row at slot-list
     /// index `i`, an open parent's own rows included ([`tree_items`]). Asked
     /// for only when the layout is to be built again.
@@ -222,6 +227,7 @@ impl Nokkvi {
         let layout = shape_of::<T>(self).map(|ListShape { metrics, albums }| {
             let source = ListSource {
                 revision: T::revision(self),
+                look: T::look(self),
                 search: if T::SEARCHES_HERE {
                     common.search_query.clone()
                 } else {

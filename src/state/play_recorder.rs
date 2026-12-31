@@ -145,6 +145,8 @@ pub struct PlayRecorder {
     /// still plays: turned private, it takes those with it too.
     closed_early: Vec<i64>,
     writes: Vec<RecordWrite>,
+    /// How often writes were taken: the record on disk is another one since.
+    written: u64,
 }
 
 impl PlayRecorder {
@@ -350,7 +352,15 @@ impl PlayRecorder {
 
     /// What is to be written, in order.
     pub fn take_writes(&mut self) -> Vec<RecordWrite> {
+        if !self.writes.is_empty() {
+            self.written += 1;
+        }
         std::mem::take(&mut self.writes)
+    }
+
+    /// Goes up whenever the record changes. It is never set back.
+    pub fn written(&self) -> u64 {
+        self.written
     }
 }
 

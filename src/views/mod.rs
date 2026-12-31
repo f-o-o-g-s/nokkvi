@@ -64,7 +64,7 @@ pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
 pub(crate) use stats::top_entries;
 pub(crate) use stats::{
     FoundArtist, PeriodBar, StatsAction, StatsMessage, StatsPage, StatsSizes, StatsToolbarData,
-    StatsViewData,
+    StatsViewData, span_menu,
 };
 pub(crate) use toolbar::ToolbarData;
 

@@ -10,15 +10,18 @@ use nokkvi_data::types::{
     stats::{Period, PeriodKind, Ranked},
 };
 
-use super::stats::{TODAY, at_cursor, enter, go_to, page, page_of, press, sideways, with_log};
+use super::{
+    recap::toasts,
+    stats::{TODAY, at_cursor, enter, go_to, page, page_of, press, sideways, with_log},
+};
 use crate::{
     Nokkvi, View,
     app_message::{Message, NavigationMessage, OpenMenu, PlayRecordMessage},
-    state::{PendingExpand, PeriodPick, StatsRow, Tile},
+    state::{PendingExpand, PeriodPick, StatsRow, Step, Tile},
     test_helpers::Hand,
     test_session::Session,
     views::{RecapMessage, StatsMessage},
-    widgets::base_slot_list_layout::ArtworkBleed,
+    widgets::{base_slot_list_layout::ArtworkBleed, context_menu::LibraryContextEntry},
 };
 
 fn record() -> RecordStats {
@@ -94,8 +97,24 @@ fn hours_and_new_artists_are_there_where_there_are_any() {
     assert_eq!(shown.count(), 5);
 }
 
-/// The record is read for the period on show once, and again as another play
-/// begins: the one before has ended then.
+/// Three seconds of a song, then a pause, or the end of the session's plays.
+fn hear_a_song(app: &mut Nokkvi, closes: bool) {
+    let step = Step {
+        seconds: 3.0,
+        position: 3,
+        length: 200,
+    };
+    app.record_song_step("s1", step);
+    if closes {
+        app.end_recorded_plays();
+    } else {
+        app.play_recorder.song_rests();
+        app.write_play_record();
+    }
+}
+
+/// The record is read for the period on show once, and again whenever it was
+/// written to: a pause, a stop, the end of a station.
 #[test]
 fn the_record_is_read_for_the_period_and_with_every_play() {
     let mut session = with_log();
@@ -123,8 +142,21 @@ fn the_record_is_read_for_the_period_and_with_every_play() {
     first.extend(asked(&mut session));
     assert_eq!(first, [Period::Year(2025)]);
     assert!(asked(&mut session).is_empty());
+    // Another play alone is no news, a row written or closed is.
     let _ = session.app.scrobble.play.bump();
-    assert_eq!(asked(&mut session), [Period::Year(2025)]);
+    assert!(asked(&mut session).is_empty());
+    for closes in [false, true] {
+        session.run(|app| {
+            hear_a_song(app, closes);
+            iced::Task::none()
+        });
+        assert_eq!(
+            asked(&mut session),
+            [Period::Year(2025)],
+            "closed: {closes}"
+        );
+        assert!(asked(&mut session).is_empty(), "once");
+    }
 
     let november = Period::Month(Month::new(2025, 11));
     session.app.stats.show_period(november);
@@ -193,7 +225,7 @@ fn a_skipped_song_opens_its_plays_and_escape_comes_back() {
     let mut app = page_with(record());
     go_to(&mut app, StatsRow::Skipped(1));
     let words = app.stats.panel().expect("words").words.clone();
-    assert_eq!(words.facts, ["2 skips in 3 plays", "Heard for 1 min"]);
+    assert_eq!(words.facts, ["2 skips in 3 plays", "Heard for 1.2 min"]);
     enter(&mut app);
     assert_eq!(app.current_view, View::History);
     assert_eq!(
@@ -322,4 +354,238 @@ async fn the_lower_rows_send_what_they_say() {
         let sent = Hand::new(&renderer, view, (1400.0, 2500.0)).click_on(says);
         assert!(format!("{sent:?}").contains(sends), "{says}: {sent:?}");
     }
+}
+
+/// The row of the button is gone for a moment then, and the part of the page it
+/// is in must not go with it.
+#[test]
+fn clearing_the_record_leaves_the_ring_in_its_part_of_the_page() {
+    let mut app = page_with(record());
+    go_to(&mut app, StatsRow::ClearRecord);
+    let done = Message::PlayRecord(PlayRecordMessage::Cleared(Ok(())));
+    let _ = app.update(done);
+    let _ = app.settle_stats(TODAY);
+    assert_eq!(lower(&app), [StatsRow::Record]);
+    assert_eq!(at_cursor(&app), Some(StatsRow::Record));
+    hear(&mut app, RecordStats::default());
+    assert_eq!(at_cursor(&app), Some(StatsRow::Record));
+}
+
+/// A song that was always skipped is in no log: its cover comes by its id.
+#[test]
+fn a_skipped_song_the_log_lacks_is_looked_up_once() {
+    let mut session = with_log();
+    session.app.current_view = View::Stats;
+    session.app.stats.shown = page().stats.shown.take();
+    let mut heard = record();
+    heard.most_skipped[0].0.id = Some("s0".to_owned());
+    heard.most_skipped[1].0.id = Some("never logged".to_owned());
+    heard.most_skipped[1].0.cover_song = Some("never logged".to_owned());
+    let period = session.app.stats.period;
+    let landed = || {
+        Message::PlayRecord(PlayRecordMessage::AddedUp {
+            period,
+            record: Ok(Arc::new(heard.clone())),
+        })
+    };
+    let looked_up = |sent: &[Message]| -> Vec<Vec<String>> {
+        let found = sent.iter().filter_map(|it| match it {
+            Message::PlayRecord(PlayRecordMessage::SkippedSongs { asked, .. }) => {
+                Some(asked.clone())
+            }
+            _ => None,
+        });
+        found.collect()
+    };
+    let sent = session.send(landed());
+    assert_eq!(looked_up(&sent), [["never logged"]], "{sent:?}");
+    assert!(looked_up(&session.send(landed())).is_empty(), "asked twice");
+
+    let song = nokkvi_data::types::stats::sample::input().songs;
+    let song = song.into_values().next().expect("a song");
+    let found = PlayRecordMessage::SkippedSongs {
+        asked: vec!["never logged".to_owned()],
+        songs: Ok([("never logged".to_owned(), song)].into()),
+    };
+    let before = session.app.stats.rows.revision();
+    session.send(Message::PlayRecord(found));
+    let (stats, history) = (&session.app.stats, &session.app.history);
+    assert!(stats.song(history, "never logged").is_some());
+    assert_ne!(stats.rows.revision(), before, "the rows ask for its cover");
+}
+
+/// The menu of a song that no log names works once the song is there, and until
+/// then it says what is wrong.
+#[test]
+fn a_skipped_songs_menu_plays_it_or_says_why_not() {
+    let mut session = Session::start();
+    session.app.history = page().history;
+    session.app.stats = page().stats;
+    session.app.current_view = View::Stats;
+    let mut heard = record();
+    heard.most_skipped[0].0.id = Some("s9".to_owned());
+    heard.most_skipped[0].0.name = "Never Logged".to_owned();
+    hear(&mut session.app, heard);
+    let row = (session.app.stats.rows.iter())
+        .position(|row| *row == StatsRow::Skipped(0))
+        .expect("a skipped song");
+    let add = || StatsMessage::ContextMenuAction(row, LibraryContextEntry::AddToQueue);
+    session.send(Message::Stats(add()));
+    assert_eq!(
+        toasts(&session.app),
+        ["Can't find \"Never Logged\" on the server"]
+    );
+
+    let mut song = nokkvi_data::types::stats::sample::input().songs;
+    let song = song.drain().next().expect("a song").1;
+    let found = PlayRecordMessage::SkippedSongs {
+        asked: vec!["s9".to_owned()],
+        songs: Ok([("s9".to_owned(), song)].into()),
+    };
+    session.send(Message::PlayRecord(found));
+    session.follow(Message::Stats(add()));
+    let said = toasts(&session.app);
+    assert!(said.iter().any(|it| it.contains("queue")), "{said:?}");
+}
+
+/// They are buttons: the first click acts, wherever the ring is and whatever
+/// Stable Viewport says of rows.
+#[tokio::test]
+async fn show_all_and_clear_act_on_the_first_click() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page_of(super::stats::many_songs);
+    hear(&mut app, record());
+    app.window.height = 3000.0;
+    let _ = app.update(Message::NoOp);
+    for (says, sends) in [
+        ("Show 25", "ClickPlay"),
+        ("Clear This Record...", "ClickPlay"),
+        ("Title s2", "SetOffset"),
+    ] {
+        let data = app.build_stats_view_data(true, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        let sent = Hand::new(&renderer, view, (1400.0, 2900.0)).click_on(says);
+        assert!(format!("{sent:?}").contains(sends), "{says}: {sent:?}");
+    }
+}
+
+#[test]
+fn a_time_heard_grows_from_the_first_seconds_on() {
+    use crate::state::time_heard;
+    for (seconds, says) in [
+        (0, "0 s"),
+        (59, "59 s"),
+        (60, "1 min"),
+        (100, "1.6 min"),
+        (599, "9.9 min"),
+        (605, "10 min"),
+        (3 * 3600 + 65, "3 h 01 min"),
+    ] {
+        assert_eq!(time_heard(seconds), says);
+    }
+}
+
+/// The pointer stays where it clicked. Going on by keys, the heading is about
+/// the ring, until the pointer moves to another mark.
+#[test]
+fn the_headings_follow_whichever_moved_last() {
+    let mut app = page_of(|stats| stats.hours = Some([[1; 24]; 7]));
+    go_to(&mut app, StatsRow::Chart);
+    let _ = press(&mut app, StatsMessage::PointBar(Some(6)));
+    let _ = press(&mut app, StatsMessage::PressBar(6));
+    assert_eq!(app.stats.bar_named(true), Some(6));
+    sideways(&mut app, true);
+    assert_eq!(app.stats.bar_named(true), Some(7));
+    assert_eq!(
+        app.stats.pointed,
+        Some(6),
+        "or it would be told every frame"
+    );
+    let _ = press(&mut app, StatsMessage::PointBar(Some(5)));
+    assert_eq!(app.stats.bar_named(true), Some(5));
+    assert_eq!(app.stats.bar_named(false), Some(5));
+
+    go_to(&mut app, StatsRow::Hours);
+    let _ = press(&mut app, StatsMessage::PointHour(Some(166)));
+    let _ = press(&mut app, StatsMessage::PressHour(166));
+    sideways(&mut app, true);
+    assert_eq!(app.stats.hour_named(true), Some(167));
+    // The bars' pointer has its own say.
+    assert_eq!(app.stats.bar_named(false), Some(5));
+    let _ = press(&mut app, StatsMessage::PointHour(None));
+    assert_eq!(app.stats.hour_named(true), Some(167));
+    assert_eq!(app.stats.hour_named(false), None);
+}
+
+/// Another width stacks the tiles two by two: every row under them moves.
+#[test]
+fn the_ring_stays_in_sight_when_the_page_gets_narrow() {
+    let mut app = page_of(super::stats::many_songs);
+    app.window.width = 1588.0;
+    let _ = app.update(Message::NoOp);
+    let last_in_sight = |app: &Nokkvi| {
+        let list = app.stats_page.common.slot_list.list().expect("a list");
+        (0..app.stats.rows.len())
+            .rfind(|row| list.viewport().shown_at(*row).is_some())
+            .expect("a row")
+    };
+    let row = last_in_sight(&app);
+    let there = crate::widgets::SlotListPageMessage::SetOffset(row, Default::default());
+    let _ = press(&mut app, StatsMessage::SlotList(there));
+    let on_show = |app: &Nokkvi| app.stats_page.common.slot_list.cursor_on_show();
+    assert_eq!(on_show(&app), Some(row));
+    app.window.width = 500.0;
+    let _ = app.update(Message::NoOp);
+    assert_eq!(on_show(&app), Some(row));
+}
+
+/// The calendar by keys: the period's name is a stop between the arrows.
+#[test]
+fn enter_on_the_periods_name_opens_the_calendar() {
+    let mut app = page();
+    app.current_view = View::Stats;
+    app.stats.period_pick = Some(PeriodPick::Earlier);
+    go_to(&mut app, StatsRow::Period);
+    sideways(&mut app, true);
+    assert_eq!(app.stats.period_picked(), Some(PeriodPick::Days));
+    enter(&mut app);
+    let Some(menu @ OpenMenu::Days { view, days, .. }) = &app.open_menu else {
+        panic!("no calendar");
+    };
+    assert_eq!(*view, View::Stats);
+    assert!(menu.hangs_from(iced::Rectangle::default()));
+    assert!(days.picker.takes_span());
+
+    let _ = press(
+        &mut app,
+        StatsMessage::ShowDays(Day::new(2026, 12, 3), Day::new(2026, 12, 9)),
+    );
+    assert_eq!(app.stats.period_picked(), Some(PeriodPick::Days));
+}
+
+/// One calendar shows, under the button that opened it.
+#[tokio::test]
+async fn a_click_on_the_periods_name_opens_the_calendar_there() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page();
+    app.current_view = View::Stats;
+    let _ = app.update(Message::NoOp);
+    let sent = {
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        Hand::new(&renderer, view, (1400.0, 900.0)).click_on("2026")
+    };
+    assert!(
+        format!("{sent:?}").contains("PressPeriod(Days)"),
+        "{sent:?}"
+    );
+    for message in sent {
+        let _ = press(&mut app, message);
+    }
+    assert!(app.open_menu.is_some());
+    // The open one takes the press: "First or last day" is its foot line.
+    let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+    let view = app.stats_page.view(&data, None);
+    let sent = Hand::new(&renderer, view, (1400.0, 900.0)).down(Some("2026"));
+    assert!(format!("{sent:?}").contains("DayPicker"), "{sent:?}");
 }
