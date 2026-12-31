@@ -97,6 +97,7 @@ mod private_mode;
 mod queue;
 mod queue_columns;
 mod queue_list;
+mod queued_marks;
 mod radio_artwork;
 mod radios_list;
 mod recap;

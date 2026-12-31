@@ -327,7 +327,11 @@ impl Nokkvi {
         );
         debug!(" Instant Mix like {} lands: {landing:?}", ticket.like);
         let landed = ticket.landed_message(self.current_view, self.theater.active);
-        self.queue_play_task_settled(
+        // Asked for from the play log, the song that leads is its old copy.
+        let old = (lead.as_ref())
+            .filter(|_| matches!(ticket.asked_from, View::History | View::Stats))
+            .map(|song| song.id.clone());
+        let play = self.queue_play_task_settled(
             move |shell| async move {
                 match landing {
                     // The lead, if any, is the row that stays.
@@ -347,7 +351,8 @@ impl Nokkvi {
             move || landed,
             "Failed to play Instant Mix".into(),
             instant_mix_settled,
-        )
+        );
+        self.reading_marks(old.into_iter().collect(), play)
     }
 
     /// Instant Mix from the song playing now (the now-playing strip's entry,

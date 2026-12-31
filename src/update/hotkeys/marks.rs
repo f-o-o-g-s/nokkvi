@@ -1,8 +1,20 @@
 //! The love and rating keys on what is only a copy here (Stats, the History):
-//! the server is asked how it is marked, then told the change.
+//! the server is asked how it is marked, then told the change. Songs queued
+//! from there play at once, and the queue's copies are put right after it.
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use iced::Task;
-use nokkvi_data::{backend::app_service::AppService, types::ItemKind};
+use nokkvi_data::{
+    backend::app_service::AppService,
+    types::{
+        ItemKind,
+        batch::{BatchItem, BatchPayload},
+    },
+};
 use tracing::warn;
 
 use super::CenterItemInfo;
@@ -11,7 +23,42 @@ use crate::{
     app_message::{HotkeyMessage, Message},
     state::{Mark, MarkPress, UnreadItem},
     update::components::session_expired_message,
+    views::RowAction,
 };
+
+/// The songs among `payload`'s rows. An album, an artist or a genre is read
+/// from the server when it is queued.
+pub(in crate::update) fn songs_in(payload: &BatchPayload) -> Vec<String> {
+    (payload.items.iter())
+        .filter_map(|item| match item {
+            BatchItem::Song(song) => Some(song.id.clone()),
+            BatchItem::Album(_)
+            | BatchItem::Artist(_)
+            | BatchItem::Genre(_)
+            | BatchItem::Playlist(_) => None,
+        })
+        .collect()
+}
+
+/// The songs a row menu's entry puts into the queue as its row holds them.
+pub(in crate::update) fn songs_queued_by(action: &RowAction) -> Vec<String> {
+    match action {
+        RowAction::Play(payload)
+        | RowAction::ShufflePlay(payload)
+        | RowAction::AddToQueue(payload) => songs_in(payload),
+        // An Instant Mix sees to its own once it lands.
+        RowAction::InstantMix(_)
+        | RowAction::AddToDefaultPlaylist(_)
+        | RowAction::AddToPlaylist(_)
+        | RowAction::AddToMix(_)
+        | RowAction::ShowPlays(_)
+        | RowAction::ShowInfo(_)
+        | RowAction::ShowInFolder(_)
+        | RowAction::FindSimilar { .. }
+        | RowAction::TopSongs { .. }
+        | RowAction::SimilarArtists(_) => Vec::new(),
+    }
+}
 
 impl UnreadItem {
     fn with(self, mark: Mark) -> CenterItemInfo {
@@ -130,6 +177,82 @@ impl Nokkvi {
         let written = Message::Hotkey(HotkeyMessage::MarkWritten(kind, id));
         let generation = self.session_generation.current();
         write.chain(Task::done(Self::session_scoped(generation, written)))
+    }
+
+    /// `play`, which queues the songs `ids` from copies that can be old, and
+    /// after it the word to read how the server has them marked.
+    pub(in crate::update) fn reading_marks(
+        &self,
+        mut ids: Vec<String>,
+        play: Task<Message>,
+    ) -> Task<Message> {
+        let mut seen = HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()));
+        if ids.is_empty() || self.app_service.is_none() {
+            return play;
+        }
+        let read = Message::Hotkey(HotkeyMessage::ReadQueuedMarks(ids, Instant::now()));
+        let generation = self.session_generation.current();
+        play.chain(Task::done(Self::session_scoped(generation, read)))
+    }
+
+    pub(super) fn read_queued_marks(&self, ids: Vec<String>, asked: Instant) -> Task<Message> {
+        self.shell_task(
+            move |shell| async move { shell.history_songs(&ids).await },
+            move |answer| {
+                let songs = match answer {
+                    Ok(songs) => songs,
+                    Err(e) => {
+                        if let Some(expired) = session_expired_message(&e) {
+                            return expired;
+                        }
+                        // As above, the error stays out of the log.
+                        warn!(" Can't read the loves and ratings of the queued songs");
+                        return Message::NoOp;
+                    }
+                };
+                let marks = (songs.into_iter())
+                    .map(|(id, song)| {
+                        let mark = Mark {
+                            starred: song.song.starred,
+                            rating: song.song.rating.unwrap_or(0),
+                        };
+                        (id, mark)
+                    })
+                    .collect();
+                Message::Hotkey(HotkeyMessage::QueuedMarksRead(marks, asked))
+            },
+        )
+    }
+
+    /// Put the queue's copies right, all at once. The rows are read from the
+    /// queue again rather than changed here: the read after the play may still
+    /// be on its way with the old ones.
+    pub(super) fn handle_queued_marks_read(
+        &self,
+        mut marks: HashMap<String, Mark>,
+        asked: Instant,
+    ) -> Task<Message> {
+        for (id, mark) in &mut marks {
+            *mark = self.marks.own.over(id, asked, *mark);
+        }
+        self.shell_task(
+            move |shell| async move {
+                let queue = shell.queue().queue_manager();
+                let mut queue = queue.lock().await;
+                queue.update_song_marks(marks.iter().map(|(id, mark)| {
+                    let rating = (mark.rating > 0).then_some(mark.rating);
+                    (id.as_str(), mark.starred, rating)
+                }))
+            },
+            |changed| {
+                if changed {
+                    Message::LoadQueue
+                } else {
+                    Message::NoOp
+                }
+            },
+        )
     }
 
     /// A change is through: ask again for what was pressed since.

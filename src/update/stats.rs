@@ -20,7 +20,7 @@ use tracing::{debug, error, warn};
 
 use super::{
     components::{ArtworkGate, RowItems, song_cover_entry, song_cover_tasks},
-    hotkeys::CenterItem,
+    hotkeys::{CenterItem, songs_queued_by},
     list_target::{ListTarget, RowKeys},
 };
 use crate::{
@@ -840,7 +840,8 @@ impl Nokkvi {
         if matches!(action, RowAction::ShowPlays(_)) {
             self.leave_stats_for(View::History, row);
         }
-        match action {
+        let queued = songs_queued_by(&action);
+        let run = match action {
             RowAction::AddToQueue(payload) => {
                 self.add_or_insert_to_queue_task(RowItems::batch(payload).without(lacked))
             }
@@ -851,7 +852,8 @@ impl Nokkvi {
                 }
                 self.handle_row_action(action)
             }
-        }
+        };
+        self.reading_marks(queued, run)
     }
 
     // ── The numbers ─────────────────────────────────────────────────────────

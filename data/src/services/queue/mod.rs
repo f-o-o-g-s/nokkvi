@@ -1437,6 +1437,30 @@ impl QueueManager {
         }
     }
 
+    /// Set the love and the rating of many songs as one change. Returns whether
+    /// any of them was another one before; a song not in the queue has no say.
+    pub fn update_song_marks<'a>(
+        &mut self,
+        marks: impl IntoIterator<Item = (&'a str, bool, Option<u32>)>,
+    ) -> bool {
+        let mut changed = false;
+        for (song_id, starred, rating) in marks {
+            let Some(song) = self.pool.get_mut(song_id) else {
+                continue;
+            };
+            // No stars are told as none or as 0.
+            if song.starred != starred || song.rating.unwrap_or(0) != rating.unwrap_or(0) {
+                song.starred = starred;
+                song.rating = rating;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_unsaved(Unsaved::All);
+        }
+        changed
+    }
+
     /// Bump the play count for a song in the persisted queue by 1 (O(1)).
     /// `None` becomes `Some(1)`.
     pub fn increment_song_play_count(&mut self, song_id: &str) {
@@ -1455,6 +1479,25 @@ pub(crate) mod tests {
 
     pub(crate) fn make_test_song(id: &str) -> Song {
         Song::test_default(id, &format!("Song {id}"))
+    }
+
+    #[test]
+    fn marks_of_many_songs_are_one_change() {
+        let songs = ["a", "b"].map(make_test_song).to_vec();
+        let (mut qm, _temp) = make_test_manager(songs, Some(0));
+        let marks = [
+            ("a", true, None),
+            ("b", false, Some(4)),
+            ("gone", true, None),
+        ];
+        assert!(qm.update_song_marks(marks));
+        let marked = |id: &str| (qm.pool.get(id)).map(|song| (song.starred, song.rating));
+        assert_eq!(marked("a"), Some((true, None)));
+        assert_eq!(marked("b"), Some((false, Some(4))));
+        assert_eq!(marked("gone"), None);
+        assert!(!qm.update_song_marks(marks), "the same again");
+        assert!(!qm.update_song_marks([("a", true, Some(0))]), "no stars");
+        assert!(qm.update_song_marks([("a", true, Some(1))]));
     }
 
     fn below_the_last(qm: &QueueManager) -> MoveBatchTarget {

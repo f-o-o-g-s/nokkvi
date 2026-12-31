@@ -2,6 +2,9 @@
 //! the play log's songs come off the disk, and it knows an artist and an album
 //! by id alone. The server is asked for the love and the rating first, then
 //! told the new one, and what is pressed meanwhile waits its turn.
+//!
+//! Songs queued from such a copy have theirs read once they are in the queue
+//! ([`OwnMarks`]).
 
 use std::{
     collections::HashMap,
@@ -77,6 +80,40 @@ impl UnreadItem {
 /// change: the API client itself waits for ever.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// The loves and ratings of songs changed in nokkvi itself, and when: an answer
+/// asked for before one, or right after it, can be older than it.
+#[derive(Debug, Default)]
+pub struct OwnMarks {
+    loves: HashMap<String, (Instant, bool)>,
+    ratings: HashMap<String, (Instant, u32)>,
+}
+
+impl OwnMarks {
+    pub fn loved(&mut self, song_id: &str, starred: bool) {
+        self.loves
+            .insert(song_id.to_owned(), (Instant::now(), starred));
+    }
+
+    pub fn rated(&mut self, song_id: &str, rating: u32) {
+        self.ratings
+            .insert(song_id.to_owned(), (Instant::now(), rating));
+    }
+
+    /// What `song_id` is marked by now, where the server, asked at `asked`,
+    /// says `answer`.
+    #[must_use]
+    pub fn over(&self, song_id: &str, asked: Instant, answer: Mark) -> Mark {
+        // A change can take the server as long as an answer.
+        let is_newer = |at: Instant| asked.saturating_duration_since(at) < PATIENCE;
+        let love = self.loves.get(song_id).filter(|(at, _)| is_newer(*at));
+        let stars = self.ratings.get(song_id).filter(|(at, _)| is_newer(*at));
+        Mark {
+            starred: love.map_or(answer.starred, |(_, starred)| *starred),
+            rating: stars.map_or(answer.rating, |(_, rating)| *rating),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Turn {
     item: UnreadItem,
@@ -92,6 +129,7 @@ struct Turn {
 pub struct Marks {
     turns: HashMap<(ItemKind, String), Turn>,
     pub patience: Duration,
+    pub own: OwnMarks,
 }
 
 impl Default for Marks {
@@ -99,6 +137,7 @@ impl Default for Marks {
         Self {
             turns: HashMap::new(),
             patience: PATIENCE,
+            own: OwnMarks::default(),
         }
     }
 }
@@ -214,6 +253,28 @@ mod tests {
         assert!(marks.written(SONG, "s1").is_none());
         assert!(!marks.writes_more(SONG, "s1"), "a love from elsewhere");
         assert!(marks.press(song(), UP), "all done: asked anew");
+    }
+
+    /// nokkvi's own change counts over an answer asked for before it or right
+    /// after it, each of the two by itself; a later answer knows of it.
+    #[test]
+    fn a_change_of_ones_own_is_newer_than_an_answer() {
+        let mut own = OwnMarks::default();
+        let answer = Mark {
+            starred: false,
+            rating: 2,
+        };
+        let before = Instant::now();
+        own.loved("s1", true);
+        let is = |own: &OwnMarks, asked| {
+            let mark = own.over("s1", asked, answer);
+            (mark.starred, mark.rating)
+        };
+        assert_eq!(is(&own, before), (true, 2));
+        own.rated("s1", 5);
+        assert_eq!(is(&own, Instant::now()), (true, 5));
+        assert_eq!(is(&own, Instant::now() + PATIENCE * 2), (false, 2));
+        assert_eq!(own.over("s2", before, answer), answer);
     }
 
     /// A change that never gets an answer doesn't keep the keys for good, and

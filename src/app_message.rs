@@ -612,6 +612,14 @@ pub enum HotkeyMessage {
     ),
     /// The change a key made is through, taken or refused.
     MarkWritten(nokkvi_data::types::ItemKind, String),
+    /// Songs were queued from copies that can be old, at that time: read how
+    /// the server has them marked.
+    ReadQueuedMarks(Vec<String>, std::time::Instant),
+    /// How the server has them marked, by song id.
+    QueuedMarksRead(
+        std::collections::HashMap<String, crate::state::Mark>,
+        std::time::Instant,
+    ),
     /// Update starred status locally (album_id, new_starred_status)
     AlbumStarredStatusUpdated(String, bool),
     /// Update starred status locally for artist (artist_id, new_starred_status)

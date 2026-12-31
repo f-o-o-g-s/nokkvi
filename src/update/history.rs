@@ -36,6 +36,7 @@ use crate::{
     state::{DragSource, HistoryLoad, Place, RowId},
     update::{
         components::{ArtworkGate, ReplaceWith, RowItems, song_cover_entry, song_cover_tasks},
+        hotkeys::{songs_in, songs_queued_by},
         list_target::{ListTarget, RowKeys},
     },
     views::{
@@ -1052,7 +1053,9 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                self.play_selection_task(View::History, payload, force)
+                let queued = songs_in(&payload);
+                let play = self.play_selection_task(View::History, payload, force);
+                self.reading_marks(queued, play)
             }
             HistoryAction::PlayRun(row, force) => self.play_history_run(row, force),
             HistoryAction::ToggleRun(row) => self.toggle_history_run(row),
@@ -1065,9 +1068,16 @@ impl Nokkvi {
                 self.toast_info("Copied to clipboard");
                 iced::clipboard::write(text).map(|_| Message::NoOp)
             }
-            HistoryAction::Row(action) => self.handle_row_action(action),
+            HistoryAction::Row(action) => {
+                let queued = songs_queued_by(&action);
+                let run = self.handle_row_action(action);
+                self.reading_marks(queued, run)
+            }
             HistoryAction::AddWithout(payload, lacked) => {
-                self.add_or_insert_to_queue_task(RowItems::batch(payload).without(lacked))
+                let queued = songs_in(&payload);
+                let items = RowItems::batch(payload).without(lacked);
+                let add = self.add_or_insert_to_queue_task(items);
+                self.reading_marks(queued, add)
             }
             HistoryAction::ToggleStar(id, star) => {
                 self.toggle_star_with_revert_task(id, ItemKind::Song, star)
@@ -1111,12 +1121,14 @@ impl Nokkvi {
             return Task::none();
         }
         let items = RowItems::row(batch_item(&song.song), song.song.title.clone());
-        self.activate_row_task(View::History, items, force, move |app, with| {
+        let mut queued = vec![song.song.id.clone()];
+        let play = self.activate_row_task(View::History, items, force, |app, with| {
             let most = match with {
                 ReplaceWith::Single => 1,
                 ReplaceWith::All => HISTORY_PLAY_CAP,
             };
             let songs = app.history.plays_from(row, most);
+            queued = songs.iter().map(|song| song.id.clone()).collect();
             let shuffle = match with {
                 ReplaceWith::Single => OneShotShuffle::None,
                 ReplaceWith::All => app.activate_shuffle_directive(force, false),
@@ -1126,7 +1138,8 @@ impl Nokkvi {
                 || Message::Navigation(NavigationMessage::QueueAfterPlay),
                 "Failed to play from the history".into(),
             )
-        })
+        });
+        self.reading_marks(queued, play)
     }
 
     /// Enter on the run at `row`: its plays from the first one on, a song as
@@ -1139,14 +1152,16 @@ impl Nokkvi {
             }
             return Task::none();
         }
+        let queued = songs.iter().map(|song| song.id.clone()).collect();
         let items = RowItems::songs(songs.clone());
-        self.activate_row_task(View::History, items, force, move |app, _| {
+        let play = self.activate_row_task(View::History, items, force, move |app, _| {
             let shuffle = app.activate_shuffle_directive(force, false);
             app.queue_play_task(
                 move |shell| async move { shell.play_songs(songs, 0, shuffle).await },
                 || Message::Navigation(NavigationMessage::QueueAfterPlay),
                 "Failed to play from the history".into(),
             )
-        })
+        });
+        self.reading_marks(queued, play)
     }
 }

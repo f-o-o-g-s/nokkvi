@@ -460,6 +460,7 @@ impl Nokkvi {
             "🔄 Updating starred status for song {} to {}",
             song_id, starred
         );
+        self.marks.own.loved(&song_id, starred);
         for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::update_starred_in_list(items, &song_id, starred, label);
         });
@@ -675,6 +676,7 @@ impl Nokkvi {
         new_rating: u32,
     ) -> Task<Message> {
         debug!("🔄 Updating rating for song {} to {}", song_id, new_rating);
+        self.marks.own.rated(&song_id, new_rating);
         let rating_opt = if new_rating == 0 {
             None
         } else {

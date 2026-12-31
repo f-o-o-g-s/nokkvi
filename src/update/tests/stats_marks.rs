@@ -33,10 +33,10 @@ use crate::{
 /// What the server has of a love and a rating, whatever nokkvi holds: here
 /// everything is loved and has two stars until it is told otherwise.
 #[derive(Default)]
-struct OnServer {
-    marks: HashMap<String, (bool, u32)>,
+pub(super) struct OnServer {
+    pub(super) marks: HashMap<String, (bool, u32)>,
     /// Reads fail.
-    is_down: bool,
+    pub(super) is_down: bool,
     /// Reads get no answer at all.
     is_silent: bool,
     /// Loves and ratings are refused.
@@ -103,10 +103,10 @@ impl OnServer {
     }
 }
 
-type Server = Arc<Mutex<OnServer>>;
+pub(super) type Server = Arc<Mutex<OnServer>>;
 
 /// The made-up 2026 with that server behind it.
-fn session() -> (Session, Server) {
+pub(super) fn session() -> (Session, Server) {
     let (mut session, server) = marking();
     let shell = session.app.app_service.take();
     session.app = page();
@@ -114,7 +114,7 @@ fn session() -> (Session, Server) {
     (session, server)
 }
 
-fn marking() -> (Session, Server) {
+pub(super) fn marking() -> (Session, Server) {
     let server = Server::default();
     let here = Arc::clone(&server);
     let session = Session::serving(move |request| here.lock().answer(request));
@@ -122,7 +122,7 @@ fn marking() -> (Session, Server) {
 }
 
 /// Hand every answer on, and theirs, until nothing more comes.
-fn hand_on(session: &mut Session, first: impl IntoIterator<Item = Message>) {
+pub(super) fn hand_on(session: &mut Session, first: impl IntoIterator<Item = Message>) {
     let mut next: VecDeque<Message> = first.into_iter().collect();
     for _ in 0..300 {
         let Some(message) = next.pop_front() else {
@@ -134,7 +134,7 @@ fn hand_on(session: &mut Session, first: impl IntoIterator<Item = Message>) {
 }
 
 /// Press a key and see it through.
-fn all(session: &mut Session, message: Message) {
+pub(super) fn all(session: &mut Session, message: Message) {
     hand_on(session, [message]);
 }
 
@@ -511,7 +511,7 @@ fn an_artists_menu_shows_their_plays_and_escape_comes_back() {
 
 /// The History as it was kept, the cursor on its first play, before or after
 /// its songs were read again; `false`: the read failed.
-fn history(is_checked: Option<bool>) -> (Session, Server) {
+pub(super) fn history(is_checked: Option<bool>) -> (Session, Server) {
     let (mut session, server) = marking();
     session.app.current_view = View::History;
     session.app.window.width = 1000.0;
