@@ -11,7 +11,8 @@ use tracing::{debug, error};
 use crate::{
     Nokkvi, View,
     app_message::Message,
-    views::{DiscographyRow, expansion::SlotListEntry},
+    state::{Mark, MarkPress},
+    views::{DiscographyRow, UnreadItem, expansion::SlotListEntry},
 };
 
 /// Run `$body` once against every in-memory collection that holds the song
@@ -80,6 +81,9 @@ pub(in crate::update) enum CenterItem {
     /// A song, album, artist or (Navidrome 0.64+) playlist: the star and
     /// rating keys act on it.
     Rateable(CenterItemInfo),
+    /// The same, but whether it is loved and how it is rated only the server
+    /// knows: the keys ask it first (Stats' artists and albums).
+    Unread(UnreadItem),
     /// A row Shift+A enqueues that nothing stars or rates: a genre parent,
     /// a playlist on a server that doesn't star them, a Harbour item or
     /// Random row.
@@ -90,19 +94,19 @@ impl CenterItem {
     pub(in crate::update) fn into_name(self) -> String {
         match self {
             Self::Rateable(info) => info.name,
+            Self::Unread(item) => item.name,
             Self::Named(name) => name,
         }
     }
 }
 
 impl Nokkvi {
-    /// Extract info about the currently centered item in the slot list.
-    /// Shared by toggle_star and rating_change hotkey handlers. `None` for a
-    /// row nothing rates; [`Self::center_item`] names those too.
+    /// The centered row where its love and rating are known here.
+    #[cfg(test)]
     pub(in crate::update) fn get_center_item_info(&self) -> Option<CenterItemInfo> {
         match self.center_item()? {
             CenterItem::Rateable(info) => Some(info),
-            CenterItem::Named(_) => None,
+            CenterItem::Unread(_) | CenterItem::Named(_) => None,
         }
     }
 
@@ -292,14 +296,7 @@ impl Nokkvi {
                     }
                 }
             }
-            // A song, artist, album or genre of its lists: added from there, but
-            // not rated.
-            View::Stats => {
-                let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len())?;
-                Some(CenterItem::Named(
-                    self.stats.entry_at(row)?.ranked.name.clone(),
-                ))
-            }
+            View::Stats => self.stats_center_item(),
             View::Harbour => self.harbour_center_name().map(CenterItem::Named),
             // Nothing centered here is starred, rated or enqueued — a new
             // view must opt in explicitly.
@@ -346,17 +343,18 @@ impl Nokkvi {
         if self.current_target_view() == Some(View::Harbour) {
             return self.harbour_center_artist();
         }
-        match self.center_item()? {
-            CenterItem::Rateable(info) => match info.kind {
-                ItemKind::Artist => Some(ArtistRef::new(info.id, info.name)),
-                ItemKind::Album | ItemKind::Song => Some(ArtistRef::new(
-                    info.artist_id.unwrap_or_default(),
-                    info.artist,
-                )),
-                // A playlist names no artist.
-                ItemKind::Playlist => None,
-            },
-            CenterItem::Named(_) => None,
+        let (kind, id, name, artist_id, artist) = match self.center_item()? {
+            CenterItem::Rateable(it) => (it.kind, it.id, it.name, it.artist_id, it.artist),
+            CenterItem::Unread(it) => (it.kind, it.id, it.name, it.artist_id, it.artist),
+            CenterItem::Named(_) => return None,
+        };
+        match kind {
+            ItemKind::Artist => Some(ArtistRef::new(id, name)),
+            ItemKind::Album | ItemKind::Song => {
+                Some(ArtistRef::new(artist_id.unwrap_or_default(), artist))
+            }
+            // A playlist names no artist.
+            ItemKind::Playlist => None,
         }
     }
 
@@ -395,11 +393,31 @@ impl Nokkvi {
     pub(crate) fn handle_toggle_star(&mut self) -> Task<Message> {
         debug!(" ToggleStar (Shift+L) hotkey pressed");
 
-        let Some(info) = self.get_center_item_info() else {
-            self.toast_warn("No item selected");
-            return Task::none();
-        };
+        match self.item_to_mark(MarkPress::Love) {
+            Ok(info) => self.toggle_star_of(info),
+            Err(task) => task,
+        }
+    }
 
+    /// What the ring is on, for a key that loves or rates it. `Err` where there
+    /// is nothing to, which is said, or where the server is asked first.
+    fn item_to_mark(&mut self, press: MarkPress) -> Result<CenterItemInfo, Task<Message>> {
+        match self.center_item() {
+            Some(CenterItem::Rateable(info)) => return Ok(info),
+            Some(CenterItem::Unread(item)) => return Err(self.ask_for_mark(item, press)),
+            Some(CenterItem::Named(_)) | None => {}
+        }
+        if self.current_target_view() == Some(View::Stats) {
+            let why = self.stats_unmarkable();
+            self.toast_info(why);
+        } else {
+            self.toast_warn("No item selected");
+        }
+        Err(Task::none())
+    }
+
+    /// Love `info`, or take the love back.
+    pub(in crate::update) fn toggle_star_of(&mut self, info: CenterItemInfo) -> Task<Message> {
         let new_starred = !info.starred;
         debug!(
             "  Toggling star for {}: {} - {} (currently: {})",
@@ -447,6 +465,8 @@ impl Nokkvi {
             nokkvi_data::backend::update_starred_in_list(items, &song_id, starred, label);
         });
         self.history
+            .update_song(&song_id, |song| song.starred = starred);
+        self.stats
             .update_song(&song_id, |song| song.starred = starred);
         self.shell_task(
             move |shell| async move {
@@ -513,6 +533,9 @@ impl Nokkvi {
             "🔄 Updating starred status for album {} to {}",
             album_id, new_starred_status
         );
+        (self.stats.marks).change(ItemKind::Album, &album_id, |mark| {
+            mark.starred = new_starred_status;
+        });
         nokkvi_data::backend::update_starred_in_list(
             &mut self.library.albums,
             &album_id,
@@ -548,6 +571,9 @@ impl Nokkvi {
             "🔄 Updating starred status for artist {} to {}",
             artist_id, new_starred_status
         );
+        (self.stats.marks).change(ItemKind::Artist, &artist_id, |mark| {
+            mark.starred = new_starred_status;
+        });
         nokkvi_data::backend::update_starred_in_list(
             &mut self.library.artists,
             &artist_id,
@@ -590,17 +616,26 @@ impl Nokkvi {
         let direction = if increase { "Increase" } else { "Decrease" };
         debug!(" {} rating hotkey pressed", direction);
 
-        let Some(info) = self.get_center_item_info() else {
-            self.toast_warn("No item selected");
-            return Task::none();
-        };
+        let press = MarkPress::Rate { up: increase };
+        match self.item_to_mark(press) {
+            Ok(info) => {
+                let mark = Mark {
+                    starred: info.starred,
+                    rating: info.rating,
+                };
+                self.rate_item(info, mark.after(press).rating)
+            }
+            Err(task) => task,
+        }
+    }
 
+    /// Give `info` `new_rating` stars.
+    pub(in crate::update) fn rate_item(
+        &mut self,
+        info: CenterItemInfo,
+        new_rating: u32,
+    ) -> Task<Message> {
         let current_rating = info.rating;
-        let new_rating = if increase {
-            (current_rating + 1).min(5)
-        } else {
-            current_rating.saturating_sub(1)
-        };
 
         // Skip if no change (already at boundary)
         let display_name = if info.artist.is_empty() {
@@ -651,6 +686,8 @@ impl Nokkvi {
         });
         self.history
             .update_song(&song_id, |song| song.rating = rating_opt);
+        self.stats
+            .update_song(&song_id, |song| song.rating = rating_opt);
         // Persist to queue storage
         self.shell_task(
             move |shell| async move {
@@ -693,6 +730,7 @@ impl Nokkvi {
             "🔄 Updating rating for album {} to {}",
             album_id, new_rating
         );
+        (self.stats.marks).change(ItemKind::Album, &album_id, |mark| mark.rating = new_rating);
         let rating_opt = if new_rating == 0 {
             None
         } else {
@@ -734,6 +772,9 @@ impl Nokkvi {
             "🔄 Updating rating for artist {} to {}",
             artist_id, new_rating
         );
+        (self.stats.marks).change(ItemKind::Artist, &artist_id, |mark| {
+            mark.rating = new_rating;
+        });
         let rating_opt = if new_rating == 0 {
             None
         } else {

@@ -50,6 +50,7 @@ use crate::{
             slot_list_star_rating, slot_list_text, slot_list_text_column_tagged,
             slot_list_view_with_scroll, wrap_with_select_column_for,
         },
+        text_measure::{TextFace, text_width},
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
 };
@@ -92,13 +93,20 @@ fn by_width<'a>(
 }
 
 /// The bar over the rows while they are one song's plays: its name on a button
-/// that shows everything again.
-pub(crate) fn plays_of_bar<'a>(title: &str) -> Element<'a, HistoryMessage> {
+/// that shows everything again. `names_log` where the user picked ListenBrainz's
+/// plays: these are the server's, and there are others of them.
+pub(crate) fn plays_of_bar<'a>(title: &str, names_log: bool) -> Element<'a, HistoryMessage> {
     use widgets::slot_list::SELECT_HEADER_HEIGHT;
     const LETTERS: f32 = 12.0;
     const ICON: f32 = 13.0;
     /// The button without its title.
     const AROUND: f32 = 140.0;
+    const LOG: &str = "from the server's log";
+    let log_width = if names_log {
+        text_width(LOG, TextFace::new(LETTERS, theme::ui_font())).ceil() + 6.0
+    } else {
+        0.0
+    };
     let title = title.to_owned();
     let bar = iced::widget::responsive(move |size| {
         let icon = |path, ink| {
@@ -114,9 +122,10 @@ pub(crate) fn plays_of_bar<'a>(title: &str) -> Element<'a, HistoryMessage> {
             .push(slot_list_text("Plays of", LETTERS, theme::fg3()).boxed())
             .push(
                 container(name)
-                    .width(Length::Shrink.max((size.width - AROUND).max(40.0)))
+                    .width(Length::Shrink.max((size.width - AROUND - log_width).max(40.0)))
                     .boxed(),
             )
+            .extend(names_log.then(|| slot_list_text(LOG, LETTERS, theme::fg3()).boxed()))
             .push(icon("assets/icons/x.svg", theme::fg3()))
             .spacing(6.0)
             .align_y(Alignment::Center)
@@ -343,7 +352,7 @@ impl HistoryPage {
             self.toolbar(&data)
         });
         let header = match data.history.one_song() {
-            Some(of) => column![header, plays_of_bar(&of.title)].boxed(),
+            Some(of) => column![header, plays_of_bar(&of.title, data.listens_picked)].boxed(),
             None => header,
         };
         let header = widgets::slot_list::compose_header_with_select(

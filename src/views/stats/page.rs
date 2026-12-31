@@ -1057,12 +1057,18 @@ impl<'a> Drawn<'a> {
 }
 
 /// The menu of an entry, as in the view of its kind. Get Info wants the whole
-/// album or artist, which the log doesn't have.
+/// album or artist, which the log doesn't have. An artist has Show Plays in its
+/// place: the row counts their plays, and Enter goes to the Artists view.
 pub(crate) fn top_entries(tab: TopTab) -> Vec<widgets::context_menu::LibraryContextEntry> {
-    use widgets::context_menu::LibraryContextEntry::{GetInfo, Separator};
+    use widgets::context_menu::LibraryContextEntry::{GetInfo, Separator, ShowPlays};
     let mut entries = match tab {
         TopTab::Songs => return song_entries_with_folder(),
-        TopTab::Artists => artist_entries(),
+        TopTab::Artists => {
+            let entries = artist_entries().into_iter();
+            return entries
+                .map(|entry| if entry == GetInfo { ShowPlays } else { entry })
+                .collect();
+        }
         TopTab::Albums => library_entries_with_folder(),
         TopTab::Genres => return batch_entries(),
     };

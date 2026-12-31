@@ -7,6 +7,7 @@ use iced::Task;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData, genres::GenreUIViewData},
     types::{
+        ItemKind,
         day_picker::{DayPickerMessage, MonthPlays},
         history::{Day, HistorySong, day_of},
         history_rows::Whose,
@@ -18,19 +19,22 @@ use nokkvi_data::{
 use tracing::{debug, error, warn};
 
 use super::{
-    components::{ArtworkGate, RowItems, song_cover_entry, song_cover_tasks},
+    components::{
+        ArtworkGate, RowItems, session_expired_message, song_cover_entry, song_cover_tasks,
+    },
+    hotkeys::{CenterItem, CenterItemInfo},
     list_target::{ListTarget, RowKeys},
 };
 use crate::{
     Nokkvi, View,
     app_message::{ContextMenuId, HotkeyMessage, Message, NavigationMessage, OpenMenu},
     state::{
-        HistoryLoad, PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow, StatsStamp,
-        StatsState, StopKey, TOP_FIRST, Tile, TopTab,
+        HistoryLoad, Mark, MarkPress, PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow,
+        StatsStamp, StatsState, StopKey, TOP_FIRST, Tile, TopTab,
     },
     views::{
         FoundArtist, HistoryMessage, PeriodBar, RecapMessage, RowAction, StatsAction, StatsMessage,
-        StatsSizes,
+        StatsSizes, UnreadItem,
         row_menu::{MenuRow, PlaysOf, SongRow, row_action},
         span_menu,
     },
@@ -185,6 +189,20 @@ impl Entity {
     }
 }
 
+impl UnreadItem {
+    fn with(self, mark: Mark) -> CenterItemInfo {
+        CenterItemInfo {
+            id: self.id,
+            name: self.name,
+            artist: self.artist,
+            artist_id: self.artist_id,
+            starred: mark.starred,
+            rating: mark.rating,
+            kind: self.kind,
+        }
+    }
+}
+
 impl Nokkvi {
     pub(crate) fn handle_stats(&mut self, msg: StatsMessage) -> Task<Message> {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Stats) {
@@ -252,6 +270,7 @@ impl Nokkvi {
                 self.open_your_year()
             }
             StatsAction::OpenArtist(artist) => self.open_artist(artist),
+            StatsAction::MarkRead(item, mark) => self.mark_read(item, mark),
             StatsAction::PickSource(source) => self.pick_history_source(source),
             StatsAction::DayPicker(message) => self.handle_day_picker(message),
             StatsAction::CountMonth(month) => {
@@ -712,6 +731,137 @@ impl Nokkvi {
         Task::batch([all, switch])
     }
 
+    // ── Loves and ratings ───────────────────────────────────────────────────
+
+    /// The entry the ring is on. The log knows an artist and an album by id
+    /// alone: whether they are loved another list may know, or the server does.
+    pub(super) fn stats_center_item(&self) -> Option<CenterItem> {
+        let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len())?;
+        let entry = self.stats.entry_at(row)?;
+        let named = || Some(CenterItem::Named(entry.ranked.name.clone()));
+        let marked = match self.stats_entity(entry.kind, entry.ranked) {
+            Some(Entity::Song(song)) => {
+                let song = &song.song;
+                return Some(CenterItem::Rateable(CenterItemInfo {
+                    id: song.id.clone(),
+                    name: song.title.clone(),
+                    artist: song.artist.clone(),
+                    artist_id: song.artist_id.clone(),
+                    starred: song.starred,
+                    rating: song.rating.unwrap_or(0),
+                    kind: ItemKind::Song,
+                }));
+            }
+            Some(Entity::Artist(artist)) => UnreadItem {
+                kind: ItemKind::Artist,
+                id: artist.id,
+                name: artist.name,
+                artist: String::new(),
+                artist_id: None,
+            },
+            Some(Entity::Album(album)) => UnreadItem {
+                kind: ItemKind::Album,
+                id: album.id,
+                name: album.name,
+                artist: album.artist,
+                artist_id: Some(album.artist_id).filter(|id| !id.is_empty()),
+            },
+            Some(Entity::Genre(_)) | None => return named(),
+        };
+        Some(match self.mark_of(&marked) {
+            Some(mark) => CenterItem::Rateable(marked.with(mark)),
+            None => CenterItem::Unread(marked),
+        })
+    }
+
+    /// Whether `item` is loved and how it is rated, as far as it is known here.
+    fn mark_of(&self, item: &UnreadItem) -> Option<Mark> {
+        let id = &item.id;
+        let loaded = match item.kind {
+            ItemKind::Artist => (self.library.artists.iter())
+                .find(|artist| artist.id == *id)
+                .map(|artist| (artist.is_starred, artist.rating)),
+            ItemKind::Album => (self.library.albums.iter())
+                .find(|album| album.id == *id)
+                .map(|album| (album.is_starred, album.rating)),
+            ItemKind::Song | ItemKind::Playlist => None,
+        };
+        let loaded = loaded.map(|(starred, rating)| Mark {
+            starred,
+            rating: rating.unwrap_or(0),
+        });
+        loaded.or_else(|| self.stats.marks.get(item.kind, id))
+    }
+
+    /// Ask the server whether `item` is loved and how it is rated, then do what
+    /// `press` says. What is pressed meanwhile waits for the same answer.
+    pub(super) fn ask_for_mark(&mut self, item: UnreadItem, press: MarkPress) -> Task<Message> {
+        if !self.stats.marks.waits(item.kind, &item.id, press) {
+            return Task::none();
+        }
+        let (kind, id) = (item.kind, item.id.clone());
+        self.shell_task(
+            move |shell| async move {
+                let (starred, rating) = if kind == ItemKind::Artist {
+                    let artist = shell.artists_api().await?.load_artist(&id).await?;
+                    (artist.is_starred(), artist.rating)
+                } else {
+                    let album = shell.albums_api().await?.load_album(&id).await?;
+                    (album.is_starred(), album.rating)
+                };
+                anyhow::Ok(Mark {
+                    starred,
+                    rating: rating.unwrap_or(0),
+                })
+            },
+            move |answer| {
+                let mark = match answer {
+                    Ok(mark) => Some(mark),
+                    Err(e) => {
+                        if let Some(expired) = session_expired_message(&e) {
+                            return expired;
+                        }
+                        warn!(" [STATS] Can't read a love and a rating: {e:#}");
+                        None
+                    }
+                };
+                Message::Stats(StatsMessage::MarkRead(item, mark))
+            },
+        )
+    }
+
+    /// The server's answer: what was pressed until now is one change.
+    fn mark_read(&mut self, item: UnreadItem, mark: Option<Mark>) -> Task<Message> {
+        let presses = (self.stats.marks).answered(item.kind, &item.id, mark);
+        let Some(was) = mark else {
+            self.toast_error(format!("Couldn't read \"{}\" from the server", item.name));
+            return Task::none();
+        };
+        let now = presses.iter().copied().fold(was, Mark::after);
+        let loved = (now.starred != was.starred).then(|| {
+            let info = item.clone().with(was);
+            self.toggle_star_of(info)
+        });
+        let rates = |press: &MarkPress| matches!(press, MarkPress::Rate { .. });
+        let rated = (presses.iter().any(rates)).then(|| self.rate_item(item.with(was), now.rating));
+        Task::batch(loved.into_iter().chain(rated))
+    }
+
+    /// Why the row at the cursor can't be loved or rated.
+    pub(super) fn stats_unmarkable(&self) -> String {
+        let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len());
+        match row.and_then(|row| self.stats.entry_at(row)) {
+            None => "Pick a song, an artist or an album first".to_owned(),
+            Some(entry) if entry.kind == TopTab::Genres => {
+                "Genres can't be loved or rated".to_owned()
+            }
+            Some(entry) if entry.ranked.id.is_none() => {
+                format!("\"{}\" isn't in your library", entry.ranked.name)
+            }
+            Some(entry) => format!("Can't find \"{}\" on the server", entry.ranked.name),
+        }
+    }
+
     // ── The menus ───────────────────────────────────────────────────────────
 
     fn stats_entity(&self, kind: TopTab, entry: &Ranked) -> Option<Entity> {
@@ -856,6 +1006,7 @@ impl Nokkvi {
         self.stats.hour_pointed = None;
         // The rest of a play heard meanwhile is in it the next time.
         self.stats.record_asked = None;
+        self.stats.marks.forget();
     }
 
     /// Read the play record for the period on show, and again whenever a play or

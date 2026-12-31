@@ -1053,6 +1053,40 @@ fn beside_listenbrainzs_plays_the_servers_log_goes_on() {
 
 // ---- What a tester found ----
 
+/// While a span runs, the one before is counted up to the same day, and the
+/// words say so, the short ones of a narrow tile too.
+#[test]
+fn a_running_span_says_what_it_is_compared_with() {
+    let totals = nokkvi_data::types::stats::Totals {
+        plays: 98,
+        before: Some(330),
+        ..Default::default()
+    };
+    let says = |period, is_running| Tile::Plays.says(&totals, period, is_running);
+    let days = Period::Days {
+        from: Day::new(2026, 3, 2),
+        to: Day::new(2026, 3, 15),
+    };
+    assert_eq!(
+        says(days, true),
+        [
+            "plays, 330 by then in the 14 days before",
+            "plays, 330 by then",
+            "plays"
+        ]
+    );
+    assert_eq!(says(days, false), ["plays, 330 before", "plays"]);
+    let week = Period::holding(PeriodKind::Week, Day::new(2026, 3, 2));
+    assert_eq!(
+        says(week, true),
+        ["plays, 330 by now last week", "plays, 330 by then", "plays"]
+    );
+    assert_eq!(
+        says(week, false),
+        ["plays, 330 the week before", "plays, 330 before", "plays"]
+    );
+}
+
 #[test]
 fn few_minutes_are_said_in_minutes() {
     let says = |seconds: u64| {

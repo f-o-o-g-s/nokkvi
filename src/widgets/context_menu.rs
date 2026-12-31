@@ -80,7 +80,7 @@ pub(crate) fn offered<T>(
 
 /// Context menu entries shared across all library views (albums, songs, artists, genres, playlists).
 /// Queue view has its own `QueueContextEntry` with queue-specific actions.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryContextEntry {
     /// Replace the queue with the rows in their order and play: a day's plays
     /// in the History view, whose Enter folds it.

@@ -13,12 +13,15 @@ use nokkvi_data::{
         history::{Day, HistorySong, HistorySource, Play, day_label, day_of},
         history_facts::date_text,
         play_record::RecordStats,
+        song::Song,
         stats::{Bar, Period, PeriodKind, Ranked, Stats, Totals},
     },
     utils::noun::Noun,
 };
 
-use super::{HistoryState, Listened, PanelText, PartState, RevisedRows, counted_words, part_of};
+use super::{
+    HistoryState, Listened, Marks, PanelText, PartState, RevisedRows, counted_words, part_of,
+};
 use crate::{
     View,
     widgets::{count_with_commas, format_count_with_commas},
@@ -100,6 +103,8 @@ pub struct StatsState {
     pub panel: Option<(PanelFor, Option<StatsPanel>)>,
     /// The view about to open from here, and the way back.
     pub leaving: Option<StatsReturn>,
+    /// Loves and ratings no other list has.
+    pub marks: Marks,
 }
 
 /// The rows' revision, the cursor's row, its pick inside it, today.
@@ -195,12 +200,23 @@ impl Tile {
                         Period::Year(_) => "year",
                         Period::AllTime | Period::Days { .. } => "",
                     };
-                    if is_running && !one.is_empty() {
-                        says.push(format!("{word}, {before} by now last {one}"));
-                    } else if !one.is_empty() {
-                        says.push(format!("{word}, {before} the {one} before"));
+                    // While it runs, the one before is counted up to the same
+                    // point: "before" alone would mean all of it.
+                    match (is_running, period.own_days()) {
+                        (true, Some(days)) => {
+                            let days = Noun::new("day", "days").count(days);
+                            says.push(format!("{word}, {before} by then in the {days} before"));
+                        }
+                        (true, None) if !one.is_empty() => {
+                            says.push(format!("{word}, {before} by now last {one}"));
+                        }
+                        (false, _) if !one.is_empty() => {
+                            says.push(format!("{word}, {before} the {one} before"));
+                        }
+                        (true | false, _) => {}
                     }
-                    says.push(format!("{word}, {before} before"));
+                    let when = if is_running { "by then" } else { "before" };
+                    says.push(format!("{word}, {before} {when}"));
                 }
                 says.push(word.to_owned());
                 says
@@ -385,6 +401,7 @@ impl Default for StatsState {
             your_year_fits: false,
             panel: None,
             leaving: None,
+            marks: Marks::default(),
         }
     }
 }
@@ -416,6 +433,14 @@ impl StatsState {
         (self.is_listens().then(|| self.listened.song(id)).flatten())
             .or_else(|| history.server_song(id))
             .or_else(|| self.skipped_songs.get(id))
+    }
+
+    /// The song `id` was loved or rated: in the songs the log lacks, too.
+    pub fn update_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        if let Some(song) = self.skipped_songs.get_mut(id) {
+            change(&mut Arc::make_mut(song).song);
+        }
+        self.listened.update_song(id, change);
     }
 
     /// The skipped songs on show that nothing on the page knows and nobody

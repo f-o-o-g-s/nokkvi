@@ -2703,7 +2703,7 @@ fn show_plays_needs_a_play_log() {
 #[tokio::test]
 async fn the_bar_names_the_song_and_takes_the_filter_off() {
     let renderer = crate::test_helpers::software_renderer().await;
-    let bar = crate::views::history::plays_of_bar("Abyss");
+    let bar = crate::views::history::plays_of_bar("Abyss", false);
     let mut hand = crate::test_helpers::Hand::new(&renderer, bar, (600.0, 24.0));
     for says in ["Plays of", "Abyss"] {
         assert_eq!(format!("{:?}", hand.click_on(says)), "[ShowAllPlays]");
@@ -2718,4 +2718,33 @@ async fn the_bar_names_the_song_and_takes_the_filter_off() {
     chrome.filter_bar = false;
     let bar = with - chrome.height();
     assert_eq!(bar, crate::widgets::slot_list::SELECT_HEADER_HEIGHT);
+}
+
+/// Show Plays is always about the server's log. Where the user picked
+/// ListenBrainz's plays, whose counts are others, the bar says so.
+#[tokio::test]
+async fn the_bar_names_the_servers_log_beside_listenbrainzs_counts() {
+    use nokkvi_data::types::history::HistorySource;
+
+    use crate::widgets::base_slot_list_layout::ArtworkBleed;
+    const LOG: &str = "from the server's log";
+    let renderer = crate::test_helpers::software_renderer().await;
+    for (token, source, says) in [
+        (Some(1), HistorySource::ListenBrainz, true),
+        (Some(1), HistorySource::Server, false),
+        (None, HistorySource::ListenBrainz, false),
+    ] {
+        let mut app = app_with(&TWO_DAYS);
+        app.history.listens_token = token;
+        app.settings.history_source = source;
+        show_plays(&mut app, 1);
+        let data = app.build_history_view_data(false, ArtworkBleed::NONE);
+        assert_eq!(data.listens_picked, says, "{token:?} {source}");
+    }
+    let long = "A title that is much longer than the bar has room for";
+    for width in [320.0, 600.0] {
+        let bar = crate::views::history::plays_of_bar(long, true);
+        let mut hand = crate::test_helpers::Hand::new(&renderer, bar, (width, 24.0));
+        assert_eq!(format!("{:?}", hand.click_on(LOG)), "[ShowAllPlays]");
+    }
 }

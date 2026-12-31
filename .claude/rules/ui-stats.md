@@ -20,11 +20,14 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **What moves rows without a new number goes into `StatsTarget::look`** (the tiles stacked in a narrow page): the list then brings the ring back into sight.
 - **Rows change through `change_stats`**: it keeps the ring and an open row menu on what they were on (`StopKey`: a song by its id), as new plays reorder the lists under them.
 - **`settle_stats` works everything out after a message**, `view()` only draws: the numbers off the UI thread, one run at a time, stamped with period, log and day (`StatsStamp`); then the own record, the year on offer and the cover pane.
+- **Its rows and their heights are laid out again right after `settle_stats`** (`resync_settled_pages`, the History's after `settle_history` too): `resync_slot_counts` ran before it, and a frame drawn between the two had the new rows at the old heights. What changes rows later than that lays them out itself.
 - **The page opens on the running period, and goes on following the log until the first read ends or the user acts** (`opened`, `stepped`): the kept log can end last week.
 - **The server's log is read whatever the History shows** (`server_plays`, `server_song`): its numbers, the recap on offer and the own record need it. Beside ListenBrainz's plays it lies in `HistoryState::aside`, and its news is read there (`check_server_news_aside`): a swap of the source would take the History's rows away with every play.
 - **Songs still being read** (`waits_for_songs`) hold back the lists and the hours only; plays, days and bars are right without them.
 - **The period bar is planned in one place** (`PeriodBar`): the name has the room of the widest of its kind, so the arrows stay under the pointer. In a narrow page the recap's button goes first, then the name gets short (three forms), then it is cut; both arrows stay.
 - **An artist can be missing from the Artists view** (a guest, a compilation, with only album artists listed there): `look_for_artist` asks the server first, and opens their plays in the History (`Whose::Artist`) instead.
+- **Love and rating keys** (`stats_center_item`): a song says itself how it is marked. An artist or an album is an id to the log, so a loaded library row answers, then `StatsState::marks`, else the server, asked once with the first press (`ask_for_mark`); presses until it answers become one change. `marks` forgets what another client changed and everything when the page leaves the screen. Where nothing can be marked `stats_unmarkable` says why.
+- **An artist's menu has Show Plays where the others have Get Info**; an album's has neither, as the History can't be narrowed to an album.
 - **Leave through `leave_stats_for(view, row)`** right before the switch: Escape comes back to that row.
 - **Days of the user's own** are picked in the History's calendar in its span mode (`DayPicker::for_span`): two presses or Enters, either end first, days without plays too. The arrows then step by as many days (`Period::Days`). It opens from the toolbar and from the period's name, a stop between the arrows (`PeriodPick::Days`): a menu with empty `trigger_bounds` hangs from the name, as a key knows no place.
 - **A heading over a chart names what moved last**, the pointer or the ring (`keys_in`, `bar_named`, `hour_named`): the pointer rests where it clicked while the keys go on.
@@ -42,6 +45,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **Its days are UTC and its weeks start on Monday**, while the hours are moved to this clock: the chart by days says "days in UTC".
 - **Entries the library lacks have no id**: drawn faint, no cover, no menu, Enter says so. A heading's menu counts them out loud (`RowItems::without` for an add). Look a song up through `StatsState::song`, never `server_song` alone.
 - **Two artists of one name are never added up** (`Shared`, `ranked`): the library's is the one with its own MusicBrainz id, else the most played, and the other reads as lacking. Editions of one library album, and recordings of one library song, are one entry.
+- **A part that failed is `Waiting` again once it is asked for** (`Listened::show`): with its trouble cleared it would read as an empty list.
 - **An error about one part lets the next one go out; one that would come back (offline, 429, token) ends the asking** until a Refresh or the next visit. The words are `listens_trouble`'s; the error's own text can hold a user's name, so it is never logged.
 
 ## What the numbers mean
@@ -49,7 +53,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **Hours are song lengths added up**, and always say "estimated" (`estimate`; minutes under an hour). The own record's are "heard". The two are never added together.
 - **A song the server lost** counts in plays, days, hours and bars, but in no list and in no number of songs, artists or albums.
 - **"New" needs the plays from before the log** (`before_log`): an artist with a song whose count isn't known is not called new.
-- **The period before is cut to the same length** while the period runs: a month up to today against the last one up to the same day.
+- **The period before is cut to the same length** while the period runs: a month up to today against the last one up to the same day. The words then say "by now" or "by then", in every length of them (`Tile::says`).
 
 ## The charts (`widgets/chart`)
 
@@ -59,6 +63,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 
 ## Your Year (`views/recap`)
 
+- **ListenBrainz's year goes through the page's own path** (`AppService::top_of`): the same names added up, the same covers looked up. Its totals stay the year in music's.
 - **Clicks and keys turn plates by different messages**: `Click(PlateTurn)` rests for the first half second (the second click of a double click on the button) and while the file dialog is open (a click beside it); `Step` and `GoTo`, the keys', always work.
 - **The dots and both arrows are one group at the left**, so nothing in the foot moves from plate to plate, whatever cover stands beside it.
 - **Covers are drawn through `RecapCover::at(pixels)`**: the renderer takes no smaller copies of a big picture, and a 1000 px cover drawn at 60 flickers with stray pixels. The copies are made off the UI thread. The saved picture is drawn from whole covers of its own size (`cut_covers`).

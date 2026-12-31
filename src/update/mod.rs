@@ -240,6 +240,13 @@ impl Nokkvi {
         {
             task = Task::batch([task, stats]);
         }
+        if self.view_on_screen(View::Stats) || self.view_on_screen(View::History) {
+            self.resync_settled_pages();
+            let shown = self.lists_show_more();
+            if !shown.is_empty() {
+                task = Task::batch(std::iter::once(task).chain(shown));
+            }
+        }
         if !self.view_on_screen(View::Stats) {
             self.stats_off_screen();
         }
@@ -275,6 +282,7 @@ impl Nokkvi {
             Message::Navigation(nav) => self.handle_navigation(nav),
             Message::LibraryChanged(change) => {
                 self.history_hears(&change);
+                self.stats.marks.hears(&change);
                 self.handle_library_changed(change)
             }
             Message::DiscordCover { album_id, answer } => {

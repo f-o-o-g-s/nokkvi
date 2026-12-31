@@ -90,6 +90,8 @@ pub struct HistoryViewData<'a> {
     pub stable_viewport: bool,
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     pub menus: crate::widgets::context_menu::RowMenus<'a>,
+    /// The user picked ListenBrainz's plays, whichever are on show.
+    pub listens_picked: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -11,7 +11,7 @@ mod star_rating;
 
 use iced::Task;
 use nokkvi_data::types::{hotkey_config::HotkeyAction, info_modal::InfoModalItem};
-pub(in crate::update) use star_rating::CenterItem;
+pub(in crate::update) use star_rating::{CenterItem, CenterItemInfo};
 use tracing::{debug, trace};
 
 use crate::{

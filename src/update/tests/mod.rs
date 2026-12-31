@@ -77,6 +77,7 @@ mod playing_cover;
 mod stats;
 mod stats_listened;
 mod stats_lower;
+mod stats_marks;
 #[macro_use]
 mod navigation_macros;
 mod nav_line;

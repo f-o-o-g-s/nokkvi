@@ -11,11 +11,13 @@ use super::{
     },
     editor::EditorTarget,
     list_target::ListTarget,
+    nav_line::NavLine,
     queue::QueueTarget,
 };
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message},
+    app_view::LibraryPage,
 };
 
 impl Nokkvi {
@@ -108,11 +110,8 @@ impl Nokkvi {
         // `LibraryPage::ALL` plus the queue name every page in
         // `all_slot_list_commons_mut` (pinned by
         // `library_pages_and_the_queue_cover_every_pooled_page`).
-        for page in crate::app_view::LibraryPage::ALL {
-            let chrome = self.library_page_chrome_on(page, line);
-            self.library_page_common_mut(page).slot_list.slot_count = chrome.slot_count();
-            // As tall as the pane it is in, the browsing panel's or its own.
-            self.sync_view_list(page.view(), chrome.pane_height - chrome.effective());
+        for page in LibraryPage::ALL {
+            self.resync_library_page(page, line);
         }
 
         // The queue stacks its own bars above the list (the playing playlist's
@@ -155,6 +154,23 @@ impl Nokkvi {
                     SlotListConfig::with_dynamic_slots(window_height, chrome).slot_count;
                 self.sync_list::<EditorTarget>(window_height - chrome);
             }
+        }
+    }
+
+    fn resync_library_page(&mut self, page: LibraryPage, line: NavLine) {
+        let chrome = self.library_page_chrome_on(page, line);
+        self.library_page_common_mut(page).slot_list.slot_count = chrome.slot_count();
+        // As tall as the pane it is in, the browsing panel's or its own.
+        self.sync_view_list(page.view(), chrome.pane_height - chrome.effective());
+    }
+
+    /// [`Self::resync_slot_counts`] for the two pages that settle at the end of
+    /// an update (`settle_history`, `settle_stats`), whose rows can be others
+    /// since: drawn in the old heights they jumped until the next message.
+    pub(crate) fn resync_settled_pages(&mut self) {
+        let line = self.nav_line();
+        for page in [LibraryPage::History, LibraryPage::Stats] {
+            self.resync_library_page(page, line);
         }
     }
 

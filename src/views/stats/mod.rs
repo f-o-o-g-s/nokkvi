@@ -78,6 +78,17 @@ pub struct FoundArtist {
     pub is_listed: bool,
 }
 
+/// An artist or an album whose love and rating nothing here knows yet.
+#[derive(Debug, Clone)]
+pub struct UnreadItem {
+    pub kind: nokkvi_data::types::ItemKind,
+    pub id: String,
+    pub name: String,
+    /// The artist of an album, and their id where it is known.
+    pub artist: String,
+    pub artist_id: Option<String>,
+}
+
 /// What the Stats page sends.
 #[derive(Debug, Clone)]
 pub enum StatsMessage {
@@ -102,6 +113,9 @@ pub enum StatsMessage {
     YourYear,
     /// An artist was looked up on the server.
     OpenArtist(FoundArtist),
+    /// Whether an artist or an album is loved and how it is rated, for the key
+    /// pressed on it; `None` where the server didn't say.
+    MarkRead(UnreadItem, Option<crate::state::Mark>),
     /// The source picked in the menu, the History's too.
     PickSource(nokkvi_data::types::history::HistorySource),
     /// Run a menu entry on this row.
@@ -130,6 +144,7 @@ pub enum StatsAction {
     PressHour(usize),
     YourYear,
     OpenArtist(FoundArtist),
+    MarkRead(UnreadItem, Option<crate::state::Mark>),
     PickSource(nokkvi_data::types::history::HistorySource),
     /// Enter on this row, or a click on the one the cursor is on.
     Activate(usize),

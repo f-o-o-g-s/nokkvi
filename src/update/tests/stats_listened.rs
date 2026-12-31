@@ -23,7 +23,7 @@ use super::{
 use crate::{
     Nokkvi, View,
     app_message::{ListenedAnswer, Message, OpenMenu},
-    state::{HistoryLoad, PeriodPick, StatsRow, Tile, TopTab, counted_words},
+    state::{HistoryLoad, PartState, PeriodPick, StatsRow, Tile, TopTab, counted_words},
     test_helpers::Hand,
     test_session::{Session, ready},
     views::{StatsMessage, history::listens_trouble},
@@ -59,6 +59,17 @@ fn opened(kind: PeriodKind) -> Session {
     app.settings.stats_period = kind;
     let _ = app.update(Message::NoOp);
     session
+}
+
+/// The next frame draws the rows with these heights: they are the rows' own.
+fn assert_laid_out(app: &mut Nokkvi) {
+    let layout = |app: &Nokkvi| {
+        let list = app.stats_page.common.slot_list.list().expect("a list");
+        Arc::as_ptr(list.viewport().layout())
+    };
+    let drawn = layout(app);
+    app.resync_slot_counts();
+    assert_eq!(layout(app), drawn, "the rows changed under their heights");
 }
 
 fn asked(app: &Nokkvi) -> Option<ListenedPart> {
@@ -207,6 +218,68 @@ fn the_parts_land_one_by_one_in_the_pages_order() {
     assert_eq!(asked(app), None, "and that was all");
     assert_eq!(figure(app, Tile::Artists), "95");
     assert_eq!(figure(app, Tile::Albums), "140");
+}
+
+/// A part that lands, another period and the server's log again: each changes the
+/// rows while the page settles, and no frame may draw them in the old heights.
+#[test]
+fn rows_and_their_heights_change_together() {
+    let mut session = opened(PeriodKind::Year);
+    assert_laid_out(&mut session.app);
+    let first = Day::new(2026, 1, 1);
+    let parts = [
+        months(2026, 9),
+        top(TopKind::Songs, first),
+        top(TopKind::Artists, first),
+        Err(ListensError::Unreadable(String::new())),
+        hours(first),
+    ];
+    for part in parts {
+        answer(&mut session.app, part);
+        assert_laid_out(&mut session.app);
+    }
+    for kind in [PeriodKind::Month, PeriodKind::AllTime, PeriodKind::Year] {
+        pick(
+            &mut session,
+            StatsMessage::PressPeriod(PeriodPick::Kind(kind)),
+        );
+        assert_laid_out(&mut session.app);
+    }
+    pick(
+        &mut session,
+        StatsMessage::PickSource(HistorySource::Server),
+    );
+    assert_laid_out(&mut session.app);
+}
+
+/// After no answer at all every part is asked for again, and none has "nothing".
+#[test]
+fn a_refresh_after_trouble_says_that_the_lists_are_on_their_way() {
+    let mut session = opened(PeriodKind::Year);
+    let app = &mut session.app;
+    answer(app, months(2026, 9));
+    answer(app, Err(ListensError::Offline(String::new())));
+    let offline = listens_trouble(&ListensError::Offline(String::new()));
+    for tab in [TopTab::Songs, TopTab::Artists, TopTab::Albums] {
+        app.stats.tab = tab;
+        assert_eq!(note(app, StatsRow::MostPlayed).as_ref(), Some(&offline));
+    }
+    app.refresh_listened(Day::today());
+    let _ = app.update(Message::NoOp);
+    for tab in [TopTab::Songs, TopTab::Artists, TopTab::Albums] {
+        app.stats.tab = tab;
+        let says = note(app, StatsRow::MostPlayed);
+        assert_eq!(says.as_deref(), Some("Loading..."), "{tab:?}");
+    }
+    assert_eq!(app.stats.tile_state(Tile::Artists), PartState::Waiting);
+    // Each is asked for once.
+    let first = Day::new(2026, 1, 1);
+    answer(app, months(2026, 9));
+    for kind in [TopKind::Songs, TopKind::Artists, TopKind::Albums] {
+        answer(app, top(kind, first));
+    }
+    answer(app, hours(first));
+    assert_eq!(asked(app), None);
 }
 
 /// It has no genres, streaks, lengths or new artists: they are not there as 0.

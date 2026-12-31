@@ -1296,3 +1296,21 @@ fn a_scrolled_list_comes_back_to_what_was_in_sight() {
     let now = first_row(&app).expect("a row");
     assert!(now.abs_diff(was) <= 1, "from {was} to {now}");
 }
+
+/// The other log's rows are never drawn in the heights of the ones before.
+#[test]
+fn another_source_brings_its_own_heights() {
+    let mut app = showing();
+    (app.settings.library_lists).set(LibraryList::History, true);
+    let _ = app.update(Message::NoOp);
+    for source in [HistorySource::Server, HistorySource::ListenBrainz] {
+        // As the menu of Stats does it, or a token that goes: no message of
+        // this view.
+        app.settings.history_source = source;
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.source(), source);
+        let list = app.history_page.common.slot_list.list().expect("a list");
+        let laid_out = list.viewport().layout().item_count();
+        assert_eq!(laid_out, app.history.rows.len(), "{source}");
+    }
+}

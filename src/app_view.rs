@@ -2998,6 +2998,9 @@ impl Nokkvi {
             stable_viewport,
             bleed,
             menus: self.row_menus(),
+            listens_picked: self.history.listens_token.is_some()
+                && self.settings.history_source
+                    == nokkvi_data::types::history::HistorySource::ListenBrainz,
         }
     }
 

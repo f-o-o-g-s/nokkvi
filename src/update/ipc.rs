@@ -517,6 +517,15 @@ fn selection_json(app: &Nokkvi) -> serde_json::Value {
             "rating": info.rating,
             "starred": info.starred,
         }),
+        // Not known here: the keys ask the server first.
+        Some(CenterItem::Unread(item)) => json!({
+            "view": view,
+            "kind": item.kind.to_string(),
+            "name": item.name,
+            "artist": item.artist,
+            "rating": null,
+            "starred": null,
+        }),
         Some(CenterItem::Named(name)) => json!({
             "view": view,
             "kind": null,

@@ -304,11 +304,14 @@ pub(crate) fn row_action(
                     title.to_owned(),
                 )))
             }
-            MenuRow::Album { .. }
-            | MenuRow::Artist(_)
-            | MenuRow::Genre(_)
-            | MenuRow::Playlist(_)
-            | MenuRow::Section => None,
+            // Every song that credits them. Stats alone offers it.
+            MenuRow::Artist(artist) => Some(RowAction::ShowPlays(PlaysOf {
+                whose: Whose::Artist(artist.id.clone()),
+                title: artist.name.clone(),
+            })),
+            MenuRow::Album { .. } | MenuRow::Genre(_) | MenuRow::Playlist(_) | MenuRow::Section => {
+                None
+            }
         },
         Entry::GetInfo => info_target(row).map(RowAction::ShowInfo),
         Entry::ShowInFolder => folder_target(row).map(RowAction::ShowInFolder),

@@ -50,6 +50,7 @@ impl StatsPage {
             }
             StatsMessage::YourYear => StatsAction::YourYear,
             StatsMessage::OpenArtist(artist) => StatsAction::OpenArtist(artist),
+            StatsMessage::MarkRead(item, mark) => StatsAction::MarkRead(item, mark),
             StatsMessage::PickSource(source) => StatsAction::PickSource(source),
             StatsMessage::DayPicker(message) => StatsAction::DayPicker(message),
             StatsMessage::CountMonth(month) => StatsAction::CountMonth(month),

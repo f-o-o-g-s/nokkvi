@@ -15,6 +15,7 @@ use nokkvi_data::{
     },
     types::{
         history::{Day, HistorySong, day_of},
+        song::Song,
         stats::{Bar, MONTH_NAMES, Period, PeriodKind, Ranked, Stats, Totals},
     },
 };
@@ -309,21 +310,23 @@ impl Listened {
         if stretch.asked_on != today {
             *stretch = Stretch::new(range, today);
         }
-        // What failed gets another try with every visit.
+        // What failed gets another try with every visit, and with a Refresh, which
+        // has it due already.
         let failed = (ListenedPart::ALL.into_iter())
             .filter(|part| stretch.state(*part) == PartState::Failed)
-            .filter(|part| !stretch.due.contains(part))
             .collect::<Vec<_>>();
         if !failed.is_empty() {
             stretch.trouble = None;
-            for part in &failed {
-                match part {
-                    ListenedPart::Activity => stretch.activity = Got::Waiting,
-                    ListenedPart::Top(kind) => *stretch.top_mut(*kind) = Got::Waiting,
-                    ListenedPart::Hours => stretch.hours = Got::Waiting,
-                }
+        }
+        for part in failed {
+            match part {
+                ListenedPart::Activity => stretch.activity = Got::Waiting,
+                ListenedPart::Top(kind) => *stretch.top_mut(kind) = Got::Waiting,
+                ListenedPart::Hours => stretch.hours = Got::Waiting,
             }
-            stretch.due.extend(failed);
+            if !stretch.due.contains(&part) {
+                stretch.due.push(part);
+            }
         }
     }
 
@@ -469,6 +472,23 @@ impl Listened {
             .flatten()
             .min()?;
         day_of(at)
+    }
+
+    /// The song `id` was loved or rated.
+    pub fn update_song(&mut self, id: &str, change: impl Fn(&mut Song)) {
+        for stretch in self.held.values_mut() {
+            for top in [
+                &mut stretch.songs,
+                &mut stretch.artists,
+                &mut stretch.albums,
+            ] {
+                if let Got::Here { value, .. } = top
+                    && let Some(song) = value.songs.get_mut(id)
+                {
+                    change(&mut Arc::make_mut(song).song);
+                }
+            }
+        }
     }
 
     pub fn song(&self, id: &str) -> Option<&Arc<HistorySong>> {

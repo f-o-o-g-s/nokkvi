@@ -24,7 +24,7 @@ use crate::{
     widgets::{base_slot_list_layout::ArtworkBleed, context_menu::LibraryContextEntry},
 };
 
-fn record() -> RecordStats {
+pub(super) fn record() -> RecordStats {
     let song = |id: &str, plays| Ranked {
         mbid: None,
         id: Some(id.to_owned()),
@@ -46,7 +46,7 @@ fn record() -> RecordStats {
     }
 }
 
-fn hear(app: &mut Nokkvi, record: RecordStats) {
+pub(super) fn hear(app: &mut Nokkvi, record: RecordStats) {
     app.stats.record = Some((app.stats.period, Arc::new(record)));
     let _ = app.settle_stats(TODAY);
 }
