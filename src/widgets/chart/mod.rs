@@ -1,8 +1,8 @@
 //! The two charts of Stats and Your Year: bars from one base line, and plays
 //! by weekday and hour.
 //!
-//! One hue: the accent for size, the bright accent for the picked mark, text
-//! in the text's own inks. A chart takes its numbers, its size and its look
+//! One hue: the accent for size, the picked bar in full among fainter ones, a
+//! ring round the picked hour, text in the text's own inks. A chart takes its numbers, its size and its look
 //! ([`ChartLook`]) as plain input and holds no state, so it draws the same on
 //! the page, in the recap and off screen. What the pointer is over goes out as
 //! a message and comes back as input ([`Hands::point`]).
@@ -37,13 +37,13 @@ const DAY_NAMES: [&str; DAYS] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
 pub(crate) struct ChartLook {
     /// A bar, and a cell of the most plays.
     pub mark: Color,
-    /// The picked one.
+    /// The picked bar.
     pub picked: Color,
-    /// A cell without plays.
+    /// A cell without plays; the other bars go toward it while one is picked.
     pub empty: Color,
     pub grid: Color,
     pub ink: Color,
-    /// The picked mark's label.
+    /// The picked bar's label, and the ring round a picked cell.
     pub picked_ink: Color,
     pub font: Font,
     pub picked_font: Font,
@@ -57,7 +57,7 @@ impl ChartLook {
     pub(crate) fn themed(letters: f32) -> Self {
         Self {
             mark: theme::accent(),
-            picked: theme::accent_bright(),
+            picked: stronger(theme::accent(), theme::accent_bright(), theme::bg0()),
             empty: theme::bg1(),
             grid: Color {
                 a: 0.14,
@@ -79,6 +79,32 @@ impl ChartLook {
     fn width_of(&self, words: &str) -> f32 {
         text_width(words, TextFace::new(self.letters, self.font))
     }
+
+    /// A bar beside the picked one. The two accents are nearly alike in some
+    /// themes, so it is the others that step back.
+    fn rest(&self) -> Color {
+        rest(self.mark, self.empty)
+    }
+
+    /// The mark under the pointer, where none is picked.
+    fn pointed(&self, mark: Color) -> Color {
+        mix(mark, self.picked_ink, 0.3)
+    }
+}
+
+/// Of the two accents the one further from the `ground`: the bright one is the
+/// fainter on some light grounds.
+fn stronger(accent: Color, bright: Color, ground: Color) -> Color {
+    let stands_out = |color| theme::contrast_ratio(color, ground);
+    if stands_out(accent) > stands_out(bright) {
+        accent
+    } else {
+        bright
+    }
+}
+
+fn rest(mark: Color, empty: Color) -> Color {
+    mix(mark, empty, 0.6)
 }
 
 /// What stands under a bar.
@@ -122,7 +148,7 @@ impl<M> Default for Hands<M> {
     }
 }
 
-/// As wide as its place. `picked` is the bar in the brighter accent.
+/// As wide as its place. While a bar is `picked` the others are fainter.
 pub(crate) fn bars<'a, M: 'a>(
     bars: Bars,
     height: f32,
@@ -207,12 +233,14 @@ impl<M> Chart<M> {
     }
 
     fn mark(&self, index: usize) -> Color {
-        if self.picked == Some(index) {
-            self.look.picked
-        } else if self.hands.pointed == Some(index) {
-            mix(self.look.mark, self.look.picked, 0.5)
-        } else {
-            self.look.mark
+        let look = &self.look;
+        let is_pointed = self.hands.pointed == Some(index);
+        match self.picked {
+            Some(picked) if picked == index => look.picked,
+            Some(_) if is_pointed => mix(look.rest(), look.mark, 0.6),
+            Some(_) => look.rest(),
+            None if is_pointed => look.pointed(look.mark),
+            None => look.mark,
         }
     }
 }
@@ -238,6 +266,11 @@ struct Pen<'r> {
 
 impl Pen<'_> {
     fn fill(&mut self, shape: Rectangle, radius: Radius, color: Color) {
+        self.fill_ringed(shape, radius, color, 0.0);
+    }
+
+    /// With a line `ring` px wide round it in the text's strong ink.
+    fn fill_ringed(&mut self, shape: Rectangle, radius: Radius, color: Color, ring: f32) {
         self.renderer.fill_quad(
             Quad {
                 bounds: Rectangle {
@@ -246,8 +279,9 @@ impl Pen<'_> {
                     ..shape
                 },
                 border: iced::Border {
+                    color: self.look.picked_ink,
+                    width: ring,
                     radius,
-                    ..iced::Border::default()
                 },
                 shadow: iced::Shadow::default(),
                 snap: true,
@@ -352,24 +386,23 @@ impl Pen<'_> {
         let most = grid.plays.iter().flatten().copied().max().unwrap_or(0);
         for (index, plays) in grid.plays.iter().flatten().enumerate() {
             let share = *plays as f32 / most.max(1) as f32;
-            let color = if picked == Some(index) {
-                look.picked
+            let size = if *plays == 0 {
+                look.empty
             } else {
-                let size = if *plays == 0 {
-                    look.empty
-                } else {
-                    // One play is told from none.
-                    mix(look.empty, look.mark, 0.12 + 0.88 * share)
-                };
-                if pointed == Some(index) {
-                    mix(size, look.picked, 0.5)
-                } else {
-                    size
-                }
+                // One play is told from none.
+                mix(look.empty, look.mark, 0.12 + 0.88 * share)
+            };
+            let is_picked = picked == Some(index);
+            let color = if pointed == Some(index) && !is_picked {
+                look.pointed(size)
+            } else {
+                size
             };
             let cell = plan.cell(index);
             let round = look.radius.min(cell.width / 4.0).min(cell.height / 4.0);
-            self.fill(cell, round.into(), color);
+            // Its colour is its number, so a picked one keeps it.
+            let ring = if is_picked { 2.0 } else { 0.0 };
+            self.fill_ringed(cell, round.into(), color, ring);
         }
         for (day, name) in DAY_NAMES.into_iter().enumerate() {
             let y = plan.cell(day * HOURS).center_y();
@@ -574,7 +607,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_picked_bar_alone_is_in_the_brighter_accent() {
+    async fn the_picked_bar_stands_in_full_among_fainter_ones() {
         let mut renderer = software_renderer().await;
         let mut drawn = |picked| {
             let chart: Element<'_, ()> = bars(months(), HEIGHT, look(), picked, Hands::default());
@@ -587,9 +620,47 @@ mod tests {
         // The first is a twelfth as high.
         let first = count(&drawn(Some(0)), look().picked);
         assert!(first > 0 && first * 8 < bright, "{first} of {bright}");
-        // What the picked one took is what the others lost.
-        let lost = count(&none, look().mark) - count(&last, look().mark);
-        assert!(lost.abs_diff(bright) < 20, "{lost} and {bright}");
+        // The others are all fainter, and there still.
+        assert_eq!(count(&last, look().mark), 0);
+        let (full, faint) = (count(&none, look().mark), count(&last, look().rest()));
+        assert!(
+            (full - faint).abs_diff(bright) < 20,
+            "{full}, {faint}, {bright}"
+        );
+    }
+
+    /// In some themes the two accents are nearly alike, and on light grounds
+    /// the bright one can be the fainter.
+    #[test]
+    fn the_picked_bar_stands_out_in_every_theme() {
+        for (name, mode, palette) in crate::theme::tests::all_builtin_palettes() {
+            let picked = stronger(palette.accent, palette.accent_bright, palette.bg0);
+            let rest = rest(palette.accent, palette.bg1);
+            let apart = theme::contrast_ratio(picked, rest);
+            assert!(apart >= 1.5, "{name} {mode}: {apart:.2}");
+            let there = theme::contrast_ratio(rest, palette.bg0);
+            assert!(there >= 1.25, "{name} {mode}: {there:.2} on the ground");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picked_hour_keeps_its_colour_inside_a_ring() {
+        let mut renderer = software_renderer().await;
+        let mut plays = [[0; HOURS]; DAYS];
+        plays[2][5] = 9;
+        let mut drawn = |picked| {
+            let grid: Element<'_, ()> =
+                hour_grid(HourGrid { plays }, HEIGHT, look(), picked, Hands::default());
+            let drawn = picture(&mut renderer, grid, Size::new(600, 150));
+            (count(&drawn, look().mark), count(&drawn, look().picked_ink))
+        };
+        let (none, picked) = (drawn(None), drawn(Some(2 * HOURS + 5)));
+        assert_eq!(none.1, 0);
+        assert!(
+            picked.0 > none.0 / 4 && picked.0 < none.0,
+            "{none:?} {picked:?}"
+        );
+        assert!(picked.1 > 20, "{picked:?}");
     }
 
     #[tokio::test]
