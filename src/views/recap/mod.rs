@@ -22,7 +22,7 @@ use nokkvi_data::{
 use parts::{MonthsGrid, MonthsText, heading, line, wide_line};
 
 use crate::{
-    state::{OpenRecap, Plate, RecapWork},
+    state::{OpenRecap, Plate, RecapCover, RecapWork, Saving},
     theme,
     widgets::{
         chart::{self, BarLabel, Bars, ChartLook, Hands, HourGrid},
@@ -33,6 +33,14 @@ use crate::{
         scaled::Scaled,
     },
 };
+
+/// Where a click turns to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlateTurn {
+    Back,
+    On,
+    To(usize),
+}
 
 /// What Your Year sends.
 #[derive(Debug, Clone)]
@@ -47,20 +55,25 @@ pub enum RecapMessage {
         opened: u64,
         large: bool,
         id: String,
-        cover: Option<image::Handle>,
+        cover: Option<RecapCover>,
     },
     Close,
-    /// A plate back or on.
+    /// A plate back or on, by a key.
     Step {
         forward: bool,
     },
     GoTo(usize),
+    /// The same by the pointer, which now and then has to wait
+    /// (`RecapState::clicks_turn`).
+    Click(PlateTurn),
     /// The bar and the hour under the pointer.
     PointAtMonth(Option<usize>),
     PointAtHour(Option<usize>),
     SaveImage,
-    /// Saved under a name; `None`: the dialog was dismissed.
-    Saved(Result<Option<String>, String>),
+    /// Where the picture goes; `None`: the dialog was dismissed.
+    Chosen(Option<std::path::PathBuf>),
+    /// Saved under a name, or why not.
+    Saved(Result<String, String>),
 }
 
 /// The least canvas of a window that is wider than high.
@@ -84,11 +97,14 @@ const MONTHS_TEXT: MonthsText = MonthsText {
 struct Canvas {
     size: Size,
     scale: f32,
+    /// How many of the screen's pixels one of its own is.
+    pixels: f32,
     is_wide: bool,
 }
 
 impl Canvas {
-    fn of(window: Size) -> Self {
+    /// `density` is how many of the screen's pixels one of the window's is.
+    fn of(window: Size, density: f32) -> Self {
         let window = Size::new(window.width.max(1.0), window.height.max(1.0));
         let is_wide = window.width >= window.height * 1.15;
         let least = if is_wide { WIDE } else { TALL };
@@ -96,6 +112,7 @@ impl Canvas {
         Self {
             size: Size::new(window.width / scale, window.height / scale),
             scale,
+            pixels: scale * density,
             is_wide,
         }
     }
@@ -108,6 +125,7 @@ impl Canvas {
                 self.size.width - side - 2.0 * margins.width,
                 self.size.height - 2.0 * margins.height - FOOT,
             ),
+            pixels: self.pixels,
             is_wide: self.is_wide,
         }
     }
@@ -125,16 +143,19 @@ impl Canvas {
 #[derive(Debug, Clone, Copy)]
 struct Room {
     size: Size,
+    pixels: f32,
     is_wide: bool,
 }
 
-/// Your Year over a window of this size.
-pub(crate) fn recap_overlay(
-    open: &OpenRecap,
-    saving: bool,
+/// Your Year over a window of this size, on a screen with `density` pixels to
+/// one of the window's.
+pub(crate) fn recap_overlay<'a>(
+    open: &'a OpenRecap,
+    saving: Option<&Saving>,
     window: Size,
-) -> Element<'_, RecapMessage> {
-    let canvas = Canvas::of(window);
+    density: f32,
+) -> Element<'a, RecapMessage> {
+    let canvas = Canvas::of(window, density);
     let plate = open.plate();
     let side = (open.data.side_cover(plate))
         .filter(|_| canvas.is_wide)
@@ -154,16 +175,16 @@ pub(crate) fn recap_overlay(
     .height(Length::Fill);
 
     // A click beside everything goes a plate back on the left, on elsewhere.
-    let turn = |forward, share| {
+    let turn = |turn, share| {
         mouse_area(
             space()
                 .width(Length::FillPortion(share))
                 .height(Length::Fill),
         )
-        .on_press(RecapMessage::Step { forward })
+        .on_press(RecapMessage::Click(turn))
     };
     let page = stack![
-        row![turn(false, 1), turn(true, 3)],
+        row![turn(PlateTurn::Back, 1), turn(PlateTurn::On, 3)],
         row![words, side.map(|(cover, width)| side_cover(cover, width))],
     ]
     .width(Length::Fill)
@@ -179,7 +200,7 @@ pub(crate) fn recap_overlay(
 }
 
 /// The plate on show without its cover and the dots.
-fn part(open: &OpenRecap, saving: bool, room: Room) -> Element<'_, RecapMessage> {
+fn part<'a>(open: &'a OpenRecap, saving: Option<&Saving>, room: Room) -> Element<'a, RecapMessage> {
     match open.plate() {
         Plate::Opening => opening(open, room),
         Plate::Months => months(open, room),
@@ -197,11 +218,11 @@ fn side_width(canvas: Size) -> f32 {
 }
 
 fn side_cover<'a>(
-    cover: Option<&image::Handle>,
+    cover: Option<&RecapCover>,
     width: impl Into<Length>,
 ) -> Element<'a, RecapMessage> {
     let picture = cover.map(|cover| {
-        image(cover.clone())
+        image(cover.whole.clone())
             .content_fit(ContentFit::Cover)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -230,12 +251,12 @@ fn foot(open: &OpenRecap) -> Element<'_, RecapMessage> {
                 ..container::Style::default()
             });
         // Larger than it looks, or it is hard to hit.
-        mouse_area(container(dot).padding([10, 4]))
-            .on_press(RecapMessage::GoTo(at))
+        mouse_area(container(dot).padding([12, 8]))
+            .on_press(RecapMessage::Click(PlateTurn::To(at)))
             .interaction(iced::mouse::Interaction::Pointer)
             .boxed()
     });
-    let arrow = |icon, forward| modal_icon_button(icon, 16.0, RecapMessage::Step { forward });
+    let arrow = |icon, turn| modal_icon_button(icon, 16.0, RecapMessage::Click(turn));
     let close = mouse_area(
         HoverOverlay::new(
             container(line("Esc closes", 13.0, Weight::Normal, theme::fg3())).padding([5, 8]),
@@ -244,16 +265,19 @@ fn foot(open: &OpenRecap) -> Element<'_, RecapMessage> {
     )
     .on_press(RecapMessage::Close)
     .interaction(iced::mouse::Interaction::Pointer);
-    row![
+    // Beside the dots, which are as wide on every plate: an arrow stays under the
+    // pointer. A click that misses one of them turns nothing.
+    let turns = row![
         Row::with_children(dots),
-        space().width(Length::Fill),
-        arrow("assets/icons/chevron-left.svg", false),
-        arrow("assets/icons/chevron-right.svg", true),
-        close,
+        arrow("assets/icons/chevron-left.svg", PlateTurn::Back),
+        arrow("assets/icons/chevron-right.svg", PlateTurn::On),
     ]
     .align_y(Alignment::Center)
-    .height(FOOT)
-    .boxed()
+    .height(FOOT);
+    row![opaque(turns), space().width(Length::Fill), close]
+        .align_y(Alignment::Center)
+        .height(FOOT)
+        .boxed()
 }
 
 fn gap<'a>() -> Element<'a, RecapMessage> {
@@ -340,7 +364,13 @@ fn months(open: &OpenRecap, room: Room) -> Element<'_, RecapMessage> {
     column![
         container(heading("The album of each month", 15.0)).height(HEAD),
         gap(),
-        parts::months(&open.data.months, &open.covers, grid, MONTHS_TEXT),
+        parts::months(
+            &open.data.months,
+            &open.covers,
+            grid,
+            MONTHS_TEXT,
+            room.pixels
+        ),
         gap(),
     ]
     .boxed()
@@ -363,7 +393,9 @@ fn ranking<'a>(
     let columns = list.chunks(rows).enumerate().map(|(at, part)| {
         let cells = (part.iter().zip(at * rows + 1..)).map(|(ranked, place)| {
             let picture = parts::cover(
-                (open.data.cover_id(ranked)).and_then(|id| open.covers.small.get(id)),
+                (open.data.cover_id(ranked))
+                    .and_then(|id| open.covers.small.get(id))
+                    .map(|copies| copies.at(cover * room.pixels)),
                 cover,
                 theme::ui_radius_sm(),
             );
@@ -502,16 +534,15 @@ fn said_of(name: &str, count: u32, is_pointed: bool) -> String {
 }
 
 /// The picture as it will be saved, and the button that does.
-fn save(open: &OpenRecap, saving: bool, room: Room) -> Element<'_, RecapMessage> {
+fn save<'a>(open: &'a OpenRecap, saving: Option<&Saving>, room: Room) -> Element<'a, RecapMessage> {
     let has_covers = open.waits_for.is_empty();
-    let label = if saving {
-        "Saving..."
-    } else if has_covers {
-        "Save Image..."
-    } else {
-        "Loading covers..."
+    let label = match saving {
+        Some(Saving::Choosing(..)) => "Choosing a place...",
+        Some(Saving::Writing) => "Saving...",
+        None if has_covers => "Save Image...",
+        None => "Loading covers...",
     };
-    let is_ready = has_covers && !saving;
+    let is_ready = has_covers && saving.is_none();
     let button = iced::widget::button(
         text(label)
             .size(15)
@@ -554,7 +585,8 @@ fn save(open: &OpenRecap, saving: bool, room: Room) -> Element<'_, RecapMessage>
     ];
     let preview = |height: f32, width: f32| {
         let scale = (height / picture::PAGE.height).min(width / picture::PAGE.width);
-        container(Scaled::new(picture::page(&open.data, &open.covers), scale))
+        let page = picture::page(&open.data, &open.covers, scale * room.pixels);
+        container(Scaled::new(page, scale))
             .width(picture::PAGE.width * scale)
             .height(picture::PAGE.height * scale)
     };
@@ -610,8 +642,9 @@ mod tests {
     fn short(sent: &[RecapMessage]) -> Vec<String> {
         (sent.iter())
             .map(|message| match message {
-                RecapMessage::Step { forward: true } => "on".to_owned(),
-                RecapMessage::Step { forward: false } => "back".to_owned(),
+                RecapMessage::Click(PlateTurn::On) => "on".to_owned(),
+                RecapMessage::Click(PlateTurn::Back) => "back".to_owned(),
+                RecapMessage::Click(PlateTurn::To(at)) => format!("to {at}"),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -641,7 +674,7 @@ mod tests {
             (564.0, 1500.0),
         ];
         for window in shapes {
-            let canvas = Canvas::of(window.into());
+            let canvas = Canvas::of(window.into(), 1.0);
             for at in 0..open.plates.len() {
                 open.at = at;
                 let plate = open.plate();
@@ -651,7 +684,7 @@ mod tests {
                 }
                 let beside = canvas.is_wide && open.data.side_cover(plate).is_some();
                 let room = canvas.room(if beside { side_width(canvas.size) } else { 0.0 });
-                let mut part = part(&open, false, room);
+                let mut part = part(&open, None, room);
                 let mut tree = Tree::empty();
                 tree.diff(&mut part);
                 part.layout(&mut tree, &renderer, &Limits::new(Size::ZERO, room.size));
@@ -673,7 +706,7 @@ mod tests {
         let mut open = sample_year();
         open.at = 1;
         let window = (1588.0, 712.0);
-        let overlay = recap_overlay(&open, false, window.into());
+        let overlay = recap_overlay(&open, None, window.into(), 1.0);
         let sent = Hand::new(&renderer, overlay, window).across(None);
         assert_eq!(short(&sent), ["back", "on"]);
     }
@@ -684,16 +717,52 @@ mod tests {
         let renderer = software_renderer().await;
         let open = sample_year();
         let window = (1588.0, 712.0);
-        let overlay = recap_overlay(&open, false, window.into());
+        let overlay = recap_overlay(&open, None, window.into(), 1.0);
         let sent = short(&Hand::new(&renderer, overlay, window).across(Some("Esc closes")));
         let sent: Vec<&str> = sent.iter().map(String::as_str).collect();
         assert_eq!(
             sent,
             [
-                "back", "GoTo(0)", "GoTo(1)", "GoTo(2)", "GoTo(3)", "GoTo(4)", "GoTo(5)", "back",
-                "on", "back", "on", "Close", "on"
+                "back", "to 0", "to 1", "to 2", "to 3", "to 4", "to 5", "back", "on", "back", "on",
+                "Close", "on"
             ]
         );
+    }
+
+    /// With the pointer at rest an arrow goes all the way, whatever cover the
+    /// plates have beside them, in a wide window and in a tall one.
+    #[tokio::test]
+    async fn an_arrow_stays_under_the_pointer_from_plate_to_plate() {
+        use iced::{Point, mouse};
+
+        let renderer = software_renderer().await;
+        let mut open = sample_year();
+        for window in [(1588.0, 712.0), (564.0, 1000.0)] {
+            let mut places: Vec<Vec<&str>> = Vec::new();
+            let canvas = Canvas::of(window.into(), 1.0);
+            let foot = window.1 - (canvas.margins().height - 8.0 + FOOT / 2.0) * canvas.scale;
+            for at in 0..open.plates.len() {
+                open.at = at;
+                let overlay = recap_overlay(&open, None, window.into(), 1.0);
+                let mut hand = Hand::new(&renderer, overlay, window);
+                let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+                // What is past them is the plate's own.
+                let kinds = (0..40).map(|step| {
+                    let at = Point::new(step as f32 * 8.0, foot);
+                    match hand.gesture(&[(press, at)]).first() {
+                        Some(RecapMessage::Click(PlateTurn::To(_))) => "dot",
+                        Some(RecapMessage::Click(PlateTurn::Back)) => "back",
+                        Some(RecapMessage::Click(PlateTurn::On)) => "on",
+                        _ => "",
+                    }
+                });
+                places.push(kinds.collect());
+            }
+            assert!(places[0].contains(&"dot"), "the line of the dots");
+            for place in &places {
+                assert_eq!(place, &places[0]);
+            }
+        }
     }
 
     #[tokio::test]
@@ -702,15 +771,21 @@ mod tests {
         let mut open = sample_year();
         open.at = open.plates.len() - 1;
         let window = (1588.0, 712.0);
-        let click = |open: &OpenRecap, saving, label: &str| {
-            let overlay = recap_overlay(open, saving, window.into());
+        let click = |open: &OpenRecap, saving: Option<&Saving>, label: &str| {
+            let overlay = recap_overlay(open, saving, window.into(), 1.0);
             short(&Hand::new(&renderer, overlay, window).click_on(label))
         };
-        assert_eq!(click(&open, false, "Save Image..."), ["SaveImage"]);
+        assert_eq!(click(&open, None, "Save Image..."), ["SaveImage"]);
         open.waits_for.insert("a cover".to_owned());
-        assert!(!click(&open, false, "Loading covers...").contains(&"SaveImage".to_owned()));
+        assert!(!click(&open, None, "Loading covers...").contains(&"SaveImage".to_owned()));
         open.waits_for.clear();
-        assert!(!click(&open, true, "Saving...").contains(&"SaveImage".to_owned()));
+        let choosing = Saving::Choosing(Arc::clone(&open.data), open.covers.clone());
+        for (saving, says) in [
+            (choosing, "Choosing a place..."),
+            (Saving::Writing, "Saving..."),
+        ] {
+            assert!(!click(&open, Some(&saving), says).contains(&"SaveImage".to_owned()));
+        }
     }
 
     #[test]

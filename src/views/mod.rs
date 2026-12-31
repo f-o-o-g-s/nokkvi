@@ -55,7 +55,7 @@ pub(crate) use queue::{
     QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData, QueueViewData,
 };
 pub(crate) use radios::{RadiosAction, RadiosMessage, RadiosPage, RadiosViewData};
-pub(crate) use recap::RecapMessage;
+pub(crate) use recap::{PlateTurn, RecapMessage};
 pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};

@@ -8,11 +8,11 @@ use nokkvi_data::types::{history::HistorySource, stats::sample};
 use crate::{
     Nokkvi, View,
     app_message::Message,
-    state::{OpenRecap, Plate, RecapData, RecapMade, RecapWork},
+    state::{OpenRecap, Plate, RecapCover, RecapData, RecapMade, RecapWork, Saving},
     test_helpers::history_of,
     test_session::{Session, ready},
     update::{components::SessionEnd, modals::ActiveModal},
-    views::RecapMessage,
+    views::{PlateTurn, RecapMessage},
 };
 
 /// The sample's year, open on its first plate.
@@ -22,6 +22,13 @@ fn open(app: &mut Nokkvi) {
         Some(format!("cover {song}"))
     });
     app.recap.open = Some(OpenRecap::new(data));
+    settled(app);
+}
+
+/// Let the half second go by in which a click turns nothing.
+fn settled(app: &mut Nokkvi) {
+    let open = app.recap.open.as_mut().expect("a recap");
+    open.since -= OpenRecap::CLICKS_REST;
 }
 
 fn plate(app: &Nokkvi) -> Plate {
@@ -43,7 +50,7 @@ fn press_key(app: &mut Nokkvi, key: Key) -> Vec<Message> {
     )))
 }
 
-fn toasts(app: &Nokkvi) -> Vec<&str> {
+pub(super) fn toasts(app: &Nokkvi) -> Vec<&str> {
     (app.toast.toasts.iter())
         .map(|toast| toast.message.as_str())
         .collect()
@@ -210,7 +217,7 @@ fn an_answer_to_a_recap_that_was_left_changes_nothing() {
         opened,
         large: true,
         id: "late".to_owned(),
-        cover: Some(iced::widget::image::Handle::from_bytes(vec![1])),
+        cover: Some(RecapCover::new(vec![1])),
     }));
     let covers = &app.recap.open.as_ref().expect("a recap").covers;
     assert!(covers.large.is_empty(), "a cover of another opening");
@@ -280,17 +287,15 @@ fn a_dismissed_save_dialog_leaves_the_button_ready() {
     press(&mut session.app, Named::End);
 
     let saved = session.run(|app| app.activate_recap_plate());
-    assert!(session.app.recap.saving, "Enter saves, on the picture");
+    let is_choosing = matches!(session.app.recap.saving, Some(Saving::Choosing(..)));
+    assert!(is_choosing, "Enter saves, on the picture");
     // A second Enter meanwhile opens no second dialog.
     assert!(session.run(|app| app.activate_recap_plate()).is_empty());
 
     let [answer] = &saved[..] else {
         panic!("one answer: {saved:?}");
     };
-    assert!(matches!(
-        answer,
-        Message::Recap(RecapMessage::Saved(Ok(None)))
-    ));
+    assert!(matches!(answer, Message::Recap(RecapMessage::Chosen(None))));
     session.send(answer.clone());
     assert!(session.app.recap.can_save());
     assert!(toasts(&session.app).is_empty(), "nothing went wrong");
@@ -326,16 +331,69 @@ fn a_picture_says_how_its_saving_went() {
     let mut app = crate::test_helpers::home_app();
     open(&mut app);
     for (answer, said) in [
-        (Ok(Some("my year.png".to_owned())), "Saved my year.png"),
+        (Ok("my year.png".to_owned()), "Saved my year.png"),
         (
             Err("Couldn't save a.png: no room".to_owned()),
             "Couldn't save a.png: no room",
         ),
     ] {
         app.toast.toasts.clear();
-        app.recap.saving = true;
+        app.recap.saving = Some(Saving::Writing);
         let _ = app.update(Message::Recap(RecapMessage::Saved(answer)));
         assert_eq!(toasts(&app), [said]);
         assert!(app.recap.can_save());
     }
+}
+
+/// The second click of a double click on "Your 2026" lands on the recap. A key
+/// means what it says from the first moment on.
+#[test]
+fn the_click_that_opened_the_year_turns_no_plate() {
+    let mut app = crate::test_helpers::home_app();
+    open(&mut app);
+    let click = |app: &mut Nokkvi, turn| {
+        let _ = app.update(Message::Recap(RecapMessage::Click(turn)));
+        plate(app)
+    };
+    app.recap.open.as_mut().expect("a recap").since = std::time::Instant::now();
+    for turn in [PlateTurn::On, PlateTurn::To(3)] {
+        assert_eq!(click(&mut app, turn), Plate::Opening);
+    }
+    press(&mut app, Named::ArrowRight);
+    assert_eq!(plate(&app), Plate::Months);
+    settled(&mut app);
+    assert_eq!(click(&mut app, PlateTurn::On), Plate::Artists);
+    assert_eq!(click(&mut app, PlateTurn::To(4)), Plate::When);
+    assert_eq!(click(&mut app, PlateTurn::Back), Plate::Songs);
+}
+
+/// A click beside the file dialog lands on the recap: the plate with the button
+/// that says what is going on stays. The picture is drawn once a place is
+/// chosen, and of the year the button was pressed on.
+#[test]
+fn beside_an_open_file_dialog_clicks_turn_nothing() {
+    let mut session = Session::start();
+    open(&mut session.app);
+    press(&mut session.app, Named::End);
+    session.run(|app| app.activate_recap_plate());
+    let click = |app: &mut Nokkvi, turn| {
+        let _ = app.update(Message::Recap(RecapMessage::Click(turn)));
+        plate(app)
+    };
+    assert_eq!(click(&mut session.app, PlateTurn::Back), Plate::Picture);
+
+    let folder = crate::test_helpers::test_db_path("chosen").with_extension("");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("year.png");
+    let written = session.run(|app| app.handle_recap(RecapMessage::Chosen(Some(path.clone()))));
+    let is_writing = matches!(session.app.recap.saving, Some(Saving::Writing));
+    assert!(is_writing, "until it is on the disk");
+    assert!(path.exists());
+    assert_eq!(click(&mut session.app, PlateTurn::Back), Plate::When);
+    for answer in written {
+        session.send(answer);
+    }
+    assert!(session.app.recap.can_save());
+    assert_eq!(toasts(&session.app), ["Saved year.png"]);
+    std::fs::remove_dir_all(&folder).expect("the folder");
 }

@@ -1,8 +1,13 @@
 //! Your Year: opening it, moving through its plates, saving its picture.
 
-use std::{collections::HashMap, io::Write, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use iced::{Task, widget::image};
+use iced::Task;
 use nokkvi_data::{
     backend::year_in_music::ListenedYear,
     types::{
@@ -16,10 +21,10 @@ use crate::{
     Nokkvi,
     app_message::Message,
     state::{
-        HistoryLoad, OpenRecap, Plate, RECAP_LARGE, RECAP_SMALL, RecapCovers, RecapData, RecapMade,
-        RecapWork,
+        HistoryLoad, OpenRecap, Plate, RECAP_LARGE, RECAP_SMALL, RecapCover, RecapCovers,
+        RecapData, RecapMade, RecapWork, Saving,
     },
-    views::{RecapMessage, history::listens_trouble, recap::picture, song_cover_key},
+    views::{PlateTurn, RecapMessage, history::listens_trouble, recap::picture, song_cover_key},
 };
 
 impl Nokkvi {
@@ -54,6 +59,16 @@ impl Nokkvi {
                 self.recap.close();
                 Task::none()
             }
+            RecapMessage::Click(turn) => {
+                if !self.recap.clicks_turn() {
+                    return Task::none();
+                }
+                self.handle_recap(match turn {
+                    PlateTurn::Back => RecapMessage::Step { forward: false },
+                    PlateTurn::On => RecapMessage::Step { forward: true },
+                    PlateTurn::To(at) => RecapMessage::GoTo(at),
+                })
+            }
             RecapMessage::Step { forward } => {
                 if let Some(open) = &mut self.recap.open {
                     let to = if forward {
@@ -86,11 +101,11 @@ impl Nokkvi {
                 Task::none()
             }
             RecapMessage::SaveImage => self.save_recap(),
+            RecapMessage::Chosen(path) => self.write_recap(path),
             RecapMessage::Saved(saved) => {
-                self.recap.saving = false;
+                self.recap.saving = None;
                 match saved {
-                    Ok(Some(name)) => self.toast_success(format!("Saved {name}")),
-                    Ok(None) => {}
+                    Ok(name) => self.toast_success(format!("Saved {name}")),
                     Err(why) => {
                         error!(" [RECAP] {why}");
                         self.toast_error(why);
@@ -221,45 +236,63 @@ impl Nokkvi {
             move |shell| async move {
                 let size = if large { RECAP_LARGE } else { RECAP_SMALL };
                 let albums = shell.albums();
-                albums
+                let bytes = albums
                     .fetch_album_artwork_with_retry(&asked, Some(size), None)
                     .await
                     .inspect_err(|e| debug!(" [RECAP] No cover for {asked}: {e:#}"))
+                    .ok()?;
+                (tokio::task::spawn_blocking(move || RecapCover::new(bytes)).await)
+                    .inspect_err(|e| warn!(" [RECAP] A cover can't be made ready: {e}"))
                     .ok()
             },
-            move |bytes| {
+            move |cover| {
                 Message::Recap(RecapMessage::Cover {
                     opened,
                     large,
                     id,
-                    cover: bytes.map(image::Handle::from_bytes),
+                    cover,
                 })
             },
         )
     }
 
-    /// Ask where the picture goes, then draw it.
+    /// Ask where the picture goes. It will be of the year as it is now, however
+    /// long that takes.
     fn save_recap(&mut self) -> Task<Message> {
         let can_save = self.recap.can_save();
         let Some(open) = self.recap.open.as_ref().filter(|_| can_save) else {
             return Task::none();
         };
-        let (data, covers) = (Arc::clone(&open.data), open.covers.clone());
-        self.recap.saving = true;
+        let year = open.data.recap.year;
+        let saving = Saving::Choosing(Arc::clone(&open.data), open.covers.clone());
+        self.recap.saving = Some(saving);
         // Not a session's work: its answer has to come after a logout too, or
         // no later recap could be saved.
         Task::perform(
             async move {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Save your year as a picture")
-                    .set_file_name(format!("nokkvi-{}.png", data.recap.year))
+                    .set_file_name(format!("nokkvi-{year}.png"))
                     .add_filter("PNG picture", &["png", "PNG"]);
-                let Some(file) = crate::services::file_dialog::save_file(dialog).await else {
-                    info!(" [RECAP] The save dialog returned no file: cancelled, or no portal");
-                    return Ok(None);
-                };
-                save_picture(file.path(), data, covers).await.map(Some)
+                let file = crate::services::file_dialog::save_file(dialog).await;
+                file.map(|file| file.path().to_owned())
             },
+            |path| Message::Recap(RecapMessage::Chosen(path)),
+        )
+    }
+
+    /// The file dialog is gone: draw the picture and write it to `path`.
+    fn write_recap(&mut self, path: Option<PathBuf>) -> Task<Message> {
+        let Some(Saving::Choosing(data, covers)) = self.recap.saving.take() else {
+            return Task::none();
+        };
+        let Some(path) = path else {
+            info!(" [RECAP] The save dialog returned no file: cancelled, or no portal");
+            return Task::none();
+        };
+        self.recap.saving = Some(Saving::Writing);
+        Task::perform(
+            async move { save_picture(&path, data, covers).await },
             |saved| Message::Recap(RecapMessage::Saved(saved)),
         )
     }
@@ -330,7 +363,7 @@ async fn save_picture(
     tokio::task::spawn_blocking(move || {
         let png = picture::png(&data, &covers)?;
         debug!(" [RECAP] The picture took {:?}", start.elapsed());
-        put_in_place(&path, &png).map_err(|e| e.to_string())
+        put_in_place(&path, &png).map_err(|e| in_words(&e))
     })
     .await
     .map_err(|e| {
@@ -339,6 +372,13 @@ async fn save_picture(
     })?
     .map_err(failed)?;
     Ok(name)
+}
+
+/// "Permission denied", without the system's number for it.
+fn in_words(error: &std::io::Error) -> String {
+    let said = error.to_string();
+    let words = said.split(" (os error").next();
+    words.unwrap_or(&said).to_owned()
 }
 
 /// Write `bytes` beside `path` and give them its name once they are on the
@@ -405,6 +445,7 @@ mod tests {
         std::fs::create_dir_all(taken.join("full")).expect("a folder");
         let failed = save_picture(&taken, year(), RecapCovers::default()).await;
         let why = failed.expect_err("a folder is in its place");
+        assert!(!why.contains("os error"), "{why}");
         assert!(why.starts_with("Couldn't save taken: "), "{why}");
         assert_eq!(files_in(&folder), ["kept.png", "taken", "year.png"]);
         std::fs::remove_dir_all(&folder).expect("the folder");

@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use iced::widget::image;
@@ -181,11 +182,68 @@ fn first_of(list: &[Ranked]) -> &[Ranked] {
     &list[..list.len().min(RECAP_LISTED)]
 }
 
+/// A cover, and copies of half its size, a quarter and so on: the graphics
+/// card draws one jagged at less than half its size.
+#[derive(Debug, Clone)]
+pub struct RecapCover {
+    pub whole: image::Handle,
+    /// By their shorter side in pixels, the largest first.
+    smaller: Vec<(u32, image::Handle)>,
+}
+
+impl RecapCover {
+    /// No copy is smaller than this.
+    const LEAST: u32 = 60;
+
+    /// Decodes `bytes`, the picture as the server sent it. Not for the UI
+    /// thread.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        let mut smaller = Vec::new();
+        match ::image::load_from_memory(&bytes) {
+            Ok(picture) => {
+                let mut picture = picture.into_rgba8();
+                loop {
+                    let (width, height) = (picture.width() / 2, picture.height() / 2);
+                    let side = width.min(height);
+                    if side < Self::LEAST {
+                        break;
+                    }
+                    let smooth = ::image::imageops::FilterType::Triangle;
+                    picture = ::image::imageops::resize(&picture, width, height, smooth);
+                    let copy = image::Handle::from_rgba(width, height, picture.as_raw().clone());
+                    smaller.push((side, copy));
+                }
+            }
+            Err(e) => tracing::debug!(" [RECAP] A cover has no smaller copies: {e}"),
+        }
+        Self {
+            whole: image::Handle::from_bytes(bytes),
+            smaller,
+        }
+    }
+
+    /// One that is drawn at its own size.
+    pub fn alone(whole: image::Handle) -> Self {
+        Self {
+            whole,
+            smaller: Vec::new(),
+        }
+    }
+
+    /// The smallest copy that is not drawn larger than it is on `pixels` of the
+    /// screen.
+    pub fn at(&self, pixels: f32) -> &image::Handle {
+        (self.smaller.iter().rev())
+            .find(|(side, _)| *side as f32 >= pixels)
+            .map_or(&self.whole, |(_, copy)| copy)
+    }
+}
+
 /// Pictures by what they were asked for by.
 #[derive(Debug, Clone, Default)]
 pub struct RecapCovers {
-    pub large: HashMap<String, image::Handle>,
-    pub small: HashMap<String, image::Handle>,
+    pub large: HashMap<String, RecapCover>,
+    pub small: HashMap<String, RecapCover>,
 }
 
 /// Your Year while it is open.
@@ -202,9 +260,15 @@ pub struct OpenRecap {
     /// The month and the hour under the pointer, on [`Plate::When`].
     pub month: Option<usize>,
     pub hour: Option<usize>,
+    /// When it came up.
+    pub since: Instant,
 }
 
 impl OpenRecap {
+    /// How long a click turns no plate: it can be the second one of a double
+    /// click on the button that opened the recap.
+    pub const CLICKS_REST: Duration = Duration::from_millis(500);
+
     pub fn new(data: RecapData) -> Self {
         Self {
             plates: data.plates(),
@@ -214,6 +278,7 @@ impl OpenRecap {
             waits_for: HashSet::new(),
             month: None,
             hour: None,
+            since: Instant::now(),
         }
     }
 
@@ -249,25 +314,86 @@ pub enum RecapMade {
     Failed(String),
 }
 
+/// How far the saving of a picture is.
+#[derive(Debug)]
+pub enum Saving {
+    /// The file dialog is up; this is what the picture is drawn from.
+    Choosing(Arc<RecapData>, RecapCovers),
+    /// It is drawn and written.
+    Writing,
+}
+
 #[derive(Debug, Default)]
 pub struct RecapState {
     /// `None` while it is closed.
     pub open: Option<OpenRecap>,
     /// Which opening an answer is for.
     pub opened: StaleDropGen,
-    /// A save dialog is up, or its picture is drawn and written. It outlives
-    /// the opening it was started from: there is one save at a time.
-    pub saving: bool,
+    /// It outlives the opening it was started from: there is one save at a
+    /// time.
+    pub saving: Option<Saving>,
 }
 
 impl RecapState {
     pub fn can_save(&self) -> bool {
-        !self.saving && (self.open.as_ref()).is_some_and(|open| open.waits_for.is_empty())
+        self.saving.is_none() && (self.open.as_ref()).is_some_and(|open| open.waits_for.is_empty())
+    }
+
+    /// Whether a click turns the plate. Beside an open file dialog it is a click
+    /// on the wrong window, and what the dialog is for would go out of sight.
+    pub fn clicks_turn(&self) -> bool {
+        let has_settled = |open: &OpenRecap| open.since.elapsed() >= OpenRecap::CLICKS_REST;
+        self.open.as_ref().is_some_and(has_settled)
+            && !matches!(self.saving, Some(Saving::Choosing(..)))
     }
 
     /// Drops the recap with its covers, and what is still on its way to it.
     pub fn close(&mut self) {
         self.open = None;
         self.opened.bump();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Stripes one pixel wide: drawn small from the whole picture they make a
+    /// pattern, in a copy they are one even tone.
+    #[test]
+    fn a_small_cover_is_a_smooth_copy_no_smaller_than_it_is_drawn() {
+        let striped = ::image::RgbImage::from_fn(1000, 1000, |x, _| {
+            ::image::Rgb(if x % 2 == 0 { [255; 3] } else { [0; 3] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        striped
+            .write_to(&mut bytes, ::image::ImageFormat::Png)
+            .expect("a picture");
+        let cover = RecapCover::new(bytes.into_inner());
+        for (pixels, side) in [(68.0, 125), (125.0, 125), (126.0, 250), (330.0, 500)] {
+            let image::Handle::Rgba {
+                width,
+                height,
+                pixels: drawn,
+                ..
+            } = cover.at(pixels)
+            else {
+                panic!("the whole one for {pixels}");
+            };
+            assert_eq!((*width, *height), (side, side), "for {pixels}");
+            let (tones, _) = drawn.as_chunks::<4>();
+            let middle = side as usize * (side as usize / 2) + side as usize / 2;
+            assert!(
+                (110..150).contains(&tones[middle][0]),
+                "{:?}",
+                tones[middle]
+            );
+        }
+        for pixels in [501.0, 4000.0] {
+            assert!(matches!(cover.at(pixels), image::Handle::Bytes(..)));
+        }
+        // One that can't be read is left to the renderer.
+        let broken = RecapCover::new(vec![1]);
+        assert!(matches!(broken.at(10.0), image::Handle::Bytes(..)));
     }
 }

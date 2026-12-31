@@ -16,7 +16,7 @@ use nokkvi_data::{types::stats::Totals, utils::noun::Noun};
 
 use super::parts::{self, MonthsGrid, MonthsText};
 use crate::{
-    state::{RecapCovers, RecapData},
+    state::{RecapCover, RecapCovers, RecapData},
     theme,
     widgets::{app_logo::app_logo, count_with_commas, day_squares::day_squares},
 };
@@ -42,8 +42,13 @@ fn months_grid(data: &RecapData) -> MonthsGrid {
 }
 
 /// The picture, [`PAGE`] large. Its parts stand apart by what is left of the
-/// page, so it is full with two months as with twelve.
-pub(super) fn page<'a, M: 'a>(data: &'a RecapData, covers: &'a RecapCovers) -> Element<'a, M> {
+/// page, so it is full with two months as with twelve. One of its lengths is
+/// drawn as `pixels` of the screen's.
+pub(super) fn page<'a, M: 'a>(
+    data: &'a RecapData,
+    covers: &'a RecapCovers,
+    pixels: f32,
+) -> Element<'a, M> {
     let recap = &data.recap;
     let totals = &recap.stats.totals;
     let dim = |words: String| parts::line(words, 16.0, Weight::Normal, theme::fg2());
@@ -75,7 +80,7 @@ pub(super) fn page<'a, M: 'a>(data: &'a RecapData, covers: &'a RecapCovers) -> E
     ];
 
     let months = (!data.months.is_empty())
-        .then(|| parts::months(&data.months, covers, months_grid(data), MONTHS_TEXT));
+        .then(|| parts::months(&data.months, covers, months_grid(data), MONTHS_TEXT, pixels));
     let lists = row![
         parts::short_list("Artists", data.artists(), 16.0, 28.0),
         space().width(48),
@@ -146,7 +151,7 @@ pub(crate) fn png(data: &RecapData, covers: &RecapCovers) -> Result<Vec<u8>, Str
     ))
     .ok_or("there is no software renderer")?;
 
-    let mut page = page::<()>(data, &covers);
+    let mut page = page::<()>(data, &covers, SCALE as f32);
     let mut tree = Tree::empty();
     tree.diff(&mut page);
     page.layout(&mut tree, &renderer, &Limits::new(Size::ZERO, PAGE));
@@ -179,8 +184,8 @@ pub(crate) fn png(data: &RecapData, covers: &RecapCovers) -> Result<Vec<u8>, Str
 /// theme's.
 fn cut_covers(
     data: &RecapData,
-    covers: &HashMap<String, image::Handle>,
-) -> HashMap<String, image::Handle> {
+    covers: &HashMap<String, RecapCover>,
+) -> HashMap<String, RecapCover> {
     let side = months_grid(data).cover as u32 * SCALE;
     let radius = theme::ui_radius_md().top_left * SCALE as f32;
     let shown: std::collections::HashSet<&str> = (data.months.iter())
@@ -189,7 +194,12 @@ fn cut_covers(
     std::thread::scope(|scope| {
         let cut: Vec<_> = (covers.iter())
             .filter(|(id, _)| shown.contains(id.as_str()))
-            .map(|(id, handle)| scope.spawn(move || Some((id.clone(), cut(handle, side, radius)?))))
+            .map(|(id, cover)| {
+                scope.spawn(move || {
+                    let cut = cut(&cover.whole, side, radius)?;
+                    Some((id.clone(), RecapCover::alone(cut)))
+                })
+            })
             .collect();
         cut.into_iter()
             .filter_map(|cover| cover.join().ok().flatten())
@@ -296,7 +306,7 @@ mod tests {
         let covers = RecapCovers {
             // The third has none.
             large: [("album 0", RED), ("album 1", BLUE)]
-                .map(|(id, colour)| (id.to_owned(), cover_of(colour)))
+                .map(|(id, colour)| (id.to_owned(), RecapCover::alone(cover_of(colour))))
                 .into(),
             small: HashMap::new(),
         };

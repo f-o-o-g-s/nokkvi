@@ -182,12 +182,14 @@ impl MonthsGrid {
     }
 }
 
-/// The album of each month.
+/// The album of each month, where one of the grid's lengths is `pixels` of the
+/// screen's.
 pub(super) fn months<'a, M: 'a>(
     months: &'a [MonthAlbum],
     covers: &'a RecapCovers,
     grid: MonthsGrid,
     words: MonthsText,
+    pixels: f32,
 ) -> Element<'a, M> {
     let rows = months.chunks(grid.columns).map(|months| {
         let mut cells =
@@ -199,7 +201,7 @@ pub(super) fn months<'a, M: 'a>(
                 cells = cells.push(space().width(Length::Fill).boxed());
             }
             cells = cells.push(match months.get(column) {
-                Some(month) => month_cell(covers, month, grid, words),
+                Some(month) => month_cell(covers, month, grid, words, pixels),
                 None if grid.beside => space().width(Length::Fill).boxed(),
                 None => space().width(grid.cover).boxed(),
             });
@@ -214,10 +216,13 @@ fn month_cell<'a, M: 'a>(
     month: &'a MonthAlbum,
     grid: MonthsGrid,
     words: MonthsText,
+    pixels: f32,
 ) -> Element<'a, M> {
     let album = month.album.as_ref();
     let picture = cover(
-        (album.and_then(|album| album.id.as_ref())).and_then(|id| covers.large.get(id)),
+        (album.and_then(|album| album.id.as_ref()))
+            .and_then(|id| covers.large.get(id))
+            .map(|copies| copies.at(grid.cover * pixels)),
         grid.cover,
         theme::ui_radius_md(),
     );
