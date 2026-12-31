@@ -2,7 +2,9 @@
 paths:
   - "src/views/stats/**"
   - "src/widgets/chart/**"
-  - "src/{update,state}/stats.rs"
+  - "src/{update,state}/{stats,listened}.rs"
+  - "data/src/backend/listened_stats.rs"
+  - "data/src/services/listenbrainz_stats.rs"
   - "src/update/tests/stats*.rs"
   - "data/src/types/stats/**"
 ---
@@ -17,11 +19,24 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **Rows change through `change_stats`**: it keeps the ring and an open row menu on what they were on (`StopKey`: a song by its id), as new plays reorder the lists under them.
 - **`settle_stats` works everything out after a message**, `view()` only draws: the numbers off the UI thread, one run at a time, stamped with period, log and day (`StatsStamp`); then the own record, the year on offer and the cover pane.
 - **The page opens on the running period, and goes on following the log until the first read ends or the user acts** (`opened`, `stepped`): the kept log can end last week.
-- **The server's log, whatever the History shows** (`server_plays`, `server_song`). Beside ListenBrainz's plays it lies in `HistoryState::aside`, and its news is read there (`check_server_news_aside`): a swap of the source would take the History's rows away with every play.
+- **The server's log is read whatever the History shows** (`server_plays`, `server_song`): its numbers, the recap on offer and the own record need it. Beside ListenBrainz's plays it lies in `HistoryState::aside`, and its news is read there (`check_server_news_aside`): a swap of the source would take the History's rows away with every play.
 - **Songs still being read** (`waits_for_songs`) hold back the lists and the hours only; plays, days and bars are right without them.
 - **The period bar is planned in one place** (`PeriodBar`): the name has the room of the widest of its kind, so the arrows stay under the pointer. In a narrow page the recap's button goes first, then the name gets short, then it is cut; both arrows stay.
 - **An artist can be missing from the Artists view** (a guest, a compilation, with only album artists listed there): `look_for_artist` asks the server first, and opens their plays in the History (`Whose::Artist`) instead.
 - **Leave through `leave_stats_for(view, row)`** right before the switch: Escape comes back to that row.
+- **Days of the user's own** are picked in the History's calendar in its span mode (`DayPicker::for_span`): two presses or Enters, either end first, days without plays too. The arrows then step by as many days (`Period::Days`).
+
+## With ListenBrainz as the source
+
+`StatsState::source` follows the History's source once a token is set; the state is `Listened` (`src/state/listened.rs`), its handlers `src/update/listened.rs`.
+
+- **The numbers are ListenBrainz's own counts, never a walk through the listens** (a long account has hundreds of thousands): seven ranges alone (this and the last week, month, year, and all time), so the arrows go one step back and "Choose Days" isn't offered.
+- **Five parts, one request at a time, in the page's order** (`ListenedPart::ALL`): the next one goes out from `settle_listened` once the last is in. Another range or a Refresh drops the one on its way and bumps the generation; what is held stays for the session, until a Refresh, another day or another token.
+- **What it has no answer for is left out** (`tiles()`, `tabs()`, `tile_state()`): hours, new artists, days in a row, busiest day and genres never, a part with a 204 for that range. Never draw it as 0.
+- **The period is the one the answer names, not the calendar's**: "this year" can be months old and "last week" a week further back. Every place that says whose numbers these are says when they were counted (`counted_words`, the oldest part's day); a part about another period than the bars is left out.
+- **Its days are UTC and its weeks start on Monday**, while the hours are moved to this clock: the chart by days says "days in UTC".
+- **Entries the library lacks have no id**: drawn faint, no cover, no menu, Enter says so. Look a song up through `StatsState::song`, never `server_song` alone.
+- **An error about one part lets the next one go out; one that would come back (offline, 429, token) ends the asking** until a Refresh or the next visit. The words are `listens_trouble`'s; the error's own text can hold a user's name, so it is never logged.
 
 ## What the numbers mean
 
