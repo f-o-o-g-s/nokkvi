@@ -331,7 +331,6 @@ impl Listened {
     /// are here.
     pub fn refresh(&mut self, today: Day) {
         self.stop_asking();
-        self.matcher.forget_misses();
         self.held.retain(|range, _| *range == self.range);
         if let Some(stretch) = self.held.get_mut(&self.range) {
             stretch.asked_on = today;

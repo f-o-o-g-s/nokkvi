@@ -26,6 +26,7 @@ use crate::{
 
 fn record() -> RecordStats {
     let song = |id: &str, plays| Ranked {
+        mbid: None,
         id: Some(id.to_owned()),
         name: format!("Title {id}"),
         by: "Band".to_owned(),

@@ -315,3 +315,9 @@ pub async fn redirect_to_another_host() -> (ScriptedServer, ScriptedServer) {
     .await;
     (redirecting, elsewhere)
 }
+
+/// The songs API of `server`, signed in.
+pub fn songs_api_of(server: &ScriptedServer) -> super::songs::SongsApiService {
+    let url = url::Url::parse(&server.base_url).expect("server url");
+    super::songs::SongsApiService::new(super::client::ApiClient::new(url, "jwt".to_owned()))
+}

@@ -1215,9 +1215,11 @@ impl SongPlays {
     }
 }
 
-/// What an entry is known by; one the library lacks by its name.
+/// What an entry is known by; one the library lacks by its name, and its
+/// MusicBrainz id, as two can share a name.
 fn row_id(entry: &Ranked) -> String {
-    (entry.id.clone()).unwrap_or_else(|| format!("{}\n{}", entry.name, entry.by))
+    let mbid = entry.mbid.as_deref().unwrap_or_default();
+    (entry.id.clone()).unwrap_or_else(|| format!("{}\n{}\n{mbid}", entry.name, entry.by))
 }
 
 /// The lists of Most Played.

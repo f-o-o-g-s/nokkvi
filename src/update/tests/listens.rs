@@ -1255,7 +1255,10 @@ fn a_held_listen_gets_its_song_with_a_later_page() {
     let mut app = showing();
     let song = crate::test_helpers::make_song("s7", "28.0", "Singer").into();
     let song = HistorySong::new(song, false, None);
-    app.history.listens.matcher.learn([&song]);
+    app.history
+        .listens
+        .matcher
+        .learn(&[std::sync::Arc::new(song)]);
     let _ = app.update(Message::LoadHistory);
     let fresh = page(&app, ListensAim::Newest, listens(28, 100), false);
     let _ = app.update(fresh);

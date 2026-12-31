@@ -38,9 +38,11 @@ type Answer = Result<Option<Counted<ListenedNumbers>>, ListensError>;
 const SONGS: ListenedPart = ListenedPart::Top(TopKind::Songs);
 const ARTISTS: ListenedPart = ListenedPart::Top(TopKind::Artists);
 const ALBUMS: ListenedPart = ListenedPart::Top(TopKind::Albums);
-/// 2026-12-27 12:00 UTC, and nine days before.
-const COUNTED: i64 = 1_798_372_800;
-const EARLIER: i64 = COUNTED - 9 * 86_400;
+
+/// When ListenBrainz counted: noon of that day on this clock, wherever it is.
+fn noon_of(month: u32, day: u32) -> i64 {
+    sample::at(Day::new(2026, month, day), 12, 0)
+}
 
 /// Stats with ListenBrainz picked and a token set, before any answer.
 fn opened(kind: PeriodKind) -> Session {
@@ -82,7 +84,7 @@ fn counted(from: Day, value: ListenedNumbers) -> Answer {
         value,
         from,
         to: from,
-        counted_at: COUNTED,
+        counted_at: noon_of(12, 27),
     }))
 }
 
@@ -386,6 +388,76 @@ fn trouble_says_so_and_a_refresh_tries_again() {
     assert_eq!(app.toast.toasts.len(), toasts + 1);
 }
 
+/// The ring stays on the second of two artists that share a name.
+#[test]
+fn two_of_one_name_are_two_stops() {
+    let mut session = whole();
+    let app = &mut session.app;
+    let echo = |mbid: &str, plays| Ranked {
+        name: "Echo".to_owned(),
+        mbid: Some(mbid.to_owned()),
+        plays,
+        ..Ranked::default()
+    };
+    let mut answered = top(TopKind::Songs, Day::new(2026, 1, 1));
+    if let Ok(Some(counted)) = &mut answered
+        && let ListenedNumbers::Top(top) = &mut counted.value
+    {
+        top.entries = vec![echo("e-1", 40), echo("e-2", 30)];
+    }
+    app.refresh_listened(Day::today());
+    let _ = app.update(Message::NoOp);
+    answer(app, months(2026, 9));
+    answer(app, answered);
+    let stop = |app: &Nokkvi, place| {
+        let row = (app.stats.rows.iter()).position(|row| *row == StatsRow::Top(place));
+        app.stats.stop_at(row.expect("a row")).expect("a stop")
+    };
+    assert_ne!(stop(app, 0), stop(app, 1));
+}
+
+/// Once the History has read ListenBrainz's plays its matcher finds the songs
+/// for the page too. A Refresh asks that one again for what the library lacked.
+#[test]
+fn a_refresh_looks_again_for_what_the_library_lacked() {
+    use nokkvi_data::types::history::{ListenText, Play, PlayId, PlayTrack};
+    let lacked = || Play {
+        id: PlayId::Listen {
+            at: 1,
+            msid: String::new(),
+        },
+        at: 1,
+        track: PlayTrack::Unmatched(ListenText {
+            title: "Unowned".to_owned(),
+            artist: "Somebody".to_owned(),
+            ..ListenText::default()
+        }),
+    };
+    for has_listens in [false, true] {
+        let mut session = opened(PeriodKind::Year);
+        if has_listens {
+            session
+                .app
+                .history
+                .show_source(HistorySource::ListenBrainz, 0);
+        }
+        assert_eq!(session.app.history.listens_held().is_some(), has_listens);
+        let looked_up = |session: &mut Session| {
+            let matcher = session.app.listens_matcher();
+            session.ask(async move |shell| {
+                let api = shell.songs_api().await.expect("a session");
+                matcher.resolve(&api, vec![lacked()]).await;
+            });
+            let requests = session.server.requests().into_iter();
+            requests.filter(|it| it.path == "/api/song").count()
+        };
+        let first = looked_up(&mut session);
+        assert_eq!(looked_up(&mut session), first, "asked for once");
+        session.app.refresh_listened(Day::today());
+        assert_eq!(looked_up(&mut session), first + 1, "{has_listens}");
+    }
+}
+
 /// "This year" can be months old, so the page says how old.
 #[test]
 fn the_page_says_when_it_was_counted() {
@@ -394,7 +466,7 @@ fn the_page_says_when_it_was_counted() {
     answer(app, months(2026, 9));
     let mut older = top(TopKind::Songs, Day::new(2026, 1, 1));
     if let Ok(Some(counted)) = &mut older {
-        counted.counted_at = EARLIER;
+        counted.counted_at = noon_of(12, 18);
     }
     answer(app, older);
     let on = app.stats.listened.counted_on();

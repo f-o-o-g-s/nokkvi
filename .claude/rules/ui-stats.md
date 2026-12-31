@@ -41,6 +41,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **The period is the one the answer names, not the calendar's**: "this year" can be months old and "last week" a week further back. Every place that says whose numbers these are says when they were counted (`counted_words`, the oldest part's day); a part about another period than the bars is left out.
 - **Its days are UTC and its weeks start on Monday**, while the hours are moved to this clock: the chart by days says "days in UTC".
 - **Entries the library lacks have no id**: drawn faint, no cover, no menu, Enter says so. A heading's menu counts them out loud (`RowItems::without` for an add). Look a song up through `StatsState::song`, never `server_song` alone.
+- **Different MusicBrainz ids are never added up** (`Shared`, `ranked`): of two artists or editions with one name the library's is the one with its own id, else the most played, and the other reads as lacking. Recordings of one library song are one entry.
 - **An error about one part lets the next one go out; one that would come back (offline, 429, token) ends the asking** until a Refresh or the next visit. The words are `listens_trouble`'s; the error's own text can hold a user's name, so it is never logged.
 
 ## What the numbers mean

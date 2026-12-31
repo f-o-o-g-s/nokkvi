@@ -6,9 +6,12 @@ use std::{
     sync::Arc,
 };
 
+use futures::{StreamExt, stream};
+
 use super::{app_service::AppService, year_in_music::as_play};
 use crate::{
     services::{
+        api::songs::SongsApiService,
         listenbrainz_history::{ListenMatcher, ListensError},
         listenbrainz_stats::{Activity, Counted, StatsRange, TopEntry, TopKind},
     },
@@ -80,70 +83,90 @@ impl AppService {
                     return Ok(None);
                 };
                 let entries = counted.value.entries.clone();
-                let mut top = self.look_for(kind, entries, matcher, known).await;
+                let api = self.songs_api().await;
+                let (mut found, trouble) = look_for(api, kind, &entries, &matcher, &known).await;
+                let shared = Shared::of(kind, &entries, &found);
+                shared.settle(&entries, &mut found, &self.own_mbids(kind, &shared).await);
+                let mut top = ranked(kind, entries, found);
                 top.total = counted.value.total;
+                top.session_ended = trouble.as_ref().is_some_and(NokkviError::is_unauthorized);
                 Some(counted.map(|_| ListenedNumbers::Top(top)))
             }
         })
     }
 
-    /// The library's songs, artists or albums `entries` name: among the songs at
-    /// hand, then on the server.
-    async fn look_for(
-        &self,
-        kind: TopKind,
-        entries: Vec<TopEntry>,
-        matcher: ListenMatcher,
-        known: Vec<Arc<HistorySong>>,
-    ) -> ListenedTop {
-        let mut songs = known;
-        let mut failed = None;
-        let api = self.songs_api().await;
-        let found = if kind == TopKind::Songs {
-            matcher.learn(songs.iter().map(Arc::as_ref));
-            let mut plays = entries.iter().map(as_play).collect();
-            match &api {
-                Ok(api) => {
-                    let matched = matcher.resolve(api, plays).await;
-                    songs.extend(matched.songs.into_values().map(Arc::new));
-                    (plays, failed) = (matched.plays, matched.failed);
+    /// The library's own MusicBrainz ids of what entries [`Shared`] want, one
+    /// request each. One without is left out, and one that can't be read too.
+    async fn own_mbids(&self, kind: TopKind, shared: &Shared) -> HashMap<String, String> {
+        let read = async |id: String| {
+            let mbid = match kind {
+                TopKind::Artists => {
+                    let api = self.artists_api().await?;
+                    api.load_artist(&id).await?.mbz_artist_id
                 }
-                Err(_) => matcher.match_known(&mut plays),
-            }
-            let by_id: HashMap<&str, &Arc<HistorySong>> = (songs.iter())
-                .map(|song| (song.song.id.as_str(), song))
-                .collect();
-            (plays.iter())
-                .map(|play| Some(Found::song(by_id.get(play.track.song_id()?)?)))
-                .collect()
-        } else {
-            let mut names = Names::of(kind, &songs);
-            let lacks: Vec<String> = (entries.iter())
-                .filter(|entry| names.find(entry).is_none())
-                .map(|entry| match kind {
-                    TopKind::Albums => words_for(&entry.artist, Some(&entry.name)),
-                    TopKind::Artists | TopKind::Songs => words_for(&entry.name, None),
-                })
-                .filter(|words| !words.is_empty())
-                .collect();
-            if let (Ok(api), false) = (&api, lacks.is_empty()) {
-                match api.search_songs_by_texts(&lacks, &[]).await {
-                    Ok(more) => names.learn(&more.into_iter().map(Arc::new).collect::<Vec<_>>()),
-                    Err(e) => failed = Some(e),
+                TopKind::Albums => {
+                    let api = self.albums_api().await?;
+                    api.load_album(&id).await?.mbz_album_id
                 }
-            }
-            entries.iter().map(|entry| names.find(entry)).collect()
-        };
-        if let Some(e) = failed.as_ref().or_else(|| api.as_ref().err()) {
-            // Not the error: a request's address has the names in it.
-            tracing::warn!(" [STATS] Some names weren't looked up in the library");
-            return ListenedTop {
-                session_ended: NokkviError::is_unauthorized(e),
-                ..ranked(kind, entries, found)
+                TopKind::Songs => None,
             };
-        }
-        ranked(kind, entries, found)
+            anyhow::Ok(mbid.map(|mbid| (id, mbid.to_lowercase())))
+        };
+        let reads: Vec<_> = shared.0.keys().cloned().map(read).collect();
+        let answers: Vec<_> = stream::iter(reads).buffer_unordered(4).collect().await;
+        (answers.into_iter())
+            .filter_map(|answer| {
+                answer.unwrap_or_else(|_| {
+                    tracing::debug!(" [STATS] A MusicBrainz id wasn't read");
+                    None
+                })
+            })
+            .collect()
     }
+}
+
+/// What the library has for each of `entries`: among the songs at hand, then on
+/// the server; and why not every name was looked up there.
+async fn look_for(
+    api: anyhow::Result<SongsApiService>,
+    kind: TopKind,
+    entries: &[TopEntry],
+    matcher: &ListenMatcher,
+    known: &[Arc<HistorySong>],
+) -> (Vec<Option<Found>>, Option<anyhow::Error>) {
+    let mut failed = None;
+    let found = if kind == TopKind::Songs {
+        matcher.learn(known);
+        let plays = entries.iter().map(as_play).collect();
+        let songs;
+        (songs, failed) = matcher.songs_of(api.as_ref().ok(), plays).await;
+        (songs.iter())
+            .map(|song| song.as_ref().map(Found::song))
+            .collect()
+    } else {
+        let mut names = Names::of(kind, known);
+        let lacks: Vec<String> = (entries.iter())
+            .filter(|entry| names.find(entry).is_none())
+            .map(|entry| match kind {
+                TopKind::Albums => words_for(&entry.artist, Some(&entry.name)),
+                TopKind::Artists | TopKind::Songs => words_for(&entry.name, None),
+            })
+            .filter(|words| !words.is_empty())
+            .collect();
+        if let (Ok(api), false) = (&api, lacks.is_empty()) {
+            match api.search_songs_by_texts(&lacks, &[]).await {
+                Ok(more) => names.learn(&more.into_iter().map(Arc::new).collect::<Vec<_>>()),
+                Err(e) => failed = Some(e),
+            }
+        }
+        entries.iter().map(|entry| names.find(entry)).collect()
+    };
+    let trouble = failed.or_else(|| api.err());
+    if trouble.is_some() {
+        // Not the error: a request's address has the names in it.
+        tracing::warn!(" [STATS] Some names weren't looked up in the library");
+    }
+    (found, trouble)
 }
 
 /// What the library has for an entry.
@@ -242,16 +265,15 @@ impl Names {
                 continue;
             };
             // Many albums share a name: its artist has to be right too.
+            // A song's own artist can be a guest on a compilation.
             let own = song.song.album_artist.as_deref();
-            for by in own.into_iter().chain([song.song.artist.as_str()]) {
-                self.put(&song.song.album, by, || Found {
-                    id: id.clone(),
-                    name: song.song.album.clone(),
-                    by: own.unwrap_or(&song.song.artist).to_owned(),
-                    cover: Arc::clone(song),
-                });
-            }
-            let by = own.unwrap_or(&song.song.artist);
+            let by = own.filter(|by| !by.is_empty()).unwrap_or(&song.song.artist);
+            self.put(&song.song.album, by, || Found {
+                id: id.clone(),
+                name: song.song.album.clone(),
+                by: by.to_owned(),
+                cover: Arc::clone(song),
+            });
             for credit in &song.artists {
                 let one = name_key(&credit.name);
                 // A guest on the song has no part in the album.
@@ -308,8 +330,64 @@ impl Names {
     }
 }
 
+/// The library's artists and albums that entries with different MusicBrainz ids
+/// were found as, with the plays by each of those ids: two artists of one name,
+/// two editions of an album. Each can be one of them alone.
+struct Shared(HashMap<String, Vec<(String, u32)>>);
+
+impl Shared {
+    fn of(kind: TopKind, entries: &[TopEntry], found: &[Option<Found>]) -> Self {
+        let mut wanted: HashMap<String, Vec<(String, u32)>> = HashMap::new();
+        if kind == TopKind::Songs {
+            // Recordings of one song, and the matcher has said which song.
+            return Self(wanted);
+        }
+        for (entry, found) in entries.iter().zip(found) {
+            let (Some(found), Some(mbid)) = (found, mbid_of(entry)) else {
+                continue;
+            };
+            let by = wanted.entry(found.id.clone()).or_default();
+            match by.iter_mut().find(|(held, _)| *held == mbid) {
+                Some((_, plays)) => *plays += entry.plays,
+                None => by.push((mbid, entry.plays)),
+            }
+        }
+        wanted.retain(|_, by| by.len() > 1);
+        Self(wanted)
+    }
+
+    /// Leave each to the entry with its `own` id, else to the most played one:
+    /// for the others the library has nothing.
+    fn settle(
+        &self,
+        entries: &[TopEntry],
+        found: &mut [Option<Found>],
+        own: &HashMap<String, String>,
+    ) {
+        for (entry, place) in entries.iter().zip(found) {
+            let Some((id, by)) = (place.as_ref()).and_then(|it| self.0.get_key_value(&it.id))
+            else {
+                continue;
+            };
+            let its_own = by.iter().find(|(mbid, _)| own.get(id) == Some(mbid));
+            // `rev`: of several with the most plays the first.
+            let most_played = || by.iter().rev().max_by_key(|(_, plays)| *plays);
+            let theirs = its_own.or_else(most_played).map(|(mbid, _)| mbid);
+            if mbid_of(entry).is_some_and(|mbid| Some(&mbid) != theirs) {
+                *place = None;
+            }
+        }
+    }
+}
+
+fn mbid_of(entry: &TopEntry) -> Option<String> {
+    entry.mbid.as_ref().map(|mbid| mbid.to_lowercase())
+}
+
 /// `entries` as the page lists them. Two that are one in the library, as two
-/// recordings of a song are, stand there once with the plays of both.
+/// recordings of a song are, stand there once with the plays of both. Among
+/// those the library lacks a name is one entry as long as no two MusicBrainz ids
+/// tell them apart.
 fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> ListenedTop {
     let mut top = ListenedTop {
         kind,
@@ -318,17 +396,26 @@ fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> L
         songs: HashMap::new(),
         session_ended: false,
     };
-    let mut places: HashMap<(Option<String>, String, String), usize> = HashMap::new();
+    let mut places: HashMap<(Option<String>, String, String), Vec<usize>> = HashMap::new();
     for (entry, found) in entries.into_iter().zip(found) {
-        let key = match &found {
-            Some(found) => (Some(found.id.clone()), String::new(), String::new()),
-            None => (None, name_key(&entry.name), name_key(&entry.artist)),
+        let (key, mbid) = match &found {
+            Some(found) => ((Some(found.id.clone()), String::new(), String::new()), None),
+            None => (
+                (None, name_key(&entry.name), name_key(&entry.artist)),
+                mbid_of(&entry),
+            ),
         };
-        if let Some(held) = places.get(&key).and_then(|at| top.entries.get_mut(*at)) {
+        let places = places.entry(key).or_default();
+        let held = places.iter().copied().find(|at| {
+            let held = top.entries.get(*at).and_then(|held| held.mbid.as_ref());
+            held.is_none() || mbid.is_none() || held == mbid.as_ref()
+        });
+        if let Some(held) = held.and_then(|at| top.entries.get_mut(at)) {
             held.plays += entry.plays;
+            held.mbid = held.mbid.take().or(mbid);
             continue;
         }
-        places.insert(key, top.entries.len());
+        places.push(top.entries.len());
         let plays = entry.plays;
         top.entries.push(match found {
             Some(found) => {
@@ -344,6 +431,7 @@ fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> L
                 }
             }
             None => Ranked {
+                mbid,
                 name: entry.name,
                 by: entry.artist,
                 plays,
@@ -359,7 +447,10 @@ fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> L
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{history::Credit, stats::sample::song};
+    use crate::{
+        services::api::test_server::{ScriptedServer, songs_api_of},
+        types::{history::Credit, stats::sample::song},
+    };
 
     fn entry(name: &str, artist: &str, plays: u32) -> TopEntry {
         TopEntry {
@@ -384,11 +475,65 @@ mod tests {
             .collect()
     }
 
-    fn found(kind: TopKind, entries: Vec<TopEntry>, songs: Vec<HistorySong>) -> ListenedTop {
+    /// `own` is the MusicBrainz id the server has for an id of the library's.
+    fn found_with(
+        kind: TopKind,
+        entries: Vec<TopEntry>,
+        songs: Vec<HistorySong>,
+        own: &[(&str, &str)],
+    ) -> ListenedTop {
         let songs: Vec<_> = songs.into_iter().map(Arc::new).collect();
         let names = Names::of(kind, &songs);
-        let found = entries.iter().map(|entry| names.find(entry)).collect();
+        let mut found: Vec<_> = entries.iter().map(|entry| names.find(entry)).collect();
+        let own = own
+            .iter()
+            .map(|(id, mbid)| (id.to_string(), mbid.to_string()));
+        Shared::of(kind, &entries, &found).settle(&entries, &mut found, &own.collect());
         ranked(kind, entries, found)
+    }
+
+    fn found(kind: TopKind, entries: Vec<TopEntry>, songs: Vec<HistorySong>) -> ListenedTop {
+        found_with(kind, entries, songs, &[])
+    }
+
+    /// The matcher asks for a song once. The library has it on every look after
+    /// that one, too: a Refresh, All Time after This Year.
+    #[tokio::test]
+    async fn a_song_the_log_lacks_is_found_on_every_look() {
+        let server = ScriptedServer::start(|_| {
+            let row = serde_json::json!([{"id": "s2", "title": "Steam", "artist": "Sample Trio"}]);
+            (200, row.to_string())
+        })
+        .await;
+        let matcher = ListenMatcher::default();
+        let known = [Arc::new(song(
+            "s1",
+            "Green Tea",
+            "Sample Trio",
+            "Kettle Songs",
+            324,
+        ))];
+        for look in ["first", "second"] {
+            let entries = vec![
+                entry("Steam", "Sample Trio", 7),
+                entry("Green Tea", "Sample Trio", 5),
+                entry("Elsewhere", "Nobody Here", 3),
+            ];
+            let api = Ok(songs_api_of(&server));
+            let (found, _) = look_for(api, TopKind::Songs, &entries, &matcher, &known).await;
+            let top = ranked(TopKind::Songs, entries, found);
+            assert_eq!(
+                said(&top),
+                [
+                    (Some("s2"), "Steam", 7, Some("s2")),
+                    (Some("s1"), "Green Tea", 5, Some("s1")),
+                    (None, "Elsewhere", 3, None)
+                ],
+                "the {look} look"
+            );
+            assert!(top.songs.contains_key("s2"), "its cover, the {look} look");
+        }
+        assert_eq!(server.requests().len(), 1, "looked up once");
     }
 
     #[test]
@@ -475,13 +620,77 @@ mod tests {
         assert_eq!(ids(vec![guest]), [None, None, None]);
     }
 
+    fn known_as(mbid: &str, entry: TopEntry) -> TopEntry {
+        TopEntry {
+            mbid: Some(mbid.to_owned()),
+            ..entry
+        }
+    }
+
+    /// One of them can be the library's, and nobody listened to the two of them
+    /// 70 times.
+    #[test]
+    fn two_artists_of_one_name_stay_two() {
+        let mut echo = song("s1", "Steam", "Echo", "Kettle Songs", 198);
+        echo.artists = vec![Credit {
+            id: "a1".into(),
+            name: "Echo".into(),
+        }];
+        let entries = || {
+            vec![
+                known_as("e-1", entry("Echo", "", 40)),
+                known_as("e-2", entry("Echo", "", 30)),
+                // Said without an id it is the first of that name.
+                entry("ECHO", "", 5),
+                known_as("E-2", entry("Echo", "", 1)),
+            ]
+        };
+        let owned = found(TopKind::Artists, entries(), vec![echo.clone()]);
+        assert_eq!(
+            said(&owned),
+            [
+                (Some("a1"), "Echo", 45, Some("s1")),
+                (None, "Echo", 31, None)
+            ]
+        );
+        // The library knows which of them it has.
+        let owned = found_with(TopKind::Artists, entries(), vec![echo], &[("a1", "e-2")]);
+        assert_eq!(
+            said(&owned),
+            [
+                (None, "Echo", 40, None),
+                (Some("a1"), "Echo", 36, Some("s1"))
+            ]
+        );
+        let lacked = found(TopKind::Artists, entries(), Vec::new());
+        assert_eq!(
+            said(&lacked),
+            [(None, "Echo", 45, None), (None, "Echo", 31, None)]
+        );
+    }
+
+    /// Their song on a compilation of that name makes it no album of theirs.
+    #[test]
+    fn an_album_is_not_found_by_a_guest() {
+        let mut one = song("s1", "Steam", "Sample Trio", "Greatest Hits", 198);
+        one.song.album_id = Some("al1".into());
+        one.song.album_artist = Some("Various Artists".into());
+        let theirs = || vec![entry("Greatest Hits", "Sample Trio", 12)];
+        let top = found(TopKind::Albums, theirs(), vec![one.clone()]);
+        assert_eq!(said(&top), [(None, "Greatest Hits", 12, None)]);
+        // An album that names no artist is its songs'.
+        one.song.album_artist = Some(String::new());
+        let top = found(TopKind::Albums, theirs(), vec![one]);
+        assert_eq!(said(&top), [(Some("al1"), "Greatest Hits", 12, Some("s1"))]);
+    }
+
     #[test]
     fn two_recordings_of_a_song_are_one_entry() {
         let steam = Arc::new(song("s1", "Steam", "Sample Trio", "Kettle Songs", 198));
         let entries = vec![
             entry("Green Tea", "Sample Trio", 9),
-            entry("Steam", "Sample Trio", 7),
-            entry("Steam (2004)", "Sample Trio", 4),
+            known_as("r-1", entry("Steam", "Sample Trio", 7)),
+            known_as("r-2", entry("Steam (2004)", "Sample Trio", 4)),
             entry("GREEN TEA", "Sample Trio", 1),
         ];
         let found = vec![

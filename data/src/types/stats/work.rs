@@ -351,6 +351,7 @@ impl<'a> Tallies<'a> {
             .map(|tally| {
                 let song = &tally.song.song;
                 Ranked {
+                    mbid: None,
                     id: Some(song.id.clone()),
                     name: song.title.clone(),
                     by: song.artist.clone(),

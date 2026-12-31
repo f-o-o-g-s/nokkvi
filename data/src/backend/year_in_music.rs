@@ -9,6 +9,7 @@ use tracing::debug;
 use super::app_service::AppService;
 use crate::{
     services::{
+        api::songs::SongsApiService,
         listenbrainz_history::{ListenMatcher, ListensError},
         listenbrainz_stats::{TopEntry, YearInMusic},
     },
@@ -41,34 +42,28 @@ impl AppService {
         let Some(listened) = client.year_in_music(year).await? else {
             return Ok(None);
         };
-        matcher.learn(known.iter().map(Arc::as_ref));
-        let mut songs: HashMap<String, Arc<HistorySong>> = (known.into_iter())
-            .map(|song| (song.song.id.clone(), song))
-            .collect();
-        let mut plays: Vec<Play> = (listened.songs.iter().take(LOOKED_FOR))
-            .map(as_play)
-            .collect();
-        match self.songs_api().await {
-            Ok(api) => {
-                let found = matcher.resolve(&api, plays).await;
-                // Without them the year has fewer covers, and is a year.
-                if let Some(e) = found.failed {
-                    debug!(" [RECAP] Not every song was looked up: {e:#}");
-                }
-                plays = found.plays;
-                let found = found.songs.into_iter();
-                songs.extend(found.map(|(id, song)| (id, Arc::new(song))));
-            }
-            Err(e) => {
-                debug!(" [RECAP] No song was looked up: {e:#}");
-                matcher.match_known(&mut plays);
-            }
-        }
-        let found: Vec<Option<Arc<HistorySong>>> = (plays.iter())
-            .map(|play| songs.get(play.track.song_id()?).cloned())
-            .collect();
+        let songs = songs_of_the_year(self.songs_api().await, &listened.songs, &matcher, &known);
+        let found = songs.await;
         Ok(Some(year_of(year, listened, &found)))
     }
+}
+
+/// The library's songs of the first [`LOOKED_FOR`] of `entries`.
+async fn songs_of_the_year(
+    api: anyhow::Result<SongsApiService>,
+    entries: &[TopEntry],
+    matcher: &ListenMatcher,
+    known: &[Arc<HistorySong>],
+) -> Vec<Option<Arc<HistorySong>>> {
+    matcher.learn(known);
+    let plays: Vec<Play> = entries.iter().take(LOOKED_FOR).map(as_play).collect();
+    let (songs, failed) = matcher.songs_of(api.as_ref().ok(), plays).await;
+    if failed.is_some() || api.is_err() {
+        // Without them the year has fewer covers, and is a year. Not the error:
+        // a request's address has the names in it.
+        debug!(" [RECAP] Not every song was looked up");
+    }
+    songs
 }
 
 /// A song of the year as the listen [`ListenMatcher`] looks for.
@@ -170,7 +165,10 @@ fn months_of(year: i32, days: &[(Day, u32)]) -> Vec<Bar> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::stats::{Totals, sample::song};
+    use crate::{
+        services::api::test_server::{ScriptedServer, songs_api_of},
+        types::stats::{Totals, sample::song},
+    };
 
     fn entry(name: &str, artist: &str, plays: u32) -> TopEntry {
         TopEntry {
@@ -179,6 +177,35 @@ mod tests {
             mbid: None,
             plays,
         }
+    }
+
+    /// The History's listens can have named a song before: no answer brings it
+    /// again, and it has a cover all the same.
+    #[tokio::test]
+    async fn a_song_looked_up_before_is_found_again() {
+        let server = ScriptedServer::start(|_| {
+            let row = serde_json::json!([{"id": "s4", "title": "Steam", "artist": "Sample Trio"}]);
+            (200, row.to_string())
+        })
+        .await;
+        let matcher = ListenMatcher::default();
+        let entries = [
+            entry("Steam", "Sample Trio", 7),
+            entry("Elsewhere", "Nobody Here", 3),
+        ];
+        for look in ["first", "second"] {
+            let api = Ok(songs_api_of(&server));
+            let found = songs_of_the_year(api, &entries, &matcher, &[]).await;
+            let ids: Vec<_> = (found.iter())
+                .map(|song| Some(song.as_ref()?.song.id.as_str()))
+                .collect();
+            assert_eq!(ids, [Some("s4"), None], "the {look} look");
+        }
+        assert_eq!(server.requests().len(), 1, "looked up once");
+        // Offline what is at hand still counts.
+        let api = Err(anyhow::anyhow!("no session"));
+        let found = songs_of_the_year(api, &entries, &matcher, &[]).await;
+        assert!(found[0].is_some());
     }
 
     #[test]

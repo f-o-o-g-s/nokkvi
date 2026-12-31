@@ -7,7 +7,7 @@ use std::sync::Arc;
 use iced::Task;
 use nokkvi_data::{
     backend::listened_stats::{ListenedNumbers, ListenedPart},
-    services::listenbrainz_stats::StatsRange,
+    services::{listenbrainz_history::ListenMatcher, listenbrainz_stats::StatsRange},
     types::{
         history::{Day, HistorySource},
         stats::Period,
@@ -107,8 +107,9 @@ impl Nokkvi {
         }
     }
 
-    /// Ask for every number again.
+    /// Ask for every number again, and the library for what it lacked.
     pub(super) fn refresh_listened(&mut self, today: Day) {
+        self.listens_matcher().forget_misses();
         self.stats.listened.refresh(today);
     }
 
@@ -153,14 +154,20 @@ impl Nokkvi {
         });
     }
 
+    /// What finds the library's songs: the History's, where that has read
+    /// ListenBrainz's plays.
+    pub(super) fn listens_matcher(&mut self) -> ListenMatcher {
+        (self.history.listens_held()).map_or_else(
+            || self.stats.listened.matcher.clone(),
+            |listens| listens.matcher.clone(),
+        )
+    }
+
     fn ask_listened(&mut self) -> Option<Task<Message>> {
         let (part, generation) = self.stats.listened.next_part()?;
         let range = self.stats.listened.range;
         debug!(" [STATS] Asking ListenBrainz for {part:?} of {range:?}");
-        let matcher = (self.history.listens_held()).map_or_else(
-            || self.stats.listened.matcher.clone(),
-            |it| it.matcher.clone(),
-        );
+        let matcher = self.listens_matcher();
         let known = match part {
             ListenedPart::Top(_) => (self.history.server_log())
                 .map(|log| log.songs.into_values().collect())

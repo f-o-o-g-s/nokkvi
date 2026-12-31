@@ -654,13 +654,15 @@ impl Listen {
 
 // ── Matching ────────────────────────────────────────────────────────────────
 
-/// Finds the library songs of listens, and remembers them. It asks the server
+/// Finds the library songs of listens, and keeps them. It asks the server
 /// only for what no song at hand answers, never for the whole library: about
 /// eight requests by recording id and fifteen by name for a thousand listens. One
 /// per Navidrome session, as its songs are one server's; clones share it.
 #[derive(Debug, Clone, Default)]
 pub struct ListenMatcher {
     index: Arc<Mutex<SongIndex>>,
+    /// Every song in the index, by id, as it was last seen.
+    songs: Arc<Mutex<HashMap<String, Arc<HistorySong>>>>,
 }
 
 /// What [`ListenMatcher::resolve`] made of some listens.
@@ -669,9 +671,9 @@ pub struct Matched {
     /// The plays asked about, in their order: a library song where one was
     /// found, else the listen's own words.
     pub plays: Vec<Play>,
-    /// The songs the server gave for them, by id, for the view's song map. A
-    /// play can name a song [`ListenMatcher::learn`] was given instead.
-    pub songs: HashMap<String, HistorySong>,
+    /// The songs the server gave for them just now, by id. A play can name
+    /// one that was at hand instead: [`ListenMatcher::songs_of`] has them all.
+    pub songs: HashMap<String, Arc<HistorySong>>,
     /// Navidrome didn't answer a lookup, so some plays keep their own words
     /// that have a song; asking again tries again. Check it for a rejected
     /// session (`NokkviError::is_unauthorized`).
@@ -680,8 +682,11 @@ pub struct Matched {
 
 impl ListenMatcher {
     /// Songs at hand, such as the server log's: matched without a request.
-    pub fn learn<'a>(&self, songs: impl IntoIterator<Item = &'a HistorySong>) {
-        self.index.lock().extend(songs);
+    pub fn learn(&self, songs: &[Arc<HistorySong>]) {
+        // Before the index can name them.
+        let by_id = songs.iter().map(|song| (song.song.id.clone(), song));
+        (self.songs.lock()).extend(by_id.map(|(id, song)| (id, Arc::clone(song))));
+        self.index.lock().extend(songs.iter().map(Arc::as_ref));
     }
 
     /// Ask again for what the library lacked: call it when the library changed
@@ -702,6 +707,28 @@ impl ListenMatcher {
         }
     }
 
+    /// The library song of each of `plays`, whichever lookup brought it, and
+    /// what [`Matched::failed`] says. Without a server, from what is at hand.
+    pub async fn songs_of(
+        &self,
+        server: Option<&SongsApiService>,
+        mut plays: Vec<Play>,
+    ) -> (Vec<Option<Arc<HistorySong>>>, Option<anyhow::Error>) {
+        let mut failed = None;
+        match server {
+            Some(server) => {
+                let matched = self.resolve(server, plays).await;
+                (plays, failed) = (matched.plays, matched.failed);
+            }
+            None => self.match_known(&mut plays),
+        }
+        let songs = self.songs.lock();
+        let songs = (plays.iter())
+            .map(|play| songs.get(play.track.song_id()?).cloned())
+            .collect();
+        (songs, failed)
+    }
+
     /// Match `plays` to library songs, looking up on the server what no song
     /// at hand answers.
     pub async fn resolve(&self, songs: &SongsApiService, mut plays: Vec<Play>) -> Matched {
@@ -719,15 +746,12 @@ impl ListenMatcher {
         &self,
         songs: &SongsApiService,
         plays: &[Play],
-        found: &mut HashMap<String, HistorySong>,
+        found: &mut HashMap<String, Arc<HistorySong>>,
     ) -> anyhow::Result<()> {
         let recordings = self.index.lock().wanted_recordings(listens(plays));
-        let answer = songs.load_songs_by_recording(&recordings).await?;
-        {
-            let mut index = self.index.lock();
-            index.extend(&answer);
-            index.asked_recordings(recordings);
-        }
+        let answer = shared(songs.load_songs_by_recording(&recordings).await?);
+        self.learn(&answer);
+        self.index.lock().asked_recordings(recordings);
         found.extend(by_id(answer));
 
         let (texts, more) = {
@@ -737,10 +761,10 @@ impl ListenMatcher {
                 index.wanted_more(listens(plays)),
             )
         };
-        let answer = songs.search_songs_by_texts(&texts, &more).await?;
+        let answer = shared(songs.search_songs_by_texts(&texts, &more).await?);
+        self.learn(&answer);
         {
             let mut index = self.index.lock();
-            index.extend(&answer);
             index.asked_texts(texts);
             index.asked_texts(more);
         }
@@ -756,7 +780,11 @@ fn listens(plays: &[Play]) -> impl Iterator<Item = &ListenText> {
     })
 }
 
-fn by_id(songs: Vec<HistorySong>) -> impl Iterator<Item = (String, HistorySong)> {
+fn shared(songs: Vec<HistorySong>) -> Vec<Arc<HistorySong>> {
+    songs.into_iter().map(Arc::new).collect()
+}
+
+fn by_id(songs: Vec<Arc<HistorySong>>) -> impl Iterator<Item = (String, Arc<HistorySong>)> {
     songs.into_iter().map(|kept| (kept.song.id.clone(), kept))
 }
 
@@ -766,10 +794,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        services::api::{
-            client::ApiClient,
-            test_server::{Recorded, ScriptedServer},
-        },
+        services::api::test_server::{Recorded, ScriptedServer, songs_api_of},
         types::error::NokkviError,
     };
 
@@ -1295,15 +1320,10 @@ mod tests {
         (200, Value::Array(rows).to_string())
     }
 
-    fn songs_api(server: &ScriptedServer) -> SongsApiService {
-        let url = url::Url::parse(&server.base_url).expect("server url");
-        SongsApiService::new(ApiClient::new(url, "jwt".to_owned()))
-    }
-
     #[tokio::test]
     async fn listens_become_library_songs_and_what_is_missing_is_asked_for_once() {
         let server = ScriptedServer::start(library).await;
-        let api = songs_api(&server);
+        let api = songs_api_of(&server);
         let matcher = ListenMatcher::default();
         let listens = vec![
             said("a", "Some Other Name", Some("rec-1")),
@@ -1352,7 +1372,7 @@ mod tests {
             listen.length = Some(100);
         }
         let matcher = ListenMatcher::default();
-        let matched = matcher.resolve(&songs_api(&server), vec![play]).await;
+        let matched = matcher.resolve(&songs_api_of(&server), vec![play]).await;
         assert_eq!(matched.plays[0].track.song_id(), Some("mix"));
         assert_eq!(server.requests().len(), 1);
     }
@@ -1369,7 +1389,7 @@ mod tests {
             library(r)
         })
         .await;
-        let api = songs_api(&server);
+        let api = songs_api_of(&server);
         let matcher = ListenMatcher::default();
         let listens = vec![
             said("A", "By Id", Some("rec-1")),

@@ -55,7 +55,7 @@ impl AppService {
             ListensAsk::Before(at) => client.before(Some(at), PAGE).await,
             ListensAsk::After(at) => client.after(at, PAGE).await,
         }?;
-        matcher.learn(known.iter().map(Arc::as_ref));
+        matcher.learn(&known);
         let mut read = ListensRead {
             page: ListensPage::default(),
             songs: HashMap::new(),
@@ -66,8 +66,7 @@ impl AppService {
                 for plays in [&mut page.plays, &mut { unmatched }] {
                     let found = matcher.resolve(&songs, std::mem::take(plays)).await;
                     *plays = found.plays;
-                    let found_songs = found.songs.into_iter();
-                    (read.songs).extend(found_songs.map(|(id, song)| (id, Arc::new(song))));
+                    read.songs.extend(found.songs);
                     read.note_failure(found.failed);
                 }
             }

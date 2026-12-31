@@ -46,6 +46,16 @@ impl AlbumsApiService {
         Ok((albums, total_count))
     }
 
+    /// One album by id (native `GET /api/album/{id}`).
+    pub async fn load_album(&self, album_id: &str) -> Result<Album> {
+        let body = self
+            .client
+            .get(&format!("/api/album/{album_id}"), &[])
+            .await
+            .context("Failed to fetch the album")?;
+        parse::parse_json_with_preview(&body, "album JSON response")
+    }
+
     /// Draw ONE uniformly-random album via the shared count-probe + random-offset
     /// helper, over the stable [`pagination::RANDOM_DRAW_SORT`]. Deliberately NOT
     /// `sort_mode = "random"`: that would re-seed Navidrome's per-`(table, user)`
