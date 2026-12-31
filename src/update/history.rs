@@ -29,8 +29,8 @@ use tracing::{debug, info, warn};
 use crate::{
     Nokkvi, View,
     app_message::{
-        ArtworkMessage, ContextMenuId, HistoryLoaderMessage, HistoryReadError, HotkeyMessage,
-        Message, NavigationMessage, OpenMenu,
+        ArtworkMessage, AsideNews, ContextMenuId, HistoryLoaderMessage, HistoryReadError,
+        HotkeyMessage, Message, NavigationMessage, OpenMenu,
     },
     services::navidrome_sse::LibraryChange,
     state::{DragSource, HistoryLoad, Place, RowId},
@@ -212,6 +212,9 @@ impl Nokkvi {
         {
             return self.month_counted(token, month, result);
         }
+        if let HistoryLoaderMessage::Aside(answer) = message {
+            return self.server_news_aside_landed(answer);
+        }
         let (HistoryLoaderMessage::Kept { generation, .. }
         | HistoryLoaderMessage::Log { generation, .. }
         | HistoryLoaderMessage::Songs { generation, .. }
@@ -273,7 +276,9 @@ impl Nokkvi {
                 Err(e) => self.listens_failed(aim, e),
             },
             // Taken above.
-            HistoryLoaderMessage::Rested(_) | HistoryLoaderMessage::Month { .. } => Task::none(),
+            HistoryLoaderMessage::Rested(_)
+            | HistoryLoaderMessage::Month { .. }
+            | HistoryLoaderMessage::Aside(_) => Task::none(),
             HistoryLoaderMessage::Checked { check, .. } if !self.history.accepts_check(check) => {
                 Task::none()
             }
@@ -312,10 +317,14 @@ impl Nokkvi {
             self.history.settle_panel(row, Day::today());
         }
         let news = self.check_history_news();
+        let aside = self.check_server_news_aside();
         // What its own rows on show want.
         let songs = (history.then(|| self.check_history_songs())).flatten();
         let more = (history.then(|| self.read_more_listens())).flatten();
-        let due: Vec<_> = [source, news, songs, more].into_iter().flatten().collect();
+        let due: Vec<_> = [source, news, aside, songs, more]
+            .into_iter()
+            .flatten()
+            .collect();
         (!due.is_empty()).then(|| Task::batch(due))
     }
 
@@ -351,6 +360,79 @@ impl Nokkvi {
             },
             move |result| Message::HistoryLoader(HistoryLoaderMessage::News { generation, result }),
         ))
+    }
+
+    /// Stats beside ListenBrainz's plays: the server's log goes on where it is
+    /// held. Put on show for every new play, it would take the History's rows
+    /// away each time.
+    fn check_server_news_aside(&mut self) -> Option<Task<Message>> {
+        if !self.view_on_screen(View::Stats) {
+            return None;
+        }
+        self.app_service.as_ref()?;
+        let server = (self.history.server_aside())?;
+        if server.load != HistoryLoad::Ready || !server.news_due || server.news_running {
+            return None;
+        }
+        server.news_due = false;
+        server.news_running = true;
+        let held = Arc::clone(&server.plays);
+        Some(self.shell_task(
+            move |shell| async move {
+                let plays = shell.play_log_news(&held).await;
+                (plays.map(|plays| plays.map(Arc::new))).map_err(|e| read_error(&e))
+            },
+            |plays| Message::HistoryLoader(HistoryLoaderMessage::Aside(AsideNews::Log(plays))),
+        ))
+    }
+
+    /// The answer to [`Self::check_server_news_aside`], or to the songs it
+    /// lacked: nobody's once that log is on show.
+    fn server_news_aside_landed(&mut self, answer: AsideNews) -> Task<Message> {
+        let Some(server) = (self.history.server_aside()).filter(|server| server.news_running)
+        else {
+            return Task::none();
+        };
+        let failed = match answer {
+            AsideNews::Log(Ok(Some(plays))) => {
+                server.take_log(plays);
+                None
+            }
+            AsideNews::Log(Ok(None)) => {
+                server.want_missing_songs();
+                None
+            }
+            AsideNews::Songs {
+                asked,
+                result: Ok(songs),
+            } => {
+                server.take_asked_songs(asked, songs);
+                None
+            }
+            AsideNews::Log(Err(e)) | AsideNews::Songs { result: Err(e), .. } => Some(e),
+        };
+        let asked = if failed.is_some() {
+            Vec::new()
+        } else {
+            server.next_songs()
+        };
+        server.news_running = !asked.is_empty();
+        if let Some(e) = failed {
+            return self.small_history_read_failed(e);
+        }
+        if asked.is_empty() {
+            return Task::none();
+        }
+        let wanted = asked.clone();
+        self.shell_task(
+            move |shell| async move {
+                (shell.history_songs(&wanted).await).map_err(|e| read_error(&e))
+            },
+            move |result| {
+                let songs = AsideNews::Songs { asked, result };
+                Message::HistoryLoader(HistoryLoaderMessage::Aside(songs))
+            },
+        )
     }
 
     /// Ask again for the songs on show that came off the disk: their stars,

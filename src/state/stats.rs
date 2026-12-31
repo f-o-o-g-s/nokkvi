@@ -401,7 +401,7 @@ impl StatsState {
                 (TopTab::Artists, &new.artist)
             }
             StatsRow::Skipped(place) => {
-                let (song, _) = self.record()?.most_skipped.get(place)?;
+                let (song, _) = self.own_record()?.most_skipped.get(place)?;
                 (TopTab::Songs, song)
             }
             StatsRow::Period
@@ -442,19 +442,14 @@ impl StatsState {
             .collect()
     }
 
-    /// nokkvi's own play record over the period.
-    pub fn record(&self) -> Option<&RecordStats> {
-        self.record.as_deref()
-    }
-
     /// Something was heard in nokkvi in the period.
     pub fn record_has_numbers(&self) -> bool {
-        (self.record()).is_some_and(|record| record.plays > 0 || record.radio > 0)
+        (self.own_record()).is_some_and(|record| record.plays > 0 || record.radio > 0)
     }
 
     /// Whether the record changed since the rows were laid out.
     pub fn record_is_news(&self) -> bool {
-        match (&self.record, &self.record_laid_out) {
+        match (self.own_record(), &self.record_laid_out) {
             (Some(now), Some(then)) => !Arc::ptr_eq(now, then),
             (now, then) => now.is_some() != then.is_some(),
         }
@@ -502,7 +497,7 @@ impl StatsState {
                 }
             }
             // It has its own say: radio is in no log.
-            if let Some(record) = self.record() {
+            if let Some(record) = self.own_record() {
                 rows.push(StatsRow::Record);
                 if !record.most_skipped.is_empty() {
                     let shown = record.most_skipped.len().min(FEW_SHOWN);
@@ -514,7 +509,7 @@ impl StatsState {
                 }
             }
         }
-        self.record_laid_out.clone_from(&self.record);
+        self.record_laid_out = self.own_record().cloned();
         self.rows = rows.into();
     }
 
@@ -626,6 +621,12 @@ impl StatsState {
         (hours.and_then(|hours| hours.get(hour / 24)?.get(hour % 24)))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Where exactly this stop is now; an entry that left the list is nowhere.
+    pub fn row_still_of(&self, stop: &StopKey) -> Option<usize> {
+        self.row_of(stop)
+            .filter(|row| self.stop_at(*row).as_ref() == Some(stop))
     }
 
     /// The button of the period bar the ring is on.
@@ -771,7 +772,7 @@ impl StatsState {
                 })
             }
             StatsRow::Record | StatsRow::MostSkipped | StatsRow::ClearRecord => {
-                let record = self.record()?;
+                let record = self.own_record()?;
                 let mut facts = Vec::new();
                 if record.plays > 0 {
                     facts.push(format!(
@@ -794,7 +795,7 @@ impl StatsState {
                 })
             }
             StatsRow::Skipped(place) => {
-                let (song, skips) = self.record()?.most_skipped.get(place)?;
+                let (song, skips) = self.own_record()?.most_skipped.get(place)?;
                 let skips = Noun::new("skip", "skips").count(*skips as usize);
                 Some(StatsPanel {
                     words: PanelText {

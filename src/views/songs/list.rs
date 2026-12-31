@@ -104,7 +104,7 @@ impl SongsPage {
         };
         list.view_with(
             songs,
-            RowPress::Plays,
+            |_| RowPress::Plays,
             Some(Box::new(header)),
             move |song, lines, ctx| {
                 let heading = ctx.group.and_then(|group| headings.get(&group));

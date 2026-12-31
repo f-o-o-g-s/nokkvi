@@ -167,7 +167,7 @@ impl StatsPage {
         };
         Some(list.view_with(
             &data.stats.rows[..],
-            RowPress::Plays,
+            row_press,
             None,
             move |row: &StatsRow, lines, ctx| match row {
                 StatsRow::Period => drawn.period_bar(ctx),
@@ -199,6 +199,28 @@ impl StatsPage {
             move |row, button, ctx| drawn.with_menu(*row, button, ctx.item_index),
             |_| false,
         ))
+    }
+}
+
+/// What a click on a row does once the ring is on it. What is inside a row has
+/// presses of its own, and the ground around that none: `ActivateCenter`, a
+/// click on the ring's row, is Enter too, which presses what was picked last.
+fn row_press(row: &StatsRow) -> RowPress {
+    match row {
+        StatsRow::Top(_)
+        | StatsRow::ShowMore
+        | StatsRow::NewArtist(_)
+        | StatsRow::Skipped(_)
+        | StatsRow::ClearRecord => RowPress::Plays,
+        StatsRow::Period
+        | StatsRow::Tiles
+        | StatsRow::Chart
+        | StatsRow::MostPlayed
+        | StatsRow::Note(_)
+        | StatsRow::Hours
+        | StatsRow::NewArtists
+        | StatsRow::Record
+        | StatsRow::MostSkipped => RowPress::Marks,
     }
 }
 
@@ -591,7 +613,7 @@ impl<'a> Drawn<'a> {
 
     /// nokkvi's own numbers, or why there are none.
     fn record(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
-        let Some(record) = self.state.record() else {
+        let Some(record) = self.state.own_record() else {
             return Space::new().boxed();
         };
         let since = record.since.map(long_date);
@@ -671,7 +693,7 @@ impl<'a> Drawn<'a> {
         lines: &ListLines,
         ctx: &SlotListRowContext,
     ) -> Element<'a, StatsMessage> {
-        let song = (self.state.record()).and_then(|record| record.most_skipped.get(place));
+        let song = (self.state.own_record()).and_then(|record| record.most_skipped.get(place));
         let Some((song, skips)) = song else {
             return Space::new().boxed();
         };

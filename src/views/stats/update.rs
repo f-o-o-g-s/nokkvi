@@ -3,7 +3,7 @@
 
 use super::{StatsAction, StatsMessage, StatsPage};
 use crate::{
-    state::{StatsRow, StatsState},
+    state::StatsState,
     widgets::{SlotListPageAction, SlotListPageMessage, context_menu::LibraryContextEntry},
 };
 
@@ -11,7 +11,7 @@ impl StatsPage {
     pub fn update(&mut self, message: StatsMessage, stats: &mut StatsState) -> StatsAction {
         match message {
             StatsMessage::SlotList(msg) => {
-                let Some(msg) = heard(msg, stats) else {
+                let Some(msg) = heard(msg) else {
                     return StatsAction::None;
                 };
                 let total = stats.rows.len();
@@ -59,28 +59,13 @@ impl StatsPage {
 }
 
 /// What the page's list hears of `msg`: its rows are of many kinds, so none
-/// are picked together, and a click on a row's bare ground only puts the
-/// cursor there.
-fn heard(msg: SlotListPageMessage, stats: &StatsState) -> Option<SlotListPageMessage> {
-    let there = |row| SlotListPageMessage::SetOffset(row, iced::keyboard::Modifiers::default());
+/// are picked together.
+fn heard(msg: SlotListPageMessage) -> Option<SlotListPageMessage> {
     match msg {
-        SlotListPageMessage::SetOffset(row, _) => Some(there(row)),
-        SlotListPageMessage::ClickPlay(row) => match stats.rows.get(row)? {
-            StatsRow::Top(_)
-            | StatsRow::ShowMore
-            | StatsRow::NewArtist(_)
-            | StatsRow::Skipped(_)
-            | StatsRow::ClearRecord => Some(SlotListPageMessage::ClickPlay(row)),
-            StatsRow::Period
-            | StatsRow::Tiles
-            | StatsRow::Chart
-            | StatsRow::MostPlayed
-            | StatsRow::Note(_)
-            | StatsRow::Hours
-            | StatsRow::NewArtists
-            | StatsRow::Record
-            | StatsRow::MostSkipped => Some(there(row)),
-        },
+        SlotListPageMessage::SetOffset(row, _) => {
+            let alone = iced::keyboard::Modifiers::default();
+            Some(SlotListPageMessage::SetOffset(row, alone))
+        }
         SlotListPageMessage::SelectRange(..)
         | SlotListPageMessage::SelectionToggle(_)
         | SlotListPageMessage::SelectAllToggle => None,

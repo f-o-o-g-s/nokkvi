@@ -21,10 +21,10 @@ use super::{
 };
 use crate::{
     Nokkvi, View,
-    app_message::{HotkeyMessage, Message, NavigationMessage},
+    app_message::{ContextMenuId, HotkeyMessage, Message, NavigationMessage, OpenMenu},
     state::{
-        PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow, StatsStamp, StatsState,
-        StopKey, Tile, TopTab,
+        HistoryLoad, PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow, StatsStamp,
+        StatsState, StopKey, Tile, TopTab,
     },
     views::{
         HistoryMessage, RecapMessage, RowAction, StatsAction, StatsMessage, StatsSizes,
@@ -186,10 +186,22 @@ impl Nokkvi {
         if let StatsMessage::List(pick) = msg {
             return self.handle_list_menu(pick);
         }
-        match self.stats_page.update(msg, &mut self.stats) {
+        let action = self.stats_page.update(msg, &mut self.stats);
+        if !matches!(
+            action,
+            StatsAction::None | StatsAction::Refresh | StatsAction::CenterOnPlaying
+        ) {
+            // Somebody is at work in this period: no late news changes it.
+            self.stats.opened = true;
+        }
+        match action {
             StatsAction::Refresh => {
                 self.stats.failed = None;
                 self.stats.record_asked = None;
+                // The page's log, which ListenBrainz's plays can have put aside.
+                if let Some(server) = self.history.server_aside() {
+                    server.load = HistoryLoad::Idle;
+                }
                 self.handle_load_history()
             }
             StatsAction::CenterOnPlaying => {
@@ -265,8 +277,18 @@ impl Nokkvi {
     fn change_stats(&mut self, change: impl FnOnce(&mut StatsState)) {
         let cursor = self.stats_page.common.slot_list.cursor();
         let stop = self.stats.stop_at(cursor);
+        let menu_on = self.stats_menu_row().map(|row| *row);
+        let menu_on = menu_on.map(|row| self.stats.stop_at(row));
         change(&mut self.stats);
         self.stats.lay_out();
+        // An open row menu names its row by number too.
+        if let Some(stop) = menu_on {
+            let now = stop.and_then(|stop| self.stats.row_still_of(&stop));
+            match (now, self.stats_menu_row()) {
+                (Some(now), Some(row)) => *row = now,
+                (None, _) | (_, None) => self.open_menu = None,
+            }
+        }
         let Some(row) = stop.and_then(|stop| self.stats.row_of(&stop)) else {
             return;
         };
@@ -274,6 +296,21 @@ impl Nokkvi {
             let common = &mut self.stats_page.common;
             common.clear_selection_for_refresh();
             common.slot_list.renumber_cursor(row);
+        }
+    }
+
+    /// The number of the row an open row menu hangs from.
+    fn stats_menu_row(&mut self) -> Option<&mut usize> {
+        match &mut self.open_menu {
+            Some(OpenMenu::Context {
+                id:
+                    ContextMenuId::LibraryRow {
+                        view: View::Stats,
+                        item_index,
+                    },
+                ..
+            }) => Some(item_index),
+            _ => None,
         }
     }
 
@@ -295,6 +332,7 @@ impl Nokkvi {
 
     /// Left or Right inside the row at the cursor. At either end it stays.
     pub(super) fn step_in_stats_stop(&mut self, forward: bool) -> Task<Message> {
+        self.stats.opened = true;
         match self.stats_row_at_cursor() {
             Some(StatsRow::Period) => {
                 let today = Day::today();
@@ -374,9 +412,16 @@ impl Nokkvi {
         if period != self.stats.period {
             self.stats.show_period(period);
         }
-        // An arrow that led to the last period there is, is gone.
-        if !(self.stats.period_picks(reach, today)).contains(&pick) {
-            self.stats.period_pick = None;
+        // An arrow that led to the last period there is has no more to do: the
+        // next Enter is for the way back.
+        let picks = self.stats.period_picks(reach, today);
+        if !picks.contains(&pick) {
+            let other = match pick {
+                PeriodPick::Earlier => Some(PeriodPick::Later),
+                PeriodPick::Later => Some(PeriodPick::Earlier),
+                PeriodPick::Kind(_) | PeriodPick::YourYear => None,
+            };
+            self.stats.period_pick = other.filter(|other| picks.contains(other));
         }
         Task::none()
     }
@@ -453,9 +498,8 @@ impl Nokkvi {
     }
 
     /// Remember the way back from `opened`, which the next view switch goes to.
-    fn leave_stats_for(&mut self, opened: View) {
-        let cursor = self.stats_page.common.slot_list.cursor();
-        let stop = self.stats.stop_at(cursor);
+    fn leave_stats_for(&mut self, opened: View, row: usize) {
+        let stop = self.stats.stop_at(row);
         self.stats.leaving = stop.map(|stop| StatsReturn { opened, stop });
     }
 
@@ -470,7 +514,7 @@ impl Nokkvi {
         } else {
             Task::none()
         };
-        self.leave_stats_for(View::History);
+        self.leave_stats_for(View::History, self.stats_page.common.slot_list.cursor());
         let switch = self.handle_switch_view(View::History);
         // Heard once the log the History shows is on show again.
         let jump = Task::done(Message::History(HistoryMessage::JumpToDay(day)));
@@ -491,7 +535,7 @@ impl Nokkvi {
         };
         let view = match kind {
             TopTab::Songs => {
-                self.leave_stats_for(View::History);
+                self.leave_stats_for(View::History, row);
                 return self.handle_row_action(RowAction::ShowPlays(PlaysOf {
                     song_id: id,
                     title: entry.name,
@@ -503,7 +547,7 @@ impl Nokkvi {
         };
         let for_browsing_pane = self.jump_lands_in_browsing_pane(view);
         if !for_browsing_pane {
-            self.leave_stats_for(view);
+            self.leave_stats_for(view, row);
         }
         let expand = match kind {
             TopTab::Artists | TopTab::Songs => PendingExpand::Artist {
@@ -605,8 +649,14 @@ impl Nokkvi {
             self.toast_warn(gone);
             return Task::none();
         }
-        row_action(entry, first.row(), &there)
-            .map_or_else(Task::none, |action| self.handle_row_action(action))
+        let Some(action) = row_action(entry, first.row(), &there) else {
+            return Task::none();
+        };
+        // The one entry that goes to another view.
+        if matches!(action, RowAction::ShowPlays(_)) {
+            self.leave_stats_for(View::History, row);
+        }
+        self.handle_row_action(action)
     }
 
     // ── The numbers ─────────────────────────────────────────────────────────
@@ -615,15 +665,22 @@ impl Nokkvi {
     /// its numbers, and the cover pane for the row at the cursor.
     pub(super) fn settle_stats(&mut self, today: Day) -> Option<Task<Message>> {
         if let Some((_, newest)) = self.history.log_reach()
-            && !std::mem::replace(&mut self.stats.opened, true)
+            && !self.stats.opened
         {
             let kind = self.settings.stats_period;
             let period = Period::opening(kind, today, Some(newest));
             if !self.stats.stepped && period != self.stats.period {
                 self.stats.show_period(period);
             }
+            // The log at hand can be the kept one, or from before the last
+            // plays: what the first read brings has a say too.
+            self.stats.opened = !self.history.server_reads();
         }
         let run = self.work_stats_out(today);
+        // The songs that are missing now couldn't be read.
+        if self.stats.waits_for_songs && self.stats.run.is_none() && !self.history.server_fills() {
+            self.change_stats(|stats| stats.waits_for_songs = false);
+        }
         let record = self.settle_stats_record(today);
         self.settle_your_year(today);
         let cover = self.settle_stats_panel(today);
@@ -726,8 +783,10 @@ impl Nokkvi {
             return None;
         };
         self.stats.run = Some(stamp);
-        // A few that a new play brought are not worth taking the lists away.
-        self.stats.run_waits = input.songs_missing > 0 && self.history.server_fills();
+        // The few that new plays bring are not worth taking the lists away.
+        let has_lists =
+            shown.is_some_and(|shown| shown.period == stamp.period) && !self.stats.waits_for_songs;
+        self.stats.run_waits = input.songs_missing > 0 && self.history.server_fills() && !has_lists;
         Some(self.shell_task(
             move |_| async move {
                 let start = std::time::Instant::now();

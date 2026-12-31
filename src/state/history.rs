@@ -255,6 +255,8 @@ impl HistoryState {
             },
             |aside| *aside,
         );
+        // A look for its news from the side ([`Self::server_aside`]) is over.
+        next.stop_reading();
         next.generation = self.generation;
         next.generation.bump();
         next.check = self.check;
@@ -334,6 +336,25 @@ impl HistoryState {
     /// The server's log itself, newest play first.
     pub fn server_plays(&self) -> &[Play] {
         self.of_server().map_or(&[], |server| &server.plays[..])
+    }
+
+    /// The server's log while ListenBrainz's plays are on show.
+    pub fn server_aside(&mut self) -> Option<&mut Self> {
+        if self.is_listens() {
+            self.aside.as_deref_mut()
+        } else {
+            None
+        }
+    }
+
+    /// Whether the server's log is still being read, or about to be.
+    pub fn server_reads(&self) -> bool {
+        self.of_server().is_none_or(|server| {
+            matches!(server.load, HistoryLoad::Idle | HistoryLoad::Loading)
+                || server.filling
+                || server.news_due
+                || server.news_running
+        })
     }
 
     /// Whether the songs of the server's log are on their way.

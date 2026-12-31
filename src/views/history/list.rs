@@ -104,7 +104,7 @@ impl HistoryPage {
         };
         list.view_with(
             &data.history.rows[..],
-            RowPress::Plays,
+            |_| RowPress::Plays,
             None,
             move |row: &HistoryRow, lines, ctx| match row {
                 HistoryRow::Day {

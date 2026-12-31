@@ -1878,6 +1878,24 @@ pub(crate) type KeptPlays = (
     std::collections::HashMap<String, std::sync::Arc<nokkvi_data::types::history::HistorySong>>,
 );
 
+/// What is read for the server's log where it is held beside the plays on show.
+#[derive(Debug, Clone)]
+pub enum AsideNews {
+    /// `None`: as held.
+    Log(Result<Option<std::sync::Arc<Vec<nokkvi_data::types::history::Play>>>, HistoryReadError>),
+    /// Songs it names.
+    Songs {
+        asked: Vec<String>,
+        result: Result<
+            std::collections::HashMap<
+                String,
+                std::sync::Arc<nokkvi_data::types::history::HistorySong>,
+            >,
+            HistoryReadError,
+        >,
+    },
+}
+
 /// The steps of a History load (`update/history.rs`), each under the load's
 /// `generation` (`HistoryState::generation`).
 #[derive(Debug, Clone)]
@@ -1912,6 +1930,8 @@ pub enum HistoryLoaderMessage {
             HistoryReadError,
         >,
     },
+    /// The same for the server's log while ListenBrainz's plays are on show.
+    Aside(AsideNews),
     /// Listens read for `aim`, with their library songs.
     Listens {
         generation: u64,

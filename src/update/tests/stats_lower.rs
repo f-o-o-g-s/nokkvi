@@ -43,7 +43,7 @@ fn record() -> RecordStats {
 }
 
 fn hear(app: &mut Nokkvi, record: RecordStats) {
-    app.stats.record = Some(Arc::new(record));
+    app.stats.record = Some((app.stats.period, Arc::new(record)));
     let _ = app.settle_stats(TODAY);
 }
 
@@ -128,7 +128,7 @@ fn the_record_is_read_for_the_period_and_with_every_play() {
 
     let november = Period::Month(Month::new(2025, 11));
     session.app.stats.show_period(november);
-    assert!(session.app.stats.record().is_none(), "2025's");
+    assert!(session.app.stats.own_record().is_none(), "2025's");
     let mut next = asked(&mut session);
     next.extend(asked(&mut session));
     assert!(next.contains(&november) && !next.contains(&Period::Year(2025)));
@@ -309,7 +309,7 @@ async fn the_lower_rows_send_what_they_say() {
     for (row, says, sends) in [
         (StatsRow::Period, "Your 2026", "YourYear"),
         (StatsRow::Record, "Clear This Record...", "ClickPlay"),
-        (StatsRow::Period, "31 h 12 min", "ClickPlay"),
+        (StatsRow::Period, "31 h 12 min", "SetOffset"),
         (StatsRow::Period, "Title s2", "ClickPlay"),
         (StatsRow::Period, "4 skips", "ClickPlay"),
     ] {

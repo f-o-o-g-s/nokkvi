@@ -13,7 +13,7 @@ use nokkvi_data::types::{
 
 use crate::{
     Nokkvi, View,
-    app_message::{HistoryLoaderMessage, Message, NavigationMessage},
+    app_message::{ContextMenuId, HistoryLoaderMessage, Message, NavigationMessage, OpenMenu},
     state::{
         HistoryLoad, HistoryState, PendingExpand, PeriodPick, StatsRow, StatsStamp, Tile, TopTab,
     },
@@ -21,7 +21,9 @@ use crate::{
     test_session::{Session, ready},
     update::{components::SessionEnd, hotkeys::navigation::HorizontalArrowOwner},
     views::StatsMessage,
-    widgets::{SlotListPageMessage, base_slot_list_layout::ArtworkBleed},
+    widgets::{
+        SlotListPageMessage, base_slot_list_layout::ArtworkBleed, context_menu::LibraryContextEntry,
+    },
 };
 
 /// Row id, song, when.
@@ -536,6 +538,7 @@ fn a_period_without_plays_says_so_and_keeps_its_bar() {
 #[test]
 fn the_lists_wait_for_the_songs() {
     let mut app = page();
+    app.history.load = HistoryLoad::Loading;
     app.stats.run_waits = true;
     let (stamp, stats) = app.stats.shown.clone().unwrap();
     app.stats.run = Some(stamp);
@@ -804,4 +807,231 @@ async fn the_pages_buttons_send_what_they_say() {
         let sent = Hand::new(&renderer, view, (1400.0, 900.0)).click_on(says);
         assert!(format!("{sent:?}").contains(sends), "{says}: {sent:?}");
     }
+}
+
+// ---- What a review found ----
+
+fn menu_on(app: &mut Nokkvi, row: StatsRow) {
+    let item_index = app.stats.rows.iter().position(|each| *each == row).unwrap();
+    app.open_menu = Some(OpenMenu::Context {
+        id: ContextMenuId::LibraryRow {
+            view: View::Stats,
+            item_index,
+        },
+        position: iced::Point::ORIGIN,
+    });
+}
+
+fn menus_row(app: &Nokkvi) -> Option<StatsRow> {
+    match app.open_menu {
+        Some(OpenMenu::Context {
+            id: ContextMenuId::LibraryRow { item_index, .. },
+            ..
+        }) => app.stats.rows.get(item_index).copied(),
+        _ => None,
+    }
+}
+
+/// An open row menu acts on the entry it was opened on, wherever that is by
+/// now, and goes with it.
+#[test]
+fn an_open_menu_stays_with_its_entry() {
+    let mut app = page_of(many_songs);
+    let id = app.stats.top()[3].id.clone();
+    menu_on(&mut app, StatsRow::Top(3));
+    let work_out = |app: &mut Nokkvi, change: &dyn Fn(&mut Stats)| {
+        let (stamp, stats) = app.stats.shown.clone().unwrap();
+        let mut stats = (*stats).clone();
+        change(&mut stats);
+        app.stats.run = Some(stamp);
+        let _ = app.update(Message::StatsWorkedOut(stamp, Some(Arc::new(stats))));
+    };
+    work_out(&mut app, &|stats| stats.songs.swap(3, 4));
+    assert_eq!(menus_row(&app), Some(StatsRow::Top(4)));
+    assert_eq!(app.stats.top()[4].id, id);
+    work_out(&mut app, &|stats| {
+        stats.songs.remove(4);
+    });
+    assert!(app.open_menu.is_none(), "over another song");
+}
+
+/// Bare ground of a row that holds several things puts the ring there and
+/// presses none of them, the ring there already or not.
+#[tokio::test]
+async fn bare_ground_presses_nothing() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page();
+    let _ = app.update(Message::NoOp);
+    for (row, says) in [
+        (StatsRow::Period, "2026"),
+        (StatsRow::Chart, "Plays by Month"),
+        (StatsRow::MostPlayed, "Most Played"),
+        (StatsRow::Hours, "When You Listen"),
+    ] {
+        go_to(&mut app, row);
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        let sent = Hand::new(&renderer, view, (1400.0, 2000.0)).click_on(says);
+        assert!(
+            format!("{sent:?}").contains("SetOffset"),
+            "{says}: {sent:?}"
+        );
+    }
+}
+
+/// Songs that couldn't be read are not on their way.
+#[test]
+fn a_failed_read_of_the_songs_ends_the_wait() {
+    let mut app = page();
+    app.stats.run_waits = true;
+    let (stamp, stats) = app.stats.shown.clone().unwrap();
+    app.stats.run = Some(stamp);
+    app.history.load = HistoryLoad::Loading;
+    let _ = app.update(Message::StatsWorkedOut(stamp, Some(stats)));
+    assert!(app.stats.waits_for_songs);
+    app.history.load = HistoryLoad::Failed;
+    let _ = app.settle_stats(TODAY);
+    assert!(!app.stats.waits_for_songs);
+    assert!(app.stats.rows.contains(&StatsRow::Top(0)));
+}
+
+/// The log at hand as the page opens can be an old one: until the reading has
+/// ended the period goes with what comes in.
+#[test]
+fn the_page_opens_on_what_the_first_read_brings() {
+    let monday = Day::new(2025, 12, 15);
+    let opens = |acts: bool, news: bool| {
+        let mut session = with_log();
+        session.app.settings.stats_period = PeriodKind::Week;
+        (session.app.stats.opened, session.app.stats.stepped) = (false, false);
+        session.app.history.load = HistoryLoad::Ready;
+        session.app.history.news_running = news;
+        session.run(|app| app.settle_stats(monday).unwrap_or_else(iced::Task::none));
+        assert_eq!(
+            session.app.stats.period,
+            Period::holding(PeriodKind::Week, history_day(9))
+        );
+        if acts {
+            let _ = session
+                .app
+                .handle_stats(StatsMessage::PickTab(TopTab::Albums));
+        }
+        session.app.history.news_running = false;
+        let mut plays = (*history_of(&[("s0", 9)]).server_plays()).to_vec();
+        plays.extend(history_of(&[("s0", 15)]).server_plays().to_vec());
+        plays.sort_by_key(|play| std::cmp::Reverse(play.at));
+        session.app.history.take_log(Arc::new(plays));
+        session.run(|app| app.settle_stats(monday).unwrap_or_else(iced::Task::none));
+        session.app.stats.period == Period::holding(PeriodKind::Week, monday)
+    };
+    assert!(opens(false, true), "the news was still to come");
+    assert!(!opens(false, false), "a play heard while the page is read");
+    assert!(!opens(true, true), "somebody is at work in it");
+}
+
+/// The lists of a period stay while a few of its songs are read, whatever
+/// reads them.
+#[test]
+fn a_refresh_leaves_the_lists_on_show() {
+    let mut session = with_log();
+    let lists = |session: &mut Session| {
+        for message in due(session) {
+            if let Message::StatsWorkedOut(stamp, stats) = message {
+                let _ = session.app.handle_stats_worked_out(stamp, stats);
+            }
+        }
+        !session.app.stats.waits_for_songs
+    };
+    assert!(lists(&mut session));
+    session.app.history.load = HistoryLoad::Loading;
+    let more = history_of(&[("new", 9), ("s0", 9), ("s1", 9), ("s0", 8)]);
+    session
+        .app
+        .history
+        .take_log(Arc::new(more.server_plays().to_vec()));
+    assert!(lists(&mut session), "one new song missing");
+    session.app.stats.show_period(Period::AllTime);
+    assert!(!lists(&mut session), "a period with no lists yet");
+}
+
+/// A menu's Show Plays leads back like Enter does.
+#[test]
+fn escape_comes_back_from_a_menus_show_plays() {
+    let mut app = page();
+    let row = app
+        .stats
+        .rows
+        .iter()
+        .position(|row| *row == StatsRow::Top(2));
+    let pick = StatsMessage::ContextMenuAction(row.unwrap(), LibraryContextEntry::ShowPlays);
+    let _ = app.update(Message::Stats(pick));
+    assert_eq!(app.current_view, View::History);
+    let _ = app.handle_back(false);
+    assert_eq!(app.current_view, View::Stats);
+    assert_eq!(at_cursor(&app), Some(StatsRow::Top(2)));
+    // One that opens nothing leaves no way back behind.
+    let pick = StatsMessage::ContextMenuAction(row.unwrap(), LibraryContextEntry::GetInfo);
+    let _ = app.update(Message::Stats(pick));
+    assert!(app.stats.leaving.is_none());
+}
+
+/// An arrow that led to the last period leaves the ring on the other one.
+#[test]
+fn at_the_first_period_the_ring_goes_to_the_other_arrow() {
+    let mut app = page();
+    let today = TODAY;
+    app.stats.period = Period::Month(Month::of(today));
+    go_to(&mut app, StatsRow::Period);
+    let reach = app.history.log_reach().expect("plays");
+    while app.stats.period.earlier(reach.0).is_some() {
+        let _ = app.press_period(PeriodPick::Earlier, today);
+    }
+    assert_eq!(app.stats.period_picked(), Some(PeriodPick::Later));
+    while app.stats.period.later(today).is_some() {
+        let _ = app.press_period(PeriodPick::Later, today);
+    }
+    assert_eq!(app.stats.period_picked(), Some(PeriodPick::Earlier));
+}
+
+/// Beside the History with ListenBrainz's plays on show the numbers go on with
+/// the server's log, and the History's rows are left alone.
+#[test]
+fn beside_listenbrainzs_plays_the_servers_log_goes_on() {
+    let first = vec![(1, "s0", history_time(8))];
+    let then = vec![(2, "s1", history_time(9)), (1, "s0", history_time(8))];
+    let songs = || {
+        vec![
+            song("s0", 1, history_time(8)),
+            song("s1", 1, history_time(9)),
+        ]
+    };
+    let (mut session, step) = server(vec![(first, songs()), (then, songs())]);
+    let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, stats, history)");
+    session.app.layout.set_layout(&layout.expect("a layout"));
+    session.app.window.width = 1600.0;
+    session.app.window.height = 900.0;
+    session.app.current_view = View::Stats;
+    settle(&mut session, Message::LoadHistory);
+    assert_eq!(session.app.history.server_load(), HistoryLoad::Ready);
+    session
+        .app
+        .history
+        .show_source(HistorySource::ListenBrainz, 0);
+    session.app.history.listens_token = Some(1);
+    session.app.settings.history_source = HistorySource::ListenBrainz;
+    session.app.history.load = HistoryLoad::Ready;
+    assert_eq!(session.app.history.server_plays().len(), 1);
+
+    step.store(1, SeqCst);
+    session.app.history.server_may_have_news();
+    settle(&mut session, Message::NoOp);
+    assert_eq!(session.app.history.source(), HistorySource::ListenBrainz);
+    assert_eq!(session.app.history.server_plays().len(), 2);
+    assert!(session.app.history.server_song("s1").is_some());
+    assert!(!session.app.history.server_reads());
+
+    // A Refresh of the numbers reads their log.
+    session
+        .run(|app| app.handle_stats(StatsMessage::SlotList(SlotListPageMessage::RefreshViewData)));
+    assert_eq!(session.app.history.source(), HistorySource::Server);
 }

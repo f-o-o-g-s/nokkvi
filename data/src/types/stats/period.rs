@@ -58,8 +58,8 @@ impl Period {
         }
     }
 
-    /// The one to open on: the running one, or the one before while that has
-    /// no play yet. On January 1 a new year is empty.
+    /// The one to open on: the running one, or the newest one with a play while
+    /// that has none yet. On January 1 a new year is empty.
     pub fn opening(kind: PeriodKind, today: Day, newest_play: Option<Day>) -> Self {
         let running = Self::holding(kind, today);
         let Some(newest) = newest_play else {
@@ -69,7 +69,7 @@ impl Period {
         if newest >= starts {
             return running;
         }
-        running.stepped(false).unwrap_or(running)
+        Self::holding(kind, newest)
     }
 
     /// Which of the page's kinds it is; `None` for days of the user's own.
@@ -279,6 +279,18 @@ mod tests {
         assert_eq!(saved, ["week", "month", "year", "all_time"]);
         for (kind, name) in PeriodKind::ALL.into_iter().zip(saved) {
             assert_eq!(kind.to_string(), name);
+        }
+    }
+
+    /// After weeks without a play it opens on the last one that has any.
+    #[test]
+    fn a_long_break_opens_on_the_last_period_with_plays() {
+        let newest = Day::new(2026, 12, 8);
+        for kind in [PeriodKind::Week, PeriodKind::Month] {
+            assert_eq!(
+                Period::opening(kind, Day::new(2027, 2, 3), Some(newest)),
+                Period::holding(kind, newest)
+            );
         }
     }
 }

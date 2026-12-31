@@ -167,7 +167,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
         content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
         menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
     ) -> Element<'a, M> {
-        self.view_with(items, RowPress::Plays, None, content, menu, |_| true)
+        self.view_with(items, |_| RowPress::Plays, None, content, menu, |_| true)
     }
 
     /// The same, where a click may do less (`press`), album headers may stand
@@ -176,7 +176,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
     pub(crate) fn view_with<T: 'a>(
         self,
         items: impl SlotRows<T> + 'a,
-        press: RowPress,
+        press: fn(&T) -> RowPress,
         headers: Option<Box<HeaderBuilder<'a, 'a, M>>>,
         content: impl Fn(&T, &ListLines, &SlotListRowContext) -> Element<'a, M> + 'a,
         menu: impl Fn(&T, Element<'a, M>, &SlotListRowContext) -> Element<'a, M> + 'a,
@@ -211,7 +211,7 @@ impl<'a, M: Clone + 'static> LibraryListView<'a, M> {
                 &|disc| disc_line(disc, &lines, select, &chrome),
                 |item, ctx| {
                     let row = content(item, &lines, &ctx);
-                    let button = match press {
+                    let button = match press(item) {
                         RowPress::Plays => {
                             primary_slot_button(row, &ctx, self.stable_viewport, self.on_list)
                         }

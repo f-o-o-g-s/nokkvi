@@ -45,7 +45,7 @@ impl SimilarPage {
         };
         list.view_with(
             data.songs,
-            RowPress::Marks,
+            |_| RowPress::Marks,
             None,
             move |song, lines, ctx| list_row(song, covers, lines, ctx),
             move |_, button, ctx| {
