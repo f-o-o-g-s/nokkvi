@@ -177,6 +177,18 @@ impl ListensClient {
         Ok((plays, rest))
     }
 
+    /// A client of a scripted server, without a pace.
+    #[cfg(test)]
+    pub(super) fn of_test_server(base_url: &str) -> Self {
+        Self {
+            http: Arc::new(crate::utils::http::test_client()),
+            api_url: base_url.to_owned(),
+            token: "made-up-token".to_owned(),
+            user: "some one/else".to_owned(),
+            pace: Arc::new(Pace::new(Duration::ZERO)),
+        }
+    }
+
     /// How many listens the user has.
     pub async fn total(&self) -> Result<u64, ListensError> {
         let answer: Answer<CountPayload> = self.get("listen-count", &[]).await?;
@@ -246,10 +258,30 @@ impl ListensClient {
             .await
     }
 
+    /// `GET /1/stats/user/{user}/{path}`; `None` where there are no such
+    /// numbers.
+    pub(super) async fn stats<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Option<T>, ListensError> {
+        let path = [&["stats", "user", self.user.as_str()], path].concat();
+        self.fetch_any(self.address(&path, query)?).await
+    }
+
     /// A 429 is waited out and asked once more when the wait is short. So is an
     /// answer that can't be read, two turns later: every 25th or so is a page of
     /// the gateway's instead of listens (2026-12-30), and the next is fine.
     async fn fetch<T: DeserializeOwned>(&self, url: reqwest::Url) -> Result<T, ListensError> {
+        (self.fetch_any(url).await?)
+            .ok_or_else(|| ListensError::Unreadable("an empty answer".to_owned()))
+    }
+
+    /// [`Self::fetch`]; `None` when ListenBrainz says it has nothing (HTTP 204).
+    async fn fetch_any<T: DeserializeOwned>(
+        &self,
+        url: reqwest::Url,
+    ) -> Result<Option<T>, ListensError> {
         let mut asked_again = false;
         let mut garbled = false;
         loop {
@@ -274,6 +306,7 @@ impl ListensClient {
             // Not `unwrap_or_default`: half a page must not read as none.
             let body = response.text().await.map_err(offline)?;
             return match status {
+                StatusCode::NO_CONTENT => Ok(None),
                 status if status.is_success() => match serde_json::from_str(&body) {
                     Err(_) if !garbled => {
                         garbled = true;
@@ -281,7 +314,7 @@ impl ListensClient {
                         tokio::time::sleep(self.pace.gap * 2).await;
                         continue;
                     }
-                    read => read.map_err(|e| unreadable(&e, &body)),
+                    read => read.map(Some).map_err(|e| unreadable(&e, &body)),
                 },
                 StatusCode::UNAUTHORIZED => Err(ListensError::TokenRefused),
                 StatusCode::NOT_FOUND => Err(ListensError::UnknownUser),
@@ -562,7 +595,7 @@ struct Recording {
 
 /// Text, or `None` for anything else: clients submit what they like, and one
 /// odd listen must not lose the page.
-fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+pub(super) fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(text) if !text.trim().is_empty() => Some(text),
         _ => None,
@@ -728,13 +761,7 @@ mod tests {
     };
 
     fn client(server: &ScriptedServer) -> ListensClient {
-        ListensClient {
-            http: Arc::new(crate::utils::http::test_client()),
-            api_url: server.base_url.clone(),
-            token: "made-up-token".to_owned(),
-            user: "some one/else".to_owned(),
-            pace: Arc::new(Pace::new(Duration::ZERO)),
-        }
+        ListensClient::of_test_server(&server.base_url)
     }
 
     fn listen(at: i64, msid: &str) -> Value {

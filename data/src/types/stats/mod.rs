@@ -11,6 +11,7 @@ mod work;
 use std::{collections::HashMap, sync::Arc};
 
 pub use period::{Period, PeriodKind};
+pub(crate) use work::longest_run;
 pub use work::{log_reach, recap, recap_year, work_out};
 
 use crate::types::history::{Day, HistorySong, Play};

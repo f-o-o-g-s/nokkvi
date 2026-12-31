@@ -161,7 +161,7 @@ fn days_and_hours(plays: &[Play]) -> (Vec<(Day, u32)>, [[u32; 24]; 7]) {
 }
 
 /// The most of `days` that follow one another.
-fn longest_run(days: &[(Day, u32)]) -> u32 {
+pub(crate) fn longest_run(days: &[(Day, u32)]) -> u32 {
     let (mut longest, mut run) = (0, 0);
     let mut before = None;
     for (day, _) in days {
