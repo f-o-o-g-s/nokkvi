@@ -124,6 +124,8 @@ mod tests {
         assert_eq!(year.squares[364], at(52, 4, 0));
         // February 1 is a Sunday; March's first Sunday is the 1st too.
         assert_eq!(year.months[..3], [1, 5, 9]);
+        // June begins on a Monday, in May's last column.
+        assert_eq!(year.months[5], 23);
         assert_eq!(year.months[11], 49);
     }
 
@@ -158,6 +160,7 @@ mod tests {
     #[test]
     fn a_date_is_written_out() {
         assert_eq!(long_date(Day::new(2025, 12, 11)), "December 11, 2025");
+        assert_eq!(long_date(Day::new(2026, 3, 4)), "March 4, 2026");
         assert_eq!(long_date(Day::new(2025, 2, 30)), "");
     }
 }
