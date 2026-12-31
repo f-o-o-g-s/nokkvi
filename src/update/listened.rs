@@ -53,6 +53,7 @@ impl Nokkvi {
                     self.stats.tab = TopTab::Songs;
                 }
                 self.stats.tile = Tile::Plays;
+                self.stats.show_period(Period::holding(kind, today));
                 self.show_listened(StatsRange::this(kind), true, today);
             }
             HistorySource::Server => self.leave_listened(today),
@@ -72,7 +73,10 @@ impl Nokkvi {
     fn show_listened(&mut self, range: StatsRange, falls_back: bool, today: Day) {
         self.stats.listened.show(range, falls_back, today);
         let period = self.stats.listened.period(today);
-        self.stats.show_period(period);
+        // Opened again on the same one, the chart keeps its picked bar.
+        if period != self.stats.period {
+            self.stats.show_period(period);
+        }
     }
 
     /// Go where a button of the period bar leads: ListenBrainz has the running
