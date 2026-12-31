@@ -1,12 +1,12 @@
 //! Your Year: opening it, moving through its plates, saving its picture.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, io::Write, path::Path, sync::Arc};
 
 use iced::{Task, widget::image};
 use nokkvi_data::{
     backend::year_in_music::ListenedYear,
     types::{
-        history::{Day, HistorySong},
+        history::{Day, HistorySong, HistorySource},
         stats::{RECAP_PLAYS, recap},
     },
 };
@@ -16,7 +16,8 @@ use crate::{
     Nokkvi,
     app_message::Message,
     state::{
-        OpenRecap, Plate, RECAP_LARGE, RECAP_SMALL, RecapCovers, RecapData, RecapMade, RecapWork,
+        HistoryLoad, OpenRecap, Plate, RECAP_LARGE, RECAP_SMALL, RecapCovers, RecapData, RecapMade,
+        RecapWork,
     },
     views::{RecapMessage, history::listens_trouble, recap::picture, song_cover_key},
 };
@@ -86,9 +87,7 @@ impl Nokkvi {
             }
             RecapMessage::SaveImage => self.save_recap(),
             RecapMessage::Saved(saved) => {
-                if let Some(open) = &mut self.recap.open {
-                    open.saving = false;
-                }
+                self.recap.saving = false;
                 match saved {
                     Ok(Some(name)) => self.toast_success(format!("Saved {name}")),
                     Ok(None) => {}
@@ -104,9 +103,8 @@ impl Nokkvi {
 
     /// The numbers of `year`, off the UI thread. The recap opens as they land.
     fn work_recap_out(&mut self, year: i32, today: Day) -> Task<Message> {
-        // The source the pages show; a year that still runs has no summary
-        // there yet.
-        if self.history.is_listens() && year < today.year {
+        // A year that still runs has no summary there yet.
+        if year < today.year && self.is_listens_picked() {
             return self.ask_for_listened_year(year);
         }
         let Some(input) = self.history.server_log() else {
@@ -116,6 +114,12 @@ impl Nokkvi {
         if self.history.is_reading_songs() {
             // The lists would come out too low, and a saved picture stays so.
             self.toast_info("Still loading your plays. Try again in a moment.");
+            return Task::none();
+        }
+        // A load that failed left songs out for good. After one that went well
+        // it is at most the song of a play that just came in.
+        if input.songs_missing > 0 && self.history.server_load() != HistoryLoad::Ready {
+            self.toast_warn("Couldn't load all your plays. Refresh to try again.");
             return Task::none();
         }
         let opened = self.recap.opened.bump();
@@ -137,10 +141,19 @@ impl Nokkvi {
         )
     }
 
+    /// Whether ListenBrainz is the source the user picked, and has a token. Not
+    /// which log is on show: Stats has the server's there, whatever is picked.
+    fn is_listens_picked(&self) -> bool {
+        self.settings.history_source == HistorySource::ListenBrainz
+            && (self.app_service.as_ref()).is_some_and(|shell| shell.listenbrainz_token().is_some())
+    }
+
     /// The summary ListenBrainz made of a finished `year`: one request to it.
     fn ask_for_listened_year(&mut self, year: i32) -> Task<Message> {
         let opened = self.recap.opened.bump();
-        let matcher = self.history.listens.matcher.clone();
+        let matcher = (self.history.listens_held())
+            .map(|listens| listens.matcher.clone())
+            .unwrap_or_default();
         let known = self.history.server_log().map(|log| log.songs);
         let known = known.into_iter().flat_map(HashMap::into_values).collect();
         self.toast_info(format!("Reading {year} from ListenBrainz..."));
@@ -227,13 +240,16 @@ impl Nokkvi {
 
     /// Ask where the picture goes, then draw it.
     fn save_recap(&mut self) -> Task<Message> {
-        let Some(open) = self.recap.open.as_mut().filter(|open| open.can_save()) else {
+        let can_save = self.recap.can_save();
+        let Some(open) = self.recap.open.as_ref().filter(|_| can_save) else {
             return Task::none();
         };
-        open.saving = true;
         let (data, covers) = (Arc::clone(&open.data), open.covers.clone());
-        self.shell_task(
-            move |_| async move {
+        self.recap.saving = true;
+        // Not a session's work: its answer has to come after a logout too, or
+        // no later recap could be saved.
+        Task::perform(
+            async move {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Save your year as a picture")
                     .set_file_name(format!("nokkvi-{}.png", data.recap.year))
@@ -310,16 +326,87 @@ async fn save_picture(
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let failed = |why: String| format!("Couldn't save {name}: {why}");
     let start = std::time::Instant::now();
-    let png = tokio::task::spawn_blocking(move || picture::png(&data, &covers))
-        .await
-        .map_err(|e| {
-            warn!(" [RECAP] Drawing the picture broke off: {e}");
-            failed("it can't be drawn".to_owned())
-        })?
-        .map_err(failed)?;
-    debug!(" [RECAP] The picture took {:?}", start.elapsed());
-    tokio::fs::write(path, png)
-        .await
-        .map_err(|e| failed(e.to_string()))?;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let png = picture::png(&data, &covers)?;
+        debug!(" [RECAP] The picture took {:?}", start.elapsed());
+        put_in_place(&path, &png).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| {
+        warn!(" [RECAP] Drawing the picture broke off: {e}");
+        failed("it can't be drawn".to_owned())
+    })?
+    .map_err(failed)?;
     Ok(name)
+}
+
+/// Write `bytes` beside `path` and give them its name once they are on the
+/// disk: a file that is there already stays whole when that fails. Blocks.
+fn put_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // The file itself where the name is a link to it.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = std::fs::File::create(&part)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            // A full disk can show only here.
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err()
+        && let Err(e) = std::fs::remove_file(&part)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        debug!(" [RECAP] A part of the picture stays behind: {e}");
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use nokkvi_data::types::stats::sample;
+
+    use super::*;
+
+    fn year() -> Arc<RecapData> {
+        Arc::new(RecapData::new(sample::recap(), sample::TODAY, |_| None))
+    }
+
+    fn files_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = (std::fs::read_dir(folder).expect("a folder"))
+            .map(|file| file.expect("a file").file_name().to_string_lossy().into())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Written over in place, the picture before is lost the moment the disk
+    /// turns out to be full. A second name of that one still holds it, so it
+    /// was put away whole.
+    #[tokio::test]
+    async fn a_picture_takes_the_place_of_the_one_before_whole() {
+        let folder = crate::test_helpers::test_db_path("recap").with_extension("");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let (path, kept) = (folder.join("year.png"), folder.join("kept.png"));
+        std::fs::write(&path, "last week's").expect("a file");
+        std::fs::hard_link(&path, &kept).expect("a second name");
+
+        let saved = save_picture(&path, year(), RecapCovers::default()).await;
+        assert_eq!(saved, Ok("year.png".to_owned()));
+        assert_eq!(std::fs::read(&kept).expect("a file"), b"last week's");
+        let png = std::fs::read(&path).expect("a file");
+        assert!(png.starts_with(b"\x89PNG"), "the new one");
+        assert_eq!(files_in(&folder), ["kept.png", "year.png"], "nothing else");
+
+        // A picture that can't take its place leaves nothing behind.
+        let taken = folder.join("taken");
+        std::fs::create_dir_all(taken.join("full")).expect("a folder");
+        let failed = save_picture(&taken, year(), RecapCovers::default()).await;
+        let why = failed.expect_err("a folder is in its place");
+        assert!(why.starts_with("Couldn't save taken: "), "{why}");
+        assert_eq!(files_in(&folder), ["kept.png", "taken", "year.png"]);
+        std::fs::remove_dir_all(&folder).expect("the folder");
+    }
 }

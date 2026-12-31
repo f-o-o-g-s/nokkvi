@@ -2765,7 +2765,7 @@ impl Nokkvi {
             }),
             ActiveModal::Recap => self.recap.open.as_ref().map(|open| {
                 let window = iced::Size::new(self.window.width, self.window.height);
-                crate::views::recap::recap_overlay(open, window)
+                crate::views::recap::recap_overlay(open, self.recap.saving, window)
                     .map(Message::Recap)
                     .boxed()
             }),

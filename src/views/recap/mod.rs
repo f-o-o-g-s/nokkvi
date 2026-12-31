@@ -129,7 +129,11 @@ struct Room {
 }
 
 /// Your Year over a window of this size.
-pub(crate) fn recap_overlay(open: &OpenRecap, window: Size) -> Element<'_, RecapMessage> {
+pub(crate) fn recap_overlay(
+    open: &OpenRecap,
+    saving: bool,
+    window: Size,
+) -> Element<'_, RecapMessage> {
     let canvas = Canvas::of(window);
     let plate = open.plate();
     let side = (open.data.side_cover(plate))
@@ -138,6 +142,7 @@ pub(crate) fn recap_overlay(open: &OpenRecap, window: Size) -> Element<'_, Recap
     let margins = canvas.margins();
     let part = part(
         open,
+        saving,
         canvas.room(side.as_ref().map_or(0.0, |(_, width)| *width)),
     );
     let words = column![
@@ -174,14 +179,14 @@ pub(crate) fn recap_overlay(open: &OpenRecap, window: Size) -> Element<'_, Recap
 }
 
 /// The plate on show without its cover and the dots.
-fn part(open: &OpenRecap, room: Room) -> Element<'_, RecapMessage> {
+fn part(open: &OpenRecap, saving: bool, room: Room) -> Element<'_, RecapMessage> {
     match open.plate() {
         Plate::Opening => opening(open, room),
         Plate::Months => months(open, room),
         Plate::Artists => ranking(open, "The artists of your year", open.data.artists(), room),
         Plate::Songs => ranking(open, "The songs of your year", open.data.songs(), room),
         Plate::When => when(open, room),
-        Plate::Picture => save(open, room),
+        Plate::Picture => save(open, saving, room),
     }
 }
 
@@ -304,9 +309,7 @@ fn opening(open: &OpenRecap, room: Room) -> Element<'_, RecapMessage> {
 fn numbers(totals: &Totals) -> Vec<(String, &'static str)> {
     let count = |n: u32, noun: Noun| (format_count_with_commas(n), noun.word(n));
     let mut numbers = vec![count(totals.plays, Noun::PLAY)];
-    if totals.seconds > 0 {
-        numbers.push((parts::hours(totals.seconds), "estimated hours"));
-    }
+    numbers.extend(parts::estimate(totals.seconds));
     for (n, noun) in [
         (totals.songs, Noun::SONG),
         (totals.artists, Noun::ARTIST),
@@ -499,15 +502,16 @@ fn said_of(name: &str, count: u32, is_pointed: bool) -> String {
 }
 
 /// The picture as it will be saved, and the button that does.
-fn save(open: &OpenRecap, room: Room) -> Element<'_, RecapMessage> {
-    let label = if open.saving {
+fn save(open: &OpenRecap, saving: bool, room: Room) -> Element<'_, RecapMessage> {
+    let has_covers = open.waits_for.is_empty();
+    let label = if saving {
         "Saving..."
-    } else if open.waits_for.is_empty() {
+    } else if has_covers {
         "Save Image..."
     } else {
         "Loading covers..."
     };
-    let is_ready = open.can_save();
+    let is_ready = has_covers && !saving;
     let button = iced::widget::button(
         text(label)
             .size(15)
@@ -647,7 +651,7 @@ mod tests {
                 }
                 let beside = canvas.is_wide && open.data.side_cover(plate).is_some();
                 let room = canvas.room(if beside { side_width(canvas.size) } else { 0.0 });
-                let mut part = part(&open, room);
+                let mut part = part(&open, false, room);
                 let mut tree = Tree::empty();
                 tree.diff(&mut part);
                 part.layout(&mut tree, &renderer, &Limits::new(Size::ZERO, room.size));
@@ -669,7 +673,7 @@ mod tests {
         let mut open = sample_year();
         open.at = 1;
         let window = (1588.0, 712.0);
-        let overlay = recap_overlay(&open, window.into());
+        let overlay = recap_overlay(&open, false, window.into());
         let sent = Hand::new(&renderer, overlay, window).across(None);
         assert_eq!(short(&sent), ["back", "on"]);
     }
@@ -680,7 +684,7 @@ mod tests {
         let renderer = software_renderer().await;
         let open = sample_year();
         let window = (1588.0, 712.0);
-        let overlay = recap_overlay(&open, window.into());
+        let overlay = recap_overlay(&open, false, window.into());
         let sent = short(&Hand::new(&renderer, overlay, window).across(Some("Esc closes")));
         let sent: Vec<&str> = sent.iter().map(String::as_str).collect();
         assert_eq!(
@@ -698,16 +702,15 @@ mod tests {
         let mut open = sample_year();
         open.at = open.plates.len() - 1;
         let window = (1588.0, 712.0);
-        let click = |open: &OpenRecap, label: &str| {
-            let overlay = recap_overlay(open, window.into());
+        let click = |open: &OpenRecap, saving, label: &str| {
+            let overlay = recap_overlay(open, saving, window.into());
             short(&Hand::new(&renderer, overlay, window).click_on(label))
         };
-        assert_eq!(click(&open, "Save Image..."), ["SaveImage"]);
+        assert_eq!(click(&open, false, "Save Image..."), ["SaveImage"]);
         open.waits_for.insert("a cover".to_owned());
-        assert!(!click(&open, "Loading covers...").contains(&"SaveImage".to_owned()));
+        assert!(!click(&open, false, "Loading covers...").contains(&"SaveImage".to_owned()));
         open.waits_for.clear();
-        open.saving = true;
-        assert!(!click(&open, "Saving...").contains(&"SaveImage".to_owned()));
+        assert!(!click(&open, true, "Saving...").contains(&"SaveImage".to_owned()));
     }
 
     #[test]

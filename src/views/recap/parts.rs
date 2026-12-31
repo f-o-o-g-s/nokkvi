@@ -62,10 +62,20 @@ pub(super) fn year<'a, M: 'a>(year: i32, size: f32) -> Element<'a, M> {
         .boxed()
 }
 
-/// The hours the songs' lengths add up to: "~1,350".
-pub(super) fn hours(seconds: u64) -> String {
-    let hours = u32::try_from((seconds + 1800) / 3600).unwrap_or(u32::MAX);
-    format!("~{}", format_count_with_commas(hours))
+/// What the songs' lengths add up to, and in what: "~1,350" and "estimated
+/// hours", or minutes for less than one. `None` where it isn't known, as for
+/// some years of ListenBrainz.
+pub(super) fn estimate(seconds: u64) -> Option<(String, &'static str)> {
+    const HOURS: Noun = Noun::new("estimated hour", "estimated hours");
+    const MINUTES: Noun = Noun::new("estimated minute", "estimated minutes");
+    let minutes = (seconds + 30) / 60;
+    let (n, unit) = match minutes {
+        _ if seconds == 0 => return None,
+        0..60 => (minutes.max(1), MINUTES),
+        60.. => ((seconds + 1800) / 3600, HOURS),
+    };
+    let n = u32::try_from(n).unwrap_or(u32::MAX);
+    Some((format!("~{}", format_count_with_commas(n)), unit.word(n)))
 }
 
 /// "579 plays".
@@ -311,9 +321,16 @@ mod tests {
     }
 
     #[test]
-    fn hours_are_rounded_and_marked_as_about() {
-        assert_eq!(hours(1_799), "~0");
-        assert_eq!(hours(1_800), "~1");
-        assert_eq!(hours(1_350 * 3_600 + 60), "~1,350");
+    fn an_estimate_is_rounded_and_marked_as_about() {
+        let said = |seconds| estimate(seconds).map(|(number, unit)| format!("{number} {unit}"));
+        assert_eq!(said(0), None);
+        assert_eq!(said(20).as_deref(), Some("~1 estimated minute"));
+        assert_eq!(said(190).as_deref(), Some("~3 estimated minutes"));
+        assert_eq!(said(59 * 60).as_deref(), Some("~59 estimated minutes"));
+        assert_eq!(said(3_590).as_deref(), Some("~1 estimated hour"));
+        assert_eq!(
+            said(1_350 * 3_600 + 60).as_deref(),
+            Some("~1,350 estimated hours")
+        );
     }
 }

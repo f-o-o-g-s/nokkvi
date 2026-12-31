@@ -199,8 +199,6 @@ pub struct OpenRecap {
     /// The large covers still on their way: a picture without them is not
     /// saved.
     pub waits_for: HashSet<String>,
-    /// The picture is being drawn or written.
-    pub saving: bool,
     /// The month and the hour under the pointer, on [`Plate::When`].
     pub month: Option<usize>,
     pub hour: Option<usize>,
@@ -214,14 +212,9 @@ impl OpenRecap {
             at: 0,
             covers: RecapCovers::default(),
             waits_for: HashSet::new(),
-            saving: false,
             month: None,
             hour: None,
         }
-    }
-
-    pub fn can_save(&self) -> bool {
-        !self.saving && self.waits_for.is_empty()
     }
 
     pub fn plate(&self) -> Plate {
@@ -262,9 +255,16 @@ pub struct RecapState {
     pub open: Option<OpenRecap>,
     /// Which opening an answer is for.
     pub opened: StaleDropGen,
+    /// A save dialog is up, or its picture is drawn and written. It outlives
+    /// the opening it was started from: there is one save at a time.
+    pub saving: bool,
 }
 
 impl RecapState {
+    pub fn can_save(&self) -> bool {
+        !self.saving && (self.open.as_ref()).is_some_and(|open| open.waits_for.is_empty())
+    }
+
     /// Drops the recap with its covers, and what is still on its way to it.
     pub fn close(&mut self) {
         self.open = None;

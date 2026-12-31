@@ -12,7 +12,7 @@ use iced::{
     font::Weight,
     widget::{column, container, image, row, space},
 };
-use nokkvi_data::utils::noun::Noun;
+use nokkvi_data::{types::stats::Totals, utils::noun::Noun};
 
 use super::parts::{self, MonthsGrid, MonthsText};
 use crate::{
@@ -60,11 +60,7 @@ pub(super) fn page<'a, M: 'a>(data: &'a RecapData, covers: &'a RecapCovers) -> E
             Weight::Bold,
             theme::fg0()
         ),
-        dim(format!(
-            "{}, {} estimated hours",
-            Noun::PLAY.word(totals.plays),
-            parts::hours(totals.seconds)
-        )),
+        dim(under_the_plays(totals)),
     ]
     .align_x(Alignment::End);
     let top = column![
@@ -120,6 +116,15 @@ pub(super) fn page<'a, M: 'a>(data: &'a RecapData, covers: &'a RecapCovers) -> E
     .height(PAGE.height)
     .style(theme::container_bg0_hard)
     .boxed()
+}
+
+/// What stands under the number of plays: "plays, ~1,350 estimated hours".
+fn under_the_plays(totals: &Totals) -> String {
+    let plays = Noun::PLAY.word(totals.plays);
+    parts::estimate(totals.seconds).map_or_else(
+        || plays.to_owned(),
+        |(n, unit)| format!("{plays}, {n} {unit}"),
+    )
 }
 
 /// The picture as a PNG. Takes a while: it is not for the UI thread.
@@ -258,6 +263,19 @@ mod tests {
             assert_eq!(at(30, 0), [200, 30, 40, 255], "radius {radius}");
             assert_eq!(at(0, 0)[3], corner, "radius {radius}");
         }
+    }
+
+    /// ListenBrainz has no length for some years.
+    #[test]
+    fn the_hours_are_left_out_where_there_are_none() {
+        let mut totals = Totals {
+            plays: 31,
+            seconds: 7_200,
+            ..Totals::default()
+        };
+        assert_eq!(under_the_plays(&totals), "plays, ~2 estimated hours");
+        totals.seconds = 0;
+        assert_eq!(under_the_plays(&totals), "plays");
     }
 
     /// The picture as saved: its size, its ground, the covers with the

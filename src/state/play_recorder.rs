@@ -735,8 +735,8 @@ mod tests {
         assert_eq!(rows, [(7, 0, Some(Stopped)), (37, 0, Some(Stopped))]);
     }
 
-    /// The engine goes on "playing" a station that has died, for good, and one
-    /// that reconnects: its clock stands, or reads 0 while the stream fills up.
+    /// The engine goes on "playing" a station that is gone while it tries to
+    /// reach it again: its clock stands, or reads 0 while the stream fills up.
     #[test]
     fn a_station_gone_silent_counts_nothing_until_it_is_back() {
         let mut bench = Bench::start();

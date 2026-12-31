@@ -6,7 +6,7 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 use nokkvi_data::types::{history::HistorySource, stats::sample};
 
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::Message,
     state::{OpenRecap, Plate, RecapData, RecapMade, RecapWork},
     test_helpers::history_of,
@@ -78,12 +78,11 @@ fn a_year_opens_worked_out_and_asks_for_its_covers() {
     assert!(asked.iter().any(|ask| ask.query.contains("size=300")));
 
     // The picture waits for the large ones, those that never come included.
-    assert!(!open.can_save());
+    assert!(!session.app.recap.can_save());
     for cover in covers {
         session.send(cover);
     }
-    let open = session.app.recap.open.as_ref().expect("a recap");
-    assert!(open.can_save(), "{:?}", open.waits_for);
+    assert!(session.app.recap.can_save());
 }
 
 #[test]
@@ -111,29 +110,64 @@ fn a_log_whose_songs_are_still_read_opens_no_year() {
         ["Still loading your plays. Try again in a moment."]
     );
 
-    // The load is over: that song stays unknown, and the year opens.
+    // It failed: the song stays missing until a Refresh.
+    session.app.toast.toasts.clear();
+    session.app.history.load = crate::state::HistoryLoad::Failed;
+    let worked = session.send(Message::Recap(RecapMessage::Open(2025)));
+    assert!(worked.is_empty(), "{worked:?}");
+    assert_eq!(
+        toasts(&session.app),
+        ["Couldn't load all your plays. Refresh to try again."]
+    );
+
+    // A failed Refresh over a log that has all its songs is no reason.
+    let whole = history_of(&[("s0", 28); 40]);
+    let part = std::mem::replace(&mut session.app.history, whole);
+    session.app.history.load = crate::state::HistoryLoad::Failed;
+    session.follow(Message::Recap(RecapMessage::Open(2025)));
+    assert!(session.app.recap.open.is_some());
+    session.send(Message::Recap(RecapMessage::Close));
+
+    // Read to its end, with the song of a play that just came in on its way.
+    session.app.history = part;
     session.app.history.load = crate::state::HistoryLoad::Ready;
     session.follow(Message::Recap(RecapMessage::Open(2025)));
     assert!(session.app.recap.open.is_some());
 }
 
-/// With ListenBrainz picked a finished year is ListenBrainz's, and one that
-/// runs is the log's.
+/// With ListenBrainz picked and a token set a finished year is
+/// ListenBrainz's, and one that runs is the log's. Stats has the server's log
+/// on show meanwhile, whatever is picked.
 #[test]
-fn a_finished_year_comes_from_the_source_on_the_page() {
+fn a_finished_year_comes_from_the_picked_source() {
     let mut session = session(40);
-    session
-        .app
-        .history
-        .show_source(HistorySource::ListenBrainz, 0);
-    // No token is set, so it is asked nothing and says why.
+    session.app.current_view = View::Stats;
+    session.app.settings.history_source = HistorySource::ListenBrainz;
+    session.send(Message::NoOp);
+    assert_eq!(
+        session.app.history.source(),
+        HistorySource::Server,
+        "precondition"
+    );
+
+    // Without a token the pages show the server's log, and so does the recap.
+    session.follow(Message::Recap(RecapMessage::Open(2025)));
+    assert!(session.app.recap.open.is_some());
+    assert!(toasts(&session.app).is_empty());
+    session.send(Message::Recap(RecapMessage::Close));
+
+    let token = "radio_listenbrainz_token";
+    (session.shell.storage())
+        .save(token, &"made up".to_owned())
+        .expect("a token");
+    // A test build reaches no other machine.
     session.follow(Message::Recap(RecapMessage::Open(2025)));
     assert!(session.app.recap.open.is_none());
     assert_eq!(
         toasts(&session.app),
         [
             "Reading 2025 from ListenBrainz...",
-            "ListenBrainz doesn't accept the token. Set it again in Settings, under Playback."
+            "ListenBrainz can't be reached. Refresh to try again."
         ]
     );
 
@@ -246,8 +280,7 @@ fn a_dismissed_save_dialog_leaves_the_button_ready() {
     press(&mut session.app, Named::End);
 
     let saved = session.run(|app| app.activate_recap_plate());
-    let open = session.app.recap.open.as_ref().expect("a recap");
-    assert!(open.saving, "Enter saves, on the picture");
+    assert!(session.app.recap.saving, "Enter saves, on the picture");
     // A second Enter meanwhile opens no second dialog.
     assert!(session.run(|app| app.activate_recap_plate()).is_empty());
 
@@ -259,9 +292,33 @@ fn a_dismissed_save_dialog_leaves_the_button_ready() {
         Message::Recap(RecapMessage::Saved(Ok(None)))
     ));
     session.send(answer.clone());
-    let open = session.app.recap.open.as_ref().expect("a recap");
-    assert!(open.can_save());
+    assert!(session.app.recap.can_save());
     assert!(toasts(&session.app).is_empty(), "nothing went wrong");
+}
+
+/// A dialog stays up when the recap closes under it. A recap opened meanwhile
+/// opens no second one, a logout doesn't lose its answer, and that answer
+/// gives the button back.
+#[test]
+fn one_save_at_a_time_however_often_the_recap_is_opened() {
+    let mut session = Session::start();
+    open(&mut session.app);
+    let first = session.run_stamped(|app| app.handle_recap(RecapMessage::SaveImage));
+    assert_eq!(first.len(), 1, "precondition: {first:?}");
+
+    session.send(Message::Recap(RecapMessage::Close));
+    open(&mut session.app);
+    assert!(!session.app.recap.can_save(), "the first dialog is up");
+    let second = session.run(|app| app.handle_recap(RecapMessage::SaveImage));
+    assert!(second.is_empty(), "{second:?}");
+
+    let _ = session.app.reset_session_state(SessionEnd::Ended);
+    open(&mut session.app);
+    assert!(!session.app.recap.can_save(), "it is up still");
+    for answer in first {
+        session.send(answer);
+    }
+    assert!(session.app.recap.can_save());
 }
 
 #[test]
@@ -276,9 +333,9 @@ fn a_picture_says_how_its_saving_went() {
         ),
     ] {
         app.toast.toasts.clear();
-        app.recap.open.as_mut().expect("a recap").saving = true;
+        app.recap.saving = true;
         let _ = app.update(Message::Recap(RecapMessage::Saved(answer)));
         assert_eq!(toasts(&app), [said]);
-        assert!(app.recap.open.as_ref().expect("a recap").can_save());
+        assert!(app.recap.can_save());
     }
 }
