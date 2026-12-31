@@ -89,6 +89,7 @@ pub(super) fn make_playback_update() -> PlaybackStateUpdate {
         next_track_epoch: 0,
         seek_failure: None,
         stream_lost: false,
+        station_lost: false,
         autoplay_runway: None,
         queue_ran_out_epoch: 0,
         went_on_epoch: 0,
@@ -2811,6 +2812,33 @@ fn a_lost_stream_says_so_once() {
     let toast = app.toast.toasts.back().expect("the toast");
     assert_eq!(toast.level, ToastLevel::Warning);
     assert_eq!(toast.message, "The server stopped sending this song.");
+}
+
+/// A station that was given up on is stopped by the engine; the tick that
+/// finds it so says why, once.
+#[test]
+fn a_lost_station_reads_as_stopped_and_says_so_once() {
+    use nokkvi_data::types::toast::ToastLevel;
+    let mut app = test_app();
+    app.playback.playing = true;
+    let before = app.toast.toasts.len();
+    let stopped = PlaybackStateUpdate {
+        playing: false,
+        paused: false,
+        ..reopenable_transcode_tick()
+    };
+
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        station_lost: true,
+        ..stopped.clone()
+    });
+    let _ = app.handle_playback_state_updated(stopped);
+
+    assert!(!app.playback.playing && !app.playback.paused);
+    assert_eq!(app.toast.toasts.len(), before + 1, "one toast");
+    let toast = app.toast.toasts.back().expect("the toast");
+    assert_eq!(toast.level, ToastLevel::Warning);
+    assert_eq!(toast.message, "The station stopped answering.");
 }
 
 // ============================================================================

@@ -40,6 +40,7 @@ fn threshold_crossing_update(song_id: &str, pos: u32, dur: u32) -> PlaybackState
         next_track_epoch: 0,
         seek_failure: None,
         stream_lost: false,
+        station_lost: false,
         autoplay_runway: None,
         queue_ran_out_epoch: 0,
         went_on_epoch: 0,

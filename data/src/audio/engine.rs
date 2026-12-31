@@ -1347,25 +1347,33 @@ fn radio_jitter_prebuffer_step(
 /// caller owns the `continue 'decode_loop` / `break` control flow (the helper
 /// stays a plain `async fn` with no labeled-break visibility).
 ///
-/// EOF-store semantics are SACRED and asymmetric:
-/// - `GaveUp` HAS ALREADY stored `decoder_eof = true` inside the helper (the
-///   reconnect exhausted its retries; the renderer must learn the radio is
-///   dead). Forgetting this store leaves the radio permanently silent.
-/// - `Superseded` does NOT store EOF and the caller must `break` immediately: a
-///   newer decode loop (user skip/stop) owns the source now, so storing EOF
-///   here would be attributed to the new track and end it prematurely
-///   (stale-EOF-skips-next-track bug).
+/// None of them is a track's end, so none stores `decoder_eof`: a completion
+/// would play the queue's next song after a station.
+/// - `GaveUp`: the caller tells the engine
+///   ([`CustomAudioEngine::on_station_lost`]), which stops.
+/// - `Superseded`: a newer decode loop (user skip/stop) owns the source now,
+///   and the caller must `break` without a word.
 /// - `Reconnected` resumes the SAME decode loop: the caller resets the
 ///   stream-type / jitter latches and `continue 'decode_loop`s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RadioReconnectOutcome {
     /// Re-init succeeded; resume decoding (caller re-arms latches + continues).
     Reconnected,
-    /// A newer decode loop superseded this one; abort WITHOUT storing EOF.
+    /// A newer decode loop superseded this one.
     Superseded,
-    /// Retries exhausted; EOF already stored. Caller exits the decode loop.
+    /// Retries exhausted.
     GaveUp,
 }
+
+/// The wait before each attempt to reach a dropped station again. After the
+/// last one it is given up on.
+const STATION_RECONNECT_WAITS: &[std::time::Duration] = &[
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+    std::time::Duration::from_secs(8),
+    std::time::Duration::from_secs(16),
+    std::time::Duration::from_secs(16),
+];
 
 /// Radio reconnect loop: the infinite-stream EOF path (connection dropped /
 /// server closed). Takes the live `decoder_guard` BY VALUE and drops it BEFORE
@@ -1374,18 +1382,17 @@ enum RadioReconnectOutcome {
 /// `decoder.lock()`). The drop-before-sleep is therefore structural and cannot
 /// be reordered by a future edit.
 ///
-/// Backoff is `2^min(retry, 4)` seconds, up to `MAX_RETRIES` attempts. Each
-/// iteration re-checks `decode_gen.current() == my_gen` first and aborts
-/// (`Superseded`) if a user skip/stop spawned a newer loop, BEFORE consuming a
-/// retry — so a superseded loop never stores EOF — and checks again after the
-/// backoff, under the decoder lock, right before the `reconnect_url` re-init.
-/// See `RadioReconnectOutcome` for the EOF-store contract.
+/// One attempt follows each of `waits`. Each iteration re-checks
+/// `decode_gen.current() == my_gen` first and aborts (`Superseded`) if a user
+/// skip/stop spawned a newer loop, BEFORE consuming a retry, and checks again
+/// after the backoff, under the decoder lock, right before the
+/// `reconnect_url` re-init.
 async fn radio_reconnect_loop(
     decoder: &tokio::sync::Mutex<AudioDecoder>,
     decoder_guard: tokio::sync::MutexGuard<'_, AudioDecoder>,
     decode_gen: &DecodeLoopHandle,
     my_gen: u64,
-    decoder_eof: &AtomicBool,
+    waits: &[std::time::Duration],
     reconnect_url: &str,
 ) -> RadioReconnectOutcome {
     tracing::warn!("📻 [DECODE LOOP] Radio stream dropped, attempting reconnect...");
@@ -1396,8 +1403,7 @@ async fn radio_reconnect_loop(
     // (which reads position/duration via decoder.lock()).
     drop(decoder_guard);
 
-    let mut retry_count = 0u32;
-    const MAX_RETRIES: u32 = 5;
+    let mut retry_count = 0;
 
     loop {
         // Abort reconnect if source changed (user skipped/stopped)
@@ -1405,20 +1411,18 @@ async fn radio_reconnect_loop(
             tracing::debug!("📻 [RECONNECT] Aborted — generation superseded");
             return RadioReconnectOutcome::Superseded;
         }
-        retry_count += 1;
-        if retry_count > MAX_RETRIES {
+        let Some(&backoff) = waits.get(retry_count) else {
             tracing::error!(
                 "📻 [RECONNECT] Failed after {} attempts, giving up",
-                MAX_RETRIES
+                waits.len()
             );
-            decoder_eof.store(true, Ordering::Release);
             return RadioReconnectOutcome::GaveUp;
-        }
-        let backoff = std::time::Duration::from_secs(1u64 << retry_count.min(4));
+        };
+        retry_count += 1;
         tracing::debug!(
             "📻 [RECONNECT] Attempt {}/{} in {:?}",
             retry_count,
-            MAX_RETRIES,
+            waits.len(),
             backoff
         );
         tokio::time::sleep(backoff).await;
@@ -2235,6 +2239,14 @@ pub struct CustomAudioEngine {
     /// The old stream played on.
     seek_failure: Option<SeekFailure>,
 
+    /// The station that played was given up on, for the UI tick to say once
+    /// ([`Self::take_station_lost`]).
+    station_lost: bool,
+
+    /// The waits before a dropped station's attempts
+    /// ([`STATION_RECONNECT_WAITS`]; a test shortens them).
+    station_reconnect_waits: &'static [std::time::Duration],
+
     /// How long a seek's reopen waits for its answer
     /// ([`REOPEN_ANSWER_TIMEOUT`]; a test shortens it).
     reopen_answer_timeout: std::time::Duration,
@@ -2283,6 +2295,8 @@ impl CustomAudioEngine {
             reopen_serial: 0,
             landed_reopen: None,
             seek_failure: None,
+            station_lost: false,
+            station_reconnect_waits: STATION_RECONNECT_WAITS,
             reopen_answer_timeout: REOPEN_ANSWER_TIMEOUT,
         }
     }
@@ -2330,6 +2344,23 @@ impl CustomAudioEngine {
     /// takes it to say so. `None` when nothing failed since the last take.
     pub fn take_seek_failure(&mut self) -> Option<SeekFailure> {
         self.seek_failure.take()
+    }
+
+    /// Whether the station that played was given up on since the last take:
+    /// the UI tick takes it to say so once.
+    pub fn take_station_lost(&mut self) -> bool {
+        std::mem::take(&mut self.station_lost)
+    }
+
+    /// The decode loop `loop_generation` gave its station up: stop, as the
+    /// user would. No track ended, so no completion is sent: the queue would
+    /// go on and play the song that waits behind the station.
+    pub(crate) async fn on_station_lost(&mut self, loop_generation: u64) {
+        if self.decode_loop.current() != loop_generation {
+            return;
+        }
+        self.stop().await;
+        self.station_lost = true;
     }
 
     /// Whether a seek on the track the queue names goes by reopening its
@@ -2487,6 +2518,7 @@ impl CustomAudioEngine {
         self.channels.cut_short.store(false, Ordering::Release);
         // A lost stream the UI tick has not taken yet was the old song's.
         self.channels.stream_lost.store(false, Ordering::Release);
+        self.station_lost = false;
         self.live_icy_metadata.reset();
 
         trace!(" AudioEngine: creating fresh decoder for new source");
@@ -3036,6 +3068,7 @@ impl CustomAudioEngine {
         let completion_callback = self.completion_callback.clone();
         let gapless_info = self.gapless_transition_info.clone();
         let reconnect_url = self.source.clone();
+        let reconnect_waits = self.station_reconnect_waits;
 
         // Capture the renderer's consume-notify so the write-retry loop can
         // await it instead of busy-sleeping. The Arc is stable across seek /
@@ -3129,7 +3162,11 @@ impl CustomAudioEngine {
                     break;
                 }
 
-                if !decoder_guard.is_initialized() {
+                // A failed attempt to reach a dropped station closes it. A
+                // loop that meets one closed was started by a Play while
+                // another loop was still trying: this one tries on.
+                let is_station_away = !decoder_guard.is_initialized() && decoder_guard.is_station();
+                if !decoder_guard.is_initialized() && !is_station_away {
                     drop(decoder_guard);
                     tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
                     continue;
@@ -3159,8 +3196,8 @@ impl CustomAudioEngine {
                     stream_is_infinite_arc.store(stream_is_infinite_cached, Ordering::Release);
                 }
 
-                let is_eof = decoder_guard.is_eof();
-                let is_infinite = stream_is_infinite_cached;
+                let is_eof = decoder_guard.is_eof() || is_station_away;
+                let is_infinite = stream_is_infinite_cached || is_station_away;
 
                 if let Some(samples) = chunk {
                     // Release decoder lock before acquiring renderer lock
@@ -3227,7 +3264,7 @@ impl CustomAudioEngine {
                             decoder_guard,
                             &decode_gen,
                             my_gen,
-                            &decoder_eof,
+                            reconnect_waits,
                             &reconnect_url,
                         )
                         .await
@@ -3239,11 +3276,11 @@ impl CustomAudioEngine {
                                 radio_music_jitter_filled = false;
                                 continue 'decode_loop;
                             }
-                            // Either exhausted (EOF already stored by the helper)
-                            // or generation superseded (no EOF store) — exit.
-                            RadioReconnectOutcome::GaveUp | RadioReconnectOutcome::Superseded => {
+                            RadioReconnectOutcome::GaveUp => {
+                                renderer.lock().on_station_lost(my_gen);
                                 break;
                             }
+                            RadioReconnectOutcome::Superseded => break,
                         }
                     }
 
@@ -11401,11 +11438,17 @@ mod tests {
         }
         let decode_gen = DecodeLoopHandle::new();
         let my_gen = decode_gen.current();
-        let decoder_eof = AtomicBool::new(false);
 
         let guard = decoder.lock().await;
         let (outcome, ()) = tokio::join!(
-            radio_reconnect_loop(&decoder, guard, &decode_gen, my_gen, &decoder_eof, &url),
+            radio_reconnect_loop(
+                &decoder,
+                guard,
+                &decode_gen,
+                my_gen,
+                STATION_RECONNECT_WAITS,
+                &url
+            ),
             async {
                 // The user switches stations during the first backoff sleep.
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -11417,10 +11460,6 @@ mod tests {
         assert!(
             decoder.lock().await.is_eof(),
             "the superseded loop must not reopen the old station"
-        );
-        assert!(
-            !decoder_eof.load(Ordering::Acquire),
-            "a superseded loop never stores EOF"
         );
     }
 
@@ -11447,7 +11486,7 @@ mod tests {
             guard,
             &decode_gen,
             decode_gen.current(),
-            &AtomicBool::new(false),
+            STATION_RECONNECT_WAITS,
             &url,
         )
         .await;
@@ -11465,9 +11504,8 @@ mod tests {
     }
 
     /// A station that never comes back is given up on after the documented
-    /// schedule: five attempts, 2 + 4 + 8 + 16 + 16 s of backoff, then EOF is
-    /// stored so the renderer learns the station is dead. A path that does
-    /// not exist fails every re-init at once without a socket, so the paused
+    /// schedule: five attempts, 2 + 4 + 8 + 16 + 16 s of backoff. A path that
+    /// does not exist fails every re-init at once without a socket, so the paused
     /// clock runs the 46 s in no real time.
     #[tokio::test(start_paused = true)]
     async fn radio_reconnect_gives_up_after_its_backoff_schedule() {
@@ -11476,22 +11514,132 @@ mod tests {
         let decoder = tokio::sync::Mutex::new(AudioDecoder::default());
         let decode_gen = DecodeLoopHandle::new();
         let my_gen = decode_gen.current();
-        let decoder_eof = AtomicBool::new(false);
 
         let started = tokio::time::Instant::now();
         let guard = decoder.lock().await;
-        let outcome =
-            radio_reconnect_loop(&decoder, guard, &decode_gen, my_gen, &decoder_eof, &url).await;
+        let outcome = radio_reconnect_loop(
+            &decoder,
+            guard,
+            &decode_gen,
+            my_gen,
+            STATION_RECONNECT_WAITS,
+            &url,
+        )
+        .await;
 
         assert_eq!(outcome, RadioReconnectOutcome::GaveUp);
-        assert!(
-            decoder_eof.load(Ordering::Acquire),
-            "giving up must store EOF, or the station stays silent"
-        );
         assert_eq!(
             started.elapsed(),
             std::time::Duration::from_secs(2 + 4 + 8 + 16 + 16)
         );
+    }
+
+    /// An engine playing a station that hangs up after a second of sound and
+    /// is gone from then on, with short waits before the attempts to reach it
+    /// again. The counter is of the tracks that ended; keep the mixer alive.
+    async fn engine_on_a_station_that_dies() -> (
+        Arc<tokio::sync::Mutex<CustomAudioEngine>>,
+        Arc<AtomicU32>,
+        rodio::mixer::MixerSource,
+    ) {
+        use crate::audio::decoder::tests::{LEFT_TONE_44K, spawn_ogg_station};
+
+        const WAITS: [std::time::Duration; 3] = [std::time::Duration::from_millis(150); 3];
+        // An empty body can't be opened, as no answer at all.
+        let url = spawn_ogg_station(vec![LEFT_TONE_44K.to_vec(), Vec::new()]).await;
+        let engine = Arc::new(tokio::sync::Mutex::new(CustomAudioEngine::new()));
+        let ended = Arc::new(AtomicU32::new(0));
+        let mixer = {
+            let mut e = engine.lock().await;
+            let mixer = e.renderer.lock().install_detached_output_for_test();
+            e.set_engine_reference(Arc::downgrade(&engine));
+            e.station_reconnect_waits = &WAITS;
+            let counter = ended.clone();
+            e.set_completion_callback(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            e.load_radio_stream(&url).await;
+            e.play().await.expect("the station plays");
+            mixer
+        };
+        (engine, ended, mixer)
+    }
+
+    /// Whether `engine` stops by itself within a few seconds.
+    async fn stops_by_itself(engine: &tokio::sync::Mutex<CustomAudioEngine>) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            {
+                let engine = engine.lock().await;
+                if !engine.playing() && !engine.immediate_paused() {
+                    return true;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    /// A station given up on went on "playing" for good: its end was taken
+    /// for a gap in a stream. The engine stops and leaves word, and no track
+    /// has ended, or the queue would play its next song.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_given_up_on_stops_and_ends_no_track() {
+        let (engine, ended, _mixer) = engine_on_a_station_that_dies().await;
+
+        let stopped = stops_by_itself(&engine).await;
+        // A completion would come from a task of its own.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let mut engine = engine.lock().await;
+        let told = [engine.take_station_lost(), engine.take_station_lost()];
+        engine.stop().await;
+
+        assert!(stopped, "still playing a dead station");
+        assert_eq!(told, [true, false], "said once");
+        assert_eq!(ended.load(Ordering::SeqCst), 0, "no track ended");
+    }
+
+    /// A pause and a Play while the station is out of reach start another
+    /// decode loop, on a decoder the last attempt closed. It goes on trying,
+    /// or the silence would last.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_play_while_a_station_is_away_goes_on_trying() {
+        let (engine, _ended, _mixer) = engine_on_a_station_that_dies().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let decoder = engine.lock().await.decoder.clone();
+        while decoder.lock().await.is_initialized() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(!decoder.lock().await.is_initialized(), "one attempt failed");
+        {
+            let mut engine = engine.lock().await;
+            engine.pause();
+            engine.play().await.expect("a resume");
+        }
+
+        let stopped = stops_by_itself(&engine).await;
+        let told = engine.lock().await.take_station_lost();
+        engine.lock().await.stop().await;
+        assert!(stopped && told, "stopped: {stopped}, told: {told}");
+    }
+
+    /// Word of a lost station that comes after another source took over, or
+    /// that the UI has not taken by then, says nothing about that one.
+    #[tokio::test]
+    async fn a_lost_station_says_nothing_about_what_plays_next() {
+        let mut engine = CustomAudioEngine::new();
+        let old_loop = engine.decode_loop.current();
+        engine.decode_loop.supersede();
+        engine.playing = true;
+        engine.on_station_lost(old_loop).await;
+        assert!(engine.playing(), "a newer loop's sound goes on");
+        assert!(!engine.take_station_lost());
+
+        engine.on_station_lost(engine.decode_loop.current()).await;
+        engine
+            .load_track_with_rg("http://example.test/rest/stream?id=other", None, None, None)
+            .await;
+        assert!(!engine.take_station_lost());
     }
 
     // -----------------------------------------------------------------------

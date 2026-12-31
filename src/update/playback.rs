@@ -608,6 +608,7 @@ impl Nokkvi {
                 let live_transcode = engine.is_live_transcode();
                 let seek_failure = engine.take_seek_failure();
                 let stream_lost = engine.take_stream_lost();
+                let station_lost = engine.take_station_lost();
                 let seek_kind = engine.seek_kind();
                 let on_station = radio_station
                     .as_ref()
@@ -788,6 +789,7 @@ impl Nokkvi {
                     next_track_epoch,
                     seek_failure,
                     stream_lost,
+                    station_lost,
                     stream_status,
                     autoplay_runway,
                     queue_ran_out_epoch,
@@ -840,6 +842,7 @@ impl Nokkvi {
             next_track_epoch,
             seek_failure,
             stream_lost,
+            station_lost,
             stream_status,
             autoplay_runway,
             queue_ran_out_epoch,
@@ -865,6 +868,9 @@ impl Nokkvi {
         // its song ended early. The engine hands it over once.
         if stream_lost {
             self.toast_warn("The server stopped sending this song.");
+        }
+        if station_lost {
+            self.toast_warn("The station stopped answering.");
         }
 
         // Before the song change below asks how the play before it ended.

@@ -82,6 +82,7 @@ pub(super) fn update_for(song_id: &str, position_ms: u32) -> PlaybackStateUpdate
         next_track_epoch: 0,
         seek_failure: None,
         stream_lost: false,
+        station_lost: false,
         autoplay_runway: None,
         queue_ran_out_epoch: 0,
         went_on_epoch: 0,

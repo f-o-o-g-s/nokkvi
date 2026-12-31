@@ -2862,6 +2862,11 @@ impl AudioDecoder {
         self.delivery == StreamDelivery::Live
     }
 
+    /// Whether what it opens is a radio station, open or not.
+    pub fn is_station(&self) -> bool {
+        self.source_kind == SourceKind::Station
+    }
+
     /// How the open source delivers its bytes (see [`StreamDelivery`]).
     pub fn delivery(&self) -> StreamDelivery {
         self.delivery

@@ -3288,6 +3288,18 @@ impl AudioRenderer {
         }
     }
 
+    /// Called by the decode loop `loop_generation` once it gave its station
+    /// up: tell the engine, which it has no way to reach itself. Not from
+    /// `render_tick`, which rests while the output waits for a station's
+    /// buffer to fill.
+    pub(crate) fn on_station_lost(&self, loop_generation: u64) {
+        if let Some(engine) = self.engine.upgrade() {
+            self.tokio_handle.spawn(async move {
+                engine.lock().await.on_station_lost(loop_generation).await;
+            });
+        }
+    }
+
     /// Called from `render_tick` when a crossfade reached completion but the
     /// incoming stream never produced audio (stalled / failed decode).
     ///

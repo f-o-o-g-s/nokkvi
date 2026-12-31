@@ -261,6 +261,10 @@ pub struct PlaybackStateUpdate {
     /// since the last tick (`CustomAudioEngine::take_stream_lost`): its song
     /// ended early. Shown once as a warning.
     pub stream_lost: bool,
+    /// The station that played stopped answering and was given up on since
+    /// the last tick (`CustomAudioEngine::take_station_lost`). Shown once as a
+    /// warning.
+    pub station_lost: bool,
     /// Songs after the current one in play order (`QueueManager::runway`),
     /// read under the same queue lock as `current_index`; `None` with no
     /// current row. Autoplay's fill trigger reads it.
