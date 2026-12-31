@@ -83,16 +83,29 @@ impl AppService {
                     return Ok(None);
                 };
                 let entries = counted.value.entries.clone();
-                let api = self.songs_api().await;
-                let (mut found, trouble) = look_for(api, kind, &entries, &matcher, &known).await;
-                let shared = Shared::of(kind, &entries, &found);
-                shared.settle(&entries, &mut found, &self.own_mbids(&shared).await);
-                let mut top = ranked(kind, entries, found);
+                let mut top = self.top_of(kind, entries, &matcher, &known).await;
                 top.total = counted.value.total;
-                top.session_ended = trouble.as_ref().is_some_and(NokkviError::is_unauthorized);
                 Some(counted.map(|_| ListenedNumbers::Top(top)))
             }
         })
+    }
+
+    /// `entries` as the page and the recap list them, with what the library has
+    /// of each. `total` is left to the caller.
+    pub(super) async fn top_of(
+        &self,
+        kind: TopKind,
+        entries: Vec<TopEntry>,
+        matcher: &ListenMatcher,
+        known: &[Arc<HistorySong>],
+    ) -> ListenedTop {
+        let api = self.songs_api().await;
+        let (mut found, trouble) = look_for(api, kind, &entries, matcher, known).await;
+        let shared = Shared::of(kind, &entries, &found);
+        shared.settle(&entries, &mut found, &self.own_mbids(&shared).await);
+        let mut top = ranked(kind, entries, found);
+        top.session_ended = trouble.as_ref().is_some_and(NokkviError::is_unauthorized);
+        top
     }
 
     /// The library's own MusicBrainz ids of what entries [`Shared`] want, one
@@ -118,7 +131,7 @@ impl AppService {
 
 /// What the library has for each of `entries`: among the songs at hand, then on
 /// the server; and why not every name was looked up there.
-async fn look_for(
+pub(super) async fn look_for(
     api: anyhow::Result<SongsApiService>,
     kind: TopKind,
     entries: &[TopEntry],
@@ -162,7 +175,7 @@ async fn look_for(
 
 /// What the library has for an entry.
 #[derive(Debug, Clone)]
-struct Found {
+pub(super) struct Found {
     id: String,
     name: String,
     by: String,
@@ -379,7 +392,11 @@ fn mbid_of(entry: &TopEntry) -> Option<String> {
 /// recordings of a song are, stand there once with the plays of both. Among
 /// those the library lacks a name is one entry as long as no two MusicBrainz ids
 /// tell them apart.
-fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> ListenedTop {
+pub(super) fn ranked(
+    kind: TopKind,
+    entries: Vec<TopEntry>,
+    found: Vec<Option<Found>>,
+) -> ListenedTop {
     let mut top = ListenedTop {
         kind,
         entries: Vec::with_capacity(entries.len()),

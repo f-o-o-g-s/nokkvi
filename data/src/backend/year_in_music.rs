@@ -1,26 +1,21 @@
-//! A year only ListenBrainz knows, as a recap: its year in music, with the
-//! library songs of its most played for their covers.
+//! A year only ListenBrainz knows, as a recap: its year in music, its lists
+//! added up and looked up in the library as the Stats page does it.
 
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::{Datelike, NaiveDate};
-use tracing::debug;
 
-use super::app_service::AppService;
+use super::{app_service::AppService, listened_stats::ListenedTop};
 use crate::{
     services::{
-        api::songs::SongsApiService,
         listenbrainz_history::{ListenMatcher, ListensError},
-        listenbrainz_stats::{TopEntry, YearInMusic},
+        listenbrainz_stats::{TopEntry, TopKind, YearInMusic},
     },
     types::{
         history::{Day, HistorySong, ListenText, Play, PlayId, PlayTrack},
-        stats::{Bar, Ranked, Recap, Stats},
+        stats::{Bar, Recap, Stats},
     },
 };
-
-/// How many of the most played songs are looked for in the library.
-const LOOKED_FOR: usize = 25;
 
 /// A [`Recap`] and the library songs whose covers it shows, by id.
 #[derive(Debug, Clone, Default)]
@@ -31,7 +26,7 @@ pub struct ListenedYear {
 
 impl AppService {
     /// The recap of `year` from ListenBrainz; `None` where it has none (yet).
-    /// `known` are songs at hand to match its songs with.
+    /// `known` are songs at hand to find its names among.
     pub async fn listened_year(
         &self,
         year: i32,
@@ -39,31 +34,16 @@ impl AppService {
         known: Vec<Arc<HistorySong>>,
     ) -> Result<Option<ListenedYear>, ListensError> {
         let client = self.own_listens_client().await?;
-        let Some(listened) = client.year_in_music(year).await? else {
+        let Some(mut listened) = client.year_in_music(year).await? else {
             return Ok(None);
         };
-        let songs = songs_of_the_year(self.songs_api().await, &listened.songs, &matcher, &known);
-        let found = songs.await;
-        Ok(Some(year_of(year, listened, &found)))
+        let lists = take_lists(&mut listened);
+        let [songs, artists, albums] =
+            lists.map(|(kind, entries)| self.top_of(kind, entries, &matcher, &known));
+        // One after another: a server older than 0.66 is asked name by name.
+        let lists = [songs.await, artists.await, albums.await];
+        Ok(Some(year_of(year, listened, lists)))
     }
-}
-
-/// The library's songs of the first [`LOOKED_FOR`] of `entries`.
-async fn songs_of_the_year(
-    api: anyhow::Result<SongsApiService>,
-    entries: &[TopEntry],
-    matcher: &ListenMatcher,
-    known: &[Arc<HistorySong>],
-) -> Vec<Option<Arc<HistorySong>>> {
-    matcher.learn(known);
-    let plays: Vec<Play> = entries.iter().take(LOOKED_FOR).map(as_play).collect();
-    let (songs, failed) = matcher.songs_of(api.as_ref().ok(), plays).await;
-    if failed.is_some() || api.is_err() {
-        // Without them the year has fewer covers, and is a year. Not the error:
-        // a request's address has the names in it.
-        debug!(" [RECAP] Not every song was looked up");
-    }
-    songs
 }
 
 /// A song of the year as the listen [`ListenMatcher`] looks for.
@@ -83,56 +63,31 @@ pub(super) fn as_play(song: &TopEntry) -> Play {
     }
 }
 
-/// `listened` as a recap, `found` being the library's songs of its first ones.
-fn year_of(year: i32, listened: YearInMusic, found: &[Option<Arc<HistorySong>>]) -> ListenedYear {
-    let songs = || found.iter().flatten();
-    let is = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+/// The lists of `listened`, in the order [`year_of`] wants them.
+fn take_lists(listened: &mut YearInMusic) -> [(TopKind, Vec<TopEntry>); 3] {
+    [
+        (TopKind::Songs, std::mem::take(&mut listened.songs)),
+        (TopKind::Artists, std::mem::take(&mut listened.artists)),
+        (TopKind::Albums, std::mem::take(&mut listened.albums)),
+    ]
+}
 
-    let ranked = |entry: TopEntry, song: Option<&Arc<HistorySong>>| Ranked {
-        cover_song: song.map(|song| song.song.id.clone()),
-        name: entry.name,
-        by: entry.artist,
-        plays: entry.plays,
-        ..Ranked::default()
-    };
-    let artists = (listened.artists.into_iter())
-        .map(|artist| {
-            let of = songs()
-                .find(|song| (song.artists.iter()).any(|credit| is(&credit.name, &artist.name)));
-            ranked(artist, of)
-        })
-        .collect();
-    let albums = (listened.albums.into_iter())
-        .map(|album| {
-            // Many albums share a name: its artist has to be right too.
-            let of = songs().find(|song| {
-                let by = song.song.album_artist.as_ref().unwrap_or(&song.song.artist);
-                is(&song.song.album, &album.name) && is(by, &album.artist)
-            });
-            Ranked {
-                id: of.and_then(|song| song.song.album_id.clone()),
-                ..ranked(album, of)
-            }
-        })
-        .collect();
-    let found_songs = found
-        .iter()
-        .map(Option::as_ref)
-        .chain(std::iter::repeat(None));
-    let most_played = (listened.songs.into_iter().zip(found_songs))
-        .map(|(song, found)| ranked(song, found))
-        .collect();
-
+/// `listened` as a recap, `lists` being its songs, artists and albums as the
+/// library has them.
+fn year_of(year: i32, listened: YearInMusic, lists: [ListenedTop; 3]) -> ListenedYear {
+    let mut covers = HashMap::new();
+    let [songs, artists, albums] = lists.map(|top| {
+        covers.extend(top.songs);
+        top.entries
+    });
     ListenedYear {
-        songs: (songs())
-            .map(|song| (song.song.id.clone(), Arc::clone(song)))
-            .collect(),
+        songs: covers,
         recap: Recap {
             year,
             stats: Stats {
                 bars: months_of(year, &listened.days),
                 totals: listened.totals,
-                songs: most_played,
+                songs,
                 artists,
                 albums,
                 days: listened.days,
@@ -166,8 +121,12 @@ fn months_of(year: i32, days: &[(Day, u32)]) -> Vec<Bar> {
 mod tests {
     use super::*;
     use crate::{
+        backend::listened_stats::{look_for, ranked},
         services::api::test_server::{ScriptedServer, songs_api_of},
-        types::stats::{Totals, sample::song},
+        types::{
+            history::Credit,
+            stats::{Ranked, Totals, sample::song},
+        },
     };
 
     fn entry(name: &str, artist: &str, plays: u32) -> TopEntry {
@@ -179,42 +138,88 @@ mod tests {
         }
     }
 
-    /// The History's listens can have named a song before: no answer brings it
-    /// again, and it has a cover all the same.
-    #[tokio::test]
-    async fn a_song_looked_up_before_is_found_again() {
-        let server = ScriptedServer::start(|_| {
-            let row = serde_json::json!([{"id": "s4", "title": "Steam", "artist": "Sample Trio"}]);
-            (200, row.to_string())
-        })
-        .await;
-        let matcher = ListenMatcher::default();
-        let entries = [
-            entry("Steam", "Sample Trio", 7),
-            entry("Elsewhere", "Nobody Here", 3),
-        ];
-        for look in ["first", "second"] {
-            let api = Ok(songs_api_of(&server));
-            let found = songs_of_the_year(api, &entries, &matcher, &[]).await;
-            let ids: Vec<_> = (found.iter())
-                .map(|song| Some(song.as_ref()?.song.id.as_str()))
-                .collect();
-            assert_eq!(ids, [Some("s4"), None], "the {look} look");
-        }
-        assert_eq!(server.requests().len(), 1, "looked up once");
-        // Offline what is at hand still counts.
-        let api = Err(anyhow::anyhow!("no session"));
-        let found = songs_of_the_year(api, &entries, &matcher, &[]).await;
-        assert!(found[0].is_some());
-    }
-
-    #[test]
-    fn a_listened_year_is_a_recap_with_the_covers_the_library_has() {
-        let mut steam = song("s4", "Steam", "Sample Trio", "Kettle Songs", 198);
-        steam.artists = vec![crate::types::history::Credit {
+    fn by_trio(id: &str, title: &str) -> HistorySong {
+        let mut song = song(id, title, "Sample Trio", "Kettle Songs", 198);
+        song.artists = vec![Credit {
             id: "a1".into(),
             name: "Sample Trio".into(),
         }];
+        song
+    }
+
+    /// `listened` as the recap of 2025, with a library that has `known` at hand
+    /// and `server`.
+    async fn recap_of(
+        mut listened: YearInMusic,
+        known: Vec<HistorySong>,
+        server: &ScriptedServer,
+    ) -> ListenedYear {
+        let matcher = ListenMatcher::default();
+        let known: Vec<_> = known.into_iter().map(Arc::new).collect();
+        let mut lists = Vec::new();
+        for (kind, entries) in take_lists(&mut listened) {
+            let api = Ok(songs_api_of(server));
+            let (found, _) = look_for(api, kind, &entries, &matcher, &known).await;
+            lists.push(ranked(kind, entries, found));
+        }
+        year_of(2025, listened, lists.try_into().expect("three lists"))
+    }
+
+    async fn empty_library() -> ScriptedServer {
+        ScriptedServer::start(|_| (200, "[]".to_owned())).await
+    }
+
+    fn of(list: &[Ranked]) -> Vec<(&str, u32, Option<&str>)> {
+        (list.iter())
+            .map(|it| (it.name.as_str(), it.plays, it.cover_song.as_deref()))
+            .collect()
+    }
+
+    /// Said once with an id and once without, it is one artist, as on the page.
+    #[tokio::test]
+    async fn one_artist_said_twice_adds_up() {
+        let listened = YearInMusic {
+            artists: vec![
+                entry("Nobody Here", "", 30),
+                TopEntry {
+                    mbid: Some("m-1".to_owned()),
+                    ..entry("Echo", "", 29)
+                },
+                entry("echo", "", 10),
+            ],
+            ..YearInMusic::default()
+        };
+        let year = recap_of(listened, Vec::new(), &empty_library().await).await;
+        let artists = of(&year.recap.stats.artists);
+        assert_eq!(artists, [("Echo", 39, None), ("Nobody Here", 30, None)]);
+    }
+
+    /// Their cover doesn't hang on one of their songs being among the year's: it
+    /// comes from the songs at hand, or from the server.
+    #[tokio::test]
+    async fn an_artist_without_a_song_of_the_year_has_a_cover() {
+        let server = ScriptedServer::start(|_| {
+            let row = serde_json::json!([{"id": "s7", "title": "Fog", "artist": "Echo",
+                "participants": {"artist": [{"id": "a7", "name": "Echo"}]}}]);
+            (200, row.to_string())
+        })
+        .await;
+        let listened = YearInMusic {
+            songs: vec![entry("Elsewhere", "Nobody Here", 9)],
+            artists: vec![entry("Sample Trio", "", 12), entry("Echo", "", 11)],
+            ..YearInMusic::default()
+        };
+        let year = recap_of(listened, vec![by_trio("s4", "Steam")], &server).await;
+        let artists = of(&year.recap.stats.artists);
+        assert_eq!(
+            artists,
+            [("Sample Trio", 12, Some("s4")), ("Echo", 11, Some("s7"))]
+        );
+        assert!(year.songs.contains_key("s4") && year.songs.contains_key("s7"));
+    }
+
+    #[tokio::test]
+    async fn a_listened_year_is_a_recap_with_the_covers_the_library_has() {
         let listened = YearInMusic {
             totals: Totals {
                 plays: 42,
@@ -237,38 +242,31 @@ mod tests {
             ],
         };
 
-        let year = year_of(2025, listened, &[None, Some(Arc::new(steam))]);
+        let year = recap_of(
+            listened,
+            vec![by_trio("s4", "Steam")],
+            &empty_library().await,
+        )
+        .await;
 
         let recap = &year.recap;
         assert_eq!((recap.year, recap.so_far, recap.since), (2025, false, None));
         assert_eq!(recap.stats.totals.plays, 42);
-        let of = |list: &[Ranked]| -> Vec<(String, u32, Option<String>)> {
-            (list.iter())
-                .map(|it| (it.name.clone(), it.plays, it.cover_song.clone()))
-                .collect()
-        };
-        let cover = || Some("s4".to_owned());
         assert_eq!(
             of(&recap.stats.songs),
             [
-                ("Elsewhere".into(), 9, None),
-                ("Steam".into(), 7, cover()),
-                ("Third".into(), 3, None)
+                ("Elsewhere", 9, None),
+                ("Steam", 7, Some("s4")),
+                ("Third", 3, None)
             ]
         );
         assert_eq!(
             of(&recap.stats.artists),
-            [
-                ("SAMPLE TRIO".into(), 12, cover()),
-                ("Nobody Here".into(), 11, None)
-            ]
+            [("Sample Trio", 12, Some("s4")), ("Nobody Here", 11, None)]
         );
         assert_eq!(
             of(&recap.stats.albums),
-            [
-                ("Kettle songs".into(), 8, cover()),
-                ("Kettle Songs".into(), 2, None)
-            ]
+            [("Kettle Songs", 8, Some("s4")), ("Kettle Songs", 2, None)]
         );
         // An album's cover is asked for by the album.
         assert_eq!(
