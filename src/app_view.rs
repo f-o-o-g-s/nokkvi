@@ -4390,7 +4390,8 @@ impl Nokkvi {
                     .chrome
                     .header_room()
                     .map(|room| self.stats_toolbar_data(room));
-                views::StatsPage::view(&view_data, toolbar)
+                self.stats_page
+                    .view(&view_data, toolbar)
                     .map(Message::Stats)
                     .boxed()
             }

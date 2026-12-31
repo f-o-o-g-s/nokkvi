@@ -807,6 +807,8 @@ impl Nokkvi {
         self.open_menu = None;
         // A tab click or number key leaves no keyboard highlight behind.
         self.nav_focus = None;
+        // Escape leads back to Stats from the view it opened alone.
+        self.stats_return = (self.stats.leaving.take()).filter(|back| back.opened == view);
 
         // The outgoing view's header mouse_area / sort pick_list unmount on the
         // switch, so their on_exit / on_close can't fire to clear a set

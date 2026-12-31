@@ -47,7 +47,7 @@ pub fn is_missing_artwork(err: &anyhow::Error) -> bool {
 
 /// UI-specific view data for albums
 /// UI-projected data
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AlbumUIViewData {
     pub id: String,
     pub name: String,

@@ -786,6 +786,7 @@ impl Nokkvi {
         // One never played is in no log: read for its cover and its words.
         self.history.news_due = true;
         if self.current_view == View::History {
+            self.stats_return = None;
             // Asked for again, a view that stands over the panes would go.
             return Task::batch([self.exit_theater(), covers]);
         }

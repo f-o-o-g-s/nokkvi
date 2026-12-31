@@ -54,10 +54,6 @@ pub(crate) struct ChartLook {
 
 impl ChartLook {
     /// The theme's, for a chart on a list's ground.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Stats draws with it once it is a view")
-    )]
     pub(crate) fn themed(letters: f32) -> Self {
         Self {
             mark: theme::accent(),
@@ -127,10 +123,6 @@ impl<M> Default for Hands<M> {
 }
 
 /// As wide as its place. `picked` is the bar in the brighter accent.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Stats draws with it once it is a view")
-)]
 pub(crate) fn bars<'a, M: 'a>(
     bars: Bars,
     height: f32,

@@ -58,7 +58,11 @@ pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
-pub(crate) use stats::{RecapMessage, StatsAction, StatsMessage, StatsPage, StatsViewData};
+#[cfg(test)]
+pub(crate) use stats::top_entries;
+pub(crate) use stats::{
+    RecapMessage, StatsAction, StatsMessage, StatsPage, StatsSizes, StatsViewData,
+};
 pub(crate) use toolbar::ToolbarData;
 
 use crate::{

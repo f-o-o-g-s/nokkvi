@@ -14,7 +14,7 @@ use crate::{
 
 /// UI-specific view data for artists
 /// UI-projected data
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ArtistUIViewData {
     pub id: String,
     pub name: String,

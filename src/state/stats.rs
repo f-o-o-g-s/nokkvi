@@ -2,14 +2,25 @@
 
 use std::sync::Arc;
 
-use nokkvi_data::types::{
-    history::Day,
-    play_record::RecordStats,
-    stats::{Period, PeriodKind, Ranked, Stats},
+use nokkvi_data::{
+    types::{
+        day_picker::Month,
+        history::{Day, Play, day_label, day_of},
+        history_facts::date_text,
+        play_record::RecordStats,
+        stats::{Bar, Period, PeriodKind, Ranked, Stats, Totals},
+    },
+    utils::noun::Noun,
 };
 
-use super::RevisedRows;
-use crate::View;
+use super::{PanelText, RevisedRows};
+use crate::{
+    View,
+    widgets::{count_with_commas, format_count_with_commas},
+};
+
+/// How many entries a list shows before all of them are asked for.
+pub(crate) const TOP_FIRST: usize = 10;
 
 /// What a run of the numbers was worked out from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +46,228 @@ pub struct StatsState {
     pub tab: TopTab,
     /// What the page is built from, top to bottom.
     pub rows: RevisedRows<StatsRow>,
+    /// The page has settled on a period since it was opened.
+    pub opened: bool,
+    /// The period is one the user went to: it stays until they pick another.
+    pub stepped: bool,
+    /// Every entry of the list shows, not the first [`TOP_FIRST`] alone.
+    pub whole_list: bool,
+    /// Songs of the log are still being read: what needs them is not there yet.
+    pub waits_for_songs: bool,
+    /// The same of the numbers being worked out.
+    pub run_waits: bool,
+    /// Where Left and Right went inside the stops.
+    pub period_pick: Option<PeriodPick>,
+    pub tile: Tile,
+    /// `None`: the newest bar with plays.
+    pub bar: Option<usize>,
+    /// The bar under the pointer.
+    pub pointed: Option<usize>,
+    /// What the cover pane shows, and for what it was worked out.
+    pub panel: Option<(PanelFor, Option<StatsPanel>)>,
+    /// The view about to open from here, and the way back.
+    pub leaving: Option<StatsReturn>,
+}
+
+/// The rows' revision, the cursor's row, its pick inside it, today.
+type PanelFor = (u64, Option<usize>, usize, Day);
+
+/// The cover pane for a stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatsPanel {
+    pub words: PanelText,
+    /// The song whose cover it is.
+    pub cover_song: Option<String>,
+}
+
+/// A button of the period bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeriodPick {
+    Kind(PeriodKind),
+    Earlier,
+    Later,
+}
+
+/// One of the numbers over the chart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tile {
+    #[default]
+    Plays,
+    Hours,
+    Songs,
+    Artists,
+    Albums,
+    NewArtists,
+    DaysInARow,
+    BusiestDay,
+}
+
+impl Tile {
+    pub const ALL: [Self; 8] = [
+        Self::Plays,
+        Self::Hours,
+        Self::Songs,
+        Self::Artists,
+        Self::Albums,
+        Self::NewArtists,
+        Self::DaysInARow,
+        Self::BusiestDay,
+    ];
+
+    /// The songs of the log have to be known for it.
+    pub fn needs_songs(self) -> bool {
+        !matches!(self, Self::Plays | Self::DaysInARow | Self::BusiestDay)
+    }
+
+    /// The number.
+    pub fn figure(self, totals: &Totals) -> String {
+        let count = match self {
+            Self::Plays => totals.plays,
+            Self::Hours => return hours(totals.seconds),
+            Self::Songs => totals.songs,
+            Self::Artists => totals.artists,
+            Self::Albums => totals.albums,
+            Self::NewArtists => totals.new_artists,
+            Self::DaysInARow => totals.longest_run,
+            Self::BusiestDay => totals.busiest.map_or(0, |(_, plays)| plays),
+        };
+        format_count_with_commas(count)
+    }
+
+    /// What the number is of, the fullest wording first: the first that fits
+    /// is shown.
+    pub fn says(self, totals: &Totals, period: Period, today: Day) -> Vec<String> {
+        let counted = |noun: Noun, n: u32| vec![noun.word(n as usize).to_owned()];
+        match self {
+            Self::Plays => {
+                let word = Noun::PLAY.word(totals.plays as usize);
+                let mut says = Vec::new();
+                if let Some(before) = totals.before {
+                    let before = format_count_with_commas(before);
+                    let one = match period {
+                        Period::Week(_) => "week",
+                        Period::Month(_) => "month",
+                        Period::Year(_) => "year",
+                        Period::AllTime | Period::Days { .. } => "",
+                    };
+                    if period.is_running(today) && !one.is_empty() {
+                        says.push(format!("{word}, {before} by now last {one}"));
+                    } else if !one.is_empty() {
+                        says.push(format!("{word}, {before} the {one} before"));
+                    }
+                    says.push(format!("{word}, {before} before"));
+                }
+                says.push(word.to_owned());
+                says
+            }
+            Self::Hours => vec!["estimated hours".to_owned()],
+            Self::Songs => counted(Noun::SONG, totals.songs),
+            Self::Artists => counted(Noun::ARTIST, totals.artists),
+            Self::Albums => counted(Noun::ALBUM, totals.albums),
+            Self::NewArtists => counted(Noun::new("new artist", "new artists"), totals.new_artists),
+            Self::DaysInARow => counted(
+                Noun::new("day in a row", "days in a row"),
+                totals.longest_run,
+            ),
+            Self::BusiestDay => {
+                let Some((day, _)) = totals.busiest else {
+                    return vec!["busiest day".to_owned()];
+                };
+                let short = format!("{} {}", short_month(day), day.day);
+                let mut says = vec![format!("busiest day, {short}")];
+                if period == Period::AllTime {
+                    says.insert(0, format!("busiest day, {short}, {}", day.year));
+                }
+                says.push(short);
+                says
+            }
+        }
+    }
+}
+
+/// "~1,350", and to a tenth where there are few.
+fn hours(seconds: u64) -> String {
+    if seconds < 36_000 {
+        return format!("~{:.1}", seconds as f64 / 3600.0);
+    }
+    let whole = (seconds + 1800) / 3600;
+    format!(
+        "~{}",
+        format_count_with_commas(u32::try_from(whole).unwrap_or(u32::MAX))
+    )
+}
+
+fn short_month(day: Day) -> &'static str {
+    let name = Month::of(day).grid().month_name;
+    name.get(..3).unwrap_or(name)
+}
+
+/// The bars of a period, by what one of them covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarSpan {
+    Day,
+    Month,
+    Year,
+}
+
+impl BarSpan {
+    pub(crate) fn of(bar: &Bar) -> Self {
+        if bar.from == bar.to {
+            Self::Day
+        } else if Month::of(bar.from) == Month::of(bar.to) {
+            Self::Month
+        } else {
+            Self::Year
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Day => "Plays by Day",
+            Self::Month => "Plays by Month",
+            Self::Year => "Plays by Year",
+        }
+    }
+}
+
+/// The name of a bar beside its value: "July", "July 24", "2026". With its
+/// year where the page shows more than one.
+pub(crate) fn bar_name(bar: &Bar, period: Period) -> String {
+    let month = Month::of(bar.from).grid().month_name;
+    let year = match period {
+        Period::AllTime | Period::Days { .. } => format!(" {}", bar.from.year),
+        Period::Week(_) | Period::Month(_) | Period::Year(_) => String::new(),
+    };
+    match BarSpan::of(bar) {
+        BarSpan::Day if year.is_empty() => format!("{month} {}", bar.from.day),
+        BarSpan::Day => format!("{month} {},{year}", bar.from.day),
+        BarSpan::Month => format!("{month}{year}"),
+        BarSpan::Year => bar.from.year.to_string(),
+    }
+}
+
+/// What stands under a bar, in full and short.
+pub(crate) fn bar_labels(bar: &Bar, period: Period) -> (String, String) {
+    let month = short_month(bar.from);
+    let letter = month.get(..1).unwrap_or(month).to_owned();
+    match (BarSpan::of(bar), period) {
+        (BarSpan::Day, Period::Week(_)) => {
+            const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+            let day = DAYS[bar.from.weekday() % 7];
+            (format!("{day} {}", bar.from.day), day[..1].to_owned())
+        }
+        (BarSpan::Day, _) => (bar.from.day.to_string(), bar.from.day.to_string()),
+        (BarSpan::Month, Period::Year(_)) => (month.to_owned(), letter),
+        // Months of several years: January says which one begins.
+        (BarSpan::Month, _) => {
+            let year = bar.from.year.rem_euclid(100);
+            (format!("{month} {year:02}"), letter)
+        }
+        (BarSpan::Year, _) => (
+            bar.from.year.to_string(),
+            format!("{:02}", bar.from.year.rem_euclid(100)),
+        ),
+    }
 }
 
 /// One stop of the page: a row of its list.
@@ -48,7 +281,7 @@ pub enum StatsRow {
     MostPlayed,
     /// An entry of the list on show.
     Top(usize),
-    /// All the list has.
+    /// All the list has, or the first of it again.
     ShowMore,
     /// A line in the place of what is missing.
     Note(&'static str),
@@ -64,6 +297,17 @@ impl Default for StatsState {
             failed: None,
             tab: TopTab::default(),
             rows: RevisedRows::default(),
+            opened: false,
+            stepped: false,
+            whole_list: false,
+            waits_for_songs: false,
+            run_waits: false,
+            period_pick: None,
+            tile: Tile::default(),
+            bar: None,
+            pointed: None,
+            panel: None,
+            leaving: None,
         }
     }
 }
@@ -101,6 +345,340 @@ impl StatsState {
     }
 }
 
+impl StatsState {
+    pub fn stats(&self) -> Option<&Stats> {
+        self.shown.as_ref().map(|(_, stats)| &**stats)
+    }
+
+    /// Build the page's rows again from the numbers on show.
+    pub fn lay_out(&mut self) {
+        let mut rows = Vec::new();
+        if let Some(stats) = self.stats() {
+            rows.push(StatsRow::Period);
+            if stats.totals.plays == 0 {
+                rows.push(StatsRow::Note("No plays in this period."));
+            } else {
+                rows.extend([StatsRow::Tiles, StatsRow::Chart, StatsRow::MostPlayed]);
+                let listed = self.top().len();
+                if self.waits_for_songs {
+                    rows.push(StatsRow::Note("Loading..."));
+                } else if listed == 0 {
+                    // Songs without an album or a genre, or gone from the server.
+                    rows.push(StatsRow::Note("Nothing to list here."));
+                } else {
+                    let shown = if self.whole_list {
+                        listed
+                    } else {
+                        listed.min(TOP_FIRST)
+                    };
+                    rows.extend((0..shown).map(StatsRow::Top));
+                    if listed > TOP_FIRST {
+                        rows.push(StatsRow::ShowMore);
+                    }
+                }
+            }
+        }
+        self.rows = rows.into();
+    }
+
+    /// The entries of the list that have a row.
+    pub fn top_on_show(&self) -> &[Ranked] {
+        let top = self.top();
+        if self.whole_list {
+            top
+        } else {
+            &top[..top.len().min(TOP_FIRST)]
+        }
+    }
+
+    /// The stop at row `index`.
+    pub fn stop_at(&self, index: usize) -> Option<StopKey> {
+        Some(match self.rows.get(index)? {
+            StatsRow::Period | StatsRow::Note(_) => StopKey::Period,
+            StatsRow::Tiles => StopKey::Tiles,
+            StatsRow::Chart => StopKey::Chart,
+            StatsRow::MostPlayed => StopKey::MostPlayed,
+            StatsRow::Top(place) => StopKey::Row(self.tab, row_id(self.top().get(*place)?)),
+            StatsRow::ShowMore => StopKey::ShowMore,
+        })
+    }
+
+    /// Where the stop is now. An entry that left the list has its heading.
+    pub fn row_of(&self, stop: &StopKey) -> Option<usize> {
+        let find = |wanted: StatsRow| self.rows.iter().position(|row| *row == wanted);
+        match stop {
+            StopKey::Period => find(StatsRow::Period),
+            StopKey::Tiles => find(StatsRow::Tiles),
+            StopKey::Chart => find(StatsRow::Chart),
+            StopKey::MostPlayed => find(StatsRow::MostPlayed),
+            StopKey::ShowMore => find(StatsRow::ShowMore).or_else(|| find(StatsRow::MostPlayed)),
+            StopKey::Row(tab, id) => (*tab == self.tab)
+                .then(|| self.top().iter().position(|entry| row_id(entry) == *id))
+                .flatten()
+                .and_then(|place| find(StatsRow::Top(place)))
+                .or_else(|| find(StatsRow::MostPlayed)),
+            // Not on the page yet.
+            StopKey::Hours | StopKey::NewArtist(_) | StopKey::Record => None,
+        }
+        // What only a period with plays has.
+        .or_else(|| find(StatsRow::Period))
+    }
+
+    /// The buttons of the period bar that do something, left to right.
+    pub fn period_picks(&self, reach: Option<(Day, Day)>, today: Day) -> Vec<PeriodPick> {
+        let mut picks: Vec<_> = PeriodKind::ALL.into_iter().map(PeriodPick::Kind).collect();
+        let first = reach.map_or(today, |(first, _)| first);
+        if self.period.earlier(first).is_some() {
+            picks.push(PeriodPick::Earlier);
+        }
+        if self.period.later(today).is_some() {
+            picks.push(PeriodPick::Later);
+        }
+        picks
+    }
+
+    /// The button of the period bar the ring is on.
+    pub fn period_picked(&self) -> Option<PeriodPick> {
+        self.period_pick
+            .or_else(|| self.period.kind().map(PeriodPick::Kind))
+    }
+
+    /// The bar the chart's stop is on.
+    pub fn bar_picked(&self) -> Option<usize> {
+        let bars = &self.stats()?.bars;
+        self.bar
+            .filter(|bar| *bar < bars.len())
+            .or_else(|| bars.iter().rposition(|bar| bar.plays > 0))
+    }
+
+    /// Another period: what was picked inside the old one is gone.
+    pub fn show_period(&mut self, period: Period) {
+        self.period = period;
+        self.bar = None;
+        self.pointed = None;
+        self.record = None;
+    }
+
+    /// The newest day with plays in `from` to `to`.
+    pub fn newest_day(&self, from: Day, to: Day) -> Option<Day> {
+        let days = &self.stats()?.days;
+        (days.iter().rev())
+            .map(|(day, _)| *day)
+            .find(|day| (from..=to).contains(day))
+    }
+
+    /// Where the row at `row` has a pick inside, its number.
+    fn pick_in(&self, row: Option<usize>) -> usize {
+        match row.and_then(|row| self.rows.get(row)) {
+            Some(StatsRow::Chart) => self.bar_picked().unwrap_or(usize::MAX),
+            _ => 0,
+        }
+    }
+
+    /// Work out what the cover pane says for the row at the cursor, unless it
+    /// is known. `plays` is the whole log, gone through for a song: never in a
+    /// draw.
+    pub fn settle_panel(
+        &mut self,
+        row: Option<usize>,
+        today: Day,
+        plays: &[Play],
+        album_of: impl Fn(&str) -> Option<String>,
+    ) {
+        let wanted = (self.rows.revision(), row, self.pick_in(row), today);
+        if self.panel.as_ref().is_some_and(|(held, _)| *held == wanted) {
+            return;
+        }
+        let panel = self.panel_for(row, today, plays, album_of);
+        self.panel = Some((wanted, panel));
+    }
+
+    pub fn panel(&self) -> Option<&StatsPanel> {
+        self.panel.as_ref()?.1.as_ref()
+    }
+
+    fn panel_for(
+        &self,
+        row: Option<usize>,
+        today: Day,
+        plays: &[Play],
+        album_of: impl Fn(&str) -> Option<String>,
+    ) -> Option<StatsPanel> {
+        let (stamp, stats) = self.shown.as_ref()?;
+        let period = stamp.period;
+        match self.rows.get(row.unwrap_or(0))? {
+            StatsRow::Chart => {
+                let bar = stats.bars.get(self.bar_picked()?)?;
+                Some(self.bar_panel(bar, period, today))
+            }
+            StatsRow::Top(place) => {
+                let entry = self.top().get(*place)?;
+                Some(self.entry_panel(entry, period, plays, album_of))
+            }
+            StatsRow::Period
+            | StatsRow::Tiles
+            | StatsRow::MostPlayed
+            | StatsRow::ShowMore
+            | StatsRow::Note(_) => {
+                let top = stats.albums.first().filter(|_| !self.waits_for_songs);
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: period.label(),
+                        subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
+                        facts: most_played(top),
+                        before: None,
+                    },
+                    cover_song: top.and_then(|top| top.cover_song.clone()),
+                })
+            }
+        }
+    }
+
+    /// "1,850 plays, ~120 h".
+    fn sum(&self, plays: u32, seconds: u64) -> String {
+        let plays = count_with_commas(plays as usize, Noun::PLAY);
+        if self.waits_for_songs || seconds == 0 {
+            plays
+        } else {
+            format!("{plays}, {} h", hours(seconds))
+        }
+    }
+
+    fn bar_panel(&self, bar: &Bar, period: Period, today: Day) -> StatsPanel {
+        let (title, enter) = match BarSpan::of(bar) {
+            BarSpan::Day => {
+                let (name, date) = day_label(bar.from, today);
+                let title = if date.is_empty() { name } else { date };
+                (title, "Enter shows the day in History")
+            }
+            BarSpan::Month => (
+                Period::Month(Month::of(bar.from)).label(),
+                "Enter shows the month in History",
+            ),
+            BarSpan::Year => (bar_name(bar, period), "Enter shows the year in History"),
+        };
+        let top = (bar.top_album.as_ref()).filter(|_| !self.waits_for_songs);
+        StatsPanel {
+            words: PanelText {
+                title,
+                subtitle: self.sum(bar.plays, bar.seconds),
+                facts: most_played(top),
+                before: (bar.plays > 0).then(|| enter.to_owned()),
+            },
+            cover_song: top.and_then(|top| top.cover_song.clone()),
+        }
+    }
+
+    fn entry_panel(
+        &self,
+        entry: &Ranked,
+        period: Period,
+        plays: &[Play],
+        album_of: impl Fn(&str) -> Option<String>,
+    ) -> StatsPanel {
+        let counted = count_with_commas(entry.plays as usize, Noun::PLAY);
+        let mut counted = match period {
+            Period::Year(_) | Period::Month(_) => format!("{counted} in {}", period.label()),
+            Period::AllTime => format!("{counted} in all"),
+            Period::Week(_) | Period::Days { .. } => format!("{counted}, {}", period.label()),
+        };
+        let mut facts = Vec::new();
+        let mut last = format!("Last: {}", date_text(entry.last));
+        if self.tab == TopTab::Songs {
+            let song = entry.id.as_deref();
+            facts.extend(song.and_then(album_of).filter(|album| !album.is_empty()));
+            if let Some(found) = song.and_then(|id| SongPlays::of(id, plays, period)) {
+                if let Some(month) = found.best_month {
+                    let name = match period {
+                        Period::AllTime => Period::Month(month).label(),
+                        _ => month.grid().month_name.to_owned(),
+                    };
+                    counted = format!("{counted} • Most in {name}");
+                }
+                if found.first != entry.last {
+                    last = format!("First: {} • {last}", date_text(found.first));
+                }
+            }
+        } else if entry.seconds > 0 {
+            facts.push(format!("{} estimated hours", hours(entry.seconds)));
+        }
+        facts.push(counted);
+        StatsPanel {
+            words: PanelText {
+                title: entry.name.clone(),
+                subtitle: entry.by.clone(),
+                facts,
+                before: Some(last),
+            },
+            cover_song: entry.cover_song.clone(),
+        }
+    }
+}
+
+/// "Most played: Night Bus", "Sample Trio • 45 plays".
+fn most_played(top: Option<&Ranked>) -> Vec<String> {
+    let Some(top) = top else {
+        return Vec::new();
+    };
+    let plays = count_with_commas(top.plays as usize, Noun::PLAY);
+    vec![
+        format!("Most played: {}", top.name),
+        if top.by.is_empty() {
+            plays
+        } else {
+            format!("{} • {plays}", top.by)
+        },
+    ]
+}
+
+/// What the plays of one song in a period say.
+#[derive(Debug, PartialEq, Eq)]
+struct SongPlays {
+    first: i64,
+    /// The month with the most of them, where there are several.
+    best_month: Option<Month>,
+}
+
+impl SongPlays {
+    /// `plays` is the log, newest first.
+    fn of(id: &str, plays: &[Play], period: Period) -> Option<Self> {
+        let mut first = None;
+        let mut months: Vec<(Month, u32)> = Vec::new();
+        for play in plays.iter().filter(|play| play.track.song_id() == Some(id)) {
+            let Some(day) = day_of(play.at) else {
+                continue;
+            };
+            if period != Period::AllTime {
+                let (from, to) = period.days(day, day);
+                if !(from..=to).contains(&day) {
+                    continue;
+                }
+            }
+            first = Some(play.at);
+            let month = Month::of(day);
+            match months.last_mut().filter(|(held, _)| *held == month) {
+                Some((_, count)) => *count += 1,
+                None => months.push((month, 1)),
+            }
+        }
+        let most = months.iter().map(|(_, count)| *count).max()?;
+        // One play here and one there have no best month.
+        let alone = months.iter().filter(|(_, count)| *count == most).count() == 1;
+        let best = months.iter().find(|(_, count)| *count == most);
+        Some(Self {
+            first: first?,
+            best_month: best
+                .filter(|_| months.len() > 1 && alone)
+                .map(|(month, _)| *month),
+        })
+    }
+}
+
+/// What an entry is known by; one the library lacks by its name.
+fn row_id(entry: &Ranked) -> String {
+    (entry.id.clone()).unwrap_or_else(|| format!("{}\n{}", entry.name, entry.by))
+}
+
 /// The lists of Most Played.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TopTab {
@@ -109,6 +687,19 @@ pub enum TopTab {
     Artists,
     Albums,
     Genres,
+}
+
+impl TopTab {
+    pub const ALL: [Self; 4] = [Self::Songs, Self::Artists, Self::Albums, Self::Genres];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Songs => "Songs",
+            Self::Artists => "Artists",
+            Self::Albums => "Albums",
+            Self::Genres => "Genres",
+        }
+    }
 }
 
 /// A place the ring can be, by what it is: the numbers can be worked out again
@@ -121,6 +712,7 @@ pub enum StopKey {
     MostPlayed,
     /// An entry of a list, by its id.
     Row(TopTab, String),
+    ShowMore,
     Hours,
     NewArtist(String),
     Record,

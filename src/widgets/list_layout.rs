@@ -166,6 +166,8 @@ pub struct ListLayout {
     /// The loaded items': the missing ones after them have none.
     keys: Vec<u64>,
     missing: usize,
+    /// Items with a height of their own ([`ListItem::height`]).
+    own_heights: Vec<usize>,
     groups: Vec<ListGroup>,
     longest: u32,
     most_plays: u32,
@@ -190,6 +192,7 @@ impl ListLayout {
             item_groups: Vec::with_capacity(items.len()),
             keys: items.iter().map(|item| item.key).collect(),
             missing: 0,
+            own_heights: Vec::new(),
             groups: Vec::new(),
             longest: most(|item| item.seconds),
             most_plays: most(|item| item.plays),
@@ -232,6 +235,9 @@ impl ListLayout {
             let end = start + run;
             if run == 1 {
                 let own = items[start].height;
+                if own.is_some() {
+                    layout.own_heights.push(start);
+                }
                 let height = own.unwrap_or_else(|| metrics.height_of(items[start].kind));
                 layout.push_song(start, None, height, &mut bottom);
                 start = end;
@@ -284,6 +290,12 @@ impl ListLayout {
         let pixel = f64::from(self.metrics.pixel);
         let average = self.total_height() / self.keys.len() as f64;
         ((average / pixel).round() * pixel) as f32
+    }
+
+    /// Whether `item` has a height of its own: what can be pointed at is
+    /// inside it, so the row as a whole doesn't light up.
+    pub fn has_own_height(&self, item: usize) -> bool {
+        self.own_heights.contains(&item)
     }
 
     /// Rows at the end that are not loaded ([`Self::with_missing`]).

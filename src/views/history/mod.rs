@@ -33,6 +33,7 @@ pub(crate) use update::batch_item;
 #[cfg(test)]
 pub(crate) use view::calendar;
 pub(crate) use view::listens_trouble;
+pub(in crate::views) use view::panel_text;
 #[cfg(test)]
 pub(crate) use view::plays_of_bar;
 

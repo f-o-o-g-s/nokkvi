@@ -9,15 +9,31 @@ use crate::{
     View,
     state::HistoryLoad,
     theme,
-    views::ToolbarData,
+    views::{ToolbarData, history::panel_text, panel_cover, song_cover_key},
     widgets::{
         self, SlotListPageMessage,
         base_slot_list_layout::{
-            ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape, single_artwork_panel_pilled,
+            ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape,
+            base_slot_list_layout_with_handle, list_column_width, single_artwork_panel_pilled,
         },
+        slot_list::SlotListConfig,
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
 };
+
+impl StatsViewData<'_> {
+    /// Where the list and the cover pane go.
+    pub(crate) fn layout(&self) -> BaseSlotListLayoutConfig {
+        BaseSlotListLayoutConfig {
+            window_width: self.chrome.pane_width,
+            window_height: self.chrome.pane_height,
+            show_artwork_column: self.chrome.show_artwork,
+            slot_list_chrome: self.chrome.height(),
+            bleed: self.bleed,
+            in_pane: self.chrome.in_pane,
+        }
+    }
+}
 
 impl StatsPage {
     pub(crate) fn toolbar<'a>(data: &ToolbarData) -> Element<'a, StatsMessage> {
@@ -74,27 +90,60 @@ impl StatsPage {
 
     /// `toolbar` is `None` while something outside the page draws it.
     pub fn view<'a>(
+        &'a self,
         data: &StatsViewData<'a>,
         toolbar: Option<ToolbarData>,
     ) -> Element<'a, StatsMessage> {
         let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
             Self::toolbar(&data)
         });
-        let layout = BaseSlotListLayoutConfig {
-            window_width: data.chrome.pane_width,
-            window_height: data.chrome.pane_height,
-            show_artwork_column: data.chrome.show_artwork,
-            slot_list_chrome: data.chrome.height(),
-            bleed: data.bleed,
-            in_pane: data.chrome.in_pane,
+        let layout = data.layout();
+        let config =
+            SlotListConfig::with_dynamic_slots(data.chrome.pane_height, data.chrome.effective())
+                .with_modifiers(data.modifiers);
+        let width = list_column_width(&layout);
+        let page = (self.common.slot_list.list())
+            .and_then(|list| self.page(data, list.viewport(), config, width));
+        let Some(content) = page else {
+            return widgets::base_slot_list_empty_state(header, empty_text(data), &layout);
         };
-        widgets::base_slot_list_empty_state(header, empty_text(data), &layout)
+        // Unless the pane layout's Browsing Art pane draws it.
+        let artwork = data.chrome.show_artwork.then(|| {
+            let (open, position, on_change) = widgets::context_menu::artwork_panel_open_state(
+                View::Stats,
+                data.menus.open,
+                StatsMessage::SetOpenMenu,
+            );
+            Self::artwork_panel(data, PanelShape::FollowColumnMode)
+                .with_menu(open, position, on_change)
+        });
+        base_slot_list_layout_with_handle(
+            &layout,
+            header,
+            content,
+            artwork,
+            Some(StatsMessage::ArtworkColumnDrag),
+            Some(StatsMessage::ArtworkColumnVerticalDrag),
+        )
     }
 
     /// The cover of what the ring is on, over its numbers.
-    pub(crate) fn artwork_panel<'a>(shape: PanelShape) -> ArtworkPanelParts<'a, StatsMessage> {
+    pub(crate) fn artwork_panel<'a>(
+        data: &StatsViewData<'a>,
+        shape: PanelShape,
+    ) -> ArtworkPanelParts<'a, StatsMessage> {
+        let panel = data.stats.panel();
+        let cover = panel
+            .and_then(|panel| data.history.server_song(panel.cover_song.as_deref()?))
+            .and_then(|song| song_cover_key(&song.song))
+            .and_then(|key| {
+                panel_cover(data.large_artwork, data.album_art, data.placeholders, key)
+            });
+        let pill = panel
+            .filter(|_| theme::songs_artwork_overlay())
+            .map(|panel| panel_text(&panel.words));
         ArtworkPanelParts {
-            panel: single_artwork_panel_pilled(None, shape, None),
+            panel: single_artwork_panel_pilled(cover, shape, pill),
             menu: Vec::new(),
         }
     }

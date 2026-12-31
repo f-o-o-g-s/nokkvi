@@ -321,6 +321,21 @@ impl HistoryState {
         })
     }
 
+    /// A song the server's log names, wherever that is held.
+    pub fn server_song(&self, id: &str) -> Option<&Arc<HistorySong>> {
+        self.of_server()?.songs.get(id)
+    }
+
+    /// The server's log itself, newest play first.
+    pub fn server_plays(&self) -> &[Play] {
+        self.of_server().map_or(&[], |server| &server.plays[..])
+    }
+
+    /// Whether the songs of the server's log are on their way.
+    pub fn server_fills(&self) -> bool {
+        (self.of_server()).is_some_and(|it| it.filling || it.load == HistoryLoad::Loading)
+    }
+
     /// How the server's log came on, wherever it is held.
     pub fn server_load(&self) -> HistoryLoad {
         self.of_server()

@@ -1070,7 +1070,10 @@ impl Nokkvi {
                 Message::History,
             ),
             View::Stats => rooted(
-                crate::views::StatsPage::artwork_panel(shape),
+                crate::views::StatsPage::artwork_panel(
+                    &self.build_stats_view_data(stable, bleed),
+                    shape,
+                ),
                 Message::Stats,
             ),
             View::Harbour => rooted(

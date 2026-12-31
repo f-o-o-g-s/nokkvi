@@ -8,16 +8,20 @@ use std::sync::{
 use nokkvi_data::types::{
     day_picker::Month,
     history::{Day, HistorySource},
-    stats::Period,
+    stats::{Period, PeriodKind, Ranked, Stats, sample},
 };
 
 use crate::{
-    View,
-    app_message::{HistoryLoaderMessage, Message},
-    state::{HistoryLoad, HistoryState},
-    test_helpers::{history_day, history_of, history_time},
-    test_session::Session,
-    update::components::SessionEnd,
+    Nokkvi, View,
+    app_message::{HistoryLoaderMessage, Message, NavigationMessage},
+    state::{
+        HistoryLoad, HistoryState, PendingExpand, PeriodPick, StatsRow, StatsStamp, Tile, TopTab,
+    },
+    test_helpers::{Hand, history_day, history_of, history_time},
+    test_session::{Session, ready},
+    update::{components::SessionEnd, hotkeys::navigation::HorizontalArrowOwner},
+    views::StatsMessage,
+    widgets::{SlotListPageMessage, base_slot_list_layout::ArtworkBleed},
 };
 
 /// Row id, song, when.
@@ -205,6 +209,8 @@ fn with_log() -> Session {
     let mut session = Session::start();
     session.app.history = history_of(&[("s0", 9), ("s1", 9), ("s0", 8)]);
     session.app.stats.period = Period::Year(2025);
+    // Where the user went, so it is not opened on another.
+    (session.app.stats.opened, session.app.stats.stepped) = (true, true);
     session
 }
 
@@ -361,4 +367,369 @@ fn the_view_waits_for_the_servers_log_whatever_the_history_shows() {
     let _ = app.handle_switch_view(View::History);
     let _ = app.update(Message::NoOp);
     assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+}
+
+// ---- The page ----
+
+/// The Stats view with a made-up 2026 on show, or what `change` makes of it.
+fn page_of(change: impl FnOnce(&mut Stats)) -> Nokkvi {
+    let mut app = crate::test_helpers::home_app();
+    app.current_view = View::Stats;
+    app.window.width = 1400.0;
+    app.window.height = 1000.0;
+    let log = sample::input();
+    app.history.take_log(log.plays);
+    app.history.take_songs(log.songs);
+    app.history.load = HistoryLoad::Ready;
+    app.stats.period = Period::Year(2026);
+    (app.stats.opened, app.stats.stepped) = (true, true);
+    let mut stats = sample::stats();
+    change(&mut stats);
+    let stamp = StatsStamp {
+        period: app.stats.period,
+        log_revision: app.history.log_revision(),
+        today: sample::TODAY,
+    };
+    app.stats.run = Some(stamp);
+    let _ = app.update(Message::StatsWorkedOut(stamp, Some(Arc::new(stats))));
+    app
+}
+
+fn page() -> Nokkvi {
+    page_of(|_| {})
+}
+
+/// More songs than a list first shows.
+fn many_songs(stats: &mut Stats) {
+    let first = stats.songs[0].clone();
+    stats.songs = (0..25)
+        .map(|place| Ranked {
+            id: Some(format!("many {place}")),
+            plays: 100 - place,
+            ..first.clone()
+        })
+        .collect();
+}
+
+fn at_cursor(app: &Nokkvi) -> Option<StatsRow> {
+    let row = (app.stats_page.common).get_center_item_index(app.stats.rows.len())?;
+    app.stats.rows.get(row).copied()
+}
+
+fn go_to(app: &mut Nokkvi, row: StatsRow) {
+    let row = app.stats.rows.iter().position(|it| *it == row).unwrap();
+    let there = SlotListPageMessage::SetOffset(row, Default::default());
+    let _ = app.update(Message::Stats(StatsMessage::SlotList(there)));
+}
+
+fn press(app: &mut Nokkvi, message: StatsMessage) -> Vec<Message> {
+    ready(app.update(Message::Stats(message)))
+}
+
+/// Enter, and every message it leads to handed on.
+fn enter(app: &mut Nokkvi) {
+    let go = SlotListPageMessage::ActivateCenter(false);
+    hand_on(app, StatsMessage::SlotList(go));
+}
+
+fn hand_on(app: &mut Nokkvi, message: StatsMessage) {
+    let mut next = press(app, message);
+    while !next.is_empty() {
+        let message = next.remove(0);
+        if matches!(message, Message::Navigation(_) | Message::History(_)) {
+            next.extend(ready(app.update(message)));
+        }
+    }
+}
+
+fn sideways(app: &mut Nokkvi, forward: bool) {
+    let _ = app.handle_seek_step(forward);
+}
+
+#[test]
+fn the_page_is_its_numbers_then_its_chart_then_its_lists() {
+    let app = page();
+    let songs = app.stats.top().len();
+    assert!((1..=10).contains(&songs));
+    let mut wanted = vec![
+        StatsRow::Period,
+        StatsRow::Tiles,
+        StatsRow::Chart,
+        StatsRow::MostPlayed,
+    ];
+    wanted.extend((0..songs).map(StatsRow::Top));
+    assert_eq!(app.stats.rows[..], wanted[..]);
+}
+
+#[test]
+fn a_period_without_plays_says_so_and_keeps_its_bar() {
+    let app = page_of(|stats| stats.totals.plays = 0);
+    let rows = &app.stats.rows[..];
+    assert!(
+        matches!(rows, [StatsRow::Period, StatsRow::Note(_)]),
+        "{rows:?}"
+    );
+}
+
+/// Songs of the log are still to come: no list is made of half of them.
+#[test]
+fn the_lists_wait_for_the_songs() {
+    let mut app = page();
+    app.stats.run_waits = true;
+    let (stamp, stats) = app.stats.shown.clone().unwrap();
+    app.stats.run = Some(stamp);
+    let _ = app.update(Message::StatsWorkedOut(stamp, Some(stats)));
+    assert!(app.stats.waits_for_songs);
+    assert_eq!(app.stats.rows.last(), Some(&StatsRow::Note("Loading...")));
+    assert!(app.stats.rows.contains(&StatsRow::Chart), "days are known");
+}
+
+#[test]
+fn a_long_list_shows_ten_and_then_all() {
+    let mut app = page_of(many_songs);
+    let tops = |app: &Nokkvi| {
+        let top = |row: &&StatsRow| matches!(row, StatsRow::Top(_));
+        app.stats.rows.iter().filter(top).count()
+    };
+    assert_eq!(tops(&app), 10);
+    go_to(&mut app, StatsRow::ShowMore);
+    enter(&mut app);
+    assert_eq!(tops(&app), 25);
+    assert_eq!(at_cursor(&app), Some(StatsRow::ShowMore), "still on it");
+    enter(&mut app);
+    assert_eq!(tops(&app), 10);
+    assert_eq!(at_cursor(&app), Some(StatsRow::ShowMore));
+}
+
+#[test]
+fn left_and_right_go_through_what_a_stop_holds() {
+    let mut app = page();
+    let newest = app.stats.bar_picked().expect("a bar with plays");
+    go_to(&mut app, StatsRow::Chart);
+    sideways(&mut app, false);
+    assert_eq!(app.stats.bar_picked(), Some(newest - 1));
+    sideways(&mut app, true);
+    assert_eq!(app.stats.bar_picked(), Some(newest));
+
+    go_to(&mut app, StatsRow::Tiles);
+    sideways(&mut app, true);
+    assert_eq!(app.stats.tile, Tile::Hours);
+
+    go_to(&mut app, StatsRow::MostPlayed);
+    sideways(&mut app, true);
+    assert_eq!(app.stats.tab, TopTab::Artists);
+    assert_eq!(at_cursor(&app), Some(StatsRow::MostPlayed));
+
+    // The kinds and the arrows wait for Enter.
+    go_to(&mut app, StatsRow::Period);
+    sideways(&mut app, true);
+    let all = PeriodPick::Kind(PeriodKind::AllTime);
+    assert_eq!(app.stats.period_picked(), Some(all));
+    assert_eq!(app.stats.period, Period::Year(2026));
+    enter(&mut app);
+    assert_eq!(app.stats.period, Period::AllTime);
+}
+
+/// On a row of a list the arrows seek, as in every list.
+#[test]
+fn a_song_leaves_left_and_right_to_the_player() {
+    let mut app = page();
+    let owner = |app: &Nokkvi| app.horizontal_arrow_owner();
+    go_to(&mut app, StatsRow::Top(1));
+    assert_eq!(owner(&app), HorizontalArrowOwner::View);
+    go_to(&mut app, StatsRow::Chart);
+    assert_eq!(owner(&app), HorizontalArrowOwner::StatsStop);
+    app.current_view = View::Songs;
+    assert_eq!(owner(&app), HorizontalArrowOwner::View);
+}
+
+/// The first click on a bar picks it, the second opens its days, and Escape
+/// comes back to it.
+#[test]
+fn a_bar_opens_the_history_and_escape_comes_back() {
+    let mut app = page();
+    let bar = app.stats.bar_picked().unwrap() - 1;
+    hand_on(&mut app, StatsMessage::PressBar(bar));
+    assert_eq!(app.current_view, View::Stats);
+    assert_eq!(at_cursor(&app), Some(StatsRow::Chart));
+    let (from, to) = {
+        let bar = &app.stats.stats().unwrap().bars[bar];
+        (bar.from, bar.to)
+    };
+    let day = app.stats.newest_day(from, to).expect("a day with plays");
+    let sent = press(&mut app, StatsMessage::PressBar(bar));
+    let jump = format!("JumpToDay({day:?})");
+    assert!(format!("{sent:?}").contains(&jump), "{sent:?}");
+    assert_eq!(app.current_view, View::History);
+
+    let _ = app.handle_back(false);
+    assert_eq!(app.current_view, View::Stats);
+    assert_eq!(at_cursor(&app), Some(StatsRow::Chart));
+    assert_eq!(app.stats.bar_picked(), Some(bar));
+}
+
+#[test]
+fn a_song_opens_its_plays_and_escape_comes_back() {
+    let mut app = page();
+    go_to(&mut app, StatsRow::Top(1));
+    let id = app.stats.top()[1].id.clone();
+    enter(&mut app);
+    assert_eq!(app.current_view, View::History);
+    let shown = app.history.one_song().map(|of| of.song_id.clone());
+    assert_eq!(shown, id);
+
+    let _ = app.handle_back(false);
+    assert_eq!(app.current_view, View::Stats);
+    assert_eq!(at_cursor(&app), Some(StatsRow::Top(1)));
+    assert!(app.history.one_song().is_none(), "the whole history again");
+}
+
+#[test]
+fn an_album_an_artist_and_a_genre_open_in_their_own_view() {
+    for (tab, view) in [
+        (TopTab::Artists, View::Artists),
+        (TopTab::Albums, View::Albums),
+        (TopTab::Genres, View::Genres),
+    ] {
+        let mut app = page();
+        let _ = press(&mut app, StatsMessage::PickTab(tab));
+        go_to(&mut app, StatsRow::Top(1));
+        let entry = app.stats.top()[1].clone();
+        let sent = press(
+            &mut app,
+            StatsMessage::SlotList(SlotListPageMessage::ActivateCenter(false)),
+        );
+        let [Message::Navigation(NavigationMessage::Expand(expand))] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        let named = match expand {
+            PendingExpand::Artist { artist_id, .. } => artist_id == entry.id.as_ref().unwrap(),
+            PendingExpand::Album { album_id, .. } => album_id == entry.id.as_ref().unwrap(),
+            PendingExpand::Genre { genre_name, .. } => *genre_name == entry.name,
+            PendingExpand::Song { .. } => false,
+        };
+        assert!(named, "{expand:?}");
+        let _ = app.update(sent.into_iter().next().unwrap());
+        assert_eq!(app.current_view, view);
+        let _ = app.handle_back(false);
+        assert_eq!(app.current_view, View::Stats, "back from {view:?}");
+        assert_eq!(at_cursor(&app), Some(StatsRow::Top(1)));
+    }
+}
+
+/// The way back is of the view Stats opened, not of one the user went to.
+#[test]
+fn a_switch_of_the_users_own_forgets_the_way_back() {
+    let mut app = page();
+    go_to(&mut app, StatsRow::Top(0));
+    enter(&mut app);
+    assert!(app.stats_return.is_some());
+    let _ = app.handle_switch_view(View::Albums);
+    let _ = app.handle_switch_view(View::History);
+    assert!(app.stats_return.is_none());
+    let _ = app.handle_back(false);
+    assert_eq!(app.current_view, View::History);
+}
+
+/// Numbers that come again while the user is away leave the ring on its song,
+/// wherever that is now.
+#[test]
+fn the_ring_stays_on_its_song() {
+    let mut app = page_of(many_songs);
+    go_to(&mut app, StatsRow::Top(3));
+    let id = app.stats.top()[3].id.clone();
+    let (stamp, stats) = app.stats.shown.clone().unwrap();
+    let mut stats = (*stats).clone();
+    stats.songs.swap(3, 5);
+    app.stats.run = Some(stamp);
+    let _ = app.update(Message::StatsWorkedOut(stamp, Some(Arc::new(stats))));
+    assert_eq!(at_cursor(&app), Some(StatsRow::Top(5)));
+    assert_eq!(app.stats.top()[5].id, id);
+}
+
+#[test]
+fn a_tile_leads_to_its_list() {
+    let mut app = page();
+    hand_on(&mut app, StatsMessage::PressTile(Tile::Albums));
+    assert_eq!(app.stats.tab, TopTab::Songs, "the first click picks");
+    hand_on(&mut app, StatsMessage::PressTile(Tile::Albums));
+    assert_eq!(app.stats.tab, TopTab::Albums);
+    assert_eq!(at_cursor(&app), Some(StatsRow::MostPlayed));
+}
+
+#[test]
+fn the_kind_of_period_is_kept_and_a_step_back_is_not() {
+    let mut session = with_log();
+    let today = history_day(20);
+    let session_run = |session: &mut Session, pick| {
+        session.run(|app| {
+            app.press_period(pick, today);
+            iced::Task::none()
+        });
+    };
+    session_run(&mut session, PeriodPick::Kind(PeriodKind::Week));
+    session.until("the setting is saved", |session| {
+        session.saved().stats_period == PeriodKind::Week
+    });
+    let opened = Period::opening(PeriodKind::Week, today, Some(history_day(9)));
+    assert_eq!(session.app.stats.period, opened);
+
+    session.app.stats.period = Period::Year(2026);
+    session.app.settings.stats_period = PeriodKind::Year;
+    session_run(&mut session, PeriodPick::Earlier);
+    assert_eq!(session.app.stats.period, Period::Year(2025));
+    assert_eq!(session.app.settings.stats_period, PeriodKind::Year);
+    // Away and back: the user's own pick stays.
+    session.app.stats_off_screen();
+    due(&mut session);
+    assert_eq!(session.app.stats.period, Period::Year(2025));
+    // Without one it opens on the period that holds the newest play.
+    session.app.stats.stepped = false;
+    session.app.stats.period = Period::Year(2020);
+    session.app.stats_off_screen();
+    due(&mut session);
+    assert_eq!(session.app.stats.period, Period::Year(2025));
+}
+
+#[test]
+fn the_cover_pane_speaks_of_the_row_at_the_cursor() {
+    let mut app = page();
+    let says = |app: &Nokkvi| app.stats.panel().expect("words").words.clone();
+    assert_eq!(says(&app).title, "2026");
+    go_to(&mut app, StatsRow::Chart);
+    let month = app.stats.bar_picked().unwrap();
+    let bar = app.stats.stats().unwrap().bars[month].clone();
+    let words = says(&app);
+    assert_eq!(words.title, "December 2026");
+    assert!(words.subtitle.starts_with(&format!("{} play", bar.plays)));
+    let album = bar.top_album.expect("an album");
+    assert_eq!(words.facts[0], format!("Most played: {}", album.name));
+    assert_eq!(
+        words.before.as_deref(),
+        Some("Enter shows the month in History")
+    );
+    go_to(&mut app, StatsRow::Top(0));
+    let (song, words) = (app.stats.top()[0].clone(), says(&app));
+    assert_eq!((words.title, words.subtitle), (song.name, song.by));
+    assert!(words.facts.iter().any(|fact| fact.contains("in 2026")));
+}
+
+/// What a click on the page's own rows sends.
+#[tokio::test]
+async fn the_pages_buttons_send_what_they_say() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page();
+    let _ = app.update(Message::NoOp);
+    for (says, sends) in [
+        ("Month", "PressPeriod(Kind(Month))"),
+        ("All Time", "PressPeriod(Kind(AllTime))"),
+        ("Artists", "PickTab(Artists)"),
+        ("Genres", "PickTab(Genres)"),
+        ("estimated hours", "PressTile(Hours)"),
+    ] {
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        let sent = Hand::new(&renderer, view, (1400.0, 900.0)).click_on(says);
+        assert!(format!("{sent:?}").contains(sends), "{says}: {sent:?}");
+    }
 }

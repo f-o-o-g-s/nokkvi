@@ -4,6 +4,7 @@
 //! - `mod.rs`: the page, its messages and actions
 //! - `update.rs`: `StatsPage::update`
 //! - `view.rs`: toolbar, artwork panel, the states without numbers
+//! - `page.rs`: the rows, in the sizes of `sizes.rs`
 //!
 //! The page is a list whose rows have a height each (`state::StatsRow`), and
 //! its numbers are worked out ahead (`Nokkvi::settle_stats`), so `view` only
@@ -19,8 +20,14 @@ use crate::{
     widgets::{SlotListPageMessage, SlotListPageState, view_header::SortMode},
 };
 
+mod page;
+mod sizes;
 mod update;
 mod view;
+
+#[cfg(test)]
+pub(crate) use page::top_entries;
+pub(crate) use sizes::StatsSizes;
 
 #[derive(Debug)]
 pub struct StatsPage {
@@ -44,6 +51,13 @@ pub struct StatsViewData<'a> {
 #[derive(Debug, Clone)]
 pub enum StatsMessage {
     SlotList(SlotListPageMessage),
+    /// A button of the period bar.
+    PressPeriod(crate::state::PeriodPick),
+    PressTile(crate::state::Tile),
+    PressBar(usize),
+    /// The pointer came over this bar, or left them.
+    PointBar(Option<usize>),
+    PickTab(crate::state::TopTab),
     /// Run a menu entry on this row.
     ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
     /// A pick in the menu of the rows: run at the root
@@ -60,6 +74,14 @@ pub enum StatsAction {
     /// Read the log again.
     Refresh,
     CenterOnPlaying,
+    PressPeriod(crate::state::PeriodPick),
+    PressTile(crate::state::Tile),
+    PressBar(usize),
+    PickTab(crate::state::TopTab),
+    /// Enter on this row, or a click on the one the cursor is on.
+    Activate(usize),
+    /// Run a menu entry on this row.
+    Menu(usize, crate::widgets::context_menu::LibraryContextEntry),
     None,
 }
 

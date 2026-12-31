@@ -347,6 +347,13 @@ impl Nokkvi {
                 }
                 Some(Task::done(Message::Artwork(ArtworkMessage::LoadLarge(key))))
             }
+            View::Stats => {
+                let key = self.stats_panel_cover()?;
+                if self.artwork.large_artwork.peek(&key).is_some() {
+                    return None;
+                }
+                Some(Task::done(Message::Artwork(ArtworkMessage::LoadLarge(key))))
+            }
             View::Queue => {
                 // A queue that is the list alone (in a pane beside other
                 // panes) has no panel to draw a full-size cover in.
@@ -382,7 +389,6 @@ impl Nokkvi {
             | View::Genres
             | View::Playlists
             | View::Settings
-            | View::Stats
             | View::PlaylistEditor => None,
         }
     }

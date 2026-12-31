@@ -238,6 +238,9 @@ impl Nokkvi {
         {
             task = Task::batch([task, stats]);
         }
+        if !self.view_on_screen(View::Stats) {
+            self.stats_off_screen();
+        }
         self.sync_harbour_feed();
         self.scope_artwork(task)
     }

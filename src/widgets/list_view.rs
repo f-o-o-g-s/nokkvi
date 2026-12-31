@@ -249,7 +249,8 @@ fn list_body<'a, T, Message: Clone + 'a>(
                     children.push(gap());
                     continue;
                 };
-                (row, flash, config.hover_wash)
+                let wash = config.hover_wash && !layout.has_own_height(item_index);
+                (row, flash, wash)
             }
         };
         let hovered = HoveredSlot::Item {

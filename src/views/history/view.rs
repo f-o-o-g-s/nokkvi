@@ -857,7 +857,7 @@ fn play_slot<'a>(
 }
 
 /// The words under the cover, each line cut short where the panel ends.
-fn panel_text(words: &PanelText) -> Element<'_, HistoryMessage> {
+pub(in crate::views) fn panel_text<'a, M: 'a>(words: &'a PanelText) -> Element<'a, M> {
     let line = |words: &str, size: f32, color: iced::Color| {
         text(words.to_owned())
             .size(size)

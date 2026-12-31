@@ -1,22 +1,39 @@
-//! The Stats view's numbers: worked out off the UI thread, one run at a time.
+//! The Stats view's numbers, worked out off the UI thread, one run at a time,
+//! and what its rows do.
 
 use std::sync::Arc;
 
 use iced::Task;
-use nokkvi_data::types::{
-    history::Day,
-    stats::{Stats, work_out},
+use nokkvi_data::{
+    backend::{albums::AlbumUIViewData, artists::ArtistUIViewData, genres::GenreUIViewData},
+    types::{
+        history::{Day, HistorySong},
+        song::SongCover,
+        stats::{Period, Ranked, Stats, work_out},
+    },
+    utils::noun::Noun,
 };
 use tracing::{debug, error};
 
-use super::list_target::{ListTarget, RowKeys};
+use super::{
+    components::{ArtworkGate, song_cover_entry, song_cover_tasks},
+    list_target::{ListTarget, RowKeys},
+};
 use crate::{
     Nokkvi, View,
-    app_message::{HotkeyMessage, Message},
-    state::{StatsRow, StatsStamp},
-    views::{StatsAction, StatsMessage},
+    app_message::{HotkeyMessage, Message, NavigationMessage},
+    state::{
+        PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow, StatsStamp, StatsState,
+        StopKey, Tile, TopTab,
+    },
+    views::{
+        HistoryMessage, RowAction, StatsAction, StatsMessage, StatsSizes,
+        row_menu::{MenuRow, PlaysOf, SongRow, row_action},
+    },
     widgets::{
         SlotListPageState,
+        base_slot_list_layout::{ArtworkBleed, list_column_width},
+        context_menu::LibraryContextEntry,
         list_layout::{ListItem, ListShape},
         list_view::list_metrics,
     },
@@ -24,6 +41,23 @@ use crate::{
 
 /// Its rows as the shared list takes them (`list_target.rs`).
 pub(crate) struct StatsTarget;
+
+impl StatsTarget {
+    fn sizes(app: &Nokkvi) -> StatsSizes {
+        StatsSizes::of(&list_metrics(
+            app.list_scale(),
+            app.settings.list_row_height,
+            app.settings.list_spacing,
+        ))
+    }
+
+    /// How many tiles stand side by side: what the page's width changes about
+    /// its rows' heights.
+    fn tiles_in_a_row(app: &Nokkvi) -> usize {
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        Self::sizes(app).tiles_in_a_row(list_column_width(&data.layout()))
+    }
+}
 
 impl ListTarget for StatsTarget {
     const VIEW: Option<View> = Some(View::Stats);
@@ -48,11 +82,16 @@ impl ListTarget for StatsTarget {
         })
     }
 
+    /// The second number is what else the heights hang on.
     fn revision(app: &Nokkvi) -> (u64, u64) {
-        (app.stats.rows.revision(), 0)
+        let rounded = u64::from(crate::theme::is_rounded_mode());
+        let look = Self::tiles_in_a_row(app) as u64 * 2 + rounded;
+        (app.stats.rows.revision(), look)
     }
 
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
+        let sizes = Self::sizes(app);
+        let tiles = sizes.tiles_height(Self::tiles_in_a_row(app));
         (app.stats.rows.iter())
             .map(|row| ListItem {
                 key: match row {
@@ -62,13 +101,73 @@ impl ListTarget for StatsTarget {
                     }
                     row => RowKeys::key_of(std::mem::discriminant(row)),
                 },
+                height: match row {
+                    StatsRow::Period | StatsRow::MostPlayed => Some(sizes.period),
+                    StatsRow::Tiles => Some(tiles),
+                    StatsRow::Chart => Some(sizes.heading + sizes.chart + sizes.gap),
+                    StatsRow::Note(_) => Some(sizes.period * 2.0),
+                    StatsRow::Top(_) | StatsRow::ShowMore => None,
+                }
+                .map(|height| sizes.whole(height)),
                 ..ListItem::default()
             })
             .collect()
     }
 
-    fn on_show(_app: &mut Nokkvi) -> Task<Message> {
-        Task::none()
+    /// The thumbnails of the entries on show and around them.
+    fn on_show(app: &mut Nokkvi) -> Task<Message> {
+        let Some(shell) = &app.app_service else {
+            return Task::none();
+        };
+        let mode = app.settings.track_artwork;
+        let rows = (app.stats_page.common.slot_list).prefetch_indices(app.stats.rows.len());
+        let songs = rows.filter_map(|row| match app.stats.rows.get(row)? {
+            StatsRow::Top(place) => {
+                let entry = app.stats.top().get(*place)?;
+                (app.history.server_song(entry.cover_song.as_deref()?)).map(|song| &song.song)
+            }
+            StatsRow::Period
+            | StatsRow::Tiles
+            | StatsRow::Chart
+            | StatsRow::MostPlayed
+            | StatsRow::ShowMore
+            | StatsRow::Note(_) => None,
+        });
+        let gate = ArtworkGate::new(&app.artwork);
+        let (queued, tasks) = song_cover_tasks(songs, &gate, shell.albums().clone(), |song| {
+            song_cover_entry(song, &song.updated_at, mode)
+        });
+        drop(gate);
+        app.claim_minis(queued);
+        Task::batch(tasks)
+    }
+}
+
+/// An entry of Most Played as a row's menu takes it. The log knows an album or
+/// an artist by no more than this.
+enum Entity {
+    Song(Arc<HistorySong>),
+    Artist(Box<ArtistUIViewData>),
+    Album(Box<AlbumUIViewData>),
+    Genre(Box<GenreUIViewData>),
+}
+
+impl Entity {
+    fn row(&self) -> MenuRow<'_> {
+        match self {
+            Self::Song(song) => MenuRow::Song(SongRow::Played(&song.song)),
+            Self::Artist(artist) => MenuRow::Artist(artist),
+            Self::Album(album) => MenuRow::Album {
+                album,
+                track_path: None,
+            },
+            Self::Genre(genre) => MenuRow::Genre(genre),
+        }
+    }
+
+    /// The song's file is gone from the server.
+    fn is_gone(&self) -> bool {
+        matches!(self, Self::Song(song) if song.file_missing)
     }
 }
 
@@ -80,19 +179,436 @@ impl Nokkvi {
         if let StatsMessage::List(pick) = msg {
             return self.handle_list_menu(pick);
         }
-        match self.stats_page.update(msg, &self.stats) {
-            StatsAction::Refresh => self.handle_load_history(),
+        match self.stats_page.update(msg, &mut self.stats) {
+            StatsAction::Refresh => {
+                self.stats.failed = None;
+                self.handle_load_history()
+            }
             StatsAction::CenterOnPlaying => {
                 Task::done(Message::Hotkey(HotkeyMessage::CenterOnPlaying))
             }
+            StatsAction::PressPeriod(pick) => {
+                self.put_stats_cursor(&StopKey::Period);
+                self.press_period(pick, Day::today());
+                Task::none()
+            }
+            StatsAction::PressTile(tile) => {
+                let on = self.stats_cursor_is_on(StatsRow::Tiles) && self.stats.tile == tile;
+                self.stats.tile = tile;
+                self.put_stats_cursor(&StopKey::Tiles);
+                if on {
+                    self.open_tile(tile)
+                } else {
+                    Task::none()
+                }
+            }
+            StatsAction::PressBar(bar) => {
+                let on = self.stats_cursor_is_on(StatsRow::Chart)
+                    && self.stats.bar_picked() == Some(bar);
+                self.stats.bar = Some(bar);
+                self.put_stats_cursor(&StopKey::Chart);
+                if on { self.open_bar() } else { Task::none() }
+            }
+            StatsAction::PickTab(tab) => {
+                self.put_stats_cursor(&StopKey::MostPlayed);
+                self.show_top_tab(tab);
+                Task::none()
+            }
+            StatsAction::Activate(row) => self.activate_stats_row(row),
+            StatsAction::Menu(row, entry) => self.run_stats_menu(row, entry),
             StatsAction::None => Task::none(),
         }
     }
 
-    /// Work the numbers out for the period on show, unless they are there or a
-    /// run is on its way: what changed meanwhile is the next one's. For after
-    /// every message while the page is drawn.
+    // ── The stops ───────────────────────────────────────────────────────────
+
+    fn stats_row_at_cursor(&self) -> Option<StatsRow> {
+        let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len())?;
+        self.stats.rows.get(row).copied()
+    }
+
+    fn stats_cursor_is_on(&self, row: StatsRow) -> bool {
+        self.stats_row_at_cursor() == Some(row)
+    }
+
+    /// Put the cursor on `stop`, in sight.
+    fn put_stats_cursor(&mut self, stop: &StopKey) {
+        let Some(row) = self.stats.row_of(stop) else {
+            return;
+        };
+        let common = &mut self.stats_page.common;
+        if common.slot_list.cursor() != row {
+            common.clear_selection_for_refresh();
+            common.handle_set_offset(row, self.stats.rows.len());
+        }
+    }
+
+    /// `change` the page and lay it out again, the cursor on the stop it was
+    /// on: its row can have another number.
+    fn change_stats(&mut self, change: impl FnOnce(&mut StatsState)) {
+        let cursor = self.stats_page.common.slot_list.cursor();
+        let stop = self.stats.stop_at(cursor);
+        change(&mut self.stats);
+        self.stats.lay_out();
+        let Some(row) = stop.and_then(|stop| self.stats.row_of(&stop)) else {
+            return;
+        };
+        if row != cursor {
+            let common = &mut self.stats_page.common;
+            common.clear_selection_for_refresh();
+            common.slot_list.renumber_cursor(row);
+        }
+    }
+
+    /// Whether Left and Right go through what is inside the row at the cursor.
+    pub(super) fn stats_stop_has_a_sideways(&self) -> bool {
+        self.current_target_view() == Some(View::Stats)
+            && self.keyboard_has_list()
+            && matches!(
+                self.stats_row_at_cursor(),
+                Some(StatsRow::Period | StatsRow::Tiles | StatsRow::Chart | StatsRow::MostPlayed)
+            )
+    }
+
+    /// Left or Right inside the row at the cursor. At either end it stays.
+    pub(super) fn step_in_stats_stop(&mut self, forward: bool) -> Task<Message> {
+        match self.stats_row_at_cursor() {
+            Some(StatsRow::Period) => {
+                let today = Day::today();
+                let picks = self.stats.period_picks(self.history.log_reach(), today);
+                self.stats.period_pick = step(&picks, self.stats.period_picked(), forward);
+            }
+            Some(StatsRow::Tiles) => {
+                let next = step(&Tile::ALL, Some(self.stats.tile), forward);
+                self.stats.tile = next.unwrap_or_default();
+            }
+            Some(StatsRow::Chart) => {
+                let bars = self.stats.stats().map_or(0, |stats| stats.bars.len());
+                let bars: Vec<usize> = (0..bars).collect();
+                self.stats.bar = step(&bars, self.stats.bar_picked(), forward);
+            }
+            Some(StatsRow::MostPlayed) => {
+                if let Some(tab) = step(&TopTab::ALL, Some(self.stats.tab), forward) {
+                    self.show_top_tab(tab);
+                }
+            }
+            Some(StatsRow::Top(_) | StatsRow::ShowMore | StatsRow::Note(_)) | None => {}
+        }
+        Task::none()
+    }
+
+    fn show_top_tab(&mut self, tab: TopTab) {
+        if self.stats.tab != tab {
+            self.change_stats(|stats| {
+                stats.tab = tab;
+                stats.whole_list = false;
+            });
+        }
+    }
+
+    /// Go to the period a button of the bar stands for. The kind is what the
+    /// page opens on from now on; a step back in time is not.
+    pub(crate) fn press_period(&mut self, pick: PeriodPick, today: Day) {
+        self.stats.period_pick = Some(pick);
+        let reach = self.history.log_reach();
+        let period = match pick {
+            PeriodPick::Kind(kind) => {
+                if self.settings.stats_period != kind {
+                    self.settings.stats_period = kind;
+                    self.shell_spawn("persist_stats_period", move |shell| async move {
+                        shell.settings().set_stats_period(kind).await
+                    });
+                }
+                Some(Period::opening(
+                    kind,
+                    today,
+                    reach.map(|(_, newest)| newest),
+                ))
+            }
+            PeriodPick::Earlier => (self.stats.period).earlier(reach.map_or(today, |it| it.0)),
+            PeriodPick::Later => self.stats.period.later(today),
+        };
+        let Some(period) = period else {
+            return;
+        };
+        self.stats.stepped = matches!(pick, PeriodPick::Earlier | PeriodPick::Later);
+        if period != self.stats.period {
+            self.stats.show_period(period);
+        }
+        // An arrow that led to the last period there is, is gone.
+        if !(self.stats.period_picks(reach, today)).contains(&pick) {
+            self.stats.period_pick = None;
+        }
+    }
+
+    // ── What the rows open ──────────────────────────────────────────────────
+
+    fn activate_stats_row(&mut self, row: usize) -> Task<Message> {
+        match self.stats.rows.get(row).copied() {
+            Some(StatsRow::Period) => {
+                if let Some(pick) = self.stats.period_picked() {
+                    self.press_period(pick, Day::today());
+                }
+                Task::none()
+            }
+            Some(StatsRow::Tiles) => self.open_tile(self.stats.tile),
+            Some(StatsRow::Chart) => self.open_bar(),
+            Some(StatsRow::Top(place)) => self.open_top(place),
+            Some(StatsRow::ShowMore) => {
+                self.change_stats(|stats| stats.whole_list = !stats.whole_list);
+                Task::none()
+            }
+            Some(StatsRow::MostPlayed | StatsRow::Note(_)) | None => Task::none(),
+        }
+    }
+
+    fn open_tile(&mut self, tile: Tile) -> Task<Message> {
+        let tab = match tile {
+            Tile::Plays => {
+                let days = (self.stats.stats()).and_then(|stats| stats.days.last());
+                let newest = days.map(|(day, _)| *day);
+                return newest.map_or_else(Task::none, |day| self.open_history_at(day));
+            }
+            Tile::BusiestDay => {
+                let busiest = self.stats.stats().and_then(|stats| stats.totals.busiest);
+                return busiest.map_or_else(Task::none, |(day, _)| self.open_history_at(day));
+            }
+            Tile::Songs => TopTab::Songs,
+            Tile::Artists => TopTab::Artists,
+            Tile::Albums => TopTab::Albums,
+            Tile::Hours | Tile::NewArtists | Tile::DaysInARow => return Task::none(),
+        };
+        self.show_top_tab(tab);
+        self.put_stats_cursor(&StopKey::MostPlayed);
+        Task::none()
+    }
+
+    /// The history at the picked bar's last day with plays.
+    fn open_bar(&mut self) -> Task<Message> {
+        let bar = (self.stats.bar_picked())
+            .and_then(|bar| self.stats.stats()?.bars.get(bar))
+            .map(|bar| (bar.from, bar.to));
+        let day = bar.and_then(|(from, to)| self.stats.newest_day(from, to));
+        day.map_or_else(Task::none, |day| self.open_history_at(day))
+    }
+
+    /// Remember the way back from `opened`, which the next view switch goes to.
+    fn leave_stats_for(&mut self, opened: View) {
+        let cursor = self.stats_page.common.slot_list.cursor();
+        let stop = self.stats.stop_at(cursor);
+        self.stats.leaving = stop.map(|stop| StatsReturn { opened, stop });
+    }
+
+    fn open_history_at(&mut self, day: Day) -> Task<Message> {
+        // The whole history: a search or one song's plays could lack the day.
+        let common = &mut self.history_page.common;
+        let narrowed = !std::mem::take(&mut common.search_query).is_empty()
+            || self.history.one_song().is_some();
+        let covers = if narrowed {
+            self.history.show_plays_of(None);
+            self.history_search_changed()
+        } else {
+            Task::none()
+        };
+        self.leave_stats_for(View::History);
+        let switch = self.handle_switch_view(View::History);
+        // Heard once the log the History shows is on show again.
+        let jump = Task::done(Message::History(HistoryMessage::JumpToDay(day)));
+        Task::batch([covers, switch, jump])
+    }
+
+    /// A song's plays in the History; an artist, an album or a genre in the
+    /// view of its kind.
+    fn open_top(&mut self, place: usize) -> Task<Message> {
+        let Some(entry) = self.stats.top().get(place).cloned() else {
+            return Task::none();
+        };
+        let Some(id) = entry.id else {
+            self.toast_info(format!("\"{}\" isn't in your library", entry.name));
+            return Task::none();
+        };
+        let view = match self.stats.tab {
+            TopTab::Songs => {
+                self.leave_stats_for(View::History);
+                return self.handle_row_action(RowAction::ShowPlays(PlaysOf {
+                    song_id: id,
+                    title: entry.name,
+                }));
+            }
+            TopTab::Artists => View::Artists,
+            TopTab::Albums => View::Albums,
+            TopTab::Genres => View::Genres,
+        };
+        let for_browsing_pane = self.jump_lands_in_browsing_pane(view);
+        if !for_browsing_pane {
+            self.leave_stats_for(view);
+        }
+        let expand = match self.stats.tab {
+            TopTab::Artists | TopTab::Songs => PendingExpand::Artist {
+                artist_id: id,
+                for_browsing_pane,
+            },
+            TopTab::Albums => PendingExpand::Album {
+                album_id: id,
+                for_browsing_pane,
+            },
+            TopTab::Genres => PendingExpand::Genre {
+                genre_name: entry.name,
+                for_browsing_pane,
+            },
+        };
+        Task::done(Message::Navigation(NavigationMessage::Expand(expand)))
+    }
+
+    /// Escape in a view that Stats opened: Stats as it was, the ring where the
+    /// view was opened from.
+    pub(super) fn go_back_to_stats(&mut self) -> Task<Message> {
+        let Some(back) = self.stats_return.take() else {
+            return Task::none();
+        };
+        let all = if self.history.one_song().is_some() {
+            self.show_all_plays()
+        } else {
+            Task::none()
+        };
+        let switch = self.handle_switch_view(View::Stats);
+        self.put_stats_cursor(&back.stop);
+        Task::batch([all, switch])
+    }
+
+    // ── The menus ───────────────────────────────────────────────────────────
+
+    fn stats_entity(&self, entry: &Ranked) -> Option<Entity> {
+        let id = entry.id.clone()?;
+        let name = entry.name.clone();
+        Some(match self.stats.tab {
+            TopTab::Songs => Entity::Song(Arc::clone(self.history.server_song(&id)?)),
+            TopTab::Artists => Entity::Artist(Box::new(ArtistUIViewData {
+                id,
+                name,
+                ..ArtistUIViewData::default()
+            })),
+            TopTab::Albums => {
+                let song = (entry.cover_song.as_deref())
+                    .and_then(|song| self.history.server_song(song))
+                    // Its artist is the album's own only where the names agree.
+                    .filter(|song| song.song.artist == entry.by);
+                let artist_id = song.and_then(|song| song.song.artist_id.clone());
+                Entity::Album(Box::new(AlbumUIViewData {
+                    id,
+                    name,
+                    artist: entry.by.clone(),
+                    artist_id: artist_id.unwrap_or_default(),
+                    ..AlbumUIViewData::default()
+                }))
+            }
+            TopTab::Genres => Entity::Genre(Box::new(GenreUIViewData {
+                id,
+                name,
+                ..GenreUIViewData::default()
+            })),
+        })
+    }
+
+    /// An entry's menu, or the heading's over all the entries that show.
+    fn run_stats_menu(&mut self, row: usize, entry: LibraryContextEntry) -> Task<Message> {
+        let entries = match self.stats.rows.get(row) {
+            Some(StatsRow::Top(place)) => self.stats.top().get(*place).into_iter().collect(),
+            Some(StatsRow::MostPlayed) => self.stats.top_on_show().iter().collect(),
+            Some(
+                StatsRow::Period
+                | StatsRow::Tiles
+                | StatsRow::Chart
+                | StatsRow::ShowMore
+                | StatsRow::Note(_),
+            )
+            | None => Vec::new(),
+        };
+        let entities: Vec<Entity> = (entries.into_iter())
+            .filter_map(|entry| self.stats_entity(entry))
+            .collect();
+        let Some(first) = entities.first() else {
+            return Task::none();
+        };
+        let there: Vec<_> = (entities.iter())
+            .filter(|entity| !entity.is_gone())
+            .map(Entity::row)
+            .collect();
+        if there.is_empty() && entry.takes_selection() {
+            let gone = match &entities[..] {
+                [Entity::Song(song)] => {
+                    format!(
+                        "The file of \"{}\" is gone from the server",
+                        song.song.title
+                    )
+                }
+                songs => format!(
+                    "The files of these {} are gone from the server",
+                    Noun::SONG.count(songs.len())
+                ),
+            };
+            self.toast_warn(gone);
+            return Task::none();
+        }
+        row_action(entry, first.row(), &there)
+            .map_or_else(Task::none, |action| self.handle_row_action(action))
+    }
+
+    // ── The numbers ─────────────────────────────────────────────────────────
+
+    /// After every message while the page is drawn: the period it opens on,
+    /// its numbers, and the cover pane for the row at the cursor.
     pub(super) fn settle_stats(&mut self, today: Day) -> Option<Task<Message>> {
+        if let Some((_, newest)) = self.history.log_reach()
+            && !std::mem::replace(&mut self.stats.opened, true)
+        {
+            let kind = self.settings.stats_period;
+            let period = Period::opening(kind, today, Some(newest));
+            if !self.stats.stepped && period != self.stats.period {
+                self.stats.show_period(period);
+            }
+        }
+        let run = self.work_stats_out(today);
+        let cover = self.settle_stats_panel(today);
+        let due: Vec<_> = [run, cover].into_iter().flatten().collect();
+        (!due.is_empty()).then(|| Task::batch(due))
+    }
+
+    /// The page has left the screen: the next time it opens on the period that
+    /// holds that day, unless the user went to another one.
+    pub(super) fn stats_off_screen(&mut self) {
+        self.stats.opened = false;
+        self.stats.pointed = None;
+    }
+
+    /// The words and the cover for the row at the cursor.
+    fn settle_stats_panel(&mut self, today: Day) -> Option<Task<Message>> {
+        if !self.view_artwork_shown(View::Stats) {
+            return None;
+        }
+        let before = self.stats_panel_cover();
+        let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len());
+        let history = &self.history;
+        self.stats
+            .settle_panel(row, today, history.server_plays(), |song| {
+                (history.server_song(song)).map(|song| song.song.album.clone())
+            });
+        let key = self.stats_panel_cover()?;
+        (before.as_ref() != Some(&key))
+            .then(|| self.panel_art_step(Some(View::Stats), PanelArt::Album(key)))
+    }
+
+    /// The key of the cover pane's cover.
+    pub(super) fn stats_panel_cover(&self) -> Option<String> {
+        let song = self.stats.panel()?.cover_song.as_deref()?;
+        let song = &self.history.server_song(song)?.song;
+        song.cover_key(self.settings.track_artwork)
+            .map(str::to_owned)
+    }
+
+    /// Work the numbers out for the period on show, unless they are there or a
+    /// run is on its way: what changed meanwhile is the next one's.
+    fn work_stats_out(&mut self, today: Day) -> Option<Task<Message>> {
         self.app_service.as_ref()?;
         let stamp = StatsStamp {
             period: self.stats.period,
@@ -105,10 +621,14 @@ impl Nokkvi {
         }
         let Some(input) = self.history.server_log() else {
             // A log that was emptied has no numbers either.
-            self.stats.shown = None;
+            if self.stats.shown.take().is_some() {
+                self.stats.lay_out();
+            }
             return None;
         };
         self.stats.run = Some(stamp);
+        // A few that a new play brought are not worth taking the lists away.
+        self.stats.run_waits = input.songs_missing > 0 && self.history.server_fills();
         Some(self.shell_task(
             move |_| async move {
                 let start = std::time::Instant::now();
@@ -139,11 +659,77 @@ impl Nokkvi {
         self.stats.run = None;
         match stats {
             Some(stats) if stamp.period == self.stats.period => {
-                self.stats.shown = Some((stamp, stats));
+                self.change_stats(|state| {
+                    state.waits_for_songs = state.run_waits;
+                    state.shown = Some((stamp, stats));
+                });
             }
             Some(_) => {}
             None => self.stats.failed = Some(stamp),
         }
         Task::none()
+    }
+}
+
+/// The neighbour of `at` in `all`; at either end it stays.
+fn step<T: Copy + PartialEq>(all: &[T], at: Option<T>, forward: bool) -> Option<T> {
+    let place = all.iter().position(|each| Some(*each) == at);
+    let next = match (place, forward) {
+        (Some(place), true) => (place + 1).min(all.len().saturating_sub(1)),
+        (Some(place), false) => place.saturating_sub(1),
+        (None, _) => 0,
+    };
+    all.get(next).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use nokkvi_data::types::stats::sample;
+
+    use super::*;
+    use crate::views::top_entries;
+
+    /// An entry that did nothing would be a menu line that lies.
+    #[test]
+    fn every_entry_a_menu_offers_does_something() {
+        let mut app = crate::test_helpers::home_app();
+        let log = sample::input();
+        app.history.take_log(log.plays);
+        app.history.take_songs(log.songs);
+        let stamp = StatsStamp {
+            period: Period::Year(2026),
+            log_revision: app.history.log_revision(),
+            today: sample::TODAY,
+        };
+        app.stats.shown = Some((stamp, Arc::new(sample::stats())));
+        for tab in TopTab::ALL {
+            app.stats.tab = tab;
+            let top = app.stats.top()[0].clone();
+            let entity = app.stats_entity(&top).expect("an entry");
+            for entry in top_entries(tab) {
+                if matches!(entry, LibraryContextEntry::Separator) {
+                    continue;
+                }
+                let does = row_action(entry, entity.row(), &[entity.row()]);
+                assert!(does.is_some(), "{tab:?}: {entry:?}");
+            }
+        }
+        app.stats.tab = TopTab::Albums;
+        let top = app.stats.top()[0].clone();
+        let entity = app.stats_entity(&top);
+        let Some(Entity::Album(album)) = entity else {
+            panic!("an album");
+        };
+        assert_eq!(album.artist_id, format!("artist {}", top.by));
+    }
+
+    #[test]
+    fn a_step_stays_at_either_end() {
+        let all = [1, 2, 3];
+        assert_eq!(step(&all, Some(1), true), Some(2));
+        assert_eq!(step(&all, Some(3), true), Some(3));
+        assert_eq!(step(&all, Some(1), false), Some(1));
+        assert_eq!(step(&all, None, true), Some(1));
+        assert_eq!(step::<u8>(&[], None, true), None);
     }
 }

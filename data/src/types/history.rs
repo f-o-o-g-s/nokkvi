@@ -209,6 +209,12 @@ impl Day {
         Self::new(date.year(), date.month(), date.day())
     }
 
+    /// Days since Sunday.
+    pub fn weekday(self) -> usize {
+        self.date()
+            .map_or(0, |date| date.weekday().num_days_from_sunday() as usize)
+    }
+
     pub(super) fn date(self) -> Option<NaiveDate> {
         NaiveDate::from_ymd_opt(self.year, self.month, self.day)
     }

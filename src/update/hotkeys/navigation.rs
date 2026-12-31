@@ -106,6 +106,9 @@ pub(crate) enum HorizontalArrowOwner {
     TrawlTray,
     /// The Settings view: the arrows adjust the focused setting's value.
     SettingsEdit,
+    /// A stop of the Stats page with something to go through sideways: its
+    /// periods, tiles, bars and tabs. Its other rows seek like any list's.
+    StatsStop,
     /// Nobody: the action does its own thing (cycle the sort, or seek).
     View,
 }
@@ -208,13 +211,26 @@ impl Nokkvi {
         let zoomed = self.main_view_zoomed();
         let one_songs_plays =
             self.current_view == View::History && self.history.one_song().is_some();
+        let from_stats =
+            (self.stats_return.as_ref()).is_some_and(|back| back.opened == self.current_view);
         if let Some(page) = self.current_view_page_mut() {
             // If there's an active multi-selection, Escape clears it first. Under
             // Show Plays a click's marker is none: clearing it shows nothing.
-            let only_marked = one_songs_plays && page.common().activation_batch().is_none();
+            let only_marked =
+                (one_songs_plays || from_stats) && page.common().activation_batch().is_none();
             if !only_marked && !page.common().slot_list.selected_indices.is_empty() {
                 page.common_mut().slot_list.clear_multi_selection();
                 return Task::none();
+            }
+
+            // Opened from Stats: back there, whatever was opened with it. A
+            // search made since makes the view the user's own.
+            if from_stats && !page.common().search_input_focused {
+                if page.common().search_query.is_empty() {
+                    return self.go_back_to_stats();
+                }
+                self.stats_return = None;
+                return self.handle_back(remote);
             }
 
             // If expansion is active, Escape collapses it first
@@ -438,6 +454,7 @@ impl Nokkvi {
             } else {
                 views::SettingsMessage::EditLeft
             }))),
+            HorizontalArrowOwner::StatsStop => Some(self.step_in_stats_stop(forward)),
             HorizontalArrowOwner::View => None,
         }
     }
@@ -452,6 +469,8 @@ impl Nokkvi {
             HorizontalArrowOwner::View
         } else if self.current_view == View::Settings {
             HorizontalArrowOwner::SettingsEdit
+        } else if self.stats_stop_has_a_sideways() {
+            HorizontalArrowOwner::StatsStop
         } else {
             HorizontalArrowOwner::View
         }

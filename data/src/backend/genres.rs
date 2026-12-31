@@ -7,7 +7,7 @@ use crate::types::{
 
 /// UI-specific view data for genres
 /// UI-projected data
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GenreUIViewData {
     pub id: String,
     pub name: String,
