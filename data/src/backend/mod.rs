@@ -21,6 +21,7 @@ pub mod queue;
 pub mod queue_orchestrator;
 pub mod settings;
 pub mod songs;
+pub mod year_in_music;
 
 pub use library_orchestrator::LibraryOrchestrator;
 pub use queue_orchestrator::QueueOrchestrator;
