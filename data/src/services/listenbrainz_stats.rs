@@ -317,10 +317,15 @@ impl ListensClient {
         })
     }
 
-    /// ListenBrainz's summary of a finished `year`.
+    /// ListenBrainz's summary of a finished `year`. It makes them in the first
+    /// days of the next one, and until then has a 404 for the year as it has for
+    /// a user it doesn't know. The token named the user, so it is the year.
     pub async fn year_in_music(&self, year: i32) -> Answered<YearInMusic> {
         let path = ["year-in-music", &year.to_string()];
-        let answer: Option<Answer<YearPayload>> = self.stats(&path, &[]).await?;
+        let answer: Option<Answer<YearPayload>> = match self.stats(&path, &[]).await {
+            Err(ListensError::UnknownUser) => None,
+            answer => answer?,
+        };
         let Some(data) = answer.and_then(|answer| answer.payload.data) else {
             return Ok(None);
         };
@@ -958,6 +963,20 @@ mod tests {
         assert_eq!(client.hours(range).await, Ok(None));
         assert_eq!(client.year_in_music(2026).await, Ok(None));
         assert_eq!(server.requests().len(), 4);
+    }
+
+    /// The two differ in their words alone, which can change.
+    #[tokio::test]
+    async fn a_year_without_a_summary_is_no_unknown_user() {
+        let (server, client) = server(|_| {
+            let says = "Cannot find Year in Music report for year: 2026";
+            (404, json!({"code": 404, "error": says}).to_string())
+        })
+        .await;
+        assert_eq!(client.year_in_music(2026).await, Ok(None));
+        assert_eq!(server.requests().len(), 1);
+        let answer = client.top(TopKind::Songs, StatsRange::AllTime).await;
+        assert_eq!(answer, Err(ListensError::UnknownUser), "about the user");
     }
 
     /// Its errors name neither the user nor what they listened to.

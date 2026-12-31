@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use iced::keyboard::{Key, Modifiers, key::Named};
-use nokkvi_data::types::{history::HistorySource, stats::sample};
+use nokkvi_data::types::{
+    history::{Day, HistorySource},
+    stats::sample,
+};
 
 use crate::{
     Nokkvi, View,
@@ -187,6 +190,42 @@ fn a_finished_year_comes_from_the_picked_source() {
             "Your Year needs at least 30 plays, and {running} has fewer"
         )]
     );
+}
+
+/// Until ListenBrainz has made its summary, in January, the year that just
+/// ended is the server's log's, as on its last day.
+#[test]
+fn a_year_without_a_summary_is_the_logs() {
+    let mut session = session(40);
+    let last = Day::today().year - 1;
+    let without = |session: &mut Session, year| {
+        session.app.toast.toasts.clear();
+        let opened = session.app.recap.opened.bump();
+        session.follow(Message::Recap(RecapMessage::Worked(RecapWork {
+            opened,
+            year,
+            made: RecapMade::NoSummary,
+        })));
+        let open = session.app.recap.open.take();
+        let said = toasts(&session.app).join(" | ");
+        (open.map(|open| open.data.recap.stats.totals.plays), said)
+    };
+    let yet = |year| if year == last { " yet" } else { "" };
+    let has_none = |year| format!("ListenBrainz has no summary of {year}{}", yet(year));
+
+    let from_the_log = format!("{}. This is from the server's log.", has_none(2025));
+    assert_eq!(without(&mut session, 2025), (Some(40), from_the_log));
+    // The log lacks these.
+    for year in [2019, last] {
+        if year != 2025 {
+            assert_eq!(without(&mut session, year), (None, has_none(year)));
+        }
+    }
+    // A log that isn't whole yet says that alone.
+    session.app.history.songs.remove("s1");
+    session.app.history.load = crate::state::HistoryLoad::Loading;
+    let still = "Still loading your plays. Try again in a moment.".to_owned();
+    assert_eq!(without(&mut session, 2025), (None, still));
 }
 
 #[test]

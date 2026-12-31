@@ -308,6 +308,8 @@ pub enum RecapMade {
     Recap(Arc<Recap>),
     /// From ListenBrainz, with the library's songs of it.
     Listened(Arc<ListenedYear>),
+    /// ListenBrainz has no summary of the year.
+    NoSummary,
     /// Fewer plays than a recap takes.
     TooFewPlays,
     /// Why there is none, in the user's words.

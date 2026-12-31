@@ -12,7 +12,7 @@ use nokkvi_data::{
     backend::year_in_music::ListenedYear,
     types::{
         history::{Day, HistorySong, HistorySource},
-        stats::{RECAP_PLAYS, recap},
+        stats::{RECAP_PLAYS, recap, recap_year},
     },
 };
 use tracing::{debug, error, info, warn};
@@ -122,6 +122,11 @@ impl Nokkvi {
         if year < today.year && self.is_listens_picked() {
             return self.ask_for_listened_year(year);
         }
+        self.work_out_of_the_log(year, today)
+    }
+
+    /// `year` from the server's log.
+    fn work_out_of_the_log(&mut self, year: i32, today: Day) -> Task<Message> {
         let Some(input) = self.history.server_log() else {
             self.toast_info("Your plays aren't loaded yet");
             return Task::none();
@@ -156,6 +161,23 @@ impl Nokkvi {
         )
     }
 
+    /// ListenBrainz makes its summaries in January: the year that just ended is
+    /// the log's until then, where that has it.
+    fn without_a_summary(&mut self, year: i32, today: Day) -> Task<Message> {
+        let yet = if year + 1 == today.year { " yet" } else { "" };
+        let why = format!("ListenBrainz has no summary of {year}{yet}");
+        if recap_year(self.history.server_plays(), year) != Some(year) {
+            self.toast_info(why);
+            return Task::none();
+        }
+        let work = self.work_out_of_the_log(year, today);
+        // Else it said what keeps the log from it.
+        if work.units() > 0 {
+            self.toast_info(format!("{why}. This is from the server's log."));
+        }
+        work
+    }
+
     /// Whether ListenBrainz is the source the user picked, and has a token. Not
     /// which log is on show: Stats has the server's there, whatever is picked.
     fn is_listens_picked(&self) -> bool {
@@ -176,7 +198,7 @@ impl Nokkvi {
             move |shell| async move {
                 match shell.listened_year(year, matcher, known).await {
                     Ok(Some(listened)) => RecapMade::Listened(Arc::new(listened)),
-                    Ok(None) => RecapMade::Failed(format!("ListenBrainz has no summary of {year}")),
+                    Ok(None) => RecapMade::NoSummary,
                     Err(e) => RecapMade::Failed(listens_trouble(&e)),
                 }
             },
@@ -200,6 +222,7 @@ impl Nokkvi {
                 data.note = Some("From ListenBrainz".to_owned());
                 self.open_recap(data)
             }
+            RecapMade::NoSummary => self.without_a_summary(work.year, today),
             RecapMade::TooFewPlays => {
                 self.toast_info(format!(
                     "Your Year needs at least {RECAP_PLAYS} plays, and {} has fewer",

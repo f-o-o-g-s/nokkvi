@@ -64,6 +64,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 ## Your Year (`views/recap`)
 
 - **ListenBrainz's year goes through the page's own path** (`AppService::top_of`): the same names added up, the same covers looked up. Its totals stay the year in music's.
+- **A finished year ListenBrainz has no summary of is the server log's** (`without_a_summary`), and says so: it makes them in January, and its 404 for the year reads like the one for an unknown user (`year_in_music`).
 - **Clicks and keys turn plates by different messages**: `Click(PlateTurn)` rests for the first half second (the second click of a double click on the button) and while the file dialog is open (a click beside it); `Step` and `GoTo`, the keys', always work.
 - **The dots and both arrows are one group at the left**, so nothing in the foot moves from plate to plate, whatever cover stands beside it.
 - **Covers are drawn through `RecapCover::at(pixels)`**: the renderer takes no smaller copies of a big picture, and a 1000 px cover drawn at 60 flickers with stray pixels. The copies are made off the UI thread. The saved picture is drawn from whole covers of its own size (`cut_covers`).
