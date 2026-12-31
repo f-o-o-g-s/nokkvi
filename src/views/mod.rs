@@ -62,7 +62,10 @@ pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarView
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
 #[cfg(test)]
 pub(crate) use stats::top_entries;
-pub(crate) use stats::{StatsAction, StatsMessage, StatsPage, StatsSizes, StatsViewData};
+pub(crate) use stats::{
+    StatsAction, StatsMessage, StatsPage, StatsSizes, StatsToolbarData, StatsViewData,
+    your_year_fits,
+};
 pub(crate) use toolbar::ToolbarData;
 
 use crate::{

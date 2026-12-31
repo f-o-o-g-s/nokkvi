@@ -3016,6 +3016,7 @@ impl Nokkvi {
             stable_viewport,
             bleed,
             menus: self.row_menus(),
+            keeps_record: self.settings.keep_listening_time,
         }
     }
 

@@ -9,7 +9,7 @@ use nokkvi_data::{
     types::{
         history::{Day, HistorySong},
         song::SongCover,
-        stats::{Period, Ranked, Stats, work_out},
+        stats::{Period, Ranked, Stats, recap_year, work_out},
     },
     utils::noun::Noun,
 };
@@ -27,8 +27,9 @@ use crate::{
         StopKey, Tile, TopTab,
     },
     views::{
-        HistoryMessage, RowAction, StatsAction, StatsMessage, StatsSizes,
+        HistoryMessage, RecapMessage, RowAction, StatsAction, StatsMessage, StatsSizes,
         row_menu::{MenuRow, PlaysOf, SongRow, row_action},
+        your_year_fits,
     },
     widgets::{
         SlotListPageState,
@@ -91,22 +92,36 @@ impl ListTarget for StatsTarget {
 
     fn items(app: &Nokkvi) -> Vec<ListItem<'_>> {
         let sizes = Self::sizes(app);
-        let tiles = sizes.tiles_height(Self::tiles_in_a_row(app));
+        let in_a_row = Self::tiles_in_a_row(app);
+        let tiles = sizes.tiles_height(Tile::ALL.len(), in_a_row);
         (app.stats.rows.iter())
             .map(|row| ListItem {
                 key: match row {
-                    StatsRow::Top(place) => {
-                        let id = (app.stats.top().get(*place)).map(|top| (&top.id, &top.name));
-                        RowKeys::key_of((app.stats.tab, id))
+                    StatsRow::Top(_) | StatsRow::NewArtist(_) | StatsRow::Skipped(_) => {
+                        let entry = app.stats.entry_of(*row);
+                        let id = entry.map(|it| (it.kind, &it.ranked.id, &it.ranked.name));
+                        RowKeys::key_of((std::mem::discriminant(row), id))
                     }
                     row => RowKeys::key_of(std::mem::discriminant(row)),
                 },
                 height: match row {
-                    StatsRow::Period | StatsRow::MostPlayed => Some(sizes.period),
+                    StatsRow::Period
+                    | StatsRow::MostPlayed
+                    | StatsRow::NewArtists
+                    | StatsRow::MostSkipped => Some(sizes.period),
                     StatsRow::Tiles => Some(tiles),
                     StatsRow::Chart => Some(sizes.heading + sizes.chart + sizes.gap),
+                    StatsRow::Hours => Some(sizes.heading + sizes.hours + sizes.gap),
+                    StatsRow::Record if app.stats.record_has_numbers() => {
+                        Some(sizes.heading + sizes.tiles_height(4, in_a_row))
+                    }
+                    StatsRow::Record => Some(sizes.heading + sizes.period),
                     StatsRow::Note(_) => Some(sizes.period * 2.0),
-                    StatsRow::Top(_) | StatsRow::ShowMore => None,
+                    StatsRow::Top(_)
+                    | StatsRow::ShowMore
+                    | StatsRow::NewArtist(_)
+                    | StatsRow::Skipped(_)
+                    | StatsRow::ClearRecord => None,
                 }
                 .map(|height| sizes.whole(height)),
                 ..ListItem::default()
@@ -121,17 +136,9 @@ impl ListTarget for StatsTarget {
         };
         let mode = app.settings.track_artwork;
         let rows = (app.stats_page.common.slot_list).prefetch_indices(app.stats.rows.len());
-        let songs = rows.filter_map(|row| match app.stats.rows.get(row)? {
-            StatsRow::Top(place) => {
-                let entry = app.stats.top().get(*place)?;
-                (app.history.server_song(entry.cover_song.as_deref()?)).map(|song| &song.song)
-            }
-            StatsRow::Period
-            | StatsRow::Tiles
-            | StatsRow::Chart
-            | StatsRow::MostPlayed
-            | StatsRow::ShowMore
-            | StatsRow::Note(_) => None,
+        let songs = rows.filter_map(|row| {
+            let cover = app.stats.entry_at(row)?.ranked.cover_song.as_deref()?;
+            app.history.server_song(cover).map(|song| &song.song)
         });
         let gate = ArtworkGate::new(&app.artwork);
         let (queued, tasks) = song_cover_tasks(songs, &gate, shell.albums().clone(), |song| {
@@ -182,6 +189,7 @@ impl Nokkvi {
         match self.stats_page.update(msg, &mut self.stats) {
             StatsAction::Refresh => {
                 self.stats.failed = None;
+                self.stats.record_asked = None;
                 self.handle_load_history()
             }
             StatsAction::CenterOnPlaying => {
@@ -189,8 +197,7 @@ impl Nokkvi {
             }
             StatsAction::PressPeriod(pick) => {
                 self.put_stats_cursor(&StopKey::Period);
-                self.press_period(pick, Day::today());
-                Task::none()
+                self.press_period(pick, Day::today())
             }
             StatsAction::PressTile(tile) => {
                 let on = self.stats_cursor_is_on(StatsRow::Tiles) && self.stats.tile == tile;
@@ -209,6 +216,16 @@ impl Nokkvi {
                 self.put_stats_cursor(&StopKey::Chart);
                 if on { self.open_bar() } else { Task::none() }
             }
+            StatsAction::PressHour(hour) => {
+                self.stats.hour = Some(hour);
+                self.put_stats_cursor(&StopKey::Hours);
+                Task::none()
+            }
+            StatsAction::YourYear => {
+                self.open_menu = None;
+                self.open_your_year()
+            }
+            StatsAction::PickSource(source) => self.pick_history_source(source),
             StatsAction::PickTab(tab) => {
                 self.put_stats_cursor(&StopKey::MostPlayed);
                 self.show_top_tab(tab);
@@ -266,7 +283,13 @@ impl Nokkvi {
             && self.keyboard_has_list()
             && matches!(
                 self.stats_row_at_cursor(),
-                Some(StatsRow::Period | StatsRow::Tiles | StatsRow::Chart | StatsRow::MostPlayed)
+                Some(
+                    StatsRow::Period
+                        | StatsRow::Tiles
+                        | StatsRow::Chart
+                        | StatsRow::MostPlayed
+                        | StatsRow::Hours
+                )
             )
     }
 
@@ -292,7 +315,22 @@ impl Nokkvi {
                     self.show_top_tab(tab);
                 }
             }
-            Some(StatsRow::Top(_) | StatsRow::ShowMore | StatsRow::Note(_)) | None => {}
+            Some(StatsRow::Hours) => {
+                let hours: Vec<usize> = (0..7 * 24).collect();
+                self.stats.hour = step(&hours, self.stats.hour_picked(), forward);
+            }
+            Some(
+                StatsRow::Top(_)
+                | StatsRow::ShowMore
+                | StatsRow::Note(_)
+                | StatsRow::NewArtists
+                | StatsRow::NewArtist(_)
+                | StatsRow::Record
+                | StatsRow::MostSkipped
+                | StatsRow::Skipped(_)
+                | StatsRow::ClearRecord,
+            )
+            | None => {}
         }
         Task::none()
     }
@@ -308,7 +346,7 @@ impl Nokkvi {
 
     /// Go to the period a button of the bar stands for. The kind is what the
     /// page opens on from now on; a step back in time is not.
-    pub(crate) fn press_period(&mut self, pick: PeriodPick, today: Day) {
+    pub(crate) fn press_period(&mut self, pick: PeriodPick, today: Day) -> Task<Message> {
         self.stats.period_pick = Some(pick);
         let reach = self.history.log_reach();
         let period = match pick {
@@ -327,9 +365,10 @@ impl Nokkvi {
             }
             PeriodPick::Earlier => (self.stats.period).earlier(reach.map_or(today, |it| it.0)),
             PeriodPick::Later => self.stats.period.later(today),
+            PeriodPick::YourYear => return self.open_your_year(),
         };
         let Some(period) = period else {
-            return;
+            return Task::none();
         };
         self.stats.stepped = matches!(pick, PeriodPick::Earlier | PeriodPick::Later);
         if period != self.stats.period {
@@ -339,26 +378,43 @@ impl Nokkvi {
         if !(self.stats.period_picks(reach, today)).contains(&pick) {
             self.stats.period_pick = None;
         }
+        Task::none()
+    }
+
+    fn open_your_year(&self) -> Task<Message> {
+        (self.stats.your_year()).map_or_else(Task::none, |year| {
+            Task::done(Message::Recap(RecapMessage::Open(year)))
+        })
     }
 
     // ── What the rows open ──────────────────────────────────────────────────
 
     fn activate_stats_row(&mut self, row: usize) -> Task<Message> {
         match self.stats.rows.get(row).copied() {
-            Some(StatsRow::Period) => {
-                if let Some(pick) = self.stats.period_picked() {
-                    self.press_period(pick, Day::today());
-                }
-                Task::none()
-            }
+            Some(StatsRow::Period) => (self.stats.period_picked())
+                .map_or_else(Task::none, |pick| self.press_period(pick, Day::today())),
             Some(StatsRow::Tiles) => self.open_tile(self.stats.tile),
             Some(StatsRow::Chart) => self.open_bar(),
-            Some(StatsRow::Top(place)) => self.open_top(place),
+            Some(StatsRow::Top(_) | StatsRow::NewArtist(_) | StatsRow::Skipped(_)) => {
+                self.open_entry(row)
+            }
             Some(StatsRow::ShowMore) => {
                 self.change_stats(|stats| stats.whole_list = !stats.whole_list);
                 Task::none()
             }
-            Some(StatsRow::MostPlayed | StatsRow::Note(_)) | None => Task::none(),
+            Some(StatsRow::ClearRecord) => {
+                self.text_input_dialog.open_clear_play_record_confirmation();
+                Task::none()
+            }
+            Some(
+                StatsRow::MostPlayed
+                | StatsRow::Note(_)
+                | StatsRow::Hours
+                | StatsRow::NewArtists
+                | StatsRow::Record
+                | StatsRow::MostSkipped,
+            )
+            | None => Task::none(),
         }
     }
 
@@ -376,7 +432,11 @@ impl Nokkvi {
             Tile::Songs => TopTab::Songs,
             Tile::Artists => TopTab::Artists,
             Tile::Albums => TopTab::Albums,
-            Tile::Hours | Tile::NewArtists | Tile::DaysInARow => return Task::none(),
+            Tile::NewArtists => {
+                self.put_stats_cursor(&StopKey::NewArtists);
+                return Task::none();
+            }
+            Tile::Hours | Tile::DaysInARow => return Task::none(),
         };
         self.show_top_tab(tab);
         self.put_stats_cursor(&StopKey::MostPlayed);
@@ -419,15 +479,17 @@ impl Nokkvi {
 
     /// A song's plays in the History; an artist, an album or a genre in the
     /// view of its kind.
-    fn open_top(&mut self, place: usize) -> Task<Message> {
-        let Some(entry) = self.stats.top().get(place).cloned() else {
+    fn open_entry(&mut self, row: usize) -> Task<Message> {
+        let Some((kind, entry)) =
+            (self.stats.entry_at(row)).map(|entry| (entry.kind, entry.ranked.clone()))
+        else {
             return Task::none();
         };
         let Some(id) = entry.id else {
             self.toast_info(format!("\"{}\" isn't in your library", entry.name));
             return Task::none();
         };
-        let view = match self.stats.tab {
+        let view = match kind {
             TopTab::Songs => {
                 self.leave_stats_for(View::History);
                 return self.handle_row_action(RowAction::ShowPlays(PlaysOf {
@@ -443,7 +505,7 @@ impl Nokkvi {
         if !for_browsing_pane {
             self.leave_stats_for(view);
         }
-        let expand = match self.stats.tab {
+        let expand = match kind {
             TopTab::Artists | TopTab::Songs => PendingExpand::Artist {
                 artist_id: id,
                 for_browsing_pane,
@@ -478,10 +540,10 @@ impl Nokkvi {
 
     // ── The menus ───────────────────────────────────────────────────────────
 
-    fn stats_entity(&self, entry: &Ranked) -> Option<Entity> {
+    fn stats_entity(&self, kind: TopTab, entry: &Ranked) -> Option<Entity> {
         let id = entry.id.clone()?;
         let name = entry.name.clone();
-        Some(match self.stats.tab {
+        Some(match kind {
             TopTab::Songs => Entity::Song(Arc::clone(self.history.server_song(&id)?)),
             TopTab::Artists => Entity::Artist(Box::new(ArtistUIViewData {
                 id,
@@ -512,20 +574,13 @@ impl Nokkvi {
 
     /// An entry's menu, or the heading's over all the entries that show.
     fn run_stats_menu(&mut self, row: usize, entry: LibraryContextEntry) -> Task<Message> {
-        let entries = match self.stats.rows.get(row) {
-            Some(StatsRow::Top(place)) => self.stats.top().get(*place).into_iter().collect(),
-            Some(StatsRow::MostPlayed) => self.stats.top_on_show().iter().collect(),
-            Some(
-                StatsRow::Period
-                | StatsRow::Tiles
-                | StatsRow::Chart
-                | StatsRow::ShowMore
-                | StatsRow::Note(_),
-            )
-            | None => Vec::new(),
+        let entries = match (self.stats.entry_at(row), self.stats.rows.get(row)) {
+            (Some(entry), _) => vec![entry],
+            (None, Some(heading)) => self.stats.entries_under(*heading),
+            (None, None) => Vec::new(),
         };
         let entities: Vec<Entity> = (entries.into_iter())
-            .filter_map(|entry| self.stats_entity(entry))
+            .filter_map(|entry| self.stats_entity(entry.kind, entry.ranked))
             .collect();
         let Some(first) = entities.first() else {
             return Task::none();
@@ -569,8 +624,10 @@ impl Nokkvi {
             }
         }
         let run = self.work_stats_out(today);
+        let record = self.settle_stats_record(today);
+        self.settle_your_year(today);
         let cover = self.settle_stats_panel(today);
-        let due: Vec<_> = [run, cover].into_iter().flatten().collect();
+        let due: Vec<_> = [run, record, cover].into_iter().flatten().collect();
         (!due.is_empty()).then(|| Task::batch(due))
     }
 
@@ -579,6 +636,48 @@ impl Nokkvi {
     pub(super) fn stats_off_screen(&mut self) {
         self.stats.opened = false;
         self.stats.pointed = None;
+        self.stats.hour_pointed = None;
+        // The rest of a play heard meanwhile is in it the next time.
+        self.stats.record_asked = None;
+    }
+
+    /// Read the play record for the period on show, and again as another play
+    /// begins; what came in goes on the page.
+    fn settle_stats_record(&mut self, today: Day) -> Option<Task<Message>> {
+        if self.stats.record_is_news() {
+            self.change_stats(|_| {});
+        }
+        self.app_service.as_ref()?;
+        self.stats.shown.as_ref()?;
+        let stamp = StatsStamp {
+            period: self.stats.period,
+            log_revision: self.history.log_revision(),
+            today,
+        };
+        let ask = (stamp, self.scrobble.play.current());
+        if self.stats.record_asked == Some(ask) {
+            return None;
+        }
+        self.stats.record_asked = Some(ask);
+        Some(self.read_play_record(stamp.period))
+    }
+
+    /// Which year's recap the page offers, and whether its period bar has room
+    /// for the button.
+    fn settle_your_year(&mut self, today: Day) {
+        let newest = self.stats.newest_your_year(today);
+        let wanted = (newest, self.history.log_revision());
+        if self.stats.your_year.is_none_or(|(held, _)| held != wanted) {
+            let plays = self.history.server_plays();
+            // The log of a first year begins in it.
+            let year = recap_year(plays, newest).or_else(|| recap_year(plays, today.year));
+            self.stats.your_year = Some((wanted, year));
+        }
+        let width = {
+            let data = self.build_stats_view_data(false, ArtworkBleed::NONE);
+            list_column_width(&data.layout())
+        };
+        self.stats.your_year_fits = your_year_fits(&self.stats, &StatsTarget::sizes(self), width);
     }
 
     /// The words and the cover for the row at the cursor.
@@ -705,7 +804,7 @@ mod tests {
         for tab in TopTab::ALL {
             app.stats.tab = tab;
             let top = app.stats.top()[0].clone();
-            let entity = app.stats_entity(&top).expect("an entry");
+            let entity = app.stats_entity(tab, &top).expect("an entry");
             for entry in top_entries(tab) {
                 if matches!(entry, LibraryContextEntry::Separator) {
                     continue;
@@ -716,7 +815,7 @@ mod tests {
         }
         app.stats.tab = TopTab::Albums;
         let top = app.stats.top()[0].clone();
-        let entity = app.stats_entity(&top);
+        let entity = app.stats_entity(TopTab::Albums, &top);
         let Some(Entity::Album(album)) = entity else {
             panic!("an album");
         };

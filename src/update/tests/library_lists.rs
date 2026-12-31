@@ -46,6 +46,14 @@ struct Shown {
     ticks: Vec<(&'static str, bool, Option<&'static str>)>,
 }
 
+/// These menus' own labels are written in the code.
+pub(super) fn fixed(label: std::borrow::Cow<'static, str>) -> &'static str {
+    match label {
+        std::borrow::Cow::Borrowed(label) => label,
+        std::borrow::Cow::Owned(label) => panic!("a label made up at run time: {label}"),
+    }
+}
+
 fn shown_in<M>(buttons: Vec<HeaderButton<'_, M>>) -> Shown {
     let mut shown = Shown::default();
     for button in buttons {
@@ -67,7 +75,10 @@ fn shown_in<M>(buttons: Vec<HeaderButton<'_, M>>) -> Shown {
                     shown.choices = (choices.into_iter())
                         .map(|choice| {
                             let options = choice.options.into_iter();
-                            (choice.title, options.map(|(_, l, on)| (l, on)).collect())
+                            (
+                                choice.title,
+                                options.map(|(_, l, on)| (fixed(l), on)).collect(),
+                            )
                         })
                         .collect();
                     shown.group = Some(group);

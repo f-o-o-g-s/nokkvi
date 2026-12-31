@@ -44,7 +44,8 @@ fn needs_a_name(action: &A) -> bool {
         | A::ResetAllHotkeys
         | A::DeleteRadioStation(..)
         | A::CompleteLastfmAuth(_)
-        | A::RemoveAccount(_) => false,
+        | A::RemoveAccount(_)
+        | A::ClearPlayRecord => false,
     }
 }
 
@@ -100,6 +101,7 @@ fn every_action() -> Vec<A> {
             public: true,
             rules: rules(),
         },
+        A::ClearPlayRecord,
         A::RemoveAccount(SessionOwner {
             server_url: "https://demo.invalid".to_string(),
             username: "demo".to_string(),

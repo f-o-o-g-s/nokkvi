@@ -656,6 +656,10 @@ impl Nokkvi {
                 self.text_input_dialog.close();
                 self.handle_accounts(crate::app_message::AccountsMessage::Remove(owner))
             }
+            Some(TextInputDialogAction::ClearPlayRecord) => {
+                self.text_input_dialog.close();
+                self.clear_play_record()
+            }
             Some(TextInputDialogAction::CompleteLastfmAuth(token)) => {
                 self.text_input_dialog.close();
                 self.shell_task(

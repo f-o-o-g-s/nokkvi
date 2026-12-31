@@ -458,7 +458,7 @@ impl Nokkvi {
             }
             View::Stats => {
                 let row = menu_row(&self.stats_page.common, self.stats.rows.len())?;
-                self.stats.top_at(row)?;
+                self.stats.entry_at(row)?;
                 Message::Stats(StatsMessage::ContextMenuAction(row, MIX))
             }
             View::Playlists => {

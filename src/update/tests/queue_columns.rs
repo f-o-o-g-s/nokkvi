@@ -97,7 +97,12 @@ fn menu(app: &Nokkvi) -> Menu {
             checks,
         } => (
             (choices.into_iter())
-                .map(|choice| (choice.title, ticks(choice.options)))
+                .map(|choice| {
+                    let options = choice.options.into_iter();
+                    let options =
+                        options.map(|(_, label, on)| (super::library_lists::fixed(label), on));
+                    (choice.title, options.collect())
+                })
                 .collect(),
             Some(group),
             (checks.into_iter())

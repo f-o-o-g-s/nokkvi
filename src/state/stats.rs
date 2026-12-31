@@ -22,6 +22,9 @@ use crate::{
 /// How many entries a list shows before all of them are asked for.
 pub(crate) const TOP_FIRST: usize = 10;
 
+/// How many new artists and how many skipped songs have a row.
+const FEW_SHOWN: usize = 5;
+
 /// What a run of the numbers was worked out from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatsStamp {
@@ -64,6 +67,18 @@ pub struct StatsState {
     pub bar: Option<usize>,
     /// The bar under the pointer.
     pub pointed: Option<usize>,
+    /// `weekday * 24 + hour`; `None`: the hour with the most plays.
+    pub hour: Option<usize>,
+    /// The hour under the pointer.
+    pub hour_pointed: Option<usize>,
+    /// What the play record was last read for.
+    pub record_asked: Option<RecordAsk>,
+    /// The play record the rows were laid out with.
+    record_laid_out: Option<Arc<RecordStats>>,
+    /// The year whose recap the page offers, and what it was looked up for.
+    pub your_year: Option<(YearFor, Option<i32>)>,
+    /// The period bar has room for that button.
+    pub your_year_fits: bool,
     /// What the cover pane shows, and for what it was worked out.
     pub panel: Option<(PanelFor, Option<StatsPanel>)>,
     /// The view about to open from here, and the way back.
@@ -72,6 +87,14 @@ pub struct StatsState {
 
 /// The rows' revision, the cursor's row, its pick inside it, today.
 type PanelFor = (u64, Option<usize>, usize, Day);
+
+/// What the page's part of the play record hangs on: the period, the log and
+/// the day, and the play that runs. Another play has ended by then.
+pub(crate) type RecordAsk = (StatsStamp, u64);
+
+/// What the recap on offer hangs on: the newest year it may be of, and the
+/// log.
+pub(crate) type YearFor = (i32, u64);
 
 /// The cover pane for a stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +110,8 @@ pub enum PeriodPick {
     Kind(PeriodKind),
     Earlier,
     Later,
+    /// Your Year.
+    YourYear,
 }
 
 /// One of the numbers over the chart.
@@ -286,6 +311,24 @@ pub enum StatsRow {
     ShowMore,
     /// A line in the place of what is missing.
     Note(&'static str),
+    /// The hours of the week, under their heading.
+    Hours,
+    /// The heading of the artists never played before.
+    NewArtists,
+    NewArtist(usize),
+    /// nokkvi's own play record, under its heading.
+    Record,
+    /// The heading of the songs left early.
+    MostSkipped,
+    Skipped(usize),
+    ClearRecord,
+}
+
+/// What a row of the page is about, with its place among its kind.
+#[derive(Debug, Clone, Copy)]
+pub struct Entry<'a> {
+    pub kind: TopTab,
+    pub ranked: &'a Ranked,
 }
 
 impl Default for StatsState {
@@ -307,6 +350,12 @@ impl Default for StatsState {
             tile: Tile::default(),
             bar: None,
             pointed: None,
+            hour: None,
+            hour_pointed: None,
+            record_asked: None,
+            record_laid_out: None,
+            your_year: None,
+            your_year_fits: false,
             panel: None,
             leaving: None,
         }
@@ -340,15 +389,74 @@ impl StatsState {
     }
 
     /// The entry the row at `index` is of.
-    pub fn top_at(&self, index: usize) -> Option<&Ranked> {
-        match self.rows.get(index)? {
-            StatsRow::Top(place) => self.top().get(*place),
+    pub fn entry_at(&self, index: usize) -> Option<Entry<'_>> {
+        self.entry_of(*self.rows.get(index)?)
+    }
+
+    pub fn entry_of(&self, row: StatsRow) -> Option<Entry<'_>> {
+        let (kind, ranked) = match row {
+            StatsRow::Top(place) => (self.tab, self.top().get(place)?),
+            StatsRow::NewArtist(place) => {
+                let new = self.stats()?.new_artists.get(place)?;
+                (TopTab::Artists, &new.artist)
+            }
+            StatsRow::Skipped(place) => {
+                let (song, _) = self.record()?.most_skipped.get(place)?;
+                (TopTab::Songs, song)
+            }
             StatsRow::Period
             | StatsRow::Tiles
             | StatsRow::Chart
             | StatsRow::MostPlayed
             | StatsRow::ShowMore
-            | StatsRow::Note(_) => None,
+            | StatsRow::Note(_)
+            | StatsRow::Hours
+            | StatsRow::NewArtists
+            | StatsRow::Record
+            | StatsRow::MostSkipped
+            | StatsRow::ClearRecord => return None,
+        };
+        Some(Entry { kind, ranked })
+    }
+
+    /// The entries under the heading `row`: what its menu plays and adds.
+    pub fn entries_under(&self, row: StatsRow) -> Vec<Entry<'_>> {
+        (self.rows.iter())
+            .filter(|each| match row {
+                StatsRow::MostPlayed => matches!(each, StatsRow::Top(_)),
+                StatsRow::NewArtists => matches!(each, StatsRow::NewArtist(_)),
+                StatsRow::MostSkipped => matches!(each, StatsRow::Skipped(_)),
+                StatsRow::Period
+                | StatsRow::Tiles
+                | StatsRow::Chart
+                | StatsRow::Top(_)
+                | StatsRow::ShowMore
+                | StatsRow::Note(_)
+                | StatsRow::Hours
+                | StatsRow::NewArtist(_)
+                | StatsRow::Record
+                | StatsRow::Skipped(_)
+                | StatsRow::ClearRecord => false,
+            })
+            .filter_map(|each| self.entry_of(*each))
+            .collect()
+    }
+
+    /// nokkvi's own play record over the period.
+    pub fn record(&self) -> Option<&RecordStats> {
+        self.record.as_deref()
+    }
+
+    /// Something was heard in nokkvi in the period.
+    pub fn record_has_numbers(&self) -> bool {
+        (self.record()).is_some_and(|record| record.plays > 0 || record.radio > 0)
+    }
+
+    /// Whether the record changed since the rows were laid out.
+    pub fn record_is_news(&self) -> bool {
+        match (&self.record, &self.record_laid_out) {
+            (Some(now), Some(then)) => !Arc::ptr_eq(now, then),
+            (now, then) => now.is_some() != then.is_some(),
         }
     }
 }
@@ -384,19 +492,30 @@ impl StatsState {
                         rows.push(StatsRow::ShowMore);
                     }
                 }
+                if stats.hours.is_some() {
+                    rows.push(StatsRow::Hours);
+                }
+                if !self.waits_for_songs && !stats.new_artists.is_empty() {
+                    let shown = stats.new_artists.len().min(FEW_SHOWN);
+                    rows.push(StatsRow::NewArtists);
+                    rows.extend((0..shown).map(StatsRow::NewArtist));
+                }
+            }
+            // It has its own say: radio is in no log.
+            if let Some(record) = self.record() {
+                rows.push(StatsRow::Record);
+                if !record.most_skipped.is_empty() {
+                    let shown = record.most_skipped.len().min(FEW_SHOWN);
+                    rows.push(StatsRow::MostSkipped);
+                    rows.extend((0..shown).map(StatsRow::Skipped));
+                }
+                if record.since.is_some() {
+                    rows.push(StatsRow::ClearRecord);
+                }
             }
         }
+        self.record_laid_out.clone_from(&self.record);
         self.rows = rows.into();
-    }
-
-    /// The entries of the list that have a row.
-    pub fn top_on_show(&self) -> &[Ranked] {
-        let top = self.top();
-        if self.whole_list {
-            top
-        } else {
-            &top[..top.len().min(TOP_FIRST)]
-        }
     }
 
     /// The stop at row `index`.
@@ -408,6 +527,13 @@ impl StatsState {
             StatsRow::MostPlayed => StopKey::MostPlayed,
             StatsRow::Top(place) => StopKey::Row(self.tab, row_id(self.top().get(*place)?)),
             StatsRow::ShowMore => StopKey::ShowMore,
+            StatsRow::Hours => StopKey::Hours,
+            StatsRow::NewArtists => StopKey::NewArtists,
+            row @ StatsRow::NewArtist(_) => StopKey::NewArtist(row_id(self.entry_of(*row)?.ranked)),
+            StatsRow::Record => StopKey::Record,
+            StatsRow::MostSkipped => StopKey::MostSkipped,
+            row @ StatsRow::Skipped(_) => StopKey::Skipped(row_id(self.entry_of(*row)?.ranked)),
+            StatsRow::ClearRecord => StopKey::ClearRecord,
         })
     }
 
@@ -425,11 +551,25 @@ impl StatsState {
                 .flatten()
                 .and_then(|place| find(StatsRow::Top(place)))
                 .or_else(|| find(StatsRow::MostPlayed)),
-            // Not on the page yet.
-            StopKey::Hours | StopKey::NewArtist(_) | StopKey::Record => None,
+            StopKey::Hours => find(StatsRow::Hours),
+            StopKey::NewArtists => find(StatsRow::NewArtists),
+            StopKey::NewArtist(id) => (self.rows.iter())
+                .position(|row| matches!(row, StatsRow::NewArtist(_)) && self.is_of(*row, id))
+                .or_else(|| find(StatsRow::NewArtists)),
+            StopKey::Record => find(StatsRow::Record),
+            StopKey::MostSkipped => find(StatsRow::MostSkipped).or_else(|| find(StatsRow::Record)),
+            StopKey::Skipped(id) => (self.rows.iter())
+                .position(|row| matches!(row, StatsRow::Skipped(_)) && self.is_of(*row, id))
+                .or_else(|| find(StatsRow::MostSkipped))
+                .or_else(|| find(StatsRow::Record)),
+            StopKey::ClearRecord => find(StatsRow::ClearRecord).or_else(|| find(StatsRow::Record)),
         }
         // What only a period with plays has.
         .or_else(|| find(StatsRow::Period))
+    }
+
+    fn is_of(&self, row: StatsRow, id: &str) -> bool {
+        (self.entry_of(row)).is_some_and(|entry| row_id(entry.ranked) == id)
     }
 
     /// The buttons of the period bar that do something, left to right.
@@ -442,7 +582,50 @@ impl StatsState {
         if self.period.later(today).is_some() {
             picks.push(PeriodPick::Later);
         }
+        if self.your_year_fits && self.your_year().is_some() {
+            picks.push(PeriodPick::YourYear);
+        }
         picks
+    }
+
+    /// The year whose recap is on offer.
+    pub fn your_year(&self) -> Option<i32> {
+        self.your_year?.1
+    }
+
+    /// The newest year a recap may be of: the one on show, else the running
+    /// one from December on.
+    pub fn newest_your_year(&self, today: Day) -> i32 {
+        match self.period {
+            Period::Year(year) => year,
+            Period::Week(_) | Period::Month(_) | Period::AllTime | Period::Days { .. } => {
+                if today.month == 12 {
+                    today.year
+                } else {
+                    today.year - 1
+                }
+            }
+        }
+    }
+
+    /// The hour the grid's stop is on.
+    pub fn hour_picked(&self) -> Option<usize> {
+        self.hour.or_else(|| self.most_hour())
+    }
+
+    /// The hour of the week with the most plays; of two alike the earlier.
+    pub fn most_hour(&self) -> Option<usize> {
+        let hours = self.stats()?.hours.as_ref()?;
+        let plays = || hours.iter().flatten().copied();
+        let most = plays().max().filter(|most| *most > 0)?;
+        plays().position(|each| each == most)
+    }
+
+    pub fn plays_at(&self, hour: usize) -> u32 {
+        let hours = self.stats().and_then(|stats| stats.hours.as_ref());
+        (hours.and_then(|hours| hours.get(hour / 24)?.get(hour % 24)))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// The button of the period bar the ring is on.
@@ -464,7 +647,10 @@ impl StatsState {
         self.period = period;
         self.bar = None;
         self.pointed = None;
+        self.hour = None;
+        self.hour_pointed = None;
         self.record = None;
+        self.record_asked = None;
     }
 
     /// The newest day with plays in `from` to `to`.
@@ -479,6 +665,7 @@ impl StatsState {
     fn pick_in(&self, row: Option<usize>) -> usize {
         match row.and_then(|row| self.rows.get(row)) {
             Some(StatsRow::Chart) => self.bar_picked().unwrap_or(usize::MAX),
+            Some(StatsRow::Hours) => self.hour_picked().unwrap_or(usize::MAX),
             _ => 0,
         }
     }
@@ -514,31 +701,127 @@ impl StatsState {
     ) -> Option<StatsPanel> {
         let (stamp, stats) = self.shown.as_ref()?;
         let period = stamp.period;
-        match self.rows.get(row.unwrap_or(0))? {
+        let row = *self.rows.get(row.unwrap_or(0))?;
+        // Of the period's most played, where the row has no cover of its own.
+        let top = stats.albums.first().filter(|_| !self.waits_for_songs);
+        let top_cover = || top.and_then(|top| top.cover_song.clone());
+        match row {
             StatsRow::Chart => {
                 let bar = stats.bars.get(self.bar_picked()?)?;
                 Some(self.bar_panel(bar, period, today))
             }
             StatsRow::Top(place) => {
-                let entry = self.top().get(*place)?;
+                let entry = self.top().get(place)?;
                 Some(self.entry_panel(entry, period, plays, album_of))
+            }
+            StatsRow::Hours => {
+                let hour = self.hour_picked()?;
+                let most = self.most_hour().filter(|most| *most != hour);
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: hour_name(hour),
+                        subtitle: count_with_commas(self.plays_at(hour) as usize, Noun::PLAY),
+                        facts: (most.into_iter())
+                            .map(|most| {
+                                let plays = self.plays_at(most) as usize;
+                                let plays = count_with_commas(plays, Noun::PLAY);
+                                format!("Most: {}, {plays}", hour_name(most))
+                            })
+                            .collect(),
+                        before: Some(period.label()),
+                    },
+                    cover_song: top_cover(),
+                })
+            }
+            StatsRow::NewArtists => Some(StatsPanel {
+                words: PanelText {
+                    title: "New Artists".to_owned(),
+                    subtitle: period.label(),
+                    facts: vec![new_artists_note(stats.totals.new_artists)],
+                    before: None,
+                },
+                cover_song: (stats.new_artists.first())
+                    .and_then(|new| new.artist.cover_song.clone()),
+            }),
+            StatsRow::NewArtist(place) => {
+                let new = stats.new_artists.get(place)?;
+                let plays = count_with_commas(new.artist.plays as usize, Noun::PLAY);
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: new.artist.name.clone(),
+                        subtitle: match period {
+                            Period::Month(_) | Period::Year(_) => {
+                                format!("New in {}", period.label())
+                            }
+                            Period::Week(_) | Period::AllTime | Period::Days { .. } => {
+                                "New artist".to_owned()
+                            }
+                        },
+                        facts: vec![
+                            format!("First: {}, {}", date_text(new.first), new.first_song),
+                            if period.is_running(today) {
+                                format!("{plays} since")
+                            } else {
+                                format!("{plays}, {}", period.label())
+                            },
+                        ],
+                        before: None,
+                    },
+                    cover_song: new.artist.cover_song.clone(),
+                })
+            }
+            StatsRow::Record | StatsRow::MostSkipped | StatsRow::ClearRecord => {
+                let record = self.record()?;
+                let mut facts = Vec::new();
+                if record.plays > 0 {
+                    facts.push(format!(
+                        "{} to the end, {} skipped",
+                        count_with_commas(record.finished as usize, Noun::SONG),
+                        format_count_with_commas(record.skipped)
+                    ));
+                }
+                if record.radio > 0 {
+                    facts.push(format!("Radio: {}", time_heard(record.radio)));
+                }
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: "Heard in nokkvi".to_owned(),
+                        subtitle: time_heard(record.heard),
+                        facts,
+                        before: Some(period.label()),
+                    },
+                    cover_song: top_cover(),
+                })
+            }
+            StatsRow::Skipped(place) => {
+                let (song, skips) = self.record()?.most_skipped.get(place)?;
+                let skips = Noun::new("skip", "skips").count(*skips as usize);
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: song.name.clone(),
+                        subtitle: song.by.clone(),
+                        facts: vec![
+                            format!("{skips} in {}", Noun::PLAY.count(song.plays as usize)),
+                            format!("Heard for {}", time_heard(song.seconds)),
+                        ],
+                        before: Some(format!("Last: {}", date_text(song.last))),
+                    },
+                    cover_song: song.cover_song.clone(),
+                })
             }
             StatsRow::Period
             | StatsRow::Tiles
             | StatsRow::MostPlayed
             | StatsRow::ShowMore
-            | StatsRow::Note(_) => {
-                let top = stats.albums.first().filter(|_| !self.waits_for_songs);
-                Some(StatsPanel {
-                    words: PanelText {
-                        title: period.label(),
-                        subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
-                        facts: most_played(top),
-                        before: None,
-                    },
-                    cover_song: top.and_then(|top| top.cover_song.clone()),
-                })
-            }
+            | StatsRow::Note(_) => Some(StatsPanel {
+                words: PanelText {
+                    title: period.label(),
+                    subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
+                    facts: most_played(top),
+                    before: None,
+                },
+                cover_song: top_cover(),
+            }),
         }
     }
 
@@ -620,6 +903,40 @@ impl StatsState {
             },
             cover_song: entry.cover_song.clone(),
         }
+    }
+}
+
+/// "Fridays from 20:00 to 21:00", for `weekday * 24 + hour`.
+pub(crate) fn hour_name(hour: usize) -> String {
+    const DAYS: [&str; 7] = [
+        "Sundays",
+        "Mondays",
+        "Tuesdays",
+        "Wednesdays",
+        "Thursdays",
+        "Fridays",
+        "Saturdays",
+    ];
+    let (day, hour) = (DAYS[(hour / 24) % 7], hour % 24);
+    format!("{day} from {hour:02}:00 to {:02}:00", hour + 1)
+}
+
+/// "29 you had not played before".
+pub(crate) fn new_artists_note(count: u32) -> String {
+    let count = format_count_with_commas(count);
+    format!("{count} you had not played before")
+}
+
+/// Time really heard: "31 h 12 min", "12 min", "40 s". Never beside a "~".
+pub(crate) fn time_heard(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    if hours > 0 {
+        let hours = format_count_with_commas(u32::try_from(hours).unwrap_or(u32::MAX));
+        format!("{hours} h {minutes:02} min")
+    } else if minutes > 0 {
+        format!("{minutes} min")
+    } else {
+        format!("{seconds} s")
     }
 }
 
@@ -722,8 +1039,12 @@ pub enum StopKey {
     Row(TopTab, String),
     ShowMore,
     Hours,
+    NewArtists,
     NewArtist(String),
     Record,
+    MostSkipped,
+    Skipped(String),
+    ClearRecord,
 }
 
 /// Where Escape leads back to from the view Stats opened.

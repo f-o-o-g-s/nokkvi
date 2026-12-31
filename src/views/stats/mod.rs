@@ -27,6 +27,7 @@ mod view;
 
 #[cfg(test)]
 pub(crate) use page::top_entries;
+pub(crate) use page::your_year_fits;
 pub(crate) use sizes::StatsSizes;
 
 #[derive(Debug)]
@@ -45,6 +46,16 @@ pub struct StatsViewData<'a> {
     pub stable_viewport: bool,
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     pub menus: crate::widgets::context_menu::RowMenus<'a>,
+    /// The setting behind nokkvi's own play record is on.
+    pub keeps_record: bool,
+}
+
+pub struct StatsToolbarData {
+    pub base: super::ToolbarData,
+    /// The plays on show and the other ones to pick; `None` where there is one
+    /// source alone.
+    pub source: Option<nokkvi_data::types::history::HistorySource>,
+    pub your_year: Option<i32>,
 }
 
 /// What the Stats page sends.
@@ -58,6 +69,13 @@ pub enum StatsMessage {
     /// The pointer came over this bar, or left them.
     PointBar(Option<usize>),
     PickTab(crate::state::TopTab),
+    /// `weekday * 24 + hour` of the grid.
+    PressHour(usize),
+    PointHour(Option<usize>),
+    /// Open the recap on offer.
+    YourYear,
+    /// The source picked in the menu, the History's too.
+    PickSource(nokkvi_data::types::history::HistorySource),
     /// Run a menu entry on this row.
     ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
     /// A pick in the menu of the rows: run at the root
@@ -78,6 +96,9 @@ pub enum StatsAction {
     PressTile(crate::state::Tile),
     PressBar(usize),
     PickTab(crate::state::TopTab),
+    PressHour(usize),
+    YourYear,
+    PickSource(nokkvi_data::types::history::HistorySource),
     /// Enter on this row, or a click on the one the cursor is on.
     Activate(usize),
     /// Run a menu entry on this row.

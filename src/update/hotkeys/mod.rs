@@ -178,9 +178,9 @@ impl Nokkvi {
             // Of its lists the songs alone, asked for by id like the History's.
             View::Stats => {
                 let center = (self.stats_page.common).get_center_item_index(self.stats.rows.len());
-                let song = (center.and_then(|row| self.stats.top_at(row)))
-                    .filter(|_| self.stats.tab == crate::state::TopTab::Songs)
-                    .and_then(|song| song.id.clone());
+                let song = (center.and_then(|row| self.stats.entry_at(row)))
+                    .filter(|entry| entry.kind == crate::state::TopTab::Songs)
+                    .and_then(|song| song.ranked.id.clone());
                 if let Some(id) = song {
                     return self.song_info_fetch_task(id);
                 }

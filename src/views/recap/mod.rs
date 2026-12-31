@@ -478,15 +478,6 @@ fn month_said(open: &OpenRecap) -> String {
 
 /// The plays of the hour under the pointer, or of the one with the most.
 fn hour_said(open: &OpenRecap) -> String {
-    const DAYS: [&str; 7] = [
-        "Sundays",
-        "Mondays",
-        "Tuesdays",
-        "Wednesdays",
-        "Thursdays",
-        "Fridays",
-        "Saturdays",
-    ];
     let Some(hours) = &open.data.recap.stats.hours else {
         return String::new();
     };
@@ -495,9 +486,7 @@ fn hour_said(open: &OpenRecap) -> String {
     let Some((at, count)) = pointed.or_else(|| most(plays.iter().copied())) else {
         return String::new();
     };
-    let (day, hour) = (DAYS[(at / 24) % 7], at % 24);
-    let name = format!("{day} from {hour}:00 to {}:00", hour + 1);
-    said_of(&name, count, pointed.is_some())
+    said_of(&crate::state::hour_name(at), count, pointed.is_some())
 }
 
 fn said_of(name: &str, count: u32, is_pointed: bool) -> String {

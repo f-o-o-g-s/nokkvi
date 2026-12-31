@@ -27,6 +27,8 @@ pub(crate) struct StatsSizes {
     pub tile: f32,
     /// The chart in its box, without its heading.
     pub chart: f32,
+    /// The hours of the week in their box, without their heading.
+    pub hours: f32,
     grow: f32,
     pixel: f32,
 }
@@ -51,6 +53,7 @@ impl StatsSizes {
             tile: 56.0 * grow,
             // Half as fast as the letters, or it would fill the page alone.
             chart: 158.0 * (1.0 + grow) / 2.0,
+            hours: 150.0 * (1.0 + grow) / 2.0,
             grow,
             pixel: metrics.pixel,
         }
@@ -65,8 +68,9 @@ impl StatsSizes {
         }
     }
 
-    pub(crate) fn tiles_height(&self, in_a_row: usize) -> f32 {
-        (8 / in_a_row.max(1)) as f32 * (self.tile + self.gap)
+    /// The room `tiles` of them take.
+    pub(crate) fn tiles_height(&self, tiles: usize, in_a_row: usize) -> f32 {
+        tiles.div_ceil(in_a_row.max(1)) as f32 * (self.tile + self.gap)
     }
 
     /// `height` in whole screen pixels.

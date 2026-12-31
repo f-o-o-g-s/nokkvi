@@ -41,6 +41,13 @@ impl StatsPage {
                 StatsAction::None
             }
             StatsMessage::PickTab(tab) => StatsAction::PickTab(tab),
+            StatsMessage::PressHour(hour) => StatsAction::PressHour(hour),
+            StatsMessage::PointHour(hour) => {
+                stats.hour_pointed = hour;
+                StatsAction::None
+            }
+            StatsMessage::YourYear => StatsAction::YourYear,
+            StatsMessage::PickSource(source) => StatsAction::PickSource(source),
             StatsMessage::ContextMenuAction(row, entry) => StatsAction::Menu(row, entry),
             // Run at the root before the page sees them.
             StatsMessage::List(_)
@@ -59,12 +66,20 @@ fn heard(msg: SlotListPageMessage, stats: &StatsState) -> Option<SlotListPageMes
     match msg {
         SlotListPageMessage::SetOffset(row, _) => Some(there(row)),
         SlotListPageMessage::ClickPlay(row) => match stats.rows.get(row)? {
-            StatsRow::Top(_) | StatsRow::ShowMore => Some(SlotListPageMessage::ClickPlay(row)),
+            StatsRow::Top(_)
+            | StatsRow::ShowMore
+            | StatsRow::NewArtist(_)
+            | StatsRow::Skipped(_)
+            | StatsRow::ClearRecord => Some(SlotListPageMessage::ClickPlay(row)),
             StatsRow::Period
             | StatsRow::Tiles
             | StatsRow::Chart
             | StatsRow::MostPlayed
-            | StatsRow::Note(_) => Some(there(row)),
+            | StatsRow::Note(_)
+            | StatsRow::Hours
+            | StatsRow::NewArtists
+            | StatsRow::Record
+            | StatsRow::MostSkipped => Some(there(row)),
         },
         SlotListPageMessage::SelectRange(..)
         | SlotListPageMessage::SelectionToggle(_)

@@ -40,6 +40,8 @@
 //! metadata label and whose trigger is the navigation's or a toolbar's
 //! `library_filter_trigger`.
 
+use std::borrow::Cow;
+
 use iced::{
     Element, Event, Length, Point, Rectangle, Size, Theme, Vector, Widget as _,
     advanced::{
@@ -140,7 +142,7 @@ enum DropdownItemData<Key> {
     /// ([`dropdown_choice`]).
     Choice {
         title: &'static str,
-        options: Vec<(Key, &'static str, bool)>,
+        options: Vec<(Key, Cow<'static, str>, bool)>,
     },
     /// A divider and the title of the rows after it.
     Group(&'static str),
@@ -248,7 +250,7 @@ pub(crate) enum MenuRows<Message> {
 /// One of a few, side by side: `(message, label, picked)` each.
 pub(crate) struct MenuChoice<Message> {
     pub title: &'static str,
-    pub options: Vec<(Message, &'static str, bool)>,
+    pub options: Vec<(Message, Cow<'static, str>, bool)>,
 }
 
 /// A toggle under a [`MenuRows::ChoicesAndChecks`]'s choices.
@@ -911,7 +913,11 @@ fn choices_menu_width<Message>(
         .chain(choices.iter().map(|choice| choice.title))
         .map(|text| text_width(text, title).ceil() + 2.0 * GROUP_PAD);
     let switches = choices.iter().map(|choice| {
-        let labels: Vec<&str> = choice.options.iter().map(|(_, label, _)| *label).collect();
+        let labels: Vec<&str> = choice
+            .options
+            .iter()
+            .map(|(_, label, _)| &**label)
+            .collect();
         pill_row_width(&labels, CHOICE_TEXT_SIZE) + 2.0 * GROUP_PAD
     });
     let ticks = checks.iter().map(|check| {
@@ -950,14 +956,14 @@ fn group_title<'a, Message: 'a>(title: &'static str) -> Element<'a, Message> {
 /// filled.
 fn dropdown_choice<'a, Key: Copy, Message: Clone + 'a>(
     title: &'static str,
-    options: &[(Key, &'static str, bool)],
+    options: &[(Key, Cow<'static, str>, bool)],
     on_pick: &dyn Fn(Key) -> Message,
 ) -> Element<'a, Message> {
     let chips: Vec<PillOption> = options
         .iter()
         .enumerate()
         .map(|(index, (_, label, picked))| PillOption {
-            display: (*label).to_string(),
+            display: label.to_string(),
             key: index.to_string(),
             on: *picked,
         })
@@ -2160,7 +2166,7 @@ mod tests {
         let choice = |title, options: &[(&str, &'static str)]| MenuChoice {
             title,
             options: (options.iter().enumerate())
-                .map(|(at, (key, label))| ((*key).to_string(), *label, at == 0))
+                .map(|(at, (key, label))| ((*key).to_string(), (*label).into(), at == 0))
                 .collect(),
         };
         let checks = [

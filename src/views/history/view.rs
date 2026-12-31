@@ -255,7 +255,7 @@ impl HistoryPage {
                     options: [("Each Song", false), ("One Row", true)]
                         .map(|(label, runs)| {
                             let picked = self.column_visibility.runs == runs;
-                            (HistoryMessage::ShowRuns(runs), label, picked)
+                            (HistoryMessage::ShowRuns(runs), label.into(), picked)
                         })
                         .into(),
                 },
@@ -270,7 +270,7 @@ impl HistoryPage {
                             let picked = source == shown;
                             (
                                 HistoryMessage::PickSource(source),
-                                source.as_label(),
+                                source.as_label().into(),
                                 picked,
                             )
                         })

@@ -256,9 +256,9 @@ fn the_servers_log_is_found_beside_the_listens() {
     assert_eq!(history.log_revision(), revision);
 }
 
-const TODAY: Day = Day::new(2025, 12, 28);
+pub(super) const TODAY: Day = Day::new(2025, 12, 28);
 
-fn with_log() -> Session {
+pub(super) fn with_log() -> Session {
     let mut session = Session::start();
     session.app.history = history_of(&[("s0", 9), ("s1", 9), ("s0", 8)]);
     session.app.stats.period = Period::Year(2025);
@@ -267,9 +267,12 @@ fn with_log() -> Session {
     session
 }
 
-/// Run what is due; the answers are not handed on.
+/// Run what is due; the answers are not handed on. Without nokkvi's own
+/// record, which is read beside the numbers.
 fn due(session: &mut Session) -> Vec<Message> {
-    session.run(|app| app.settle_stats(TODAY).unwrap_or_else(iced::Task::none))
+    let mut due = session.run(|app| app.settle_stats(TODAY).unwrap_or_else(iced::Task::none));
+    due.retain(|message| !matches!(message, Message::PlayRecord(_)));
+    due
 }
 
 fn plays_shown(session: &Session) -> Option<u32> {
@@ -299,7 +302,8 @@ fn the_numbers_are_worked_out_once_for_every_change() {
     assert!(due(&mut session).is_empty(), "nothing changed since");
     // Midnight is a change.
     let tomorrow = Day::new(2025, 12, 29);
-    assert!(session.app.settle_stats(tomorrow).is_some());
+    session.run(|app| app.settle_stats(tomorrow).unwrap_or_else(iced::Task::none));
+    assert_eq!(session.app.stats.run.map(|run| run.today), Some(tomorrow));
 }
 
 #[test]
@@ -425,7 +429,7 @@ fn the_view_waits_for_the_servers_log_whatever_the_history_shows() {
 // ---- The page ----
 
 /// The Stats view with a made-up 2026 on show, or what `change` makes of it.
-fn page_of(change: impl FnOnce(&mut Stats)) -> Nokkvi {
+pub(super) fn page_of(change: impl FnOnce(&mut Stats)) -> Nokkvi {
     let mut app = crate::test_helpers::home_app();
     app.current_view = View::Stats;
     app.window.width = 1400.0;
@@ -448,7 +452,7 @@ fn page_of(change: impl FnOnce(&mut Stats)) -> Nokkvi {
     app
 }
 
-fn page() -> Nokkvi {
+pub(super) fn page() -> Nokkvi {
     page_of(|_| {})
 }
 
@@ -464,23 +468,23 @@ fn many_songs(stats: &mut Stats) {
         .collect();
 }
 
-fn at_cursor(app: &Nokkvi) -> Option<StatsRow> {
+pub(super) fn at_cursor(app: &Nokkvi) -> Option<StatsRow> {
     let row = (app.stats_page.common).get_center_item_index(app.stats.rows.len())?;
     app.stats.rows.get(row).copied()
 }
 
-fn go_to(app: &mut Nokkvi, row: StatsRow) {
+pub(super) fn go_to(app: &mut Nokkvi, row: StatsRow) {
     let row = app.stats.rows.iter().position(|it| *it == row).unwrap();
     let there = SlotListPageMessage::SetOffset(row, Default::default());
     let _ = app.update(Message::Stats(StatsMessage::SlotList(there)));
 }
 
-fn press(app: &mut Nokkvi, message: StatsMessage) -> Vec<Message> {
+pub(super) fn press(app: &mut Nokkvi, message: StatsMessage) -> Vec<Message> {
     ready(app.update(Message::Stats(message)))
 }
 
 /// Enter, and every message it leads to handed on.
-fn enter(app: &mut Nokkvi) {
+pub(super) fn enter(app: &mut Nokkvi) {
     let go = SlotListPageMessage::ActivateCenter(false);
     hand_on(app, StatsMessage::SlotList(go));
 }
@@ -495,7 +499,7 @@ fn hand_on(app: &mut Nokkvi, message: StatsMessage) {
     }
 }
 
-fn sideways(app: &mut Nokkvi, forward: bool) {
+pub(super) fn sideways(app: &mut Nokkvi, forward: bool) {
     let _ = app.handle_seek_step(forward);
 }
 
@@ -511,6 +515,10 @@ fn the_page_is_its_numbers_then_its_chart_then_its_lists() {
         StatsRow::MostPlayed,
     ];
     wanted.extend((0..songs).map(StatsRow::Top));
+    wanted.extend([StatsRow::Hours, StatsRow::NewArtists]);
+    let new = app.stats.stats().unwrap().new_artists.len();
+    assert!((1..=5).contains(&new));
+    wanted.extend((0..new).map(StatsRow::NewArtist));
     assert_eq!(app.stats.rows[..], wanted[..]);
 }
 
@@ -533,8 +541,10 @@ fn the_lists_wait_for_the_songs() {
     app.stats.run = Some(stamp);
     let _ = app.update(Message::StatsWorkedOut(stamp, Some(stats)));
     assert!(app.stats.waits_for_songs);
-    assert_eq!(app.stats.rows.last(), Some(&StatsRow::Note("Loading...")));
-    assert!(app.stats.rows.contains(&StatsRow::Chart), "days are known");
+    // Days and hours are known.
+    use StatsRow::{Chart, Hours, MostPlayed, Note, Period, Tiles};
+    let known = [Period, Tiles, Chart, MostPlayed, Note("Loading..."), Hours];
+    assert_eq!(app.stats.rows[..], known);
 }
 
 #[test]
@@ -725,10 +735,7 @@ fn the_kind_of_period_is_kept_and_a_step_back_is_not() {
     let mut session = with_log();
     let today = history_day(20);
     let session_run = |session: &mut Session, pick| {
-        session.run(|app| {
-            app.press_period(pick, today);
-            iced::Task::none()
-        });
+        session.run(|app| app.press_period(pick, today));
     };
     session_run(&mut session, PeriodPick::Kind(PeriodKind::Week));
     session.until("the setting is saved", |session| {

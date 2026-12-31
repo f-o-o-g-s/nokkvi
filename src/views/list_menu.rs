@@ -180,12 +180,16 @@ impl ListToolbar {
         row_height: impl Fn(ListRowHeight) -> M,
         spacing: impl Fn(ListSpacing) -> M,
     ) -> Vec<MenuChoice<M>> {
-        let heights = ListRowHeight::ALL
-            .into_iter()
-            .map(|each| (row_height(each), each.as_label(), each == self.row_height));
+        let heights = ListRowHeight::ALL.into_iter().map(|each| {
+            (
+                row_height(each),
+                each.as_label().into(),
+                each == self.row_height,
+            )
+        });
         let spacings = ListSpacing::ALL
             .into_iter()
-            .map(|each| (spacing(each), each.as_label(), each == self.spacing));
+            .map(|each| (spacing(each), each.as_label().into(), each == self.spacing));
         vec![
             MenuChoice {
                 title: "Row Height in Every List",

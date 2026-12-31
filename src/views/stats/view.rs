@@ -2,20 +2,21 @@
 //! numbers.
 
 use iced::Element;
-use nokkvi_data::utils::noun::Noun;
+use nokkvi_data::{types::history::HistorySource, utils::noun::Noun};
 
-use super::{StatsMessage, StatsPage, StatsViewData};
+use super::{StatsMessage, StatsPage, StatsToolbarData, StatsViewData};
 use crate::{
     View,
     state::HistoryLoad,
     theme,
-    views::{ToolbarData, history::panel_text, panel_cover, song_cover_key},
+    views::{history::panel_text, panel_cover, song_cover_key},
     widgets::{
         self, SlotListPageMessage,
         base_slot_list_layout::{
             ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape,
             base_slot_list_layout_with_handle, list_column_width, single_artwork_panel_pilled,
         },
+        checkbox_dropdown::MenuChoice,
         slot_list::SlotListConfig,
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
@@ -36,21 +37,47 @@ impl StatsViewData<'_> {
 }
 
 impl StatsPage {
-    pub(crate) fn toolbar<'a>(data: &ToolbarData) -> Element<'a, StatsMessage> {
+    pub(crate) fn toolbar<'a>(data: &StatsToolbarData) -> Element<'a, StatsMessage> {
         widgets::view_header::view_header(Self::toolbar_config(data))
     }
 
     pub(crate) fn toolbar_config<'a>(
-        data: &ToolbarData,
+        page: &StatsToolbarData,
     ) -> ViewHeaderConfig<'a, String, StatsMessage> {
         use StatsMessage::SlotList;
+        let data = &page.base;
         let autohide = theme::is_autohide_toolbar();
-        let rows = data.list.rows_menu(
+        let mut rows = data.list.rows_menu(
             View::Stats,
             StatsMessage::List,
             StatsMessage::SetOpenMenu,
             data.columns_at,
         );
+        rows.label = "View options";
+        if let Some(shown) = page.source {
+            let options = HistorySource::ALL.map(|source| {
+                let pick = StatsMessage::PickSource(source);
+                (pick, source.as_label().into(), source == shown)
+            });
+            let title = "Plays From";
+            rows = rows.led_by(
+                MenuChoice {
+                    title,
+                    options: options.into(),
+                },
+                "",
+            );
+        }
+        if let Some(year) = page.your_year {
+            let open = (StatsMessage::YourYear, format!("Your {year}").into(), false);
+            rows = rows.led_by(
+                MenuChoice {
+                    title: "Recap",
+                    options: vec![open],
+                },
+                "",
+            );
+        }
         ViewHeaderConfig {
             room: data.room,
             current_view: String::new(),
@@ -92,7 +119,7 @@ impl StatsPage {
     pub fn view<'a>(
         &'a self,
         data: &StatsViewData<'a>,
-        toolbar: Option<ToolbarData>,
+        toolbar: Option<StatsToolbarData>,
     ) -> Element<'a, StatsMessage> {
         let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
             Self::toolbar(&data)

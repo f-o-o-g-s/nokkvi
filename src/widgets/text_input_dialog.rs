@@ -94,6 +94,8 @@ pub enum TextInputDialogAction {
     /// Forget a saved account (the account switcher's X). Never the one in
     /// use: the switcher draws no X there.
     RemoveAccount(nokkvi_data::credentials::SessionOwner),
+    /// Delete nokkvi's own play record of the account in use.
+    ClearPlayRecord,
 }
 
 /// An option in the playlist selection combo_box.
@@ -356,7 +358,20 @@ impl TextInputDialogState {
         self.confirmation_only = true;
     }
 
-    /// Open a confirmation dialog for resetting visualizer settings.
+    /// Open the confirm for deleting nokkvi's own play record: what goes, and
+    /// what stays.
+    pub fn open_clear_play_record_confirmation(&mut self) {
+        self.reset_fields();
+        self.title = "Clear This Record".to_string();
+        self.confirmation_message =
+            "This deletes what nokkvi kept on this PC: how long each song and station played, \
+             and what you skipped. It can't be brought back.\n\nThe play log on the server and \
+             your ListenBrainz listens stay as they are."
+                .to_string();
+        self.action = Some(TextInputDialogAction::ClearPlayRecord);
+        self.confirmation_only = true;
+    }
+
     /// Open the "authorize then confirm" dialog for Last.fm desktop auth,
     /// carrying the request `token` to exchange on confirm.
     pub fn open_lastfm_auth_confirmation(&mut self, token: String) {
@@ -369,6 +384,7 @@ impl TextInputDialogState {
         self.confirmation_only = true;
     }
 
+    /// Open a confirmation dialog for resetting visualizer settings.
     pub fn open_reset_visualizer_confirmation(&mut self) {
         self.reset_fields();
         self.title = "Reset Visualizer Settings".to_string();
@@ -456,9 +472,12 @@ impl TextInputDialogState {
         use TextInputDialogAction as A;
         self.confirmation_only
             && match &self.action {
-                Some(A::DeletePlaylist(..) | A::DeleteRadioStation(..) | A::RemoveAccount(_)) => {
-                    true
-                }
+                Some(
+                    A::DeletePlaylist(..)
+                    | A::DeleteRadioStation(..)
+                    | A::RemoveAccount(_)
+                    | A::ClearPlayRecord,
+                ) => true,
                 Some(
                     A::RenamePlaylist(_)
                     | A::CreatePlaylistFromQueue
@@ -498,6 +517,7 @@ impl TextInputDialogState {
             match &self.action {
                 Some(A::DeletePlaylist(..) | A::DeleteRadioStation(..)) => "Delete",
                 Some(A::RemoveAccount(_)) => "Remove",
+                Some(A::ClearPlayRecord) => "Clear",
                 Some(A::ResetVisualizerSettings | A::ResetAllHotkeys) => "Reset",
                 Some(A::AppendToPlaylistConfirmed { .. }) => {
                     if self.skip_duplicates_offer().is_some() {
@@ -1016,7 +1036,12 @@ mod tests {
     /// drawn in the destructive red.
     #[test]
     fn confirmation_labels_and_destructive_flags() {
-        let cases: [(TextInputDialogState, &str, bool); 6] = [
+        let cases: [(TextInputDialogState, &str, bool); 7] = [
+            (
+                opened(TextInputDialogState::open_clear_play_record_confirmation),
+                "Clear",
+                true,
+            ),
             (
                 opened(|s| {
                     s.open_remove_account_confirmation(

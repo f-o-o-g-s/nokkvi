@@ -124,10 +124,14 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn stats_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
-        ToolbarData {
-            counted: Counted::Uncounted,
-            ..self.page_toolbar_data(room, View::Stats, 0, 0)
+    pub(crate) fn stats_toolbar_data(&self, room: ToolbarRoom) -> views::StatsToolbarData {
+        views::StatsToolbarData {
+            base: ToolbarData {
+                counted: Counted::Uncounted,
+                ..self.page_toolbar_data(room, View::Stats, 0, 0)
+            },
+            source: (self.history.listens_token).map(|_| self.settings.history_source),
+            your_year: self.stats.your_year(),
         }
     }
 

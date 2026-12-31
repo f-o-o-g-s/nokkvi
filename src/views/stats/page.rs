@@ -1,4 +1,4 @@
-//! The page's rows: the period bar, the tiles, the chart and Most Played.
+//! The page's rows, from the period bar down to nokkvi's own play record.
 
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Widget as _,
@@ -6,8 +6,8 @@ use iced::{
 };
 use nokkvi_data::{
     types::{
-        history::Day,
-        stats::{PeriodKind, Ranked, Stats},
+        history::{Day, day_of},
+        stats::{Period, PeriodKind, Ranked, Stats, long_date},
     },
     utils::noun::Noun,
 };
@@ -16,7 +16,8 @@ use super::{StatsMessage, StatsPage, StatsViewData, sizes::StatsSizes};
 use crate::{
     View,
     state::{
-        BarSpan, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab, bar_labels, bar_name,
+        BarSpan, Entry, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab, bar_labels,
+        bar_name, hour_name, new_artists_note, time_heard,
     },
     theme,
     views::{
@@ -29,7 +30,7 @@ use crate::{
     },
     widgets::{
         self,
-        chart::{BarLabel, Bars, ChartLook, Hands, bars},
+        chart::{BarLabel, Bars, ChartLook, Hands, HourGrid, bars, hour_grid},
         context_menu::{
             artist_entries, batch_entries, day_entries, library_entries_with_folder,
             song_entries_with_folder, wrap_library_row,
@@ -43,6 +44,58 @@ use crate::{
         text_measure::{TextFace, text_width},
     },
 };
+
+/// Between a chart and its box.
+const CHART_PADDING: Padding = Padding {
+    top: 10.0,
+    right: 12.0,
+    bottom: 6.0,
+    left: 12.0,
+};
+
+/// The sides of a chip and of the recap's button, in its letters.
+const CHIP_SIDE: f32 = 0.9;
+/// The sides of an arrow of the period bar.
+const STEP_SIDE: f32 = 8.0;
+/// The recap's button: its glyph in its letters, what stands between the two,
+/// and what keeps it off the arrows.
+const YEAR_GLYPH: f32 = 1.2;
+const YEAR_GAP: f32 = 6.0;
+const YEAR_APART: f32 = 12.0;
+
+/// An arrow of the period bar.
+fn step_size(sizes: &StatsSizes) -> f32 {
+    (sizes.title * 1.3).round()
+}
+
+/// Room for the longest name a period of this kind has.
+fn label_width(state: &StatsState, sizes: &StatsSizes) -> f32 {
+    let face = TextFace::new(
+        sizes.title,
+        theme::weighted_ui_font(iced::font::Weight::Bold),
+    );
+    let own = state.period.label();
+    let least = match state.period.kind() {
+        Some(PeriodKind::Month) => "September 2026",
+        Some(PeriodKind::Year) => "2026",
+        Some(PeriodKind::Week | PeriodKind::AllTime) | None => "",
+    };
+    text_width(&own, face).max(text_width(least, face)).ceil() + 8.0
+}
+
+/// Whether the period bar of a page `width` px wide has room for the recap's
+/// button beside everything else.
+pub(crate) fn your_year_fits(state: &StatsState, sizes: &StatsSizes, width: f32) -> bool {
+    let face = TextFace::new(sizes.small, theme::ui_font());
+    let words = |says: &str| text_width(says, face) + 2.0 * sizes.small * CHIP_SIDE + 2.0;
+    let kinds: f32 = PeriodKind::ALL
+        .map(|kind| words(kind_label(kind)) + 2.0)
+        .iter()
+        .sum();
+    let steps = 2.0 * (step_size(sizes) + 2.0 * STEP_SIDE) + label_width(state, sizes);
+    let year = YEAR_APART + words("Your 2026") + sizes.small * YEAR_GLYPH + YEAR_GAP;
+    kinds + steps + year + 2.0 * SLOT_LIST_SLOT_PADDING + 16.0 <= width
+}
 
 /// The rows a long list shows once it is unfolded.
 pub(crate) const TOP_ALL: usize = 100;
@@ -58,9 +111,12 @@ struct Drawn<'a> {
     menus: widgets::context_menu::RowMenus<'a>,
     today: Day,
     sizes: StatsSizes,
+    /// How many tiles stand side by side.
+    in_a_row: usize,
     /// The bars of Most Played, and the widest count after them.
     top_bar: f32,
     count: f32,
+    keeps_record: bool,
 }
 
 impl StatsPage {
@@ -77,11 +133,8 @@ impl StatsPage {
         let sizes = StatsSizes::of(&viewport.layout().metrics());
         let most = data.stats.top().first().map_or(0, |top| top.plays);
         let face = TextFace::new(sizes.small, theme::ui_font());
-        let share = if sizes.tiles_in_a_row(width) == 2 {
-            0.12
-        } else {
-            0.18
-        };
+        let in_a_row = sizes.tiles_in_a_row(width);
+        let share = if in_a_row == 2 { 0.12 } else { 0.18 };
         let drawn = Drawn {
             state: data.stats,
             stamp: *stamp,
@@ -94,6 +147,8 @@ impl StatsPage {
             menus: data.menus,
             today: Day::today(),
             sizes,
+            in_a_row,
+            keeps_record: data.keeps_record,
             top_bar: (width * share).round(),
             count: text_width(&widgets::format_count_with_commas(most), face).ceil(),
         };
@@ -120,8 +175,26 @@ impl StatsPage {
                 StatsRow::Chart => drawn.chart(ctx),
                 StatsRow::MostPlayed => drawn.most_played(ctx),
                 StatsRow::Top(place) => drawn.top_row(*place, lines, ctx),
-                StatsRow::ShowMore => drawn.show_more(lines, ctx),
+                StatsRow::ShowMore => drawn.quiet_row(drawn.show_more(), lines, ctx),
                 StatsRow::Note(says) => drawn.note(says),
+                StatsRow::Hours => drawn.hours(ctx),
+                StatsRow::NewArtists => {
+                    let says = new_artists_note(drawn.stats.totals.new_artists);
+                    drawn.heading_row("New Artists", vec![says], ctx)
+                }
+                StatsRow::NewArtist(place) => drawn.new_artist(*place, lines, ctx),
+                StatsRow::Record => drawn.record(ctx),
+                StatsRow::MostSkipped => {
+                    let says = [
+                        "you went to another song before 90 % of it",
+                        "left before 90 %",
+                    ];
+                    drawn.heading_row("Most Skipped", says.map(str::to_owned).into(), ctx)
+                }
+                StatsRow::Skipped(place) => drawn.skipped(*place, lines, ctx),
+                StatsRow::ClearRecord => {
+                    drawn.quiet_row("Clear This Record...".to_owned(), lines, ctx)
+                }
             },
             move |row, button, ctx| drawn.with_menu(*row, button, ctx.item_index),
             |_| false,
@@ -188,27 +261,62 @@ impl<'a> Drawn<'a> {
         } else {
             steps.boxed()
         };
+        let year = (state.your_year()).filter(|_| state.your_year_fits);
+        let year = year.map(|year| {
+            let button = self.your_year(year, picked == Some(PeriodPick::YourYear));
+            container(button)
+                .padding(Padding::ZERO.left(YEAR_APART))
+                .boxed()
+        });
         let line = Row::<Element<'a, StatsMessage>>::new()
             .push(row.boxed())
             .push(Space::new().width(Length::Fill).boxed())
             .push(steps)
+            .extend(year)
             .align_y(Alignment::Center);
         Self::ringed(line.boxed(), Some(theme::bg0()), ctx)
     }
 
-    /// Room for the longest name a period of this kind has.
     fn label_width(&self) -> f32 {
-        let face = TextFace::new(
-            self.sizes.title,
-            theme::weighted_ui_font(iced::font::Weight::Bold),
-        );
-        let own = self.state.period.label();
-        let least = match self.state.period.kind() {
-            Some(PeriodKind::Month) => "September 2026",
-            Some(PeriodKind::Year) => "2026",
-            Some(PeriodKind::Week | PeriodKind::AllTime) | None => "",
+        label_width(self.state, &self.sizes)
+    }
+
+    /// The button that opens the recap of `year`.
+    fn your_year(&self, year: i32, picked: bool) -> Element<'a, StatsMessage> {
+        let glyph = (self.sizes.small * YEAR_GLYPH).round();
+        let icon = crate::embedded_svg::svg_widget("assets/icons/sparkles.svg")
+            .width(Length::Fixed(glyph))
+            .height(Length::Fixed(glyph))
+            .style(|_theme, _status| iced::widget::svg::Style {
+                color: Some(theme::accent_bright()),
+            });
+        let words = slot_list_text(format!("Your {year}"), self.sizes.small, theme::fg0());
+        let line = Row::<Element<'a, StatsMessage>>::new()
+            .push(icon.boxed())
+            .push(words.boxed())
+            .spacing(YEAR_GAP)
+            .align_y(Alignment::Center);
+        let radius = theme::ui_radius_sm();
+        let edge = if picked {
+            theme::accent_bright()
+        } else {
+            theme::bg2()
         };
-        text_width(&own, face).max(text_width(least, face)).ceil() + 8.0
+        let button = container(line)
+            .padding([self.sizes.small * 0.35, self.sizes.small * CHIP_SIDE])
+            .style(move |_theme| container::Style {
+                background: Some(theme::bg2().into()),
+                border: Border {
+                    color: edge,
+                    width: 1.0,
+                    radius,
+                },
+                ..container::Style::default()
+            });
+        mouse_area(HoverOverlay::new(button).border_radius(radius))
+            .on_press(StatsMessage::YourYear)
+            .interaction(iced::mouse::Interaction::Pointer)
+            .boxed()
     }
 
     /// A line of controls on `fill`, in the ring while the cursor is on it.
@@ -253,7 +361,7 @@ impl<'a> Drawn<'a> {
         };
         let radius = theme::ui_radius_sm();
         let chip = container(slot_list_text(label, self.sizes.small, ink))
-            .padding([self.sizes.small * 0.35, self.sizes.small * 0.9])
+            .padding([self.sizes.small * 0.35, self.sizes.small * CHIP_SIDE])
             .style(move |_theme| container::Style {
                 background: Some(fill.into()),
                 border: Border {
@@ -287,7 +395,7 @@ impl<'a> Drawn<'a> {
         } else {
             theme::bg3()
         };
-        let size = (self.sizes.title * 1.3).round();
+        let size = step_size(&self.sizes);
         let arrow = crate::embedded_svg::svg_widget(icon)
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))
@@ -299,7 +407,7 @@ impl<'a> Drawn<'a> {
             Color::TRANSPARENT
         };
         let button = container(arrow)
-            .padding([3.0, 8.0])
+            .padding([3.0, STEP_SIDE])
             .style(move |_theme| container::Style {
                 border: Border {
                     color: line,
@@ -321,22 +429,25 @@ impl<'a> Drawn<'a> {
     }
 
     fn tiles(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
-        // The layout knew the width when it gave the row its height.
-        let lines = (ctx.row_height / (self.sizes.tile + self.sizes.gap)).round();
-        let in_a_row = if lines > 2.0 { 2 } else { 4 };
         let on = ctx.is_center.then_some(self.state.tile);
-        let rows = Tile::ALL.chunks(in_a_row).map(|tiles| {
-            Row::<Element<'a, StatsMessage>>::new()
-                .extend(tiles.iter().map(|tile| self.tile(*tile, on == Some(*tile))))
-                .spacing(self.sizes.gap)
-                .height(Length::Fill)
-                .boxed()
-        });
-        Column::<Element<'a, StatsMessage>>::new()
-            .extend(rows)
+        let tiles = Tile::ALL.map(|tile| self.tile(tile, on == Some(tile)));
+        self.side_by_side(tiles.into())
+    }
+
+    /// Tiles in lines of as many as fit.
+    fn side_by_side(&self, tiles: Vec<Element<'a, StatsMessage>>) -> Element<'a, StatsMessage> {
+        let mut tiles = tiles.into_iter().peekable();
+        let mut lines = Column::<Element<'a, StatsMessage>>::new()
             .spacing(self.sizes.gap)
-            .height(Length::Fill)
-            .boxed()
+            .height(Length::Fill);
+        while tiles.peek().is_some() {
+            let line = Row::<Element<'a, StatsMessage>>::new()
+                .extend(tiles.by_ref().take(self.in_a_row))
+                .spacing(self.sizes.gap)
+                .height(Length::Fill);
+            lines = lines.push(line.boxed());
+        }
+        lines.boxed()
     }
 
     fn tile(&self, tile: Tile, on: bool) -> Element<'a, StatsMessage> {
@@ -347,30 +458,12 @@ impl<'a> Drawn<'a> {
             tile.figure(totals)
         };
         let says = tile.says(totals, self.stamp.period, self.today);
-        let (sizes, face) = (self.sizes, self.face());
-        let number = Self::bold(figure, sizes.figure, theme::fg0());
-        let words = responsive(move |room| {
-            let fits = says
-                .iter()
-                .find(|says| text_width(says, face) <= room.width);
-            let says = fits.or_else(|| says.last()).cloned().unwrap_or_default();
-            slot_list_text(says, sizes.small, theme::fg3()).boxed()
-        });
-        let words = container(words)
-            .width(Length::Fill)
-            .height(Length::Fixed((sizes.small * 1.4).ceil()));
-        let inside = Column::<Element<'a, StatsMessage>>::new()
-            .push(number)
-            .push(words.boxed())
-            .width(Length::Fill);
-        let card = container(inside)
-            .padding([0.0, 10.0])
-            .style(move |_theme| ground(on, Some(theme::bg0())))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .clip(true);
-        let opens = !matches!(tile, Tile::Hours | Tile::NewArtists | Tile::DaysInARow);
+        let card = self.figure_card(figure, says, on);
+        let opens = match tile {
+            Tile::Hours | Tile::DaysInARow => false,
+            Tile::NewArtists => !self.stats.new_artists.is_empty(),
+            Tile::Plays | Tile::Songs | Tile::Artists | Tile::Albums | Tile::BusiestDay => true,
+        };
         let card = HoverOverlay::new(card)
             .border_radius(theme::ui_radius_md())
             .wash_enabled(opens);
@@ -382,6 +475,245 @@ impl<'a> Drawn<'a> {
         }
     }
 
+    /// A number over the first of the words that fits.
+    fn figure_card(
+        &self,
+        figure: String,
+        says: Vec<String>,
+        on: bool,
+    ) -> Element<'a, StatsMessage> {
+        let sizes = self.sizes;
+        let inside = Column::<Element<'a, StatsMessage>>::new()
+            .push(Self::bold(figure, sizes.figure, theme::fg0()))
+            .push(self.fitting(says, theme::fg3(), true))
+            .width(Length::Fill);
+        container(inside)
+            .padding([0.0, 10.0])
+            .style(move |_theme| ground(on, Some(theme::bg0())))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .clip(true)
+            .boxed()
+    }
+
+    /// The first of `says` that fits its place in one line. Where none does,
+    /// the last one as far as it goes, or nothing at all.
+    fn fitting(&self, says: Vec<String>, ink: Color, always: bool) -> Element<'a, StatsMessage> {
+        let (small, face) = (self.sizes.small, self.face());
+        let words = responsive(move |room| {
+            let fits = (says.iter()).find(|says| text_width(says, face) <= room.width);
+            let says = fits.or_else(|| says.last().filter(|_| always));
+            slot_list_text(says.cloned().unwrap_or_default(), small, ink).boxed()
+        });
+        container(words)
+            .width(Length::Fill)
+            .height(Length::Fixed((small * 1.4).ceil()))
+            .boxed()
+    }
+
+    /// The name of a part of the page, and the first of `says` that fits.
+    fn heading(&self, title: &str, says: Vec<String>) -> Element<'a, StatsMessage> {
+        let line = Row::<Element<'a, StatsMessage>>::new()
+            .push(Self::bold(title.to_owned(), self.sizes.title, theme::fg0()))
+            .push(self.fitting(says, theme::fg3(), false))
+            .spacing(12.0)
+            .align_y(Alignment::Center);
+        container(line)
+            .padding([0.0, SLOT_LIST_SLOT_PADDING])
+            .height(Length::Fixed(self.sizes.heading))
+            .align_y(Alignment::Center)
+            .boxed()
+    }
+
+    /// A heading that is a row of its own.
+    fn heading_row(
+        &self,
+        title: &str,
+        says: Vec<String>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
+        let line = Row::<Element<'a, StatsMessage>>::new()
+            .push(Self::bold(title.to_owned(), self.sizes.title, theme::fg0()))
+            .push(self.fitting(says, theme::fg3(), false))
+            .spacing(12.0)
+            .align_y(Alignment::Center);
+        Self::ringed(line.boxed(), None, ctx)
+    }
+
+    /// A chart in its box, under its heading.
+    fn boxed_chart(
+        heading: Element<'a, StatsMessage>,
+        chart: Element<'a, StatsMessage>,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
+        let on = ctx.is_center;
+        let chart = container(chart)
+            .padding(CHART_PADDING)
+            .style(move |_theme| ground(on, Some(theme::bg0())))
+            .width(Length::Fill)
+            .height(Length::Fill);
+        Column::<Element<'a, StatsMessage>>::new()
+            .push(heading)
+            .push(chart.boxed())
+            .boxed()
+    }
+
+    fn hours(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
+        let Some(plays) = self.stats.hours else {
+            return Space::new().boxed();
+        };
+        let picked = self.state.hour_picked().filter(|_| ctx.is_center);
+        let pointed = self.state.hour_pointed;
+        let says = match (pointed.or(picked), self.state.most_hour()) {
+            (Some(hour), _) => {
+                let plays = self.state.plays_at(hour) as usize;
+                let plays = widgets::count_with_commas(plays, Noun::PLAY);
+                Some(format!("{}: {plays}", hour_name(hour)))
+            }
+            (None, Some(most)) => Some(format!("Most on {}", hour_name(most))),
+            (None, None) => None,
+        };
+        let grid = hour_grid(
+            HourGrid { plays },
+            self.sizes.hours - CHART_PADDING.y(),
+            ChartLook::themed(self.sizes.small),
+            picked,
+            Hands {
+                press: Some(StatsMessage::PressHour),
+                point: Some(StatsMessage::PointHour),
+                pointed,
+            },
+        );
+        let heading = self.heading("When You Listen", says.into_iter().collect());
+        Self::boxed_chart(heading, grid, ctx)
+    }
+
+    /// nokkvi's own numbers, or why there are none.
+    fn record(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
+        let Some(record) = self.state.record() else {
+            return Space::new().boxed();
+        };
+        let since = record.since.map(long_date);
+        let notes = since.map_or_else(Vec::new, |since| {
+            let off = if self.keeps_record {
+                ""
+            } else {
+                ". Nothing is added while Keep Listening Time is off"
+            };
+            vec![
+                format!("Since {since}, on this PC{off}. Other apps are not in here."),
+                format!("Since {since}, on this PC{off}"),
+                format!("Since {since}"),
+            ]
+        });
+        let heading = self.heading("Heard in nokkvi", notes);
+        let on = ctx.is_center;
+        let below = if self.state.record_has_numbers() {
+            let finished = widgets::format_count_with_commas(record.finished);
+            let skipped = widgets::format_count_with_commas(record.skipped);
+            let tiles = [
+                (time_heard(record.heard), "really heard"),
+                (finished, "heard to the end"),
+                (skipped, "skipped"),
+                (time_heard(record.radio), "radio"),
+            ];
+            let tiles =
+                tiles.map(|(figure, says)| self.figure_card(figure, vec![says.to_owned()], on));
+            self.side_by_side(tiles.into())
+        } else {
+            let says = match (record.since, self.keeps_record) {
+                (Some(_), _) => "Nothing heard in nokkvi in this period.",
+                (None, true) => "nokkvi started keeping this today. It fills up as you listen.",
+                (None, false) => "Keep Listening Time is off, in Settings under Playback.",
+            };
+            container(self.fitting(vec![says.to_owned()], theme::fg3(), true))
+                .padding([0.0, SLOT_LIST_SLOT_PADDING])
+                .style(move |_theme| ground(on, Some(theme::bg0())))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .boxed()
+        };
+        Column::<Element<'a, StatsMessage>>::new()
+            .push(heading)
+            .push(below)
+            .boxed()
+    }
+
+    fn new_artist(
+        &self,
+        place: usize,
+        lines: &ListLines,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
+        let Some(new) = self.stats.new_artists.get(place) else {
+            return Space::new().boxed();
+        };
+        let since = day_of(new.first).map(|day| {
+            let said = long_date(day);
+            // A year or less shows one year alone.
+            let said = match self.stamp.period {
+                Period::Week(_) | Period::Month(_) | Period::Year(_) => {
+                    said.split(',').next().unwrap_or(&said).to_owned()
+                }
+                Period::AllTime | Period::Days { .. } => said,
+            };
+            format!("since {said}")
+        });
+        let plays = widgets::count_with_commas(new.artist.plays as usize, Noun::PLAY);
+        self.entry_row(&new.artist, since, plays, lines, ctx)
+    }
+
+    fn skipped(
+        &self,
+        place: usize,
+        lines: &ListLines,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
+        let song = (self.state.record()).and_then(|record| record.most_skipped.get(place));
+        let Some((song, skips)) = song else {
+            return Space::new().boxed();
+        };
+        let skips = Noun::new("skip", "skips").count(*skips as usize);
+        let by = (!song.by.is_empty()).then(|| song.by.clone());
+        self.entry_row(song, by, skips, lines, ctx)
+    }
+
+    /// A row without a place in a list: a cover, a name, `beside` it, and
+    /// `says` at its end.
+    fn entry_row(
+        &self,
+        entry: &Ranked,
+        beside: Option<String>,
+        says: String,
+        lines: &ListLines,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
+        let row = LibraryRow {
+            form: RowForm::Closed,
+            index: String::new(),
+            lead: RowLead::Cover(RowCover::One(self.cover(entry), None)),
+            names: RowNames::by(
+                NameLink::plain(entry.name.clone()),
+                beside.map(NameLink::plain),
+            ),
+            note: None,
+        };
+        let style = ctx.slot_style(false, false, 0);
+        let tail = container(slot_list_text(says, self.sizes.small, style.text_color))
+            .height(Length::Fill)
+            .align_y(Alignment::Center);
+        lines
+            .rows
+            .row_ending_in(row, &lines.columns, tail.boxed(), ctx)
+    }
+
+    fn cover(&self, entry: &Ranked) -> Option<&'a iced::widget::image::Handle> {
+        let song = self.history.server_song(entry.cover_song.as_deref()?)?;
+        self.covers.get(song_cover_key(&song.song)?)
+    }
+
     fn chart(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
         let (stats, period) = (self.stats, self.stamp.period);
         let title = (stats.bars.first()).map_or("Plays", |bar| BarSpan::of(bar).title());
@@ -390,35 +722,20 @@ impl<'a> Drawn<'a> {
         let value = (pointed.or(picked)).and_then(|bar| stats.bars.get(bar));
         let value = value.map(|bar| {
             let plays = widgets::count_with_commas(bar.plays as usize, Noun::PLAY);
-            let words = format!("{}: {plays}", bar_name(bar, period));
-            slot_list_text(words, self.sizes.small, theme::fg3()).boxed()
+            format!("{}: {plays}", bar_name(bar, period))
         });
-        let heading = Row::<Element<'a, StatsMessage>>::new()
-            .push(Self::bold(title.to_owned(), self.sizes.title, theme::fg0()))
-            .extend(value)
-            .spacing(12.0)
-            .align_y(Alignment::Center);
-        let heading = container(heading)
-            .padding([0.0, SLOT_LIST_SLOT_PADDING])
-            .height(Length::Fixed(self.sizes.heading))
-            .align_y(Alignment::Center);
+        let heading = self.heading(title, value.into_iter().collect());
 
         let labels = stats.bars.iter().map(|bar| {
             let (full, short) = bar_labels(bar, period);
             BarLabel { full, short }
         });
-        const PADDING: Padding = Padding {
-            top: 10.0,
-            right: 12.0,
-            bottom: 6.0,
-            left: 12.0,
-        };
         let drawn = bars(
             Bars {
                 values: stats.bars.iter().map(|bar| bar.plays).collect(),
                 labels: labels.collect(),
             },
-            self.sizes.chart - PADDING.y(),
+            self.sizes.chart - CHART_PADDING.y(),
             ChartLook::themed(self.sizes.small),
             picked,
             Hands {
@@ -427,16 +744,7 @@ impl<'a> Drawn<'a> {
                 pointed,
             },
         );
-        let on = ctx.is_center;
-        let chart = container(drawn)
-            .padding(PADDING)
-            .style(move |_theme| ground(on, Some(theme::bg0())))
-            .width(Length::Fill)
-            .height(Length::Fill);
-        Column::<Element<'a, StatsMessage>>::new()
-            .push(heading.boxed())
-            .push(chart.boxed())
-            .boxed()
+        Self::boxed_chart(heading, drawn, ctx)
     }
 
     fn most_played(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
@@ -469,13 +777,11 @@ impl<'a> Drawn<'a> {
         let Some(entry) = self.state.top().get(place) else {
             return Space::new().boxed();
         };
-        let song = (entry.cover_song.as_deref()).and_then(|id| self.history.server_song(id));
-        let cover = song.and_then(|song| self.covers.get(song_cover_key(&song.song)?));
         let by = (!entry.by.is_empty()).then(|| NameLink::plain(entry.by.clone()));
         let row = LibraryRow {
             form: RowForm::Closed,
             index: (place + 1).to_string(),
-            lead: RowLead::Cover(RowCover::One(cover, None)),
+            lead: RowLead::Cover(RowCover::One(self.cover(entry), None)),
             names: RowNames::by(NameLink::plain(entry.name.clone()), by),
             note: None,
         };
@@ -515,12 +821,21 @@ impl<'a> Drawn<'a> {
             .boxed()
     }
 
-    fn show_more(&self, lines: &ListLines, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
-        let says = if self.state.whole_list {
+    fn show_more(&self) -> String {
+        if self.state.whole_list {
             format!("Show {}", crate::state::TOP_FIRST)
         } else {
             format!("Show {}", self.state.top().len())
-        };
+        }
+    }
+
+    /// A dim line under the names of the rows over it.
+    fn quiet_row(
+        &self,
+        says: String,
+        lines: &ListLines,
+        ctx: &SlotListRowContext,
+    ) -> Element<'a, StatsMessage> {
         let style = ctx.slot_style(false, false, 0);
         let dim = slot_list_static_icon_color(style, theme::fg4(), 1.0);
         // Under the names.
@@ -554,24 +869,28 @@ impl<'a> Drawn<'a> {
         index: usize,
     ) -> Element<'a, StatsMessage> {
         let entries = match row {
-            StatsRow::MostPlayed if !self.state.top_on_show().is_empty() => day_entries(),
-            StatsRow::Top(place) => {
-                let known = self
-                    .state
-                    .top()
-                    .get(place)
-                    .is_some_and(|top| top.id.is_some());
-                if !known {
-                    return button;
+            StatsRow::MostPlayed | StatsRow::NewArtists | StatsRow::MostSkipped
+                if !self.state.entries_under(row).is_empty() =>
+            {
+                day_entries()
+            }
+            StatsRow::Top(_) | StatsRow::NewArtist(_) | StatsRow::Skipped(_) => {
+                match self.state.entry_of(row) {
+                    Some(Entry { kind, ranked }) if ranked.id.is_some() => top_entries(kind),
+                    Some(_) | None => return button,
                 }
-                top_entries(self.state.tab)
             }
             StatsRow::Period
             | StatsRow::Tiles
             | StatsRow::Chart
             | StatsRow::MostPlayed
             | StatsRow::ShowMore
-            | StatsRow::Note(_) => return button,
+            | StatsRow::Note(_)
+            | StatsRow::Hours
+            | StatsRow::NewArtists
+            | StatsRow::Record
+            | StatsRow::MostSkipped
+            | StatsRow::ClearRecord => return button,
         };
         wrap_library_row(
             View::Stats,

@@ -296,7 +296,9 @@ impl Nokkvi {
             // not rated.
             View::Stats => {
                 let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len())?;
-                Some(CenterItem::Named(self.stats.top_at(row)?.name.clone()))
+                Some(CenterItem::Named(
+                    self.stats.entry_at(row)?.ranked.name.clone(),
+                ))
             }
             View::Harbour => self.harbour_center_name().map(CenterItem::Named),
             // Nothing centered here is starred, rated or enqueued — a new
