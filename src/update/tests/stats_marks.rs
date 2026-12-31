@@ -541,6 +541,18 @@ fn the_historys_keys_go_by_what_the_server_has() {
     }
 }
 
+/// Nothing to change, as the server has five stars already: the row that drew
+/// fewer is put right.
+#[test]
+fn a_history_row_that_drew_an_old_copy_is_read_again() {
+    let (mut session, server) = history(Some(false));
+    server.lock().marks.insert("s1".to_owned(), (true, 5));
+    all(&mut session, up());
+    assert_eq!(writes(&session), [""; 0]);
+    let song = &session.app.history.songs["s1"].song;
+    assert_eq!((song.starred, song.rating), (true, Some(5)));
+}
+
 /// A script that asks for the row still gets what the row draws.
 #[test]
 fn a_history_row_still_says_what_it_draws() {

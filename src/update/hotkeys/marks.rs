@@ -105,6 +105,10 @@ impl Nokkvi {
         let Some((item, presses)) = self.marks.take(kind, id) else {
             return Task::none();
         };
+        if kind == ItemKind::Song && item.drawn.is_some_and(|drawn| drawn != was) {
+            self.history
+                .songs_changed(Some(std::slice::from_ref(&item.id)));
+        }
         let now = presses.iter().copied().fold(was, Mark::after);
         let item = item.with(was);
         let write = match presses.first() {
