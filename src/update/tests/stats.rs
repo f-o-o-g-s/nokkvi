@@ -547,7 +547,10 @@ fn the_lists_wait_for_the_songs() {
         app.stats.rows[..],
         [Period, Tiles, Chart, MostPlayed, Hours]
     );
-    assert_eq!(app.stats.note_under(MostPlayed), Some("Loading..."));
+    assert_eq!(
+        app.stats.note_under(MostPlayed).as_deref(),
+        Some("Loading...")
+    );
 }
 
 #[test]
@@ -1051,7 +1054,7 @@ fn few_minutes_are_said_in_minutes() {
         let app = page_of(|stats| stats.totals.seconds = seconds);
         let totals = &app.stats.stats().unwrap().totals;
         let words = app.stats.panel().expect("words").words.subtitle.clone();
-        let tile = Tile::Hours.says(totals, app.stats.period, TODAY);
+        let tile = Tile::Hours.says(totals, app.stats.period, true);
         (Tile::Hours.figure(totals), tile[0].clone(), words)
     };
     for (seconds, figure, unit) in [

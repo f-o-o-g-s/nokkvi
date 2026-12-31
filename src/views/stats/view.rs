@@ -161,7 +161,7 @@ impl StatsPage {
     ) -> ArtworkPanelParts<'a, StatsMessage> {
         let panel = data.stats.panel();
         let cover = panel
-            .and_then(|panel| data.history.server_song(panel.cover_song.as_deref()?))
+            .and_then(|panel| data.stats.song(data.history, panel.cover_song.as_deref()?))
             .and_then(|song| song_cover_key(&song.song))
             .and_then(|key| {
                 panel_cover(data.large_artwork, data.album_art, data.placeholders, key)

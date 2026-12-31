@@ -1,11 +1,12 @@
 //! The Stats view's numbers and which period they are of.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use nokkvi_data::{
+    backend::listened_stats::ListenedPart,
     types::{
         day_picker::Month,
-        history::{Day, Play, day_label, day_of},
+        history::{Day, HistorySong, HistorySource, Play, day_label, day_of},
         history_facts::date_text,
         play_record::RecordStats,
         stats::{Bar, Period, PeriodKind, Ranked, Stats, Totals},
@@ -13,7 +14,7 @@ use nokkvi_data::{
     utils::noun::Noun,
 };
 
-use super::{PanelText, RevisedRows};
+use super::{HistoryState, Listened, PanelText, PartState, RevisedRows, counted_words, part_of};
 use crate::{
     View,
     widgets::{count_with_commas, format_count_with_commas},
@@ -37,6 +38,10 @@ pub struct StatsStamp {
 #[derive(Debug)]
 pub struct StatsState {
     pub period: Period,
+    /// Whose counts the page shows: the server log's, or ListenBrainz's own.
+    pub source: HistorySource,
+    /// ListenBrainz's.
+    pub listened: Listened,
     /// The numbers on show, and what of.
     pub shown: Option<(StatsStamp, Arc<Stats>)>,
     /// nokkvi's own play record, and over which period. Read it through
@@ -162,7 +167,7 @@ impl Tile {
 
     /// What the number is of, the fullest wording first: the first that fits
     /// is shown.
-    pub fn says(self, totals: &Totals, period: Period, today: Day) -> Vec<String> {
+    pub fn says(self, totals: &Totals, period: Period, is_running: bool) -> Vec<String> {
         let counted = |noun: Noun, n: u32| vec![noun.word(n as usize).to_owned()];
         match self {
             Self::Plays => {
@@ -176,7 +181,7 @@ impl Tile {
                         Period::Year(_) => "year",
                         Period::AllTime | Period::Days { .. } => "",
                     };
-                    if period.is_running(today) && !one.is_empty() {
+                    if is_running && !one.is_empty() {
                         says.push(format!("{word}, {before} by now last {one}"));
                     } else if !one.is_empty() {
                         says.push(format!("{word}, {before} the {one} before"));
@@ -338,6 +343,8 @@ impl Default for StatsState {
     fn default() -> Self {
         Self {
             period: Period::holding(PeriodKind::default(), Day::today()),
+            source: HistorySource::Server,
+            listened: Listened::default(),
             shown: None,
             record: None,
             run: None,
@@ -375,7 +382,100 @@ impl StatsState {
 
     /// The end of a session: the numbers are one account's.
     pub fn reset_for_session(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            listened: self.listened.forgotten(),
+            ..Self::default()
+        };
+    }
+
+    /// The page shows ListenBrainz's own counts.
+    pub fn is_listens(&self) -> bool {
+        self.source == HistorySource::ListenBrainz
+    }
+
+    /// A song of the page's: ListenBrainz's lists name some the server's log
+    /// lacks.
+    pub fn song<'a>(&'a self, history: &'a HistoryState, id: &str) -> Option<&'a Arc<HistorySong>> {
+        (self.is_listens().then(|| self.listened.song(id)).flatten())
+            .or_else(|| history.server_song(id))
+    }
+
+    /// The numbers over the chart: of ListenBrainz's, those it has.
+    pub fn tiles(&self) -> Vec<Tile> {
+        let has = |tile: &Tile| {
+            let state = self.tile_state(*tile);
+            !matches!(state, PartState::Nothing | PartState::Failed)
+        };
+        Tile::ALL.into_iter().filter(has).collect()
+    }
+
+    /// Whether `tile`'s number is here.
+    pub fn tile_state(&self, tile: Tile) -> PartState {
+        if !self.is_listens() {
+            return if tile.needs_songs() && self.waits_for_songs {
+                PartState::Waiting
+            } else {
+                PartState::Here
+            };
+        }
+        let list = |tab| part_of(tab).map_or(PartState::Nothing, |it| self.listened.state_of(it));
+        match tile {
+            Tile::Plays => self.listened.state_of(ListenedPart::Activity),
+            Tile::Songs => list(TopTab::Songs),
+            Tile::Artists => list(TopTab::Artists),
+            Tile::Albums => list(TopTab::Albums),
+            // It gives no lengths and no single days of a year.
+            Tile::Hours | Tile::NewArtists | Tile::DaysInARow | Tile::BusiestDay => {
+                PartState::Nothing
+            }
+        }
+    }
+
+    /// The lists there are.
+    pub fn tabs(&self) -> &'static [TopTab] {
+        if self.is_listens() {
+            const LISTENED: [TopTab; 3] = [TopTab::Songs, TopTab::Artists, TopTab::Albums];
+            &LISTENED
+        } else {
+            &TopTab::ALL
+        }
+    }
+
+    /// The period goes on: its numbers are still to come.
+    pub fn is_running(&self, today: Day) -> bool {
+        if self.is_listens() {
+            self.listened.range.earlier().is_some()
+        } else {
+            self.period.is_running(today)
+        }
+    }
+
+    /// When ListenBrainz counted, for the line that says whose numbers these
+    /// are; `None` for the server's.
+    pub fn counted_words(&self, today: Day) -> Option<String> {
+        (self.is_listens()).then(|| counted_words(self.listened.counted_on(), today))
+    }
+
+    /// The same for the chart, whose days are ListenBrainz's: an evening west of
+    /// Greenwich counts for the day after, while the hours are the clock's here.
+    pub fn chart_words(&self, today: Day) -> Option<String> {
+        let words = self.counted_words(today)?;
+        let bars = &self.stats()?.bars;
+        let by_day = bars.first().is_some_and(|bar| bar.from == bar.to);
+        Some(if by_day {
+            format!("{words}, days in UTC")
+        } else {
+            words
+        })
+    }
+
+    /// The first day of all the plays, for All Time.
+    pub fn since(&self, reach: Option<(Day, Day)>) -> Option<Day> {
+        if self.is_listens() {
+            Some(self.stats()?.bars.first()?.from)
+        } else {
+            reach.map(|(first, _)| first)
+        }
     }
 
     /// The entries of the list on show.
@@ -467,8 +567,12 @@ impl StatsState {
         let mut rows = Vec::new();
         if let Some(stats) = self.stats() {
             rows.push(StatsRow::Period);
-            if stats.totals.plays > 0 {
-                rows.extend([StatsRow::Tiles, StatsRow::Chart, StatsRow::MostPlayed]);
+            if stats.totals.plays > 0 || (self.is_listens() && self.listened.has_numbers()) {
+                rows.push(StatsRow::Tiles);
+                if !stats.bars.is_empty() {
+                    rows.push(StatsRow::Chart);
+                }
+                rows.push(StatsRow::MostPlayed);
                 let listed = if self.waits_for_songs {
                     0
                 } else {
@@ -511,14 +615,27 @@ impl StatsState {
 
     /// A line of plain words under the heading `row`, where what belongs there
     /// is missing. It is a part of that row: nothing in it can be picked.
-    pub fn note_under(&self, row: StatsRow) -> Option<&'static str> {
-        match row {
-            StatsRow::Period if self.stats()?.totals.plays == 0 => Some("No plays in this period."),
-            StatsRow::MostPlayed if self.waits_for_songs => Some("Loading..."),
-            // Songs without an album or a genre, or gone from the server.
-            StatsRow::MostPlayed if self.top().is_empty() => Some("Nothing to list here."),
-            _ => None,
+    pub fn note_under(&self, row: StatsRow) -> Option<Cow<'static, str>> {
+        if self.is_listens() {
+            return match row {
+                StatsRow::Period if !self.listened.has_numbers() => {
+                    Some(self.listened.note().into())
+                }
+                StatsRow::MostPlayed if self.top().is_empty() => Some(
+                    (self.listened.list_note(self.tab))
+                        .map_or_else(|| "Nothing to list here.".into(), Into::into),
+                ),
+                _ => None,
+            };
         }
+        let says = match row {
+            StatsRow::Period if self.stats()?.totals.plays == 0 => "No plays in this period.",
+            StatsRow::MostPlayed if self.waits_for_songs => "Loading...",
+            // Songs without an album or a genre, or gone from the server.
+            StatsRow::MostPlayed if self.top().is_empty() => "Nothing to list here.",
+            _ => return None,
+        };
+        Some(says.into())
     }
 
     /// The stop at row `index`.
@@ -579,10 +696,19 @@ impl StatsState {
     pub fn period_picks(&self, reach: Option<(Day, Day)>, today: Day) -> Vec<PeriodPick> {
         let mut picks: Vec<_> = PeriodKind::ALL.into_iter().map(PeriodPick::Kind).collect();
         let first = reach.map_or(today, |(first, _)| first);
-        if self.period.earlier(first).is_some() {
+        let (earlier, later) = if self.is_listens() {
+            let range = self.listened.range;
+            (range.earlier().is_some(), range.later().is_some())
+        } else {
+            (
+                self.period.earlier(first).is_some(),
+                self.period.later(today).is_some(),
+            )
+        };
+        if earlier {
             picks.push(PeriodPick::Earlier);
         }
-        if self.period.later(today).is_some() {
+        if later {
             picks.push(PeriodPick::Later);
         }
         if self.your_year_fits && self.your_year().is_some() {
@@ -717,11 +843,22 @@ impl StatsState {
         match row {
             StatsRow::Chart => {
                 let bar = stats.bars.get(self.bar_picked()?)?;
-                Some(self.bar_panel(bar, period, today))
+                let mut panel = self.bar_panel(bar, period, today);
+                if self.is_listens() {
+                    // Which album led a month it doesn't say.
+                    panel.cover_song = top_cover();
+                }
+                Some(panel)
             }
             StatsRow::Top(place) => {
                 let entry = self.top().get(place)?;
-                Some(self.entry_panel(entry, period, plays, album_of))
+                let mut panel = self.entry_panel(entry, period, plays, album_of);
+                if self.is_listens() {
+                    // When it was played last it doesn't say, and the server's
+                    // log would say something else.
+                    panel.words.before = self.counted_words(today);
+                }
+                Some(panel)
             }
             StatsRow::Hours => {
                 let hour = self.hour_picked()?;
@@ -768,7 +905,7 @@ impl StatsState {
                         },
                         facts: vec![
                             format!("First: {}, {}", date_text(new.first), new.first_song),
-                            if period.is_running(today) {
+                            if self.is_running(today) {
                                 format!("{plays} since")
                             } else {
                                 format!("{plays}, {}", period.label())
@@ -822,9 +959,15 @@ impl StatsState {
                 Some(StatsPanel {
                     words: PanelText {
                         title: period.label(),
-                        subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
+                        subtitle: match self.tile_state(Tile::Plays) {
+                            PartState::Waiting => "Loading...".to_owned(),
+                            PartState::Failed => String::new(),
+                            PartState::Nothing | PartState::Here => {
+                                self.sum(stats.totals.plays, stats.totals.seconds)
+                            }
+                        },
                         facts: most_played(top),
-                        before: None,
+                        before: self.counted_words(today),
                     },
                     cover_song: top_cover(),
                 })

@@ -17,8 +17,8 @@ use super::{StatsMessage, StatsPage, StatsViewData, sizes::StatsSizes};
 use crate::{
     View,
     state::{
-        BarSpan, Entry, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab, bar_labels,
-        bar_name, hour_name, new_artists_note, time_heard,
+        BarSpan, Entry, PartState, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab,
+        bar_labels, bar_name, hour_name, new_artists_note, time_heard,
     },
     theme,
     views::{
@@ -53,6 +53,9 @@ const CHART_PADDING: Padding = Padding {
     bottom: 6.0,
     left: 12.0,
 };
+
+/// How strongly an entry stands there that the library lacks.
+const MISSING_OPACITY: f32 = 0.5;
 
 /// The sides of a chip and of the recap's button, in its letters.
 const CHIP_SIDE: f32 = 0.9;
@@ -105,6 +108,11 @@ impl PeriodBar {
             (TextFace::new(sizes.title, bold), arrows)
         };
         let names = match (state.period, first) {
+            // ListenBrainz counts all time by years.
+            (Period::AllTime, Some(first)) if state.is_listens() => {
+                let since = format!("Since {}", first.year);
+                [since.clone(), since]
+            }
             (Period::AllTime, Some(first)) => {
                 let [_, short] = Period::Month(Month::of(first)).short_labels();
                 let short = short.get(..3).unwrap_or(&short);
@@ -294,12 +302,7 @@ impl<'a> Drawn<'a> {
             name,
             name_width: widest,
             has_your_year,
-        } = PeriodBar::new(
-            state,
-            &self.sizes,
-            reach.map(|(first, _)| first),
-            self.width,
-        );
+        } = PeriodBar::new(state, &self.sizes, state.since(reach), self.width);
         let row = Row::<Element<'a, StatsMessage>>::new()
             .extend(kinds)
             .spacing(2.0)
@@ -357,7 +360,12 @@ impl<'a> Drawn<'a> {
         let Some(says) = self.state.note_under(row) else {
             return drawn;
         };
-        let note = container(slot_list_text(says, self.sizes.small, theme::fg4()))
+        // Trouble takes a sentence or two.
+        let says = slot_list_text(says, self.sizes.small, theme::fg4())
+            .wrapping(iced::widget::text::Wrapping::Word)
+            .align_x(Alignment::Center);
+        let note = container(says)
+            .padding([0.0, SLOT_LIST_SLOT_PADDING])
             .center_x(Length::Fill)
             .center_y(Length::Fixed(self.sizes.note()))
             .clip(true);
@@ -516,8 +524,13 @@ impl<'a> Drawn<'a> {
 
     fn tiles(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
         let on = ctx.is_center.then_some(self.state.tile);
-        let tiles = Tile::ALL.map(|tile| self.tile(tile, on == Some(tile)));
-        self.side_by_side(tiles.into())
+        let tiles = self.state.tiles();
+        let tiles = tiles.into_iter();
+        self.side_by_side(
+            tiles
+                .map(|tile| self.tile(tile, on == Some(tile)))
+                .collect(),
+        )
     }
 
     /// Tiles in lines of as many as fit.
@@ -538,12 +551,12 @@ impl<'a> Drawn<'a> {
 
     fn tile(&self, tile: Tile, on: bool) -> Element<'a, StatsMessage> {
         let totals = &self.stats.totals;
-        let figure = if tile.needs_songs() && self.state.waits_for_songs {
+        let figure = if self.state.tile_state(tile) == PartState::Waiting {
             "…".to_owned()
         } else {
             tile.figure(totals)
         };
-        let says = tile.says(totals, self.stamp.period, self.today);
+        let says = tile.says(totals, self.stamp.period, self.state.is_running(self.today));
         let card = self.figure_card(figure, says, on);
         let opens = match tile {
             Tile::Hours | Tile::DaysInARow => false,
@@ -801,7 +814,7 @@ impl<'a> Drawn<'a> {
     }
 
     fn cover(&self, entry: &Ranked) -> Option<&'a iced::widget::image::Handle> {
-        let song = self.history.server_song(entry.cover_song.as_deref()?)?;
+        let song = (self.state).song(self.history, entry.cover_song.as_deref()?)?;
         self.covers.get(song_cover_key(&song.song)?)
     }
 
@@ -815,6 +828,7 @@ impl<'a> Drawn<'a> {
             let plays = widgets::count_with_commas(bar.plays as usize, Noun::PLAY);
             format!("{}: {plays}", bar_name(bar, period))
         });
+        let value = value.or_else(|| self.state.chart_words(self.today));
         let heading = self.heading(title, value.into_iter().collect());
 
         let labels = stats.bars.iter().map(|bar| {
@@ -839,7 +853,7 @@ impl<'a> Drawn<'a> {
     }
 
     fn most_played(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
-        let tabs = TopTab::ALL.map(|tab| {
+        let tabs = self.state.tabs().iter().map(|&tab| {
             self.chip(
                 tab.label(),
                 self.state.tab == tab,
@@ -868,6 +882,12 @@ impl<'a> Drawn<'a> {
         let Some(entry) = self.state.top().get(place) else {
             return Space::new().boxed();
         };
+        // The library lacks it: there is nothing to open.
+        let faint = SlotListRowContext {
+            opacity: ctx.opacity * MISSING_OPACITY,
+            ..*ctx
+        };
+        let ctx = if entry.id.is_some() { ctx } else { &faint };
         let by = (!entry.by.is_empty()).then(|| NameLink::plain(entry.by.clone()));
         let row = LibraryRow {
             form: RowForm::Closed,

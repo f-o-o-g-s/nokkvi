@@ -453,6 +453,18 @@ fn search_words(listen: &ListenText) -> String {
     ])
 }
 
+/// What the names of an album and its artist, or of an artist alone, are
+/// compared by.
+pub(crate) fn name_key(name: &str) -> String {
+    fold(name)
+}
+
+/// What to search the server's songs for to find those of an artist, or of
+/// their `album`.
+pub(crate) fn words_for(artist: &str, album: Option<&str>) -> String {
+    words_of(&[album.unwrap_or_default(), artist])
+}
+
 /// Another way to search for `listen`, and how promising it is, 0 the most.
 fn other_words(listen: &ListenText) -> Option<(u8, String)> {
     let artist = first_artist(&listen.artist);

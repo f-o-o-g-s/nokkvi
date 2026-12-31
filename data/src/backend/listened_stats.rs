@@ -1,0 +1,398 @@
+//! ListenBrainz's own counts for the Stats view, a part at a time, with the
+//! library's songs, artists and albums for the names in them. Read-only.
+
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+};
+
+use super::{app_service::AppService, year_in_music::as_play};
+use crate::{
+    services::{
+        listenbrainz_history::{ListenMatcher, ListensError},
+        listenbrainz_stats::{Activity, Counted, StatsRange, TopEntry, TopKind},
+    },
+    types::{
+        error::NokkviError,
+        history::HistorySong,
+        history_match::{name_key, words_for},
+        stats::Ranked,
+    },
+};
+
+/// What one request brings, in the page's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListenedPart {
+    Activity,
+    Top(TopKind),
+    Hours,
+}
+
+impl ListenedPart {
+    pub const ALL: [Self; 5] = [
+        Self::Activity,
+        Self::Top(TopKind::Songs),
+        Self::Top(TopKind::Artists),
+        Self::Top(TopKind::Albums),
+        Self::Hours,
+    ];
+}
+
+#[derive(Debug, Clone)]
+pub enum ListenedNumbers {
+    Activity(Activity),
+    Top(ListenedTop),
+    Hours(Box<[[u32; 24]; 7]>),
+}
+
+/// A list of the most played with what the library has of it.
+#[derive(Debug, Clone)]
+pub struct ListenedTop {
+    pub kind: TopKind,
+    /// Without an `id` where the library lacks it.
+    pub entries: Vec<Ranked>,
+    /// How many there are in all, these included.
+    pub total: u32,
+    /// The songs whose covers stand for them.
+    pub songs: HashMap<String, Arc<HistorySong>>,
+    /// Navidrome no longer takes this session.
+    pub session_ended: bool,
+}
+
+impl AppService {
+    /// Ask ListenBrainz for one `part` of `range`; `None` where it has no such
+    /// numbers. `known` are songs at hand to find its names among.
+    pub async fn listened_part(
+        &self,
+        part: ListenedPart,
+        range: StatsRange,
+        matcher: ListenMatcher,
+        known: Vec<Arc<HistorySong>>,
+    ) -> Result<Option<Counted<ListenedNumbers>>, ListensError> {
+        let client = self.own_listens_client().await?;
+        Ok(match part {
+            ListenedPart::Activity => (client.activity(range).await?)
+                .map(|counted| counted.map(ListenedNumbers::Activity)),
+            ListenedPart::Hours => (client.hours(range).await?)
+                .map(|counted| counted.map(|hours| ListenedNumbers::Hours(Box::new(hours)))),
+            ListenedPart::Top(kind) => {
+                let Some(counted) = client.top(kind, range).await? else {
+                    return Ok(None);
+                };
+                let entries = counted.value.entries.clone();
+                let mut top = self.look_for(kind, entries, matcher, known).await;
+                top.total = counted.value.total;
+                Some(counted.map(|_| ListenedNumbers::Top(top)))
+            }
+        })
+    }
+
+    /// The library's songs, artists or albums `entries` name: among the songs at
+    /// hand, then on the server.
+    async fn look_for(
+        &self,
+        kind: TopKind,
+        entries: Vec<TopEntry>,
+        matcher: ListenMatcher,
+        known: Vec<Arc<HistorySong>>,
+    ) -> ListenedTop {
+        let mut songs = known;
+        let mut failed = None;
+        let api = self.songs_api().await;
+        let found = if kind == TopKind::Songs {
+            matcher.learn(songs.iter().map(Arc::as_ref));
+            let mut plays = entries.iter().map(as_play).collect();
+            match &api {
+                Ok(api) => {
+                    let matched = matcher.resolve(api, plays).await;
+                    songs.extend(matched.songs.into_values().map(Arc::new));
+                    (plays, failed) = (matched.plays, matched.failed);
+                }
+                Err(_) => matcher.match_known(&mut plays),
+            }
+            let by_id: HashMap<&str, &Arc<HistorySong>> = (songs.iter())
+                .map(|song| (song.song.id.as_str(), song))
+                .collect();
+            (plays.iter())
+                .map(|play| Some(Found::song(by_id.get(play.track.song_id()?)?)))
+                .collect()
+        } else {
+            let mut names = Names::of(kind, &songs);
+            let lacks: Vec<String> = (entries.iter())
+                .filter(|entry| names.find(entry).is_none())
+                .map(|entry| match kind {
+                    TopKind::Albums => words_for(&entry.artist, Some(&entry.name)),
+                    TopKind::Artists | TopKind::Songs => words_for(&entry.name, None),
+                })
+                .filter(|words| !words.is_empty())
+                .collect();
+            if let (Ok(api), false) = (&api, lacks.is_empty()) {
+                match api.search_songs_by_texts(&lacks, &[]).await {
+                    Ok(more) => names.learn(&more.into_iter().map(Arc::new).collect::<Vec<_>>()),
+                    Err(e) => failed = Some(e),
+                }
+            }
+            entries.iter().map(|entry| names.find(entry)).collect()
+        };
+        if let Some(e) = failed.as_ref().or_else(|| api.as_ref().err()) {
+            // Not the error: a request's address has the names in it.
+            tracing::warn!(" [STATS] Some names weren't looked up in the library");
+            return ListenedTop {
+                session_ended: NokkviError::is_unauthorized(e),
+                ..ranked(kind, entries, found)
+            };
+        }
+        ranked(kind, entries, found)
+    }
+}
+
+/// What the library has for an entry.
+#[derive(Debug, Clone)]
+struct Found {
+    id: String,
+    name: String,
+    by: String,
+    cover: Arc<HistorySong>,
+}
+
+impl Found {
+    fn song(song: &Arc<HistorySong>) -> Self {
+        Self {
+            id: song.song.id.clone(),
+            name: song.song.title.clone(),
+            by: song.song.artist.clone(),
+            cover: Arc::clone(song),
+        }
+    }
+}
+
+/// The artists or the albums some songs name.
+struct Names {
+    kind: TopKind,
+    /// By the name, and by the artist for an album.
+    found: HashMap<(String, String), Found>,
+}
+
+impl Names {
+    fn of(kind: TopKind, songs: &[Arc<HistorySong>]) -> Self {
+        let mut names = Self {
+            kind,
+            found: HashMap::new(),
+        };
+        names.learn(songs);
+        names
+    }
+
+    fn learn(&mut self, songs: &[Arc<HistorySong>]) {
+        for song in songs {
+            if self.kind == TopKind::Artists {
+                for credit in &song.artists {
+                    self.put(&credit.name, "", || Found {
+                        id: credit.id.clone(),
+                        name: credit.name.clone(),
+                        by: String::new(),
+                        cover: Arc::clone(song),
+                    });
+                }
+                continue;
+            }
+            let Some(id) = &song.song.album_id else {
+                continue;
+            };
+            // Many albums share a name: its artist has to be right too.
+            let own = song.song.album_artist.as_deref();
+            for by in own.into_iter().chain([song.song.artist.as_str()]) {
+                self.put(&song.song.album, by, || Found {
+                    id: id.clone(),
+                    name: song.song.album.clone(),
+                    by: own.unwrap_or(&song.song.artist).to_owned(),
+                    cover: Arc::clone(song),
+                });
+            }
+        }
+    }
+
+    /// The most played song stands for all of them; of two alike the first id,
+    /// so that the same one does every time.
+    fn put(&mut self, name: &str, by: &str, found: impl FnOnce() -> Found) {
+        let key = (name_key(name), name_key(by));
+        if key.0.is_empty() {
+            return;
+        }
+        let worth = |found: &Found| {
+            let song = &found.cover.song;
+            (
+                song.play_count.unwrap_or(0),
+                std::cmp::Reverse(song.id.clone()),
+            )
+        };
+        let found = found();
+        match self.found.entry(key) {
+            Entry::Vacant(place) => {
+                place.insert(found);
+            }
+            Entry::Occupied(mut held) => {
+                if worth(&found) > worth(held.get()) {
+                    held.insert(found);
+                }
+            }
+        }
+    }
+
+    fn find(&self, entry: &TopEntry) -> Option<Found> {
+        let key = (name_key(&entry.name), name_key(&entry.artist));
+        self.found.get(&key).cloned()
+    }
+}
+
+/// `entries` as the page lists them. Two that are one in the library, as two
+/// recordings of a song are, stand there once with the plays of both.
+fn ranked(kind: TopKind, entries: Vec<TopEntry>, found: Vec<Option<Found>>) -> ListenedTop {
+    let mut top = ListenedTop {
+        kind,
+        entries: Vec::with_capacity(entries.len()),
+        total: 0,
+        songs: HashMap::new(),
+        session_ended: false,
+    };
+    let mut places: HashMap<(Option<String>, String, String), usize> = HashMap::new();
+    for (entry, found) in entries.into_iter().zip(found) {
+        let key = match &found {
+            Some(found) => (Some(found.id.clone()), String::new(), String::new()),
+            None => (None, name_key(&entry.name), name_key(&entry.artist)),
+        };
+        if let Some(held) = places.get(&key).and_then(|at| top.entries.get_mut(*at)) {
+            held.plays += entry.plays;
+            continue;
+        }
+        places.insert(key, top.entries.len());
+        let plays = entry.plays;
+        top.entries.push(match found {
+            Some(found) => {
+                let cover = found.cover.song.id.clone();
+                top.songs.insert(cover.clone(), found.cover);
+                Ranked {
+                    id: Some(found.id),
+                    name: found.name,
+                    by: found.by,
+                    plays,
+                    cover_song: Some(cover),
+                    ..Ranked::default()
+                }
+            }
+            None => Ranked {
+                name: entry.name,
+                by: entry.artist,
+                plays,
+                ..Ranked::default()
+            },
+        });
+    }
+    top.entries
+        .sort_by_key(|entry| std::cmp::Reverse(entry.plays));
+    top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{history::Credit, stats::sample::song};
+
+    fn entry(name: &str, artist: &str, plays: u32) -> TopEntry {
+        TopEntry {
+            name: name.to_owned(),
+            artist: artist.to_owned(),
+            mbid: None,
+            plays,
+        }
+    }
+
+    /// `id` of the library's album or artist, name, plays and cover.
+    fn said(top: &ListenedTop) -> Vec<(Option<&str>, &str, u32, Option<&str>)> {
+        (top.entries.iter())
+            .map(|it| {
+                (
+                    it.id.as_deref(),
+                    it.name.as_str(),
+                    it.plays,
+                    it.cover_song.as_deref(),
+                )
+            })
+            .collect()
+    }
+
+    fn found(kind: TopKind, entries: Vec<TopEntry>, songs: Vec<HistorySong>) -> ListenedTop {
+        let songs: Vec<_> = songs.into_iter().map(Arc::new).collect();
+        let names = Names::of(kind, &songs);
+        let found = entries.iter().map(|entry| names.find(entry)).collect();
+        ranked(kind, entries, found)
+    }
+
+    #[test]
+    fn an_artist_is_found_by_name_with_their_most_played_song() {
+        let mut quiet = song("s1", "Steam", "Sample Trio", "Kettle Songs", 198);
+        let mut loud = song("s2", "Green Tea", "Sample Trio", "Kettle Songs", 324);
+        for (song, plays) in [(&mut quiet, 3), (&mut loud, 9)] {
+            song.song.play_count = Some(plays);
+            song.artists = vec![Credit {
+                id: "a1".into(),
+                name: "Sample Trio".into(),
+            }];
+        }
+        let entries = vec![entry("sample trio", "", 40), entry("Nobody", "", 7)];
+        let top = found(TopKind::Artists, entries, vec![quiet, loud]);
+        assert_eq!(
+            said(&top),
+            [
+                (Some("a1"), "Sample Trio", 40, Some("s2")),
+                (None, "Nobody", 7, None)
+            ]
+        );
+        assert_eq!(top.songs.keys().collect::<Vec<_>>(), ["s2"]);
+    }
+
+    #[test]
+    fn an_album_needs_the_right_artist_too() {
+        let mut one = song("s1", "Steam", "Sample Trio", "Greatest Hits", 198);
+        one.song.album_id = Some("al1".into());
+        one.song.album_artist = Some("Various Artists".into());
+        let entries = vec![
+            entry("Greatest Hits", "Another Band", 12),
+            entry("Greatest Hits", "Various Artists", 5),
+        ];
+        let top = found(TopKind::Albums, entries, vec![one]);
+        assert_eq!(
+            said(&top),
+            [
+                (None, "Greatest Hits", 12, None),
+                (Some("al1"), "Greatest Hits", 5, Some("s1"))
+            ]
+        );
+        assert_eq!(top.entries[1].by, "Various Artists");
+    }
+
+    /// Two rows for one song would be one row for the ring and the menus.
+    #[test]
+    fn two_recordings_of_a_song_are_one_entry() {
+        let steam = Arc::new(song("s1", "Steam", "Sample Trio", "Kettle Songs", 198));
+        let entries = vec![
+            entry("Green Tea", "Sample Trio", 9),
+            entry("Steam", "Sample Trio", 7),
+            entry("Steam (2004)", "Sample Trio", 4),
+            entry("GREEN TEA", "Sample Trio", 1),
+        ];
+        let found = vec![
+            None,
+            Some(Found::song(&steam)),
+            Some(Found::song(&steam)),
+            None,
+        ];
+        assert_eq!(
+            said(&ranked(TopKind::Songs, entries, found)),
+            [
+                (Some("s1"), "Steam", 11, Some("s1")),
+                (None, "Green Tea", 10, None)
+            ]
+        );
+    }
+}

@@ -75,6 +75,7 @@ mod placeholders;
 mod playing;
 mod playing_cover;
 mod stats;
+mod stats_listened;
 mod stats_lower;
 #[macro_use]
 mod navigation_macros;

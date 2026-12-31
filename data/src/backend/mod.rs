@@ -13,6 +13,7 @@ pub mod history;
 pub mod instant_mix;
 pub mod lazy_authed_service;
 pub mod library_orchestrator;
+pub mod listened_stats;
 pub mod listens;
 pub mod play_record;
 pub mod playback_controller;

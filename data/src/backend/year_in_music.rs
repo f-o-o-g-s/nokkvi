@@ -72,7 +72,7 @@ impl AppService {
 }
 
 /// A song of the year as the listen [`ListenMatcher`] looks for.
-fn as_play(song: &TopEntry) -> Play {
+pub(super) fn as_play(song: &TopEntry) -> Play {
     Play {
         id: PlayId::Listen {
             at: 0,

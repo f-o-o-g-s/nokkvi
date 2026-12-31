@@ -21,8 +21,9 @@ use serde::{Deserialize, de::DeserializeOwned};
 use crate::{
     services::listenbrainz_history::{ListensClient, ListensError, text},
     types::{
+        day_picker::Month,
         history::Day,
-        stats::{Totals, longest_run},
+        stats::{Period, PeriodKind, Totals, longest_run},
     },
 };
 
@@ -66,6 +67,80 @@ impl StatsRange {
     }
 }
 
+impl StatsRange {
+    /// The running one of a kind.
+    pub fn this(kind: PeriodKind) -> Self {
+        match kind {
+            PeriodKind::Week => Self::ThisWeek,
+            PeriodKind::Month => Self::ThisMonth,
+            PeriodKind::Year => Self::ThisYear,
+            PeriodKind::AllTime => Self::AllTime,
+        }
+    }
+
+    pub fn kind(self) -> PeriodKind {
+        match self {
+            Self::ThisWeek | Self::LastWeek => PeriodKind::Week,
+            Self::ThisMonth | Self::LastMonth => PeriodKind::Month,
+            Self::ThisYear | Self::LastYear => PeriodKind::Year,
+            Self::AllTime => PeriodKind::AllTime,
+        }
+    }
+
+    /// The one before a running one: ListenBrainz goes back no further.
+    pub fn earlier(self) -> Option<Self> {
+        match self {
+            Self::ThisWeek => Some(Self::LastWeek),
+            Self::ThisMonth => Some(Self::LastMonth),
+            Self::ThisYear => Some(Self::LastYear),
+            Self::LastWeek | Self::LastMonth | Self::LastYear | Self::AllTime => None,
+        }
+    }
+
+    /// The running one after a whole one.
+    pub fn later(self) -> Option<Self> {
+        match self {
+            Self::LastWeek | Self::LastMonth | Self::LastYear => Some(Self::this(self.kind())),
+            Self::ThisWeek | Self::ThisMonth | Self::ThisYear | Self::AllTime => None,
+        }
+    }
+
+    /// The period that starts on `from`, the first day an answer is about. A
+    /// week is by its Monday here.
+    pub fn starting(self, from: Day) -> Period {
+        match self.kind() {
+            PeriodKind::Week => Period::Week(from),
+            PeriodKind::Month => Period::Month(Month::of(from)),
+            PeriodKind::Year => Period::Year(from.year),
+            PeriodKind::AllTime => Period::AllTime,
+        }
+    }
+
+    /// The period it should be on `today`, before an answer says which it is:
+    /// ListenBrainz can be months behind.
+    pub fn expected(self, today: Day) -> Period {
+        let holding = |date: NaiveDate| match self.kind() {
+            PeriodKind::Week => {
+                let monday = u64::from(date.weekday().num_days_from_monday());
+                self.starting(day(date
+                    .checked_sub_days(Days::new(monday))
+                    .unwrap_or(date)))
+            }
+            PeriodKind::Month | PeriodKind::Year | PeriodKind::AllTime => self.starting(day(date)),
+        };
+        let Some(date) = today.date() else {
+            return self.starting(today);
+        };
+        let before = match self {
+            Self::LastWeek => date.checked_sub_days(Days::new(7)),
+            Self::LastMonth => date.checked_sub_months(Months::new(1)),
+            Self::LastYear => date.checked_sub_months(Months::new(12)),
+            Self::ThisWeek | Self::ThisMonth | Self::ThisYear | Self::AllTime => None,
+        };
+        holding(before.unwrap_or(date))
+    }
+}
+
 /// An answer with the days it is about, both among them and UTC's, and the
 /// second it was counted in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +149,17 @@ pub struct Counted<T> {
     pub from: Day,
     pub to: Day,
     pub counted_at: i64,
+}
+
+impl<T> Counted<T> {
+    pub fn map<U>(self, read: impl FnOnce(T) -> U) -> Counted<U> {
+        Counted {
+            value: read(self.value),
+            from: self.from,
+            to: self.to,
+            counted_at: self.counted_at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -495,6 +581,41 @@ mod tests {
             "user_id": "some one/else", "range": "made up", "from_ts": from, "to_ts": to,
             "last_updated": 1_798_600_000, "listening_activity": bars,
         })
+    }
+
+    /// Before the first answer the page says which period it asks for.
+    #[test]
+    fn a_range_is_the_period_the_calendar_says() {
+        let on = |range: StatsRange, day| range.expected(day);
+        let friday = Day::new(2027, 1, 1);
+        let week = |month, day| Period::Week(Day::new(2026, month, day));
+        assert_eq!(on(StatsRange::ThisWeek, friday), week(12, 28));
+        assert_eq!(on(StatsRange::LastWeek, friday), week(12, 21));
+        let month = |year, month| Period::Month(Month::new(year, month));
+        assert_eq!(on(StatsRange::ThisMonth, friday), month(2027, 1));
+        assert_eq!(on(StatsRange::LastMonth, friday), month(2026, 12));
+        // March has more days than the month before.
+        assert_eq!(
+            on(StatsRange::LastMonth, Day::new(2026, 3, 31)),
+            month(2026, 2)
+        );
+        assert_eq!(on(StatsRange::ThisYear, friday), Period::Year(2027));
+        assert_eq!(on(StatsRange::LastYear, friday), Period::Year(2026));
+        assert_eq!(on(StatsRange::AllTime, friday), Period::AllTime);
+    }
+
+    #[test]
+    fn a_step_leads_from_the_running_period_to_the_one_before_and_back() {
+        for kind in PeriodKind::ALL {
+            let this = StatsRange::this(kind);
+            assert_eq!((this.kind(), this.later()), (kind, None));
+            let Some(last) = this.earlier() else {
+                assert_eq!(kind, PeriodKind::AllTime);
+                continue;
+            };
+            assert_eq!((last.kind(), last.earlier()), (kind, None));
+            assert_eq!(last.later(), Some(this));
+        }
     }
 
     #[tokio::test]

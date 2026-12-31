@@ -156,7 +156,7 @@ impl super::ViewPage for StatsPage {
         Some(self.slot_list_message(SlotListPageMessage::AddCenterToQueue))
     }
     fn reload_message(&self) -> Option<Message> {
-        Some(Message::LoadHistory)
+        Some(self.slot_list_message(SlotListPageMessage::RefreshViewData))
     }
 
     fn synth_set_offset_message(&self, offset: usize) -> Option<Message> {

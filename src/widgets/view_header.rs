@@ -180,6 +180,9 @@ pub enum Counted {
     Failed,
     /// Nothing: the page is no list of rows to count (Stats).
     Uncounted,
+    /// The same, with ListenBrainz's numbers on it: whose they are, and the day
+    /// it counted them.
+    ByListenBrainz(Option<nokkvi_data::types::history::Day>),
 }
 
 impl Counted {
@@ -191,6 +194,10 @@ impl Counted {
             Self::StillFilling if total == 0 => "Loading...".to_owned(),
             Self::StillFilling => format!("Loading... {count}"),
             Self::Failed | Self::Uncounted => String::new(),
+            Self::ByListenBrainz(counted_on) => {
+                let today = nokkvi_data::types::history::Day::today();
+                crate::state::counted_words(counted_on, today)
+            }
         }
     }
 
@@ -198,7 +205,11 @@ impl Counted {
     fn over(self) -> Option<&'static str> {
         match self {
             Self::Again(words) => Some(words),
-            Self::Whole | Self::StillFilling | Self::Failed | Self::Uncounted => None,
+            Self::Whole
+            | Self::StillFilling
+            | Self::Failed
+            | Self::Uncounted
+            | Self::ByListenBrainz(_) => None,
         }
     }
 }

@@ -280,6 +280,21 @@ pub struct PlaybackStateUpdate {
     pub last_cut_end: u64,
 }
 
+/// The answer to one ask of `state::Listened`.
+#[derive(Debug, Clone)]
+pub struct ListenedAnswer {
+    pub generation: u64,
+    pub part: nokkvi_data::backend::listened_stats::ListenedPart,
+    pub answer: Result<
+        Option<
+            nokkvi_data::services::listenbrainz_stats::Counted<
+                nokkvi_data::backend::listened_stats::ListenedNumbers,
+            >,
+        >,
+        nokkvi_data::services::listenbrainz_history::ListensError,
+    >,
+}
+
 /// What nokkvi's own play record answers (`update/play_record.rs`).
 #[derive(Debug, Clone)]
 pub enum PlayRecordMessage {
@@ -2541,6 +2556,8 @@ pub enum Message {
     HistoryLoader(HistoryLoaderMessage),
     /// nokkvi's own play record answers
     PlayRecord(PlayRecordMessage),
+    /// A part of ListenBrainz's own counts for the Stats view
+    StatsListened(ListenedAnswer),
     /// The Stats view's numbers, and what they were worked out from; `None`
     /// when that went wrong
     StatsWorkedOut(

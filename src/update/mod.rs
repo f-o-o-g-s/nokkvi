@@ -90,6 +90,7 @@ mod library_lists;
 mod library_refresh;
 pub(crate) mod list_loading;
 mod list_target;
+mod listened;
 mod listens;
 pub(crate) mod loader_target;
 mod lyrics;
@@ -827,6 +828,7 @@ impl Nokkvi {
                     stats::StatsTarget
                 )
             }
+            Message::StatsListened(answer) => self.handle_stats_listened(answer),
             Message::StatsWorkedOut(stamp, stats) => self.handle_stats_worked_out(stamp, stats),
             Message::Recap(msg) => self.handle_recap(msg),
             Message::LoadHarbour => self.handle_load_harbour(),
