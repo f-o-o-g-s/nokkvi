@@ -170,6 +170,17 @@ pub enum DayPickerAction {
     Ask(Month),
     /// A day with plays was taken.
     Picked(Day),
+    /// Both ends of a span were, the earlier one first.
+    PickedSpan(Day, Day),
+}
+
+/// The ends of a span as they are picked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Span {
+    /// The one on show at the opening.
+    chosen: Option<(Day, Day)>,
+    /// The first end taken; the next day taken is the other one.
+    start: Option<Day>,
 }
 
 /// See the module docs.
@@ -185,6 +196,8 @@ pub struct DayPicker {
     /// a shorter month between made of it.
     aim: u32,
     pointed: Option<Day>,
+    /// Two days are taken in place of one, with plays or without.
+    span: Option<Span>,
     known: BTreeMap<Month, MonthState>,
     asked: Option<Month>,
 }
@@ -203,9 +216,44 @@ impl DayPicker {
             cursor: picked.unwrap_or(last),
             aim: picked.unwrap_or(last).day,
             pointed: None,
+            span: None,
             known: BTreeMap::new(),
             asked: None,
         }
+    }
+
+    /// The same for the first and the last day of a span, in either order.
+    /// `chosen` is the one on show.
+    pub fn for_span(first: Day, last: Day, chosen: Option<(Day, Day)>) -> Self {
+        Self {
+            span: Some(Span {
+                chosen,
+                start: None,
+            }),
+            picked: None,
+            ..Self::new(first, last, chosen.map(|(_, to)| to))
+        }
+    }
+
+    /// Whether it takes two days.
+    pub fn takes_span(&self) -> bool {
+        self.span.is_some()
+    }
+
+    /// The end of a span that is taken already.
+    pub fn span_start(&self) -> Option<Day> {
+        self.span?.start
+    }
+
+    /// The span to mark: from the end that is taken to the day named, or the one
+    /// on show.
+    pub fn span(&self) -> Option<(Day, Day)> {
+        let span = self.span?;
+        let Some(start) = span.start else {
+            return span.chosen;
+        };
+        let end = self.named().clamp(self.first, self.last);
+        Some((start.min(end), start.max(end)))
     }
 
     /// The month on show.
@@ -251,8 +299,12 @@ impl DayPicker {
         self.asked == Some(month) && self.month() == month
     }
 
-    /// Whether `day` can be taken: it is known to have plays.
+    /// Whether `day` can be taken: it is known to have plays. A span can end on
+    /// a day without.
     pub fn takes(&self, day: Day) -> bool {
+        if self.takes_span() {
+            return (self.first..=self.last).contains(&day);
+        }
         let known = self.known.get(&Month::of(day));
         known.is_some_and(|month| month.on(day.day).is_some_and(|plays| plays > 0))
     }
@@ -329,12 +381,20 @@ impl DayPicker {
         }
     }
 
-    fn take(&self, day: Day) -> DayPickerAction {
-        if self.takes(day) {
-            DayPickerAction::Picked(day)
-        } else {
-            DayPickerAction::None
+    fn take(&mut self, day: Day) -> DayPickerAction {
+        if !self.takes(day) {
+            return DayPickerAction::None;
         }
+        let Some(span) = &mut self.span else {
+            return DayPickerAction::Picked(day);
+        };
+        if let Some(start) = span.start {
+            return DayPickerAction::PickedSpan(start.min(day), start.max(day));
+        }
+        span.start = Some(day);
+        // The arrows go on from the end just taken.
+        (self.cursor, self.aim) = (day, day.day);
+        DayPickerAction::None
     }
 
     /// The cursor to the day aimed at in `month`, or in the last month that way
@@ -391,6 +451,37 @@ mod tests {
         let counted = DayPickerMessage::Counted(Month::of(day), Some(month_with(&[(9, 4)])));
         assert_eq!(picker.update(counted), DayPickerAction::None);
         picker
+    }
+
+    /// Either end comes first, and a day without plays is as good as any.
+    #[test]
+    fn a_span_takes_two_days_in_either_order() {
+        let (first, last) = (Day::new(2026, 3, 9), Day::new(2026, 12, 20));
+        let day = |month, day| Day::new(2026, month, day);
+        let mut picker = DayPicker::for_span(first, last, Some((day(12, 1), day(12, 6))));
+        assert_eq!(picker.cursor(), day(12, 6), "it opens where it was");
+        assert_eq!(picker.span(), Some((day(12, 1), day(12, 6))));
+        let none = DayPickerAction::None;
+        assert_eq!(picker.update(DayPickerMessage::Pick(day(12, 25))), none);
+        assert_eq!(picker.span_start(), None, "after the last play");
+
+        assert_eq!(picker.update(DayPickerMessage::Pick(day(12, 18))), none);
+        assert_eq!(picker.span_start(), Some(day(12, 18)));
+        let _ = picker.update(DayPickerMessage::Point(day(12, 3)));
+        assert_eq!(picker.span(), Some((day(12, 3), day(12, 18))));
+        let _ = picker.update(DayPickerMessage::Point(day(12, 29)));
+        assert_eq!(picker.span(), Some((day(12, 18), last)));
+        // By the keys, from the day clicked, into another month.
+        let _ = picker.update(DayPickerMessage::Move(-21));
+        let ends = DayPickerAction::PickedSpan(day(11, 27), day(12, 18));
+        assert_eq!(picker.update(DayPickerMessage::PickCursor), ends);
+
+        // One day twice is that day.
+        let mut picker = DayPicker::for_span(first, last, None);
+        assert_eq!(picker.span(), None);
+        let _ = picker.update(DayPickerMessage::PickCursor);
+        let ends = DayPickerAction::PickedSpan(last, last);
+        assert_eq!(picker.update(DayPickerMessage::PickCursor), ends);
     }
 
     #[test]

@@ -9,7 +9,10 @@ use iced::{
     Task,
     keyboard::{Key, Modifiers, key::Named},
 };
-use nokkvi_data::types::day_picker::{DayPickerAction, DayPickerMessage};
+use nokkvi_data::types::{
+    day_picker::{DayPickerAction, DayPickerMessage},
+    history::Day,
+};
 
 use crate::{
     Nokkvi,
@@ -27,12 +30,16 @@ impl Nokkvi {
         match days.picker.update(message) {
             DayPickerAction::None => Task::none(),
             DayPickerAction::Ask(month) => Task::done((days.on_ask)(month)),
-            DayPickerAction::Picked(day) => {
-                let picked = (days.on_pick)(day);
-                self.open_menu = None;
-                Task::done(picked)
-            }
+            DayPickerAction::Picked(day) => self.close_day_picker(day, day),
+            DayPickerAction::PickedSpan(from, to) => self.close_day_picker(from, to),
         }
+    }
+
+    fn close_day_picker(&mut self, from: Day, to: Day) -> Task<Message> {
+        let Some(OpenMenu::Days { days, .. }) = self.open_menu.take() else {
+            return Task::none();
+        };
+        Task::done((days.on_pick)(from, to))
     }
 
     /// What opening a calendar takes: its month's plays, and the keyboard,
@@ -45,7 +52,9 @@ impl Nokkvi {
         let view = *view;
         let ask = match days.picker.ask() {
             DayPickerAction::Ask(month) => Task::done((days.on_ask)(month)),
-            DayPickerAction::None | DayPickerAction::Picked(_) => Task::none(),
+            DayPickerAction::None
+            | DayPickerAction::Picked(_)
+            | DayPickerAction::PickedSpan(..) => Task::none(),
         };
         if let Some(page) = self.view_page_mut(view) {
             page.common_mut().search_input_focused = false;

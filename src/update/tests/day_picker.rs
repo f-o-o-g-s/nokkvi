@@ -32,7 +32,7 @@ fn calendar() -> OpenMenu {
         trigger_bounds: Rectangle::with_size(Size::new(24.0, 24.0)),
         days: Box::new(DayMenu {
             picker: DayPicker::new(FIRST, LAST, Some(DECEMBER.day(18))),
-            on_pick: |day| Message::DayPicker(DayPickerMessage::Point(day)),
+            on_pick: |day, _| Message::DayPicker(DayPickerMessage::Point(day)),
             on_ask: |month| Message::DayPicker(DayPickerMessage::Counted(month, None)),
         }),
     }

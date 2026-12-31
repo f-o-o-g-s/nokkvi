@@ -10,20 +10,20 @@ use nokkvi_data::{
         listenbrainz_stats::{Activity, ActivityBar, Counted, StatsRange, TopKind},
     },
     types::{
-        day_picker::Month,
+        day_picker::{DayPicker, DayPickerMessage, Month, MonthState},
         history::{Day, HistorySource},
         stats::{Period, PeriodKind, Ranked, sample},
     },
 };
 
-use super::stats::{at_cursor, go_to, press};
+use super::stats::{at_cursor, go_to, page, press};
 use crate::{
     Nokkvi, View,
-    app_message::{ListenedAnswer, Message},
+    app_message::{ListenedAnswer, Message, OpenMenu},
     state::{HistoryLoad, PeriodPick, StatsRow, Tile, TopTab, counted_words},
-    test_session::Session,
+    test_session::{Session, ready},
     views::{StatsMessage, history::listens_trouble},
-    widgets::{SlotListPageMessage, view_header::ToolbarRoom},
+    widgets::{SlotListPageMessage, month_menu::DayMenu, view_header::ToolbarRoom},
 };
 
 type Answer = Result<Option<Counted<ListenedNumbers>>, ListensError>;
@@ -298,6 +298,26 @@ fn a_page_that_opens_on_nothing_goes_to_the_period_before() {
     assert_eq!(app.stats.period, Period::Week(Day::new(2026, 12, 28)));
 }
 
+/// ListenBrainz counts its own periods alone.
+#[test]
+fn days_of_ones_own_are_the_servers() {
+    let mut session = whole();
+    let app = &mut session.app;
+    let days = |app: &Nokkvi| app.stats_toolbar_data(ToolbarRoom::line(1200.0, 38.0)).days;
+    assert_eq!(days(app), None);
+    let chosen = StatsMessage::PickSource(HistorySource::Server);
+    pick(&mut session, chosen);
+    let app = &mut session.app;
+    assert!(days(app).is_some());
+    press(
+        app,
+        StatsMessage::ShowDays(Day::new(2026, 12, 3), Day::new(2026, 12, 9)),
+    );
+    let chosen = StatsMessage::PickSource(HistorySource::ListenBrainz);
+    pick(&mut session, chosen);
+    assert_eq!(session.app.stats.period, Period::Year(2026));
+}
+
 /// Each part is counted by itself: last week's artists are not this week's.
 #[test]
 fn a_part_about_another_period_is_left_out() {
@@ -468,4 +488,69 @@ fn the_page_goes_back_to_the_servers_log() {
     app.history.listens_token = None;
     let _ = app.update(Message::NoOp);
     assert!(!app.stats.is_listens());
+}
+
+/// Two days picked in the calendar are the period, whichever came first, and
+/// the arrows go on by as many days.
+#[test]
+fn two_days_of_the_calendar_are_the_period() {
+    let mut app = page();
+    app.current_view = View::Stats;
+    let data = app.stats_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+    let (first, last) = data.days.expect("days to pick from");
+    assert_eq!(last, Day::today());
+    let menu = OpenMenu::Days {
+        view: View::Stats,
+        trigger_bounds: iced::Rectangle::with_size(iced::Size::new(24.0, 24.0)),
+        days: Box::new(DayMenu {
+            picker: DayPicker::for_span(first, last, data.span),
+            on_pick: |from, to| Message::Stats(StatsMessage::ShowDays(from, to)),
+            on_ask: |month| Message::Stats(StatsMessage::CountMonth(month)),
+        }),
+    };
+    let run = |app: &mut Nokkvi, message| {
+        let mut due = vec![message];
+        while let Some(message) = due.pop() {
+            due.extend(ready(app.update(message)));
+        }
+    };
+    run(&mut app, Message::SetOpenMenu(Some(menu)));
+    let Some(OpenMenu::Days { days, .. }) = &app.open_menu else {
+        panic!("no calendar");
+    };
+    let known = days.picker.plays();
+    assert!(matches!(known, MonthState::Loaded(_)), "{known:?}");
+    let day = |day| Day::new(2026, 12, day);
+    let take = |day| Message::Stats(StatsMessage::DayPicker(DayPickerMessage::Pick(day)));
+    run(&mut app, take(day(9)));
+    assert!(app.open_menu.is_some(), "one end is no span");
+    run(&mut app, take(day(3)));
+    assert!(app.open_menu.is_none());
+    let span = |from, to| Period::Days {
+        from: day(from),
+        to: day(to),
+    };
+    assert_eq!(app.stats.period, span(3, 9));
+    // Enter goes on with the arrow the ring is on.
+    assert_eq!(app.stats.period_picked(), Some(PeriodPick::Earlier));
+    press(&mut app, StatsMessage::PressPeriod(PeriodPick::Later));
+    assert_eq!(app.stats.period, span(10, 16));
+    let data = app.stats_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+    assert_eq!(data.span, Some((day(10), day(16))));
+}
+
+/// Back from the day a bar opened, the chart is on that bar.
+#[test]
+fn the_picked_bar_outlives_a_look_at_another_view() {
+    let mut session = whole();
+    let app = &mut session.app;
+    press(app, StatsMessage::PressBar(3));
+    assert_eq!(app.stats.bar_picked(), Some(3));
+    // As after every message under another view. Going there would read the
+    // token this session has none of.
+    app.stats_off_screen();
+    let _ = app.update(Message::NoOp);
+    assert!(app.stats.opened, "opened once more");
+    assert_eq!(app.stats.bar_picked(), Some(3));
+    assert_eq!(asked(app), None, "and nothing is asked for twice");
 }

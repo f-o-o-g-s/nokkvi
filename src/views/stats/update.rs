@@ -49,6 +49,9 @@ impl StatsPage {
             StatsMessage::YourYear => StatsAction::YourYear,
             StatsMessage::OpenArtist(artist) => StatsAction::OpenArtist(artist),
             StatsMessage::PickSource(source) => StatsAction::PickSource(source),
+            StatsMessage::DayPicker(message) => StatsAction::DayPicker(message),
+            StatsMessage::CountMonth(month) => StatsAction::CountMonth(month),
+            StatsMessage::ShowDays(from, to) => StatsAction::ShowDays(from, to),
             StatsMessage::ContextMenuAction(row, entry) => StatsAction::Menu(row, entry),
             // Run at the root before the page sees them.
             StatsMessage::List(_)

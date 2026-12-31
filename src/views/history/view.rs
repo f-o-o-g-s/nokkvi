@@ -164,7 +164,7 @@ pub(crate) fn calendar<'a>(page: &HistoryToolbarData<'a>) -> HeaderMenu<'a, Hist
             let (first, last) = days.unwrap_or((today, today));
             DayMenu {
                 picker: DayPicker::new(first, last, day_shown),
-                on_pick: |day| Message::History(HistoryMessage::JumpToDay(day)),
+                on_pick: |day, _| Message::History(HistoryMessage::JumpToDay(day)),
                 on_ask: |month| Message::History(HistoryMessage::CountMonth(month)),
             }
         },

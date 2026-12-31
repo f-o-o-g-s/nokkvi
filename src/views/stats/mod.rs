@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use iced::widget::image;
+use nokkvi_data::types::history::Day;
 
 use super::list_menu::{ListMenuMessage, NoColumn};
 use crate::{
@@ -50,8 +51,15 @@ pub struct StatsViewData<'a> {
     pub keeps_record: bool,
 }
 
-pub struct StatsToolbarData {
+pub struct StatsToolbarData<'a> {
     pub base: super::ToolbarData,
+    /// The menu open now, for the calendar's.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    /// The first and the last day a span can have; `None` with ListenBrainz's
+    /// counts, which come for its own periods alone.
+    pub days: Option<(Day, Day)>,
+    /// The span on show.
+    pub span: Option<(Day, Day)>,
     /// The plays on show and the other ones to pick; `None` where there is one
     /// source alone.
     pub source: Option<nokkvi_data::types::history::HistorySource>,
@@ -72,6 +80,12 @@ pub struct FoundArtist {
 /// What the Stats page sends.
 #[derive(Debug, Clone)]
 pub enum StatsMessage {
+    /// What the calendar of the toolbar sends.
+    DayPicker(nokkvi_data::types::day_picker::DayPickerMessage),
+    /// The calendar wants this month's plays.
+    CountMonth(nokkvi_data::types::day_picker::Month),
+    /// Both ends of a span were picked in it.
+    ShowDays(Day, Day),
     SlotList(SlotListPageMessage),
     /// A button of the period bar.
     PressPeriod(crate::state::PeriodPick),
@@ -102,6 +116,9 @@ pub enum StatsMessage {
 
 #[derive(Debug, Clone)]
 pub enum StatsAction {
+    DayPicker(nokkvi_data::types::day_picker::DayPickerMessage),
+    CountMonth(nokkvi_data::types::day_picker::Month),
+    ShowDays(Day, Day),
     /// Read the log again.
     Refresh,
     CenterOnPlaying,

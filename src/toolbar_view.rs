@@ -7,7 +7,7 @@
 //! without building their rows.
 
 use iced::{Element, Widget as _};
-use nokkvi_data::utils::search::ShownRows;
+use nokkvi_data::{types::stats::Period, utils::search::ShownRows};
 
 use crate::{
     Nokkvi, View,
@@ -124,7 +124,8 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn stats_toolbar_data(&self, room: ToolbarRoom) -> views::StatsToolbarData {
+    pub(crate) fn stats_toolbar_data(&self, room: ToolbarRoom) -> views::StatsToolbarData<'_> {
+        let today = nokkvi_data::types::history::Day::today();
         views::StatsToolbarData {
             base: ToolbarData {
                 counted: if self.stats.is_listens() {
@@ -136,6 +137,14 @@ impl Nokkvi {
             },
             source: (self.history.listens_token).map(|_| self.settings.history_source),
             your_year: self.stats.your_year(),
+            open_menu: self.open_menu.as_ref(),
+            days: (self.history.log_reach())
+                .filter(|_| !self.stats.is_listens())
+                .map(|(first, _)| (first.min(today), today)),
+            span: match self.stats.period {
+                Period::Days { from, to } => Some((from.min(to), from.max(to))),
+                Period::Week(_) | Period::Month(_) | Period::Year(_) | Period::AllTime => None,
+            },
         }
     }
 

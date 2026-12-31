@@ -208,7 +208,7 @@ fn same_day_of(month: Month, day: Day) -> Day {
     month.day(day.day).min(last_of(month))
 }
 
-fn days_from(from: Day, to: Day) -> i64 {
+pub(super) fn days_from(from: Day, to: Day) -> i64 {
     let days = |day: Day| {
         day.date()
             .map_or(0, |date| i64::from(date.num_days_from_ce()))

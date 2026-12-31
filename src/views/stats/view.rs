@@ -2,11 +2,18 @@
 //! numbers.
 
 use iced::Element;
-use nokkvi_data::{types::history::HistorySource, utils::noun::Noun};
+use nokkvi_data::{
+    types::{
+        day_picker::DayPicker,
+        history::{Day, HistorySource},
+    },
+    utils::noun::Noun,
+};
 
 use super::{StatsMessage, StatsPage, StatsToolbarData, StatsViewData};
 use crate::{
     View,
+    app_message::Message,
     state::HistoryLoad,
     theme,
     views::{history::panel_text, panel_cover, song_cover_key},
@@ -16,7 +23,8 @@ use crate::{
             ArtworkPanelParts, BaseSlotListLayoutConfig, PanelShape,
             base_slot_list_layout_with_handle, list_column_width, single_artwork_panel_pilled,
         },
-        checkbox_dropdown::MenuChoice,
+        checkbox_dropdown::{HeaderMenu, MenuChoice},
+        month_menu::DayMenu,
         slot_list::SlotListConfig,
         view_header::{HeaderButton, MoreMenu, ViewHeaderConfig},
     },
@@ -36,13 +44,34 @@ impl StatsViewData<'_> {
     }
 }
 
+/// The calendar that picks a span: a press for one end, a press for the other.
+fn calendar<'a>(
+    page: &StatsToolbarData<'a>,
+    (first, last): (Day, Day),
+) -> HeaderMenu<'a, StatsMessage> {
+    let span = page.span;
+    HeaderMenu::days(
+        "assets/icons/calendar.svg",
+        "Choose Days",
+        View::Stats,
+        page.open_menu,
+        move || DayMenu {
+            picker: DayPicker::for_span(first, last, span),
+            on_pick: |from, to| Message::Stats(StatsMessage::ShowDays(from, to)),
+            on_ask: |month| Message::Stats(StatsMessage::CountMonth(month)),
+        },
+        StatsMessage::SetOpenMenu,
+        StatsMessage::DayPicker,
+    )
+}
+
 impl StatsPage {
-    pub(crate) fn toolbar<'a>(data: &StatsToolbarData) -> Element<'a, StatsMessage> {
+    pub(crate) fn toolbar<'a>(data: &StatsToolbarData<'a>) -> Element<'a, StatsMessage> {
         widgets::view_header::view_header(Self::toolbar_config(data))
     }
 
     pub(crate) fn toolbar_config<'a>(
-        page: &StatsToolbarData,
+        page: &StatsToolbarData<'a>,
     ) -> ViewHeaderConfig<'a, String, StatsMessage> {
         use StatsMessage::SlotList;
         let data = &page.base;
@@ -93,10 +122,15 @@ impl StatsPage {
             on_view_selected: Box::new(|_| StatsMessage::SetOpenMenu(None)),
             show_search: false,
             on_search_change: Box::new(|_| StatsMessage::SetOpenMenu(None)),
-            buttons: vec![
-                HeaderButton::Refresh(SlotList(SlotListPageMessage::RefreshViewData)),
-                HeaderButton::Menu(rows),
-            ],
+            buttons: {
+                let refresh = SlotList(SlotListPageMessage::RefreshViewData);
+                let days = page.days.map(|days| calendar(page, days));
+                [HeaderButton::Refresh(refresh)]
+                    .into_iter()
+                    .chain(days.map(HeaderButton::Menu))
+                    .chain([HeaderButton::Menu(rows)])
+                    .collect()
+            },
             sort_actions: Vec::new(),
             on_roulette: None,
             on_hover_enter: autohide.then_some(SlotList(SlotListPageMessage::ToolbarHoverEnter)),
@@ -119,7 +153,7 @@ impl StatsPage {
     pub fn view<'a>(
         &'a self,
         data: &StatsViewData<'a>,
-        toolbar: Option<StatsToolbarData>,
+        toolbar: Option<StatsToolbarData<'a>>,
     ) -> Element<'a, StatsMessage> {
         let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
             Self::toolbar(&data)

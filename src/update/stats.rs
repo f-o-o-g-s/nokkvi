@@ -7,7 +7,8 @@ use iced::Task;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData, genres::GenreUIViewData},
     types::{
-        history::{Day, HistorySong},
+        day_picker::{DayPickerMessage, MonthPlays},
+        history::{Day, HistorySong, day_of},
         history_rows::Whose,
         song::SongCover,
         stats::{Period, RECAP_PLAYS, Ranked, Stats, recap_year, work_out},
@@ -247,6 +248,19 @@ impl Nokkvi {
             }
             StatsAction::OpenArtist(artist) => self.open_artist(artist),
             StatsAction::PickSource(source) => self.pick_history_source(source),
+            StatsAction::DayPicker(message) => self.handle_day_picker(message),
+            StatsAction::CountMonth(month) => {
+                let days = (self.history.server_plays().iter()).filter_map(|play| day_of(play.at));
+                let plays = MonthPlays::count(month, days);
+                self.handle_day_picker(DayPickerMessage::Counted(month, Some(plays)))
+            }
+            StatsAction::ShowDays(from, to) => {
+                self.stats.stepped = true;
+                self.stats.period_pick = Some(PeriodPick::Earlier);
+                self.stats.show_period(Period::Days { from, to });
+                self.turn_from_a_dead_end(PeriodPick::Earlier, Day::today());
+                Task::none()
+            }
             StatsAction::PickTab(tab) => {
                 self.put_stats_cursor(&StopKey::MostPlayed);
                 self.show_top_tab(tab);

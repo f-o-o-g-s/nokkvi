@@ -12,6 +12,7 @@ use nokkvi_data::{
     types::{
         day_picker::{DayPicker, DayPickerMessage, Month, MonthState, day_text},
         history::Day,
+        stats::Period,
     },
     utils::{calendar::MonthGrid, noun::Noun},
 };
@@ -51,8 +52,9 @@ const SHADE_MOST: f32 = 0.72;
 #[derive(Debug, Clone)]
 pub struct DayMenu {
     pub picker: DayPicker,
-    /// A day with plays was taken; the menu has closed.
-    pub on_pick: fn(Day) -> Message,
+    /// A day was taken, or both ends of a span; the menu has closed. One day is
+    /// both.
+    pub on_pick: fn(Day, Day) -> Message,
     /// A month's plays are wanted. Always answer with
     /// `Message::DayPicker(DayPickerMessage::Counted(..))`, at once or later.
     pub on_ask: fn(Month) -> Message,
@@ -81,6 +83,20 @@ pub(crate) struct MonthMenu {
     pub forward: bool,
     /// Whether there are steps of a year too.
     pub years: bool,
+    /// Two days are taken here, not one.
+    pub span: Option<SpanMenu>,
+}
+
+/// What a calendar that takes a span shows besides.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpanMenu {
+    /// The span to mark.
+    marked: Option<(Day, Day)>,
+    /// One end is taken, so the marked span is the one a press would take.
+    has_start: bool,
+    /// The days of the month on show that can be an end, by the first and the
+    /// last of them.
+    open: (Day, Day),
 }
 
 impl MonthMenu {
@@ -94,6 +110,18 @@ impl MonthMenu {
             back: picker.can_turn(false),
             forward: picker.can_turn(true),
             years: picker.has_years(),
+            span: picker.takes_span().then(|| {
+                let month = picker.month();
+                let mut open = (1..=month.grid().days_in_month)
+                    .map(|day| month.day(day))
+                    .filter(|day| picker.takes(*day));
+                let first = open.next().unwrap_or_else(|| picker.cursor());
+                SpanMenu {
+                    marked: picker.span(),
+                    has_start: picker.span_start().is_some(),
+                    open: (first, open.next_back().unwrap_or(first)),
+                }
+            }),
         }
     }
 
@@ -117,8 +145,23 @@ impl MonthMenu {
         }
     }
 
-    /// The foot line: a day, and its plays once they are known.
+    /// The foot line: a day, and its plays once they are known. For a span it
+    /// says which end the next press takes, then what that makes.
     fn foot(&self) -> (String, String) {
+        if let Some(span) = self.span {
+            return match span.marked.filter(|_| span.has_start) {
+                Some((from, to)) => {
+                    let span = Period::Days { from, to };
+                    let days = span.own_days().unwrap_or_default();
+                    (span.label(), Noun::new("day", "days").count(days))
+                }
+                None => {
+                    let (from, to) = (self.named, self.named);
+                    let day = Period::Days { from, to }.label();
+                    (day, "First or last day".to_owned())
+                }
+            };
+        }
         let plays = self.plays.on(self.named.day);
         (
             day_text(self.named),
@@ -167,12 +210,26 @@ fn day_cell<Message>(
         Some((ground, ink)) => (Some(ground), ink),
         None => (None, theme::fg4()),
     };
-    let picked = menu.picked == Some(date);
+    let marked = menu.span.and_then(|span| span.marked);
+    let picked =
+        menu.picked == Some(date) || marked.is_some_and(|(from, to)| date == from || date == to);
+    let between = marked.is_some_and(|(from, to)| (from..=to).contains(&date));
+    let can_press = menu.span.map_or_else(
+        || share.is_some(),
+        |span| (span.open.0..=span.open.1).contains(&date),
+    );
+    let ink = if can_press && share.is_none() {
+        theme::fg2()
+    } else {
+        ink
+    };
     let ring = if picked {
         let ground = fill.unwrap_or_else(menu_chrome::fill);
         Some((theme::selection_ring_on(ground), 2.0))
+    } else if menu.cursor == date {
+        Some((theme::fg2(), 1.0))
     } else {
-        (menu.cursor == date).then(|| (theme::fg2(), 1.0))
+        between.then(|| (theme::accent(), 1.0))
     };
     DayCell {
         fill,
@@ -181,12 +238,12 @@ fn day_cell<Message>(
         ring,
         radius: theme::ui_radius_xs(),
         on_accent: false,
-        press: share.map(|_| send(DayPickerMessage::Pick(date))),
+        press: can_press.then(|| send(DayPickerMessage::Pick(date))),
         hover: Some((
             send(DayPickerMessage::Point(date)),
             send(DayPickerMessage::Unpoint(date)),
         )),
-        pointer: if share.is_some() {
+        pointer: if can_press {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::None
@@ -358,6 +415,28 @@ mod tests {
         assert_eq!(presses(hand.across(Some("November 2026"))), [back, on]);
     }
 
+    /// Its ends can be days without plays, and the foot line says how far it is.
+    #[tokio::test]
+    async fn a_span_takes_any_day_of_the_log() {
+        let renderer = software_renderer().await;
+        let mut picker = DayPicker::for_span(FIRST, LAST, None);
+        let _ = picker.ask();
+        let none = DayPickerMessage::Counted(DECEMBER, Some(MonthPlays::default()));
+        let _ = picker.update(none);
+        let mut hand = Hand::new(&renderer, drawn(&picker), (300.0, 320.0));
+        let pick = |day| DayPickerMessage::Pick(DECEMBER.day(day));
+        assert!(hand.click_on("4").contains(&pick(4)));
+        assert!(!hand.click_on("31").contains(&pick(31)), "after the log");
+        let foot = |picker: &DayPicker| MonthMenu::of(picker).foot();
+        let says = |day: &str, count: &str| (day.to_owned(), count.to_owned());
+        let first = says("Dec 30, 2026", "First or last day");
+        assert_eq!(foot(&picker), first);
+        let _ = picker.update(pick(4));
+        assert_eq!(foot(&picker), says("Dec 4, 2026", "1 day"));
+        let _ = picker.update(DayPickerMessage::Point(DECEMBER.day(1)));
+        assert_eq!(foot(&picker), says("Dec 1 to 4, 2026", "4 days"));
+    }
+
     #[tokio::test]
     async fn the_pointer_says_which_day_it_is_on() {
         let renderer = software_renderer().await;
@@ -453,7 +532,7 @@ mod tests {
         let renderer = software_renderer().await;
         let menu = || DayMenu {
             picker: december(true),
-            on_pick: |_| Message::ToggleSettings,
+            on_pick: |_, _| Message::ToggleSettings,
             on_ask: |_| Message::ToggleSettings,
         };
         let button = |open: Option<&OpenMenu>| {

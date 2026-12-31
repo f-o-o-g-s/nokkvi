@@ -4,6 +4,7 @@
 use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 
+use super::work::days_from;
 use crate::{
     types::{day_picker::Month, history::Day},
     utils::calendar,
@@ -112,6 +113,16 @@ impl Period {
         (from..=to).contains(&today)
     }
 
+    /// How many days a span of the user's own has; `None` for the calendar's.
+    pub fn own_days(self) -> Option<usize> {
+        match self {
+            Self::Days { from, to } => {
+                usize::try_from(days_from(from.min(to), from.max(to)) + 1).ok()
+            }
+            Self::Week(_) | Self::Month(_) | Self::Year(_) | Self::AllTime => None,
+        }
+    }
+
     /// Its name: "2026", "July 2026", "Dec 27, 2026 to Jan 2, 2027".
     pub fn label(self) -> String {
         match self {
@@ -142,7 +153,22 @@ impl Period {
                 let short = format!("{} {}", name.get(..3).unwrap_or(name), month.year);
                 [self.label(), short]
             }
-            Self::Year(_) | Self::AllTime | Self::Days { .. } => [self.label(), self.label()],
+            Self::Days { from, to } => {
+                let (from, to) = (from.min(to), from.max(to));
+                let short = if from.year == to.year {
+                    let label = self.label();
+                    let year = format!(", {}", to.year);
+                    label.strip_suffix(&year).unwrap_or(&label).to_owned()
+                } else {
+                    let month = |day: Day| {
+                        let name = Month::of(day).grid().month_name;
+                        format!("{} {}", name.get(..3).unwrap_or(name), day.year)
+                    };
+                    format!("{} to {}", month(from), month(to))
+                };
+                [self.label(), short]
+            }
+            Self::Year(_) | Self::AllTime => [self.label(), self.label()],
         }
     }
 
@@ -156,18 +182,39 @@ impl Period {
                 .chain(months().map(|month| Self::holding(PeriodKind::Week, month.day(20))))
                 .collect(),
             Self::Month(_) => months().map(Self::Month).collect(),
-            Self::Year(_) | Self::AllTime | Self::Days { .. } => vec![self],
+            // The names it gets on its way through the year.
+            Self::Days { from, to } => {
+                let more = days_from(from.min(to), from.max(to));
+                let starting = |from| Self::Days {
+                    from,
+                    to: plus(from, more),
+                };
+                (months())
+                    .flat_map(|month| [month.day(10), last_of(month)])
+                    .map(starting)
+                    .collect()
+            }
+            Self::Year(_) | Self::AllTime => vec![self],
         }
     }
 
-    /// The one before or after; all of the log and days of the user's own have
-    /// none.
+    /// The one before or after, for days of the user's own as many days; all of
+    /// the log has none.
     pub(super) fn stepped(self, forward: bool) -> Option<Self> {
         match self {
             Self::Week(sunday) => Some(Self::Week(plus(sunday, if forward { 7 } else { -7 }))),
             Self::Month(month) => Some(Self::Month(month.stepped(forward))),
             Self::Year(year) => Some(Self::Year(if forward { year + 1 } else { year - 1 })),
-            Self::AllTime | Self::Days { .. } => None,
+            Self::Days { from, to } => {
+                let (from, to) = (from.min(to), from.max(to));
+                let days = days_from(from, to) + 1;
+                let by = if forward { days } else { -days };
+                Some(Self::Days {
+                    from: plus(from, by),
+                    to: plus(to, by),
+                })
+            }
+            Self::AllTime => None,
         }
     }
 }
@@ -213,6 +260,34 @@ mod tests {
     use super::*;
 
     const TODAY: Day = Day::new(2026, 12, 30);
+
+    #[test]
+    fn days_of_ones_own_step_by_as_many_days() {
+        let span = |from, to| Period::Days { from, to };
+        let (first, today) = (Day::new(2026, 2, 20), Day::new(2026, 3, 20));
+        let march = span(Day::new(2026, 3, 10), Day::new(2026, 3, 3));
+        let before = span(Day::new(2026, 2, 23), Day::new(2026, 3, 2));
+        assert_eq!(march.earlier(first), Some(before));
+        // The one before that ends after the first play and is worth a step.
+        let oldest = span(Day::new(2026, 2, 15), Day::new(2026, 2, 22));
+        assert_eq!(before.earlier(first), Some(oldest));
+        assert_eq!(oldest.earlier(first), None);
+        let after = span(Day::new(2026, 3, 11), Day::new(2026, 3, 18));
+        assert_eq!(march.later(today), Some(after));
+        let day = span(today, today);
+        assert_eq!((day.later(today), day.is_running(today)), (None, true));
+
+        let names = |from, to| span(from, to).short_labels()[1].clone();
+        assert_eq!(names(march.days(today, today).0, today), "Mar 3 to 20");
+        assert_eq!(names(first, today), "Feb 20 to Mar 20");
+        let old = Day::new(2025, 12, 30);
+        assert_eq!(names(old, today), "Dec 2025 to Mar 2026");
+        assert!(
+            march
+                .alike()
+                .contains(&span(Day::new(2026, 6, 30), Day::new(2026, 7, 7)))
+        );
+    }
 
     #[test]
     fn a_period_is_the_calendars_and_a_week_starts_on_sunday() {

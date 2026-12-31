@@ -391,7 +391,7 @@ fn open_calendar(app: &mut Nokkvi) {
         trigger_bounds: iced::Rectangle::default(),
         days: Box::new(DayMenu {
             picker: DayPicker::new(first, last, None),
-            on_pick: |_| Message::NoOp,
+            on_pick: |_, _| Message::NoOp,
             on_ask: |month| Message::History(HistoryMessage::CountMonth(month)),
         }),
     });
