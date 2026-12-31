@@ -640,6 +640,7 @@ impl Nokkvi {
                 let autoplay_runway = qm.runway();
                 let queue_ran_out_epoch = shell.queue_ran_out_epoch();
                 let went_on_epoch = shell.went_on_epoch();
+                let last_cut_end = shell.last_cut_end();
                 let (
                     title,
                     artist,
@@ -791,6 +792,7 @@ impl Nokkvi {
                     autoplay_runway,
                     queue_ran_out_epoch,
                     went_on_epoch,
+                    last_cut_end,
                 }
             },
             |update| Message::Playback(PlaybackMessage::PlaybackStateUpdated(Box::new(update))),
@@ -842,6 +844,7 @@ impl Nokkvi {
             autoplay_runway,
             queue_ran_out_epoch,
             went_on_epoch,
+            last_cut_end,
         } = update;
 
         // Whether this tick was built for the item that is active now. One
@@ -865,7 +868,7 @@ impl Nokkvi {
         }
 
         // Before the song change below asks how the play before it ended.
-        self.play_recorder.saw(went_on_epoch, stream_lost);
+        self.play_recorder.saw(went_on_epoch, last_cut_end);
 
         let is_stopped = !playing && !paused;
         let song_changed = self.scrobble.tracked_song_id != song_id;
@@ -1453,7 +1456,7 @@ impl Nokkvi {
         // nokkvi's own record: a pause, a stop, a station's clock. After
         // private mode, which it asks. The song's seconds are in already.
         if tick_current {
-            self.record_tick(playing, paused, engine_on_item);
+            self.record_tick(playing, paused, engine_on_item, position_ms);
         }
         self.write_play_record();
 

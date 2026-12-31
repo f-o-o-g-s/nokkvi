@@ -473,6 +473,8 @@ pub enum TrackCompletion {
     Advanced {
         /// The source generation when the engine moved on.
         generation: u64,
+        /// See [`Self::cut_short`].
+        cut_short: bool,
     },
     /// The track ended with nothing to move on to and the engine stopped
     /// itself: the queue picks the next song and it is loaded and played.
@@ -482,7 +484,21 @@ pub enum TrackCompletion {
         /// [`CustomAudioEngine::stop`] calls so far, the engine's own
         /// end-of-track stop included.
         stops: u64,
+        /// See [`Self::cut_short`].
+        cut_short: bool,
     },
+}
+
+impl TrackCompletion {
+    /// Whether the audio of the track that ended stopped short of its length:
+    /// the server went away, a file is cut off ([`ended_early`]). It rides with
+    /// the end it is about, because a flag beside it could reach the next
+    /// track: the next load can be over before the UI's tick comes to look.
+    pub fn cut_short(&self) -> bool {
+        match *self {
+            Self::Advanced { cut_short, .. } | Self::Ended { cut_short, .. } => cut_short,
+        }
+    }
 }
 
 /// The engine's completion callback.
@@ -1015,8 +1031,8 @@ const _: () = assert!(PLAY_PREBUFFER_COUNT > SEEK_PREBUFFER_COUNT);
 pub(crate) const CUSHION_MS: u64 = 1100;
 
 /// A finite track whose decoder reaches EOF more than [`early_end_slack`]
-/// short of its length is logged as ended early (`on_renderer_finished`): a
-/// live transcode whose socket closed mid-song, or a truncated file.
+/// short of its length ended early ([`ended_early`]): the server went away
+/// mid-song, or a truncated file.
 const EARLY_END_SLACK_MS: u64 = 2_000;
 
 /// How far short of `duration_ms` an end still counts as the real end: the
@@ -1025,6 +1041,21 @@ const EARLY_END_SLACK_MS: u64 = 2_000;
 /// that much long), never less than [`EARLY_END_SLACK_MS`].
 fn early_end_slack(duration_ms: u64) -> u64 {
     EARLY_END_SLACK_MS.max(duration_ms / 20)
+}
+
+/// Whether a track of `duration_ms` (0: unknown) whose sound ends at `end_ms`
+/// was cut short. A trimmed intro shortens what is played by an amount nothing
+/// counts, so a trimming decoder gets the most it can have dropped on top.
+fn ended_early(end_ms: u64, duration_ms: u64, trims_leading_silence: bool) -> bool {
+    let trimmed = if trims_leading_silence {
+        crate::audio::decoder::LEADING_TRIM_MAX_MS
+    } else {
+        0
+    };
+    let reached = end_ms
+        .saturating_add(early_end_slack(duration_ms))
+        .saturating_add(trimmed);
+    duration_ms > 0 && reached < duration_ms
 }
 
 /// The decode loop releases backpressure (resumes decoding) once the ring drains
@@ -1117,6 +1148,11 @@ struct DecodeLoopChannels {
     /// dropped and resuming it gave up, so its song ends early; the UI tick
     /// takes it once (`take_stream_lost`).
     stream_lost: Arc<AtomicBool>,
+    /// The verdict of [`ended_early`] on the decoder's end, stored by the
+    /// decode loop just before `decoder_eof` and cleared where that is. The
+    /// track's completion takes it (`take_cut_short`); it changes nothing
+    /// about playback.
+    cut_short: Arc<AtomicBool>,
     /// A seek to the song's end ended the track
     /// (`CustomAudioEngine::end_track_at`): its decoder sits at EOF and the
     /// completion is about to load the next song itself, so a gapless prep
@@ -1148,6 +1184,7 @@ struct ClonedDecodeLoopChannels {
     gap_offset_ms: Arc<AtomicU64>,
     transcode_offset: Arc<AtomicBool>,
     stream_lost: Arc<AtomicBool>,
+    cut_short: Arc<AtomicBool>,
     track_ended_by_seek: Arc<AtomicBool>,
 }
 
@@ -1163,6 +1200,7 @@ impl DecodeLoopChannels {
             gap_offset_ms: Arc::new(AtomicU64::new(0)),
             transcode_offset: Arc::new(AtomicBool::new(false)),
             stream_lost: Arc::new(AtomicBool::new(false)),
+            cut_short: Arc::new(AtomicBool::new(false)),
             track_ended_by_seek: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -1180,6 +1218,7 @@ impl DecodeLoopChannels {
             gap_offset_ms: self.gap_offset_ms.clone(),
             transcode_offset: self.transcode_offset.clone(),
             stream_lost: self.stream_lost.clone(),
+            cut_short: self.cut_short.clone(),
             track_ended_by_seek: self.track_ended_by_seek.clone(),
         }
     }
@@ -1735,6 +1774,7 @@ async fn try_gapless_swap(
     skip_fade_pending: &Arc<AtomicU64>,
     decode_gen: &DecodeLoopHandle,
     my_gen: u64,
+    cut_short: bool,
 ) -> GaplessSwapOutcome {
     let mut slot = gapless.lock().await;
     // The loop's last generation check came before the gap injection and
@@ -1860,6 +1900,7 @@ async fn try_gapless_swap(
             if let Some(cb) = completion_callback {
                 cb(TrackCompletion::Advanced {
                     generation: swap_generation,
+                    cut_short,
                 });
             }
 
@@ -2279,6 +2320,12 @@ impl CustomAudioEngine {
         self.channels.stream_lost.swap(false, Ordering::AcqRel)
     }
 
+    /// Whether the track that just ended was cut short, for its completion.
+    /// Taken before anything starts the next decode loop, which clears it.
+    fn take_cut_short(&self) -> bool {
+        self.channels.cut_short.swap(false, Ordering::AcqRel)
+    }
+
     /// Why the last seek that reopened the stream failed, once: the UI tick
     /// takes it to say so. `None` when nothing failed since the last take.
     pub fn take_seek_failure(&mut self) -> Option<SeekFailure> {
@@ -2437,6 +2484,7 @@ impl CustomAudioEngine {
         self.channels.live_bitrate.store(0, Ordering::Relaxed);
         self.live_sample_rate.store(0, Ordering::Relaxed);
         self.channels.decoder_eof.store(false, Ordering::Release);
+        self.channels.cut_short.store(false, Ordering::Release);
         // A lost stream the UI tick has not taken yet was the old song's.
         self.channels.stream_lost.store(false, Ordering::Release);
         self.live_icy_metadata.reset();
@@ -2979,6 +3027,7 @@ impl CustomAudioEngine {
             gap_offset_ms,
             transcode_offset,
             stream_lost,
+            cut_short,
             track_ended_by_seek,
         } = self.channels.clone_for_decode_loop();
 
@@ -2995,6 +3044,7 @@ impl CustomAudioEngine {
 
         // Clear EOF flag — this decoder is starting fresh
         self.channels.decoder_eof.store(false, Ordering::Release);
+        self.channels.cut_short.store(false, Ordering::Release);
 
         // Increment decode generation — invalidates any previous decode loop.
         // Each loop captures its generation at spawn time and exits when
@@ -3204,6 +3254,9 @@ impl CustomAudioEngine {
                     let current_format = decoder_guard.format().clone();
                     let dropped =
                         dropped_stream(&decoder_guard, transcode_offset.load(Ordering::Acquire));
+                    let duration = decoder_guard.duration();
+                    let trims_leading_silence = decoder_guard.trims_leading_silence();
+                    let delivery = decoder_guard.delivery();
                     drop(decoder_guard); // release primary decoder lock
                     if let Some(dropped) = dropped {
                         match resume_dropped_stream(
@@ -3237,6 +3290,26 @@ impl CustomAudioEngine {
                     if renderer.lock().is_paused() {
                         tracing::debug!("📭 [DECODE LOOP] Decoder EOF while paused — left to Play");
                         break;
+                    }
+
+                    // Where its sound will end: what was heard plus what still
+                    // waits in the ring. A dead network, a truncated file and a
+                    // packet error all read as an end here, and the queue moves
+                    // on as at a real one, so this line and the completion are
+                    // the only trace of it.
+                    let end_ms = {
+                        let renderer = renderer.lock();
+                        let waiting = (renderer.buffer_count() as u64).saturating_mul(1000);
+                        renderer.position() + waiting / u64::from(frame_rate.max(1))
+                    };
+                    let is_cut_short = !track_ended_by_seek.load(Ordering::Acquire)
+                        && ended_early(end_ms, duration, trims_leading_silence);
+                    if is_cut_short {
+                        tracing::warn!(
+                            "📭 [DECODE LOOP] Track ends {}s early (at {end_ms}ms of \
+                             {duration}ms, delivery={delivery:?})",
+                            duration.saturating_sub(end_ms) / 1000,
+                        );
                     }
 
                     // =========================================================
@@ -3274,6 +3347,7 @@ impl CustomAudioEngine {
                         &skip_fade_pending,
                         &decode_gen,
                         my_gen,
+                        is_cut_short,
                     )
                     .await;
 
@@ -3293,6 +3367,7 @@ impl CustomAudioEngine {
                     // EOF stored here would be attributed to the new track
                     // and end it moments after its transition.
                     if decode_gen.current() == my_gen {
+                        cut_short.store(is_cut_short, Ordering::Release);
                         decoder_eof.store(true, Ordering::Release);
                         tracing::debug!("📭 [DECODE LOOP] Decoder EOF — signaling renderer");
                     } else {
@@ -5338,6 +5413,7 @@ impl CustomAudioEngine {
                 incoming_source,
             } => (decoder, incoming_source),
         };
+        let cut_short = self.take_cut_short();
 
         debug!("🔀 [CROSSFADE] Finalizing — incoming becomes current");
 
@@ -5420,7 +5496,7 @@ impl CustomAudioEngine {
             );
         } else if let Some(callback) = &self.completion_callback {
             // Notify completion callback (gapless-style: a new track started)
-            callback(self.advanced_now());
+            callback(self.advanced_now(cut_short));
         }
     }
 
@@ -5880,18 +5956,20 @@ impl CustomAudioEngine {
 
     /// A completion for a track change the engine has just made itself,
     /// stamped under the engine lock.
-    fn advanced_now(&self) -> TrackCompletion {
+    fn advanced_now(&self, cut_short: bool) -> TrackCompletion {
         TrackCompletion::Advanced {
             generation: self.channels.source_generation.current(),
+            cut_short,
         }
     }
 
     /// A completion for a track that ended with the engine stopped, stamped
     /// under the engine lock after the engine's own stop.
-    pub(crate) fn ended_now(&self) -> TrackCompletion {
+    pub(crate) fn ended_now(&self, cut_short: bool) -> TrackCompletion {
         TrackCompletion::Ended {
             generation: self.channels.source_generation.current(),
             stops: self.stops,
+            cut_short,
         }
     }
 
@@ -5905,7 +5983,7 @@ impl CustomAudioEngine {
     /// anything that started playback.
     pub fn completion_stands(&self, completion: &TrackCompletion) -> bool {
         match *completion {
-            TrackCompletion::Advanced { generation } => generation >= self.takeover_generation,
+            TrackCompletion::Advanced { generation, .. } => generation >= self.takeover_generation,
             TrackCompletion::Ended {
                 generation, stops, ..
             } => {
@@ -6005,7 +6083,6 @@ impl CustomAudioEngine {
         let decoder = self.decoder.lock().await;
         let is_eof = decoder.is_eof();
         let duration = decoder.duration();
-        let trims_leading_silence = decoder.trims_leading_silence();
         drop(decoder);
 
         let position = self.stream_position();
@@ -6036,24 +6113,6 @@ impl CustomAudioEngine {
                 " [RENDERER FINISHED] Track finished (EOF={}, pos={} >= dur={}, pos_finished={})",
                 is_eof, position, duration, position_indicates_finished
             );
-            // The queue moves on either way, so this line is the only trace
-            // of a stream that lost its bytes before its end. A trimmed
-            // intro shortens the played length by an amount nothing counts,
-            // so a trimming decoder gets no verdict.
-            if is_eof
-                && !trims_leading_silence
-                && duration > 0
-                && position.saturating_add(early_end_slack(duration)) < duration
-            {
-                warn!(
-                    " [RENDERER FINISHED] Track ended {}s early (pos={}ms, dur={}ms, \
-                     delivery={:?})",
-                    (duration - position) / 1000,
-                    position,
-                    duration,
-                    self.stream.delivery
-                );
-            }
             self.on_decoder_finished().await;
             true
         } else if !is_eof && self.playing && !self.paused {
@@ -6236,6 +6295,8 @@ impl CustomAudioEngine {
             }
         }
 
+        let cut_short = self.take_cut_short();
+
         // Check if we have a prepared next track
         let has_prepared = self.gapless.lock().await.decoder.is_some();
 
@@ -6254,7 +6315,7 @@ impl CustomAudioEngine {
                 // the song as its own next track) is the queue's to say: the
                 // completion task compares the songs.
                 if let Some(callback) = &self.completion_callback {
-                    callback(self.advanced_now());
+                    callback(self.advanced_now(cut_short));
                 }
                 return;
             }
@@ -6267,7 +6328,7 @@ impl CustomAudioEngine {
 
         // No next track prepared, stop and emit finished
         debug!(" No prepared track, stopping playback");
-        self.end_with_nothing_prepared().await;
+        self.end_with_nothing_prepared(cut_short).await;
     }
 
     /// The track ended and nothing is prepared to follow it: stop, then hand
@@ -6276,11 +6337,11 @@ impl CustomAudioEngine {
     /// here: `stop()` leaves `source` alone and the next song is not chosen
     /// yet. A comparison of the source before and after the stop once passed
     /// for that test, and called every such end a loop.
-    async fn end_with_nothing_prepared(&mut self) {
+    async fn end_with_nothing_prepared(&mut self, cut_short: bool) {
         self.stop().await;
         if let Some(callback) = &self.completion_callback {
             debug!(" [DECODER FINISHED] Calling completion callback");
-            callback(self.ended_now());
+            callback(self.ended_now(cut_short));
         }
     }
 
@@ -6295,7 +6356,14 @@ impl CustomAudioEngine {
     /// device-less test output never drains, so no track ends by itself.
     #[cfg(test)]
     pub(crate) async fn end_track_for_test(&mut self) {
-        self.end_with_nothing_prepared().await;
+        let cut_short = self.take_cut_short();
+        self.end_with_nothing_prepared(cut_short).await;
+    }
+
+    /// Test-only: what the decode loop found at the playing track's end.
+    #[cfg(test)]
+    pub(crate) fn set_cut_short_for_test(&self) {
+        self.channels.cut_short.store(true, Ordering::Release);
     }
 
     /// Start the dedicated render thread.
@@ -7982,7 +8050,7 @@ mod tests {
     #[tokio::test]
     async fn a_completion_is_overtaken_by_a_new_source_a_skip_plan_or_a_stop() {
         let mut engine = CustomAudioEngine::new();
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
+        let (advanced, ended) = (engine.advanced_now(false), engine.ended_now(false));
         assert!(engine.completion_stands(&advanced) && engine.completion_stands(&ended));
 
         engine.channels.source_generation.bump_for_user_action();
@@ -8001,14 +8069,14 @@ mod tests {
             "a Stop just after the track's end must not start the next song"
         );
 
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
+        let (advanced, ended) = (engine.advanced_now(false), engine.ended_now(false));
         engine.plan_skip_fade().await;
         assert!(
             !engine.completion_stands(&advanced) && !engine.completion_stands(&ended),
             "the skip already moved the queue cursor"
         );
 
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
+        let (advanced, ended) = (engine.advanced_now(false), engine.ended_now(false));
         engine
             .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=x", None, None, None)
             .await;
@@ -8017,7 +8085,7 @@ mod tests {
             "the new source is what the queue names"
         );
 
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         engine.force_playing_for_test();
         assert!(
             !engine.completion_stands(&ended),
@@ -9281,6 +9349,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -9773,6 +9842,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -9822,6 +9892,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped);
@@ -9883,6 +9954,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -9960,6 +10032,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped, "precondition");
@@ -10012,6 +10085,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -10088,6 +10162,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -10152,6 +10227,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -10363,6 +10439,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped);
@@ -10395,6 +10472,7 @@ mod tests {
                 &skip_fade_pending,
                 &decode_loop,
                 my_gen,
+                false,
             )
             .await
         })
@@ -10552,6 +10630,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             stale_loop,
+            false,
         )
         .await;
 
@@ -10863,6 +10942,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -10896,6 +10976,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped);
@@ -10947,6 +11028,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -10982,6 +11064,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
 
@@ -12155,6 +12238,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped);
@@ -12923,6 +13007,7 @@ mod tests {
             &engine.channels.skip_fade_pending,
             &engine.decode_loop,
             engine.decode_loop.current(),
+            false,
         )
         .await;
         assert_eq!(outcome, GaplessSwapOutcome::Swapped);
@@ -13765,6 +13850,7 @@ mod tests {
         let server = spawn_clock_server(ClockReply::Live).await;
         server.cut_live_answers(clock_bytes_through(1_000), None);
         let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+        let cut = hear_cuts(&engine, &ended).await;
 
         let last = play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
         let lost = engine.lock().await.take_stream_lost();
@@ -13789,6 +13875,116 @@ mod tests {
         );
         assert!(lost, "the UI is told");
         assert!(!lost_again, "once");
+        assert!(cut.load(Ordering::SeqCst), "the end was none");
+    }
+
+    /// Whether the next completion says that its track was cut short; told
+    /// beside `ended`, which counts them.
+    async fn hear_cuts(
+        engine: &tokio::sync::Mutex<CustomAudioEngine>,
+        ended: &Arc<AtomicU32>,
+    ) -> Arc<AtomicBool> {
+        let cut = Arc::new(AtomicBool::new(false));
+        let (told, counter) = (cut.clone(), ended.clone());
+        let mut engine = engine.lock().await;
+        engine.set_completion_callback(move |completion| {
+            told.store(completion.cut_short(), Ordering::SeqCst);
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        cut
+    }
+
+    /// At Original quality nothing reopens a stream: where its bytes end, the
+    /// song ends like any other, with no word to the user. Its completion says
+    /// so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_stops_in_the_middle_ends_cut_short() {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        server.cut_the_file_at(clock_bytes_through(4_000));
+        let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+        let cut = hear_cuts(&engine, &ended).await;
+
+        let last = play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
+        let lost = engine.lock().await.take_stream_lost();
+        engine.lock().await.stop().await;
+
+        assert_eq!(ended.load(Ordering::SeqCst), 1, "the song ended once");
+        assert!(last.abs_diff(4_000) <= 5, "in the middle: {last}");
+        assert!(cut.load(Ordering::SeqCst), "and not at its end");
+        assert!(!lost, "no toast");
+    }
+
+    /// The same song read to its end, and one a seek ended.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_played_or_sought_to_its_end_is_not_cut_short() {
+        for sought in [false, true] {
+            let server = spawn_clock_server(ClockReply::Raw).await;
+            let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+            let cut = hear_cuts(&engine, &ended).await;
+            if sought {
+                engine.lock().await.seek(CLOCK_MS).await;
+            }
+            play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
+            engine.lock().await.stop().await;
+            assert_eq!(ended.load(Ordering::SeqCst), 1, "sought: {sought}");
+            assert!(!cut.load(Ordering::SeqCst), "sought: {sought}");
+        }
+    }
+
+    #[test]
+    fn an_end_counts_as_early_past_the_slack_and_what_was_trimmed() {
+        assert!(!ended_early(190_000, 200_000, false), "5 % off");
+        assert!(ended_early(189_999, 200_000, false));
+        assert!(!ended_early(8_000, 10_000, false), "two seconds off");
+        assert!(ended_early(7_999, 10_000, false));
+        assert!(!ended_early(500, 0, false), "nobody knows its length");
+        // A trimmed intro may have been 15 seconds.
+        assert!(!ended_early(175_000, 200_000, true));
+        assert!(ended_early(174_999, 200_000, true));
+        assert!(!ended_early(u64::MAX, 200_000, true));
+    }
+
+    /// The verdict on the track that ends goes out with its own completion, by
+    /// whichever way the next one comes, and is used up.
+    #[tokio::test]
+    async fn the_verdict_on_an_end_rides_with_its_completion() {
+        for blended in [true, false] {
+            let mut engine = CustomAudioEngine::new();
+            let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let tell = told.clone();
+            engine.set_completion_callback(move |completion| {
+                tell.lock().push(completion.cut_short());
+            });
+            for cut_short in [true, false] {
+                if cut_short {
+                    engine.channels.cut_short.store(true, Ordering::Release);
+                }
+                if blended {
+                    engine.crossfade.phase = CrossfadePhase::Active {
+                        decoder: Arc::new(tokio::sync::Mutex::new(Some(skip_ready_decoder(
+                            180_000,
+                        )))),
+                        incoming_source: "http://example.test/next".to_string(),
+                    };
+                    engine.finalize_crossfade_engine().await;
+                } else {
+                    engine.on_decoder_finished().await;
+                }
+            }
+            assert_eq!(told.lock().as_slice(), [true, false], "blended: {blended}");
+
+            // A new source: the verdict was the old song's.
+            engine.channels.cut_short.store(true, Ordering::Release);
+            engine
+                .set_source(
+                    "http://127.0.0.1:9/rest/stream?id=x".to_string(),
+                    crate::audio::SourceKind::Track,
+                    None,
+                    None,
+                )
+                .await;
+            assert!(!engine.take_cut_short());
+        }
     }
 
     /// A stream that ends cleanly is the song's end, never a drop, however
@@ -13798,6 +13994,7 @@ mod tests {
         let server = spawn_clock_server(ClockReply::Live).await;
         server.end_live_answers_at(clock_bytes_through(5_000));
         let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+        let cut = hear_cuts(&engine, &ended).await;
 
         let last = play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
         let lost = engine.lock().await.take_stream_lost();
@@ -13808,6 +14005,7 @@ mod tests {
         assert!(last.abs_diff(5_000) <= 5, "{last}");
         assert_eq!(requests, 1, "nothing reopened");
         assert!(!lost);
+        assert!(cut.load(Ordering::SeqCst), "half of it is missing");
     }
 
     /// A connection that drops within the song's last moments (inside the
@@ -13817,6 +14015,7 @@ mod tests {
         let server = spawn_clock_server(ClockReply::Live).await;
         server.cut_live_answers(clock_bytes_through(CLOCK_MS - 5), Some(1));
         let (engine, ended, mut mixer) = clock_engine_with_completion(&server, None).await;
+        let cut = hear_cuts(&engine, &ended).await;
 
         play_to_the_end(&mut mixer, &ended, std::time::Duration::from_secs(20));
         let lost = engine.lock().await.take_stream_lost();
@@ -13826,6 +14025,7 @@ mod tests {
         assert_eq!(ended.load(Ordering::SeqCst), 1);
         assert_eq!(requests, 1, "nothing reopened");
         assert!(!lost);
+        assert!(!cut.load(Ordering::SeqCst));
     }
 
     /// A transcode the server forced on its own (no `format` in nokkvi's

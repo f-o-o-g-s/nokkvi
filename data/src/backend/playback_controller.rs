@@ -67,6 +67,8 @@ pub struct PlaybackController {
     /// The navigator's count of tracks that ended by themselves
     /// ([`Self::went_on_epoch`]), held here for the same reason.
     went_on: Arc<std::sync::atomic::AtomicU64>,
+    /// The last of those that was cut short ([`Self::last_cut_end`]).
+    last_cut_end: Arc<std::sync::atomic::AtomicU64>,
     /// Tells the UI's scrobbler that a song starts again with no song
     /// change ([`Self::signal_started_again`]). The completion callback
     /// holds the other sender, for a lap.
@@ -80,6 +82,9 @@ pub struct StartedAgain {
     pub song_id: String,
     /// The play before ran to its end (a lap); else the user started it again.
     pub by_itself: bool,
+    /// With `by_itself`: the audio of the play before stopped short of its
+    /// length ([`TrackCompletion::cut_short`](crate::audio::engine::TrackCompletion::cut_short)).
+    pub cut_short: bool,
 }
 
 /// Which play of a queued row [`PlaybackController::play_queued_entry`]
@@ -121,6 +126,7 @@ impl PlaybackController {
         let navigator = QueueNavigator::new(queue_manager).await?;
         let queue_ran_out = navigator.queue_ran_out_counter();
         let went_on = navigator.went_on_counter();
+        let last_cut_end = navigator.last_cut_end_counter();
         let queue_navigator = Arc::new(Mutex::new(navigator));
         let audio_engine = Arc::new(Mutex::new(CustomAudioEngine::new()));
         let (loop_tx, loop_rx) = mpsc::unbounded_channel::<StartedAgain>();
@@ -212,6 +218,7 @@ impl PlaybackController {
                                 let again = StartedAgain {
                                     song_id: song.id,
                                     by_itself: true,
+                                    cut_short: completion.cut_short(),
                                 };
                                 if tx.send(again).is_err() {
                                     debug!(" [COMPLETION] Lap listener is gone");
@@ -247,6 +254,7 @@ impl PlaybackController {
                 skip_fade_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 queue_ran_out,
                 went_on,
+                last_cut_end,
                 started_again_tx: loop_tx,
             },
             loop_rx,
@@ -272,6 +280,13 @@ impl PlaybackController {
         self.went_on.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Which of the ends [`Self::went_on_epoch`] counts was the last one where
+    /// the audio stopped short of the track's length (a dead network, a file
+    /// cut off), by its number there; 0 for none. Moves with that count.
+    pub fn last_cut_end(&self) -> u64 {
+        self.last_cut_end.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Run the track-completion path for a track that ended (no gapless
     /// join), as the engine's completion callback does: decide under the
     /// navigator, then the engine ops. For tests that need a natural
@@ -284,7 +299,7 @@ impl PlaybackController {
         )
         .expect("a test session");
         let mut engine = self.audio_engine.lock().await;
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         let plan = {
             let nav = self.queue_navigator.lock().await;
             nav.decide_transition(&mut engine, &session, ended).await
@@ -384,6 +399,7 @@ impl PlaybackController {
         let again = StartedAgain {
             song_id: song_id.to_owned(),
             by_itself: false,
+            cut_short: false,
         };
         if self.started_again_tx.send(again).is_err() {
             debug!(" [PLAY] Lap listener is gone");
@@ -4294,6 +4310,7 @@ mod tests {
                     let lap = fx.laps.try_recv().ok();
                     assert_eq!(lap.is_some(), repeat == RepeatMode::Track, "{case}");
                     assert_eq!(fx.playback.went_on_epoch(), 1, "{case}: a join ends it");
+                    assert_eq!(fx.playback.last_cut_end(), 0, "{case}: at its end");
                     let asked = Some(opens_of(&server, next));
                     // The seeks read "a" again, which is its own next song
                     // under repeat-one.
@@ -4400,6 +4417,40 @@ mod tests {
         Ok(())
     }
 
+    /// The song's bytes end in the middle, the next lap joined or loaded again:
+    /// the lap says that it was cut short, and so does the count.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lap_cut_short_says_so_joined_or_loaded_afresh() -> Result<()> {
+        for joined in [true, false] {
+            let server = spawn_clock_server(ClockReply::Raw).await;
+            // Five of its ten seconds, in the WAV's 192,000 bytes each.
+            server.cut_the_file_at(5 * 192_000);
+            let songs = vec![flac_song("a"), flac_song("b")];
+            let (mut fx, _mixer) =
+                playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+            fx.playback
+                .set_repeat_mode(crate::types::queue::RepeatMode::Track)
+                .await;
+            if joined {
+                prepare_next(&fx).await;
+                fx.playback.seek(4.5).await?;
+            } else {
+                let engine = fx.playback.audio_engine();
+                engine.lock().await.set_cut_short_for_test();
+                end_track(&fx).await;
+            }
+            let lap = tokio::time::timeout(std::time::Duration::from_secs(5), fx.laps.recv());
+            let lap = lap.await.ok().flatten();
+            let ends = (fx.playback.went_on_epoch(), fx.playback.last_cut_end());
+            fx.playback.audio_engine().lock().await.stop().await;
+
+            let lap = lap.expect("a lap");
+            assert!(lap.by_itself && lap.cut_short, "joined: {joined}");
+            assert_eq!(ends, (1, 1), "joined: {joined}");
+        }
+        Ok(())
+    }
+
     /// A song that ends with nothing prepared (the prep was slow, or a queue
     /// edit threw it away) stops and the next song is loaded. That is a song
     /// change, not a lap: the engine once called every such end a loop, and
@@ -4437,6 +4488,7 @@ mod tests {
         assert_eq!(current.as_deref(), Some("b"), "the queue moves on to b");
         assert_eq!(lap, None, "a song change signals no lap");
         assert_eq!(fx.playback.went_on_epoch(), 1, "a ended by itself");
+        assert_eq!(fx.playback.last_cut_end(), 0, "and whole");
         Ok(())
     }
 

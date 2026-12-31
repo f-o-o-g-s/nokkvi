@@ -36,8 +36,9 @@ pub struct StatsState {
     pub period: Period,
     /// The numbers on show, and what of.
     pub shown: Option<(StatsStamp, Arc<Stats>)>,
-    /// nokkvi's own play record over the same period.
-    pub record: Option<Arc<RecordStats>>,
+    /// nokkvi's own play record, and over which period. Read it through
+    /// [`Self::own_record`].
+    pub record: Option<(Period, Arc<RecordStats>)>,
     /// The run on its way: one at a time.
     pub run: Option<StatsStamp>,
     /// The run that came to nothing, not to be tried over and over.
@@ -313,6 +314,13 @@ impl Default for StatsState {
 }
 
 impl StatsState {
+    /// nokkvi's own play record over the period on show; `None` until it is
+    /// read, or when it can't be.
+    pub fn own_record(&self) -> Option<&Arc<RecordStats>> {
+        let (period, record) = self.record.as_ref()?;
+        (*period == self.period).then_some(record)
+    }
+
     /// The end of a session: the numbers are one account's.
     pub fn reset_for_session(&mut self) {
         *self = Self::default();

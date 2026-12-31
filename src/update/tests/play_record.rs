@@ -40,15 +40,22 @@ fn tick(id: &str, at: u32) -> PlaybackStateUpdate {
     }
 }
 
-/// A tick of the station `id`.
-fn station_tick(id: &str) -> PlaybackStateUpdate {
+/// A tick of the station `id`, whose clock says second `at`.
+fn station_tick(id: &str, at: u32) -> PlaybackStateUpdate {
     PlaybackStateUpdate {
         song_id: Some(id.to_owned()),
         station_id: Some(id.to_owned()),
-        position: 0,
-        position_ms: 0,
+        position: at,
+        position_ms: at * 1000,
         duration: 0,
         ..make_playback_update()
+    }
+}
+
+/// The station `id` sounds from second `from` of its clock up to `to`.
+fn sit(app: &mut Nokkvi, id: &str, from: u32, to: u32) {
+    for at in from..=to {
+        play(app, station_tick(id, at));
     }
 }
 
@@ -89,6 +96,7 @@ fn started_again(app: &mut Nokkvi, id: &str, by_itself: bool) {
     let again = StartedAgain {
         song_id: id.to_owned(),
         by_itself,
+        cut_short: false,
     };
     let _ = app.update(Message::Scrobble(ScrobbleMessage::SongStartedAgain(again)));
 }
@@ -209,22 +217,54 @@ fn a_lap_is_finished_and_a_start_by_hand_is_stopped() {
 }
 
 #[test]
-fn a_song_whose_stream_was_lost_is_stopped() {
+fn a_song_whose_sound_stopped_early_is_stopped_there() {
     let mut desk = Desk::start();
     desk.with(|app| {
-        hear(app, "a", 0, 60, 0);
-        let lost = PlaybackStateUpdate {
-            stream_lost: true,
-            ..tick("a", 61)
+        hear(app, "a", 0, 61, 0);
+        let cut = |id, at| PlaybackStateUpdate {
+            went_on_epoch: 1,
+            last_cut_end: 1,
+            ..tick(id, at)
         };
-        play(app, lost);
-        hear(app, "b", 0, 3, 1);
-        hear(app, "c", 0, 0, 1);
+        for at in 0..=3 {
+            play(app, cut("b", at));
+        }
+        play(app, cut("c", 0));
+        // A lap says it itself.
+        for at in 1..=70 {
+            play(app, cut("c", at));
+        }
+        let again = StartedAgain {
+            song_id: "c".to_owned(),
+            by_itself: true,
+            cut_short: true,
+        };
+        let _ = app.update(Message::Scrobble(ScrobbleMessage::SongStartedAgain(again)));
+        play(app, cut("c", 0));
     });
     assert_eq!(
         desk.short(),
-        [row("a", 61, 61, Stopped), row("b", 3, 3, Skipped)]
+        [
+            row("a", 61, 61, Stopped),
+            row("b", 3, 3, Skipped),
+            row("c", 70, 70, Stopped)
+        ]
     );
+}
+
+/// The engine goes on "playing" a station whose stream died.
+#[test]
+fn a_dead_station_is_not_heard() {
+    let mut desk = Desk::start();
+    desk.with(|app| {
+        app.active_playback = radio_playing("one");
+        sit(app, "one", 1, 21);
+        for _ in 0..3600 {
+            play(app, station_tick("one", 21));
+        }
+        play(app, stopped(station_tick("one", 0)));
+    });
+    assert_eq!(desk.short(), [row("one", 20, 0, Stopped)]);
 }
 
 #[test]
@@ -264,34 +304,30 @@ fn a_station_is_one_row_and_stops_the_song_before_it() {
         // It connects for a while, and is paused in the middle.
         let connecting = || PlaybackStateUpdate {
             engine_on_item: false,
-            ..station_tick("one")
+            ..station_tick("one", 0)
         };
         let paused = || PlaybackStateUpdate {
             playing: false,
             paused: true,
-            ..station_tick("one")
+            ..station_tick("one", 11)
         };
         for _ in 0..5 {
             play(app, connecting());
         }
-        for _ in 0..=10 {
-            play(app, station_tick("one"));
-        }
+        // Its first seconds only fill it up.
+        sit(app, "one", 0, 0);
+        sit(app, "one", 1, 11);
         for _ in 0..30 {
             play(app, paused());
         }
-        for _ in 0..10 {
-            play(app, station_tick("one"));
-        }
+        sit(app, "one", 12, 21);
         // Another one connects: its first ticks still hear the one before.
         app.active_playback = radio_playing("two");
-        play(app, station_tick("one"));
-        for _ in 0..=5 {
-            play(app, station_tick("two"));
-        }
+        play(app, station_tick("one", 22));
+        sit(app, "two", 1, 6);
         app.active_playback = ActivePlayback::Queue;
         // The station is still sounding until the song has the engine.
-        play(app, station_tick("two"));
+        play(app, station_tick("two", 7));
         hear(app, "b", 0, 3, 0);
         hear(app, "c", 0, 0, 0);
     });
@@ -338,13 +374,9 @@ fn private_mode_on_a_station_closes_what_was_heard_before_it() {
     desk.with(|app| {
         hear(app, "a", 0, 9, 0);
         app.active_playback = radio_playing("one");
-        for _ in 0..=8 {
-            play(app, station_tick("one"));
-        }
+        sit(app, "one", 1, 9);
         let _ = app.handle_toggle_private_mode();
-        for _ in 0..30 {
-            play(app, station_tick("one"));
-        }
+        sit(app, "one", 10, 39);
     });
     let public = [row("one", 8, 0, Stopped)];
     let song = ("a".to_owned(), 9, 9, None);
@@ -357,10 +389,8 @@ fn private_mode_on_a_station_closes_what_was_heard_before_it() {
         let _ = app.handle_toggle_private_mode();
         // Another station: the held track is let go.
         app.active_playback = radio_playing("two");
-        for _ in 0..=4 {
-            play(app, station_tick("two"));
-        }
-        play(app, stopped(station_tick("two")));
+        sit(app, "two", 1, 5);
+        play(app, stopped(station_tick("two", 0)));
         app.active_playback = ActivePlayback::Queue;
         hear(app, "b", 0, 0, 0);
     });
@@ -383,11 +413,50 @@ fn switched_off_it_closes_what_runs_and_keeps_nothing_new() {
         hear(app, "a", 10, 90, 0);
         hear(app, "b", 0, 90, 0);
         app.active_playback = radio_playing("one");
-        for _ in 0..90 {
-            play(app, station_tick("one"));
-        }
+        sit(app, "one", 1, 90);
     });
     assert_eq!(desk.short(), [row("a", 9, 9, Stopped)]);
+}
+
+/// The setting closes the running song's row, but the song still plays: Private
+/// Mode takes every row it has left.
+#[test]
+fn private_mode_takes_the_rows_the_setting_closed_too() {
+    let mut desk = Desk::start();
+    desk.with(|app| {
+        hear(app, "a", 0, 9, 0);
+        hear(app, "b", 0, 40, 0);
+        app.settings.keep_listening_time = false;
+        hear(app, "b", 41, 50, 0);
+        app.settings.keep_listening_time = true;
+        hear(app, "b", 51, 60, 0);
+        app.settings.keep_listening_time = false;
+        hear(app, "b", 61, 70, 0);
+    });
+    assert_eq!(
+        desk.short(),
+        [
+            row("a", 9, 9, Skipped),
+            row("b", 40, 40, Stopped),
+            row("b", 10, 60, Stopped)
+        ]
+    );
+    desk.with(|app| {
+        let _ = app.handle_toggle_private_mode();
+    });
+    assert_eq!(desk.short(), [row("a", 9, 9, Skipped)], "deleted at once");
+
+    // Played on to its end before the switch, it keeps its row.
+    let mut desk = Desk::start();
+    desk.with(|app| {
+        hear(app, "a", 0, 40, 0);
+        app.settings.keep_listening_time = false;
+        hear(app, "a", 41, 50, 0);
+        hear(app, "b", 0, 5, 1);
+        let _ = app.handle_toggle_private_mode();
+        hear(app, "b", 6, 9, 1);
+    });
+    assert_eq!(desk.short(), [row("a", 40, 40, Stopped)]);
 }
 
 #[test]
@@ -434,11 +503,21 @@ fn the_page_reads_the_running_play_too_and_a_clear_starts_it_over() {
         app.stats.period =
             Period::holding(PeriodKind::Year, nokkvi_data::types::history::Day::today());
         let _ = app.handle_play_record(answer.clone());
-        assert_eq!(app.stats.record, None);
+        assert_eq!(app.stats.own_record(), None);
         app.stats.period = Period::AllTime;
         let _ = app.handle_play_record(answer);
-        let record = app.stats.record.as_ref().expect("shown");
+        let record = app.stats.own_record().expect("shown");
         assert_eq!((record.heard, record.plays, record.skipped), (15, 2, 1));
+        // Another period, whose own numbers can't be read.
+        app.stats.period = Period::Year(2020);
+        let failed = PlayRecordMessage::AddedUp {
+            period: app.stats.period,
+            record: Err("damaged".to_owned()),
+        };
+        let _ = app.handle_play_record(failed);
+        assert_eq!(app.stats.own_record(), None, "not another period's");
+        app.stats.period = Period::AllTime;
+        assert!(app.stats.own_record().is_some());
     });
 
     let cleared = desk.session.run(Nokkvi::clear_play_record);

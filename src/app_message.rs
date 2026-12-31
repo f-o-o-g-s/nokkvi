@@ -271,6 +271,9 @@ pub struct PlaybackStateUpdate {
     /// How many tracks ended by themselves (`AppService::went_on_epoch`),
     /// read under the same queue lock as `song_id`.
     pub went_on_epoch: u64,
+    /// Which of those was the last one cut short of its length, 0 for none
+    /// (`AppService::last_cut_end`), read with it.
+    pub last_cut_end: u64,
 }
 
 /// What nokkvi's own play record answers (`update/play_record.rs`).

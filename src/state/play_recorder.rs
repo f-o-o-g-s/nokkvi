@@ -12,8 +12,6 @@ const MIN_HEARD_MS: u64 = 2_000;
 /// How much may be heard before the running play is written again: what a crash
 /// can lose.
 const WRITE_EVERY_MS: u64 = 60_000;
-/// The longest step a station's clock takes: a suspended PC heard nothing.
-const MAX_STATION_STEP_MS: i64 = 10_000;
 
 /// What follows a play that ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +31,24 @@ pub struct Step {
     pub position: u32,
     /// The song's length in seconds, 0 while it isn't known.
     pub length: u32,
+}
+
+/// How a play ended by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnEnd {
+    Whole,
+    /// Its audio stopped short of its length: the network, a damaged file.
+    CutShort,
+}
+
+impl OwnEnd {
+    fn new(cut_short: bool) -> Self {
+        if cut_short {
+            Self::CutShort
+        } else {
+            Self::Whole
+        }
+    }
 }
 
 /// A play on its way.
@@ -103,8 +119,8 @@ impl Running {
 struct Sitting {
     station_id: String,
     play: Running,
-    /// Its clock at the last tick.
-    last_ms: i64,
+    /// Where the engine's clock stood when it was last heard.
+    position_ms: u32,
 }
 
 #[derive(Debug, Default)]
@@ -120,45 +136,50 @@ pub struct PlayRecorder {
     /// has run to its end. `None` when nothing said a play began since the last
     /// one was closed; the next second heard begins one.
     went_on_before: Option<u64>,
+    /// Which of those tracks was the last one whose audio stopped short of its
+    /// length (`PlaybackStateUpdate::last_cut_end`), 0 for none.
+    last_cut: u64,
     /// The backend said the play ended by itself, with the same song next.
-    lap_told: bool,
-    /// The server stopped sending the song in the middle: its end is no end.
-    stream_lost: bool,
+    lap_told: Option<OwnEnd>,
+    /// The starts of the rows [`Self::switch_off`] closed for the song that
+    /// still plays: turned private, it takes those with it too.
+    closed_early: Vec<i64>,
     writes: Vec<RecordWrite>,
 }
 
 impl PlayRecorder {
     /// Every tick, before anything else of it: how many tracks have ended by
-    /// themselves, and whether the server cut the stream off.
-    pub fn saw(&mut self, went_on: u64, stream_lost: bool) {
+    /// themselves, and which was the last of them that was cut short.
+    pub fn saw(&mut self, went_on: u64, last_cut: u64) {
         self.went_on = self.went_on.max(went_on);
-        self.stream_lost |= stream_lost;
+        self.last_cut = self.last_cut.max(last_cut);
     }
 
     /// The backend says a lap ended by itself; [`Self::end_song`] follows. The
     /// tick that carries the count can come before this or after it.
-    pub fn lap_ended(&mut self) {
-        self.lap_told = true;
+    pub fn lap_ended(&mut self, cut_short: bool) {
+        self.lap_told = Some(OwnEnd::new(cut_short));
     }
 
     /// The queue song's play is over, and another one begins.
     pub fn next_play(&mut self, next: NextUp) {
-        let lap = self.lap_told;
+        let lap = self.lap_told.is_some();
         self.end_song(next);
         self.went_on_before = Some(match self.went_on_before {
             // The lap's own end is counted, seen on a tick or not.
             Some(before) if lap => self.went_on.max(before + 1),
             _ => self.went_on,
         });
-        self.lap_told = false;
-        self.stream_lost = false;
+        self.lap_told = None;
+        self.closed_early.clear();
     }
 
-    fn ended_by_itself(&self) -> bool {
-        self.lap_told
-            || self
-                .went_on_before
-                .is_some_and(|before| self.went_on > before)
+    /// `None` while nothing says that the play ran out by itself.
+    fn own_end(&self) -> Option<OwnEnd> {
+        self.lap_told.or_else(|| {
+            let before = self.went_on_before?;
+            (self.went_on > before).then(|| OwnEnd::new(self.last_cut > before))
+        })
     }
 
     /// Close the queue song's play, by the end rule.
@@ -166,8 +187,8 @@ impl PlayRecorder {
         let Some(mut play) = self.song.take() else {
             return;
         };
-        let by_itself = self.ended_by_itself();
-        let ended = if by_itself && !self.stream_lost {
+        let own_end = self.own_end();
+        let ended = if own_end == Some(OwnEnd::Whole) {
             if let Heard::Song { length, .. } = play.row.what
                 && length > 0
             {
@@ -176,7 +197,7 @@ impl PlayRecorder {
             HowEnded::Finished
         } else if play.left_near_its_end() {
             HowEnded::Finished
-        } else if by_itself || play.interrupted || next != NextUp::Another {
+        } else if own_end.is_some() || play.interrupted || next != NextUp::Another {
             HowEnded::Stopped
         } else {
             HowEnded::Skipped
@@ -220,7 +241,7 @@ impl PlayRecorder {
     /// end is closed here, not when the next one starts; any other waits, for
     /// it may be heard again.
     pub fn song_interrupted(&mut self) {
-        if self.song.is_some() && self.ended_by_itself() {
+        if self.song.is_some() && self.own_end().is_some() {
             self.end_song(NextUp::Nothing);
             self.went_on_before = None;
             return;
@@ -234,34 +255,51 @@ impl PlayRecorder {
     /// Forget the queue song's play, on disk too: it is private from its first
     /// second on.
     pub fn drop_song(&mut self) {
-        if let Some(play) = self.song.take()
-            && play.written_ms.is_some()
-        {
-            self.writes.push(RecordWrite::Delete(play.row.started_ms));
-        }
+        let written = (self.song.take())
+            .filter(|play| play.written_ms.is_some())
+            .map(|play| play.row.started_ms);
+        let rows = self.closed_early.drain(..).chain(written);
+        self.writes.extend(rows.map(RecordWrite::Delete));
     }
 
-    /// A tick of the station `id`; `playing`: it is heard, not paused.
-    pub fn station_tick(&mut self, id: &str, name: &str, playing: bool, now_ms: i64) {
+    /// A tick of the station `id`. `playing`: the engine plays it, not paused;
+    /// `position_ms` is the engine's clock.
+    ///
+    /// Only that clock tells what is heard. It counts the samples that sounded,
+    /// so it stands while the stream connects or fills up, after the station
+    /// has died, which the engine goes on "playing", and while the PC sleeps.
+    pub fn station_tick(
+        &mut self,
+        id: &str,
+        name: &str,
+        playing: bool,
+        position_ms: u32,
+        now_ms: i64,
+    ) {
         if self.station.as_ref().is_some_and(|s| s.station_id != id) {
             self.end_station();
         }
+        // It reads 0 while the stream fills up again after a reconnect, and
+        // then goes on from where it was.
+        let sounds = playing && position_ms > 0;
         match &mut self.station {
             Some(sitting) => {
-                let step = (now_ms - sitting.last_ms).clamp(0, MAX_STATION_STEP_MS);
-                sitting.last_ms = now_ms;
-                if playing {
-                    sitting.play.heard_ms += step.unsigned_abs();
+                if sounds {
+                    // Behind the last one it has started over.
+                    let step =
+                        (position_ms.checked_sub(sitting.position_ms)).unwrap_or(position_ms);
+                    sitting.play.heard_ms += u64::from(step);
+                    sitting.position_ms = position_ms;
                 }
                 let write_past = if playing { WRITE_EVERY_MS } else { 1 };
                 sitting.play.write_past(write_past, &mut self.writes);
             }
-            None if playing => {
+            None if sounds => {
                 let station = name.to_owned();
                 self.station = Some(Sitting {
                     station_id: id.to_owned(),
                     play: Running::new(Heard::Radio { station }, now_ms),
-                    last_ms: now_ms,
+                    position_ms,
                 });
             }
             None => {}
@@ -276,8 +314,18 @@ impl PlayRecorder {
         }
     }
 
-    /// The session or the app ends, or the record was switched off: close
-    /// whatever is on its way.
+    /// The record is switched off: close whatever is on its way. The song plays
+    /// on, and can still turn private.
+    pub fn switch_off(&mut self) {
+        if let Some(play) = &self.song
+            && play.heard_ms >= MIN_HEARD_MS
+        {
+            self.closed_early.push(play.row.started_ms);
+        }
+        self.end_all();
+    }
+
+    /// The session or the app ends: close whatever is on its way.
     pub fn end_all(&mut self) {
         self.end_song(NextUp::Nothing);
         self.went_on_before = None;
@@ -297,6 +345,7 @@ impl PlayRecorder {
         self.writes = vec![RecordWrite::Clear];
         self.song = None;
         self.station = None;
+        self.closed_early.clear();
     }
 
     /// What is to be written, in order.
@@ -314,6 +363,8 @@ mod tests {
     struct Bench {
         recorder: PlayRecorder,
         now_ms: i64,
+        /// The engine's clock under a station.
+        station_ms: u32,
         disk: std::collections::BTreeMap<i64, PlayRow>,
         puts: usize,
     }
@@ -364,11 +415,21 @@ mod tests {
             self.sync();
         }
 
-        fn sit(&mut self, id: &str, playing: bool, seconds: usize) {
+        /// Sit at station `id`, which sounds.
+        fn sit(&mut self, id: &str, seconds: u32) {
+            for _ in 0..seconds {
+                self.station_ms += 1000;
+                self.sit_in_silence(id, true, 1);
+            }
+        }
+
+        /// The engine's clock stands: paused, or `playing` a dead stream.
+        fn sit_in_silence(&mut self, id: &str, playing: bool, seconds: u32) {
             for _ in 0..seconds {
                 self.now_ms += 1000;
+                let (at, name) = (self.station_ms, format!("Station {id}"));
                 self.recorder
-                    .station_tick(id, &format!("Station {id}"), playing, self.now_ms);
+                    .station_tick(id, &name, playing, at, self.now_ms);
                 self.sync();
             }
         }
@@ -412,7 +473,7 @@ mod tests {
         // A blend hands over before the last seconds are heard, and this one
         // was jumped into.
         bench.hear("a", 100, 170);
-        bench.recorder.saw(1, false);
+        bench.recorder.saw(1, 0);
         bench.next(NextUp::Another);
         bench.hear("b", 0, 3);
         bench.next(NextUp::Another);
@@ -424,20 +485,62 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_the_server_cut_off_is_stopped() {
+    fn a_song_cut_short_is_stopped_where_its_sound_ended() {
         let mut bench = Bench::start();
-        bench.hear("a", 0, 50);
-        bench.recorder.saw(0, true);
-        bench.hear("a", 50, 55);
-        bench.recorder.saw(1, false);
         bench.next(NextUp::Another);
+        bench.hear("a", 0, 55);
+        bench.recorder.saw(1, 1);
+        bench.next(NextUp::Another);
+        // Another's cut is not this one's.
         bench.hear("b", 0, 200);
-        bench.recorder.saw(2, false);
+        bench.recorder.saw(2, 1);
         bench.next(NextUp::Another);
+        // Nor is it for one that is skipped, or cut in its last moments.
+        bench.hear("c", 0, 20);
+        bench.next(NextUp::Another);
+        bench.hear("d", 0, 185);
+        bench.recorder.saw(3, 3);
+        bench.next(NextUp::Another);
+        // The last of the queue: the player stops.
+        bench.hear("e", 0, 60);
+        bench.recorder.saw(4, 4);
+        bench.recorder.song_interrupted();
+        bench.sync();
         assert_eq!(
             bench.rows(),
-            [(55, 55, Some(Stopped)), (200, 200, Some(Finished))]
+            [
+                (55, 55, Some(Stopped)),
+                (200, 200, Some(Finished)),
+                (20, 20, Some(Skipped)),
+                (185, 185, Some(Finished)),
+                (60, 60, Some(Stopped)),
+            ]
         );
+    }
+
+    /// A lap says itself whether it was cut; the tick with the same word comes
+    /// before or after it, and is not the next lap's.
+    #[test]
+    fn a_lap_cut_short_is_stopped_and_the_next_one_whole() {
+        for tick_first in [true, false] {
+            let mut bench = Bench::start();
+            bench.next(NextUp::Another);
+            bench.hear("a", 0, 70);
+            if tick_first {
+                bench.recorder.saw(1, 1);
+            }
+            bench.recorder.lap_ended(true);
+            bench.next(NextUp::SameSong);
+            bench.recorder.saw(1, 1);
+            bench.hear("a", 0, 199);
+            bench.recorder.saw(2, 1);
+            bench.next(NextUp::Another);
+            assert_eq!(
+                bench.rows(),
+                [(70, 70, Some(Stopped)), (199, 200, Some(Finished))],
+                "tick first: {tick_first}"
+            );
+        }
     }
 
     /// The signal of a lap and the tick that carries its count come in either
@@ -450,11 +553,11 @@ mod tests {
             for lap in 1..=2 {
                 bench.hear("a", 0, 199);
                 if tick_first {
-                    bench.recorder.saw(lap, false);
+                    bench.recorder.saw(lap, 0);
                 }
-                bench.recorder.lap_ended();
+                bench.recorder.lap_ended(false);
                 bench.next(NextUp::SameSong);
-                bench.recorder.saw(lap, false);
+                bench.recorder.saw(lap, 0);
             }
             bench.hear("a", 0, 30);
             bench.next(NextUp::Another);
@@ -508,7 +611,7 @@ mod tests {
         let mut bench = Bench::start();
         bench.next(NextUp::Another);
         bench.hear("a", 0, 199);
-        bench.recorder.saw(1, false);
+        bench.recorder.saw(1, 0);
         bench.recorder.song_interrupted();
         bench.sync();
         assert_eq!(bench.rows(), [(199, 200, Some(Finished))]);
@@ -530,12 +633,12 @@ mod tests {
         let mut bench = Bench::start();
         bench.next(NextUp::Another);
         bench.hear("a", 0, 199);
-        bench.recorder.saw(1, false);
+        bench.recorder.saw(1, 0);
         bench.recorder.song_interrupted();
-        bench.recorder.lap_ended();
+        bench.recorder.lap_ended(false);
         bench.next(NextUp::SameSong);
         bench.hear("a", 0, 199);
-        bench.recorder.saw(2, false);
+        bench.recorder.saw(2, 0);
         bench.next(NextUp::Another);
         assert_eq!(bench.rows(), [(199, 200, Some(Finished)); 2]);
     }
@@ -558,7 +661,7 @@ mod tests {
         bench.hear("a", 0, 1);
         bench.recorder.song_interrupted();
         bench.next(NextUp::Another);
-        bench.sit("s", true, 2);
+        bench.sit("s", 2);
         bench.recorder.end_station();
         bench.sync();
         assert_eq!(bench.rows(), []);
@@ -605,26 +708,66 @@ mod tests {
     }
 
     #[test]
-    fn a_station_counts_its_clock_without_pauses_and_sleep() {
+    fn a_station_counts_what_sounded_without_pauses_and_sleep() {
         let mut bench = Bench::start();
-        bench.sit("s", false, 3);
-        // The first tick starts the clock.
-        bench.sit("s", true, 1 + 30);
-        bench.sit("s", false, 40);
+        // It connects and fills up.
+        bench.sit_in_silence("s", false, 3);
+        bench.sit_in_silence("s", true, 8);
+        // The first tick with sound is where the count starts.
+        let began = bench.now_ms + 1000;
+        bench.sit("s", 1 + 30);
+        bench.sit_in_silence("s", false, 40);
         assert_eq!(bench.rows(), [(30, 0, None)], "written at the pause");
-        bench.sit("s", true, 5);
+        assert_eq!(bench.disk.keys().collect::<Vec<_>>(), [&began]);
+        bench.sit("s", 5);
         // Suspended for an hour, then the clock set back by one.
         bench.now_ms += 3_600_000;
-        bench.sit("s", true, 1);
+        bench.sit("s", 1);
         bench.now_ms -= 3_600_000;
-        bench.sit("s", true, 1);
-        bench.sit("t", true, 1 + 7);
+        bench.sit("s", 1);
+        bench.station_ms = 0;
+        bench.sit("t", 1 + 7);
         bench.recorder.end_station();
         bench.sync();
         // By start: the clock went back in between.
         let mut rows = bench.rows();
         rows.sort_unstable_by_key(|(seconds, ..)| *seconds);
-        assert_eq!(rows, [(7, 0, Some(Stopped)), (45, 0, Some(Stopped))]);
+        assert_eq!(rows, [(7, 0, Some(Stopped)), (37, 0, Some(Stopped))]);
+    }
+
+    /// The engine goes on "playing" a station that has died, for good, and one
+    /// that reconnects: its clock stands, or reads 0 while the stream fills up.
+    #[test]
+    fn a_station_gone_silent_counts_nothing_until_it_is_back() {
+        let mut bench = Bench::start();
+        bench.sit("s", 1 + 60);
+        bench.sit_in_silence("s", true, 40);
+        let stood = std::mem::take(&mut bench.station_ms);
+        bench.sit_in_silence("s", true, 6);
+        bench.station_ms = stood;
+        bench.sit("s", 10);
+        // Started over: what its new clock says was heard.
+        bench.station_ms = 0;
+        bench.sit("s", 5);
+        bench.sit_in_silence("s", true, 3600);
+        bench.recorder.end_station();
+        bench.sync();
+        assert_eq!(bench.rows(), [(75, 0, Some(Stopped))]);
+    }
+
+    /// The sound card takes its sound in bites that can be longer than a tick.
+    #[test]
+    fn a_clock_that_stands_between_two_ticks_loses_nothing() {
+        let mut bench = Bench::start();
+        bench.sit("s", 1);
+        for _ in 0..30 {
+            bench.sit_in_silence("s", true, 1);
+            bench.station_ms += 1000;
+            bench.sit("s", 1);
+        }
+        bench.recorder.end_station();
+        bench.sync();
+        assert_eq!(bench.rows(), [(60, 0, Some(Stopped))]);
     }
 
     #[test]
@@ -637,7 +780,7 @@ mod tests {
         assert_eq!(bench.recorder.writes, [RecordWrite::Clear]);
         bench.sync();
         bench.hear("a", 90, 100);
-        bench.recorder.saw(1, false);
+        bench.recorder.saw(1, 0);
         bench.next(NextUp::Another);
         assert_eq!(bench.rows(), [(10, 200, Some(Finished))]);
     }

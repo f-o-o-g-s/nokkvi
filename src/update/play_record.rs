@@ -68,10 +68,17 @@ impl Nokkvi {
     }
 
     /// The rest of a tick that describes what is active: a pause, a stop, and
-    /// a station's clock. `engine_on_item`: the station itself streams.
-    pub(crate) fn record_tick(&mut self, playing: bool, paused: bool, engine_on_item: bool) {
+    /// a station's clock (`position_ms`). `engine_on_item`: the station itself
+    /// streams.
+    pub(crate) fn record_tick(
+        &mut self,
+        playing: bool,
+        paused: bool,
+        engine_on_item: bool,
+        position_ms: u32,
+    ) {
         if !self.settings.keep_listening_time {
-            self.play_recorder.end_all();
+            self.play_recorder.switch_off();
             return;
         }
         let stopped = !playing && !paused;
@@ -94,6 +101,7 @@ impl Nokkvi {
             &radio.station.id,
             &radio.station.name,
             heard,
+            position_ms,
             unix_now_ms(),
         );
     }
@@ -141,7 +149,7 @@ impl Nokkvi {
     }
 
     /// Ask what the record adds up to over `period`; the answer lands in
-    /// [`crate::state::StatsState::record`] while that period is on show.
+    /// [`crate::state::StatsState::own_record`] while that period is on show.
     pub fn read_play_record(&mut self, period: Period) -> Task<Message> {
         self.play_recorder.write_running();
         self.note_play_record();
@@ -164,7 +172,7 @@ impl Nokkvi {
         self.play_recorder.start_over();
         self.note_play_record();
         self.shell_task(
-            |shell| async move { shell.play_record().flush().await },
+            |shell| async move { shell.play_record().flush_clear().await },
             |done| {
                 Message::PlayRecord(PlayRecordMessage::Cleared(
                     done.map_err(|e| format!("{e:#}")),
@@ -177,13 +185,16 @@ impl Nokkvi {
         match message {
             PlayRecordMessage::AddedUp { period, record } => {
                 match record {
-                    Ok(record) if period == self.stats.period => self.stats.record = Some(record),
+                    Ok(record) if period == self.stats.period => {
+                        self.stats.record = Some((period, record));
+                    }
                     Ok(_) => {}
                     Err(e) => warn!(" [PLAY RECORD] Can't be read: {e}"),
                 }
                 Task::none()
             }
             PlayRecordMessage::Cleared(Ok(())) => {
+                self.stats.record = None;
                 self.toast_success("Listening record cleared");
                 self.read_play_record(self.stats.period)
             }

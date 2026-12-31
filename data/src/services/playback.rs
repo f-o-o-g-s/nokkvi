@@ -496,6 +496,9 @@ pub struct QueueNavigator {
     /// Bumped each time a track ends by itself: every completion that no user
     /// action overtook. Shared like `queue_ran_out`.
     went_on: Arc<AtomicU64>,
+    /// The value `went_on` took at the last end that was cut short of the
+    /// track's length, 0 for none. Shared like it.
+    last_cut_end: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for QueueNavigator {
@@ -521,6 +524,7 @@ impl QueueNavigator {
             current_song_id: Arc::new(Mutex::new(initial_song_id)),
             queue_ran_out: Arc::new(AtomicU64::new(0)),
             went_on: Arc::new(AtomicU64::new(0)),
+            last_cut_end: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -533,6 +537,11 @@ impl QueueNavigator {
     /// The count of tracks that ended by themselves, for the same reader.
     pub(crate) fn went_on_counter(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.went_on)
+    }
+
+    /// The last of them that was cut short, for the same reader.
+    pub(crate) fn last_cut_end_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.last_cut_end)
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -631,7 +640,7 @@ impl QueueNavigator {
         engine: &mut CustomAudioEngine,
         session: &StreamSession,
     ) -> Result<Option<Landing>> {
-        let completion = engine.ended_now();
+        let completion = engine.ended_now(false);
         let plan = self.decide_transition(engine, session, completion).await;
         Self::execute_transition(plan, engine).await
     }
@@ -689,7 +698,10 @@ impl QueueNavigator {
         let mut queue_manager = self.queue_manager.lock().await;
         // Under the queue lock, so that a reader holding it sees the count and
         // the song that follows together.
-        self.went_on.fetch_add(1, Ordering::SeqCst);
+        let ends = self.went_on.fetch_add(1, Ordering::SeqCst) + 1;
+        if completion.cut_short() {
+            self.last_cut_end.store(ends, Ordering::SeqCst);
+        }
 
         // mpd consume-wins (Queue.cxx: single is disabled while consume is on):
         // a consuming queue ignores repeat-Track and falls through to the
@@ -1418,7 +1430,7 @@ mod tests {
         nav.set_current_song_id(Some("only".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         let plan = nav
             .decide_transition(&mut engine, &session("http://example"), ended)
             .await;
@@ -1440,7 +1452,7 @@ mod tests {
         nav.set_current_song_id(Some("a".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;
@@ -1480,7 +1492,7 @@ mod tests {
         nav.set_current_song_id(Some("stale".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;
@@ -1517,7 +1529,7 @@ mod tests {
         let mut engine = CustomAudioEngine::new();
         let mut laps = Vec::new();
         for _ in 0..2 {
-            let ended = engine.ended_now();
+            let ended = engine.ended_now(false);
             match nav
                 .decide_transition(&mut engine, &session("http://server"), ended)
                 .await
@@ -1548,7 +1560,7 @@ mod tests {
         nav.set_current_song_id(Some("a".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now();
+        let ended = engine.ended_now(false);
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;

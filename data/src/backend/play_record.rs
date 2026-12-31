@@ -9,7 +9,13 @@
 //!
 //! [`flush`]: PlayRecordService::flush
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -35,6 +41,9 @@ pub struct PlayRecordService {
     /// Held while the queued writes are taken and done, so that two flushes
     /// can't swap theirs.
     applying: Arc<Mutex<()>>,
+    /// A clear was given up since [`Self::flush_clear`] last asked. Set while
+    /// `applying` is held, so a flush that waited for that one sees it.
+    clear_failed: Arc<AtomicBool>,
 }
 
 impl PlayRecordService {
@@ -46,6 +55,7 @@ impl PlayRecordService {
             storage: storage.session_view(),
             pending: Arc::default(),
             applying: Arc::default(),
+            clear_failed: Arc::default(),
         }
     }
 
@@ -55,8 +65,8 @@ impl PlayRecordService {
     }
 
     /// Do every write noted so far. One that fails (a full disk) stays queued
-    /// for the next flush, except a clear: that is told to whoever asked, and
-    /// must not come true later on its own.
+    /// for the next flush, except a clear: that is told to whoever asked
+    /// ([`Self::flush_clear`]), and must not come true later on its own.
     pub async fn flush(&self) -> Result<()> {
         if self.pending.lock().is_empty() {
             // Another flush may be doing the last of them.
@@ -67,13 +77,16 @@ impl PlayRecordService {
         }
         let store = self.store().await;
         let (pending, applying) = (Arc::clone(&self.pending), Arc::clone(&self.applying));
+        let clear_failed = Arc::clone(&self.clear_failed);
         tokio::task::spawn_blocking(move || {
             let _applying = applying.lock();
             let writes: Vec<RecordWrite> = pending.lock().drain(..).collect();
             store.apply(&writes).inspect_err(|_| {
                 let mut pending = pending.lock();
                 for write in writes.into_iter().rev() {
-                    if write != RecordWrite::Clear {
+                    if write == RecordWrite::Clear {
+                        clear_failed.store(true, Ordering::Release);
+                    } else {
                         pending.push_front(write);
                     }
                 }
@@ -81,6 +94,23 @@ impl PlayRecordService {
         })
         .await
         .context("the play record's writer")?
+    }
+
+    /// [`Self::flush`] for whoever noted a clear: an error when that came to
+    /// nothing, also in another flush, a tick's, that got to it first. A play
+    /// that can't be written is none, and is logged.
+    pub async fn flush_clear(&self) -> Result<()> {
+        let flushed = self.flush().await;
+        if self.clear_failed.swap(false, Ordering::AcqRel) {
+            return Err(match flushed {
+                Err(e) => e,
+                Ok(()) => anyhow::anyhow!("an earlier write failed, and the clear with it"),
+            });
+        }
+        if let Err(e) = flushed {
+            warn!(" [PLAY RECORD] Not written yet: {e:#}");
+        }
+        Ok(())
     }
 
     /// [`Self::flush`], for a caller with nobody to tell: a failure is logged.
@@ -107,5 +137,76 @@ impl PlayRecordService {
             &self.auth.username().await,
         );
         PlayRecordStore::new(self.storage.clone(), &owner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::play_record::{Heard, PlayRow};
+
+    fn service() -> (tempfile::TempDir, StateStorage, PlayRecordService) {
+        let dir = tempfile::TempDir::new().expect("a folder");
+        let storage = StateStorage::new(dir.path().join("app.redb")).expect("a database");
+        let auth = AuthGateway::new().expect("a gateway");
+        let service = PlayRecordService::new(auth, &storage);
+        (dir, storage, service)
+    }
+
+    fn put(started_ms: i64) -> RecordWrite {
+        RecordWrite::Put(PlayRow {
+            started_ms,
+            what: Heard::Radio {
+                station: "Station".to_owned(),
+            },
+            seconds: 9,
+            left_at: 0,
+            ended: None,
+        })
+    }
+
+    async fn starts(service: &PlayRecordService) -> Vec<i64> {
+        let rows = service.store().await.rows().expect("readable");
+        rows.iter().map(|row| row.started_ms).collect()
+    }
+
+    /// A tick's flush can take the clear: when that one fails, the rows are all
+    /// there, and whoever asked for the clear has to hear it.
+    #[tokio::test]
+    async fn a_clear_another_flush_failed_at_is_not_called_done() {
+        let (_dir, storage, service) = service();
+        service.note(put(1));
+        service.flush().await.expect("written");
+
+        storage.fail_writes_for_test(true);
+        service.note(RecordWrite::Clear);
+        service.note(put(2));
+        service.flush_or_log().await;
+        storage.fail_writes_for_test(false);
+        assert!(service.flush_clear().await.is_err());
+        assert_eq!(starts(&service).await, [1, 2], "the play is kept");
+
+        // Said once: the next clear is one of its own.
+        service.note(RecordWrite::Clear);
+        assert!(service.flush_clear().await.is_ok());
+        assert_eq!(starts(&service).await, [0_i64; 0]);
+
+        // Done by another flush, a play that can't be written is no failed clear.
+        service.note(put(3));
+        service.note(RecordWrite::Clear);
+        service.flush().await.expect("cleared");
+        storage.fail_writes_for_test(true);
+        service.note(put(4));
+        assert!(service.flush_clear().await.is_ok());
+        storage.fail_writes_for_test(false);
+        assert_eq!(starts(&service).await, [0_i64; 0]);
+
+        // And its own flush says so as before.
+        service.flush().await.expect("written");
+        storage.fail_writes_for_test(true);
+        service.note(RecordWrite::Clear);
+        assert!(service.flush_clear().await.is_err());
+        storage.fail_writes_for_test(false);
+        assert_eq!(starts(&service).await, [4]);
     }
 }

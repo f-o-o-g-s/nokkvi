@@ -811,7 +811,7 @@ impl Nokkvi {
                 // names another song starts nothing there either.
                 if again.by_itself && self.scrobble.tracked_song_id.as_ref() == Some(&again.song_id)
                 {
-                    self.play_recorder.lap_ended();
+                    self.play_recorder.lap_ended(again.cut_short);
                 }
                 self.handle_scrobble_song_started_again(again.song_id)
             }

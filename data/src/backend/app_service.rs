@@ -2552,6 +2552,12 @@ impl AppService {
         self.playback.went_on_epoch()
     }
 
+    /// The last of those ends that was cut short
+    /// ([`PlaybackController::last_cut_end`]).
+    pub fn last_cut_end(&self) -> u64 {
+        self.playback.last_cut_end()
+    }
+
     /// Remove queue rows by per-row `entry_id` and keep the audio engine in
     /// sync. Targets specific rows rather than every row matching a song_id,
     /// so right-click "Remove from queue" on one of several duplicate rows

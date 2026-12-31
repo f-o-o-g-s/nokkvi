@@ -907,7 +907,7 @@ enum LeadingTrim {
 /// ever dropped (bounds the skip on pathological pregap/hidden-track silence,
 /// and guarantees an all-silent track still plays rather than fast-forwarding
 /// to EOF).
-const LEADING_TRIM_MAX_MS: u64 = 15_000;
+pub(crate) const LEADING_TRIM_MAX_MS: u64 = 15_000;
 
 /// How many bytes to drop from the FRONT of `decoded_bytes` for the
 /// leading-silence trim (M8). Advances `state`:
@@ -2842,15 +2842,15 @@ impl AudioDecoder {
         self.initialized
     }
 
-    /// Check if decoder has reached end of file
     /// Whether this decoder trims leading silence ("Skip Silence Between
     /// Tracks" on a prepared transition decoder): its played length then
     /// falls short of its duration by the trimmed intro, which nothing
-    /// counts, so the engine passes no verdict on an early end.
+    /// counts, so the engine's `ended_early` allows for all it may have been.
     pub fn trims_leading_silence(&self) -> bool {
         self.leading_trim != LeadingTrim::Off
     }
 
+    /// Check if decoder has reached end of file
     pub fn is_eof(&self) -> bool {
         self.eof
     }
@@ -5685,6 +5685,9 @@ pub(crate) mod tests {
         /// A `Live` answer that is not cut ends cleanly after this many
         /// bytes of the WAV (`None`: all of it).
         end_after: Option<usize>,
+        /// A file has only this many bytes of the WAV, whose header still says
+        /// the whole song.
+        file_ends_at: Option<usize>,
     }
 
     /// A Navidrome-shaped server for the clock song: it reads `timeOffset`,
@@ -5726,6 +5729,13 @@ pub(crate) mod tests {
         /// its song does.
         pub(crate) fn end_live_answers_at(&self, bytes: usize) {
             self.state.lock().end_after = Some(bytes);
+        }
+
+        /// The file is cut off after `bytes` bytes from now on, as an
+        /// interrupted copy is. It ends at once where a server that went away
+        /// has the range reader retry for most of a minute first.
+        pub(crate) fn cut_the_file_at(&self, bytes: usize) {
+            self.state.lock().file_ends_at = Some(bytes);
         }
 
         /// Every request read so far, in order.
@@ -5802,6 +5812,7 @@ pub(crate) mod tests {
             cut_after: None,
             cuts_left: None,
             end_after: None,
+            file_ends_at: None,
         }));
         let (logged, shared) = (log.clone(), state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5830,7 +5841,7 @@ pub(crate) mod tests {
                         .unwrap_or(0);
                     // Read the state and take a cut together with logging
                     // the request, so a test sees both at once.
-                    let (reply, delay, header_secs, cut, end_after) = {
+                    let (reply, delay, header_secs, cut, end_after, file_ends_at) = {
                         let mut state = shared.lock();
                         let reply = if state.reply.needs_an_offset() && offset == 0 {
                             ClockReply::Live
@@ -5846,7 +5857,14 @@ pub(crate) mod tests {
                             _ => None,
                         };
                         logged.lock().push(request.clone());
-                        (reply, state.delay, state.header_secs, cut, state.end_after)
+                        (
+                            reply,
+                            state.delay,
+                            state.header_secs,
+                            cut,
+                            state.end_after,
+                            state.file_ends_at,
+                        )
                     };
                     if !delay.is_zero() {
                         tokio::time::sleep(delay).await;
@@ -5875,12 +5893,13 @@ pub(crate) mod tests {
                         | ClockReply::Raw
                         | ClockReply::Raw44k
                         | ClockReply::Flac => {
-                            let (body, kind) = match reply {
+                            let (mut body, kind) = match reply {
                                 ClockReply::Raw => (clock_wav_from(0), "wav"),
                                 ClockReply::Raw44k => (clock_wav_at(44_100, 0), "wav"),
                                 ClockReply::Flac => (CLOCK_FLAC.to_vec(), "flac"),
                                 _ => (clock_wav_from(offset), "wav"),
                             };
+                            body.truncate(file_ends_at.unwrap_or(body.len()));
                             let last = body.len() - 1;
                             let (start, end) = request
                                 .range
