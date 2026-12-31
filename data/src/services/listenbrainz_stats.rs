@@ -150,7 +150,7 @@ impl ListensClient {
             return Ok(None);
         };
         counted.with(|payload| Top {
-            entries: entries(payload.entries),
+            entries: entries(kind, payload.entries),
             total: payload.total,
         })
     }
@@ -264,9 +264,9 @@ impl ListensClient {
                 busiest: days.iter().copied().max_by_key(|(_, plays)| *plays),
                 before: None,
             },
-            songs: entries(data.top_recordings),
-            artists: entries(data.top_artists),
-            albums: entries(data.top_release_groups),
+            songs: entries(TopKind::Songs, data.top_recordings),
+            artists: entries(TopKind::Artists, data.top_artists),
+            albums: entries(TopKind::Albums, data.top_release_groups),
             days,
         }))
     }
@@ -311,18 +311,21 @@ fn day(date: NaiveDate) -> Day {
     Day::new(date.year(), date.month(), date.day())
 }
 
-/// Without those ListenBrainz has no name for.
-fn entries(payload: Vec<EntryPayload>) -> Vec<TopEntry> {
+/// Without those ListenBrainz has no name for: a recording that lacks one still
+/// names its release.
+fn entries(kind: TopKind, payload: Vec<EntryPayload>) -> Vec<TopEntry> {
     payload
         .into_iter()
         .filter_map(|entry| {
             let artist = entry.artist_name;
-            let (name, artist, mbid) = match (entry.track_name, entry.release_name, entry.group) {
-                // A recording names its release too.
-                (Some(track), _, _) => (track, artist, entry.recording_mbid),
-                (None, Some(release), _) => (release, artist, entry.release_mbid),
-                (None, None, Some(group)) => (group, artist, None),
-                (None, None, None) => (artist?, None, entry.artist_mbid),
+            let (name, artist, mbid) = match kind {
+                TopKind::Songs => (entry.track_name?, artist, entry.recording_mbid),
+                TopKind::Artists => (artist?, None, entry.artist_mbid),
+                TopKind::Albums => match entry.release_name {
+                    Some(release) => (release, artist, entry.release_mbid),
+                    // A year's albums are release groups.
+                    None => (entry.group?, artist, None),
+                },
             };
             Some(TopEntry {
                 name,
@@ -375,8 +378,8 @@ struct TopPayload {
     total: u32,
 }
 
-/// A recording, an artist, a release or a release group: which one shows in the
-/// names it has.
+/// A recording, an artist, a release or a release group, each with the names it
+/// has.
 #[derive(Deserialize)]
 struct EntryPayload {
     #[serde(default, deserialize_with = "text")]
@@ -504,6 +507,8 @@ mod tests {
                         {"track_name": "Green Tea", "artist_name": "Trio", "release_name": "Kettle",
                          "recording_mbid": "rec-1", "release_mbid": "rel-1", "listen_count": 9},
                         {"track_name": "", "artist_name": null, "listen_count": 8},
+                        {"track_name": "", "artist_name": "Trio", "release_name": "Kettle",
+                         "release_mbid": "rel-1", "listen_count": 8},
                         {"track_name": "Steam", "artist_name": "Trio", "recording_mbid": "",
                          "listen_count": 7},
                     ],
@@ -844,5 +849,27 @@ mod tests {
         let answer = client.hours(StatsRange::AllTime).await;
         assert!(matches!(&answer, Err(ListensError::Unreadable(why)) if !why.contains("some one")));
         assert_eq!(server.requests().len(), 2, "once more, then it is said");
+    }
+
+    /// The JSON reader quotes the value it stumbled over.
+    #[tokio::test]
+    async fn an_unreadable_answer_quotes_nothing_listened_to() {
+        for payload in [
+            json!({"total_recording_count": "Green Tea"}),
+            json!({"recordings": [{"track_name": "Green Tea", "listen_count": "Green Tea"}]}),
+        ] {
+            let (_server, client) = with_payload(payload).await;
+            let answer = client.top(TopKind::Songs, StatsRange::AllTime).await;
+            let Err(ListensError::Unreadable(why)) = answer else {
+                panic!("{answer:?}");
+            };
+            assert!(!why.contains("Green Tea"), "{why}");
+            assert!(why.contains("line 1"), "{why}");
+        }
+        let (_server, client) = server(|_| (200, "\"Green Tea\"".to_owned())).await;
+        let answer = client.top(TopKind::Songs, StatsRange::AllTime).await;
+        assert!(
+            matches!(&answer, Err(ListensError::Unreadable(why)) if !why.contains("Green Tea"))
+        );
     }
 }

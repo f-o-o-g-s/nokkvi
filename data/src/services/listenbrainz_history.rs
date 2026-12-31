@@ -355,12 +355,25 @@ fn offline(error: reqwest::Error) -> ListensError {
 }
 
 /// An answer that is not the JSON asked for. ListenBrainz's gateway now and
-/// then sends a page of its own instead; its start says what it was. Of JSON
-/// only the error is kept, since that is the user's listens.
+/// then sends a page of its own instead; its start says what it was. JSON is the
+/// user's listens: only what is wrong and where, since the reader's own words
+/// quote the value it stumbled over.
 fn unreadable(error: &serde_json::Error, body: &str) -> ListensError {
     let start: String = body.trim_start().chars().take(ERROR_BODY_CHARS).collect();
-    ListensError::Unreadable(if start.starts_with('{') {
-        error.to_string()
+    let is_json = error.is_data() || start.starts_with(['{', '[', '"']);
+    ListensError::Unreadable(if is_json {
+        let wrong = match error.classify() {
+            serde_json::error::Category::Data => "a value that doesn't belong there",
+            serde_json::error::Category::Eof => "it ends too early",
+            serde_json::error::Category::Syntax | serde_json::error::Category::Io => {
+                "it is no whole JSON"
+            }
+        };
+        format!(
+            "{wrong}, at line {} column {}",
+            error.line(),
+            error.column()
+        )
     } else {
         format!("{error}: {start}")
     })
