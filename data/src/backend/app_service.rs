@@ -17,7 +17,7 @@ use crate::{
         albums::AlbumsService,
         artists::ArtistsService,
         auth::AuthGateway,
-        playback_controller::PlaybackController,
+        playback_controller::{PlaybackController, StartedAgain},
         queue::QueueService,
         queue_orchestrator::{QueueVerb, StartPosition},
         settings::SettingsService,
@@ -93,7 +93,7 @@ pub struct AppService {
     /// Receiver for repeat-one loop song IDs from the audio engine.
     /// Wrapped in `Arc<Mutex<>>` so AppService can be cloned.
     /// The UI takes this once via `take_loop_receiver()` to build a subscription.
-    loop_rx: Arc<Mutex<Option<UnboundedReceiver<String>>>>,
+    loop_rx: Arc<Mutex<Option<UnboundedReceiver<StartedAgain>>>>,
     /// Receiver for queue-changed events from the completion callback.
     /// Fires after each track auto-advance (post-consume, post-refresh).
     /// The UI takes this once via `take_queue_changed_receiver()` to build a subscription.
@@ -530,7 +530,7 @@ impl AppService {
 
     /// Take the repeat-one loop receiver (once, synchronously).
     ///
-    /// Returns the `UnboundedReceiver<String>` that fires a looping song ID
+    /// Returns the `UnboundedReceiver<StartedAgain>` that fires a looping song ID
     /// each time a track repeats in repeat-one mode. The UI layer calls this
     /// once at login time to build an iced subscription.
     ///
@@ -538,7 +538,7 @@ impl AppService {
     /// contended at login time (freshly constructed).
     ///
     /// Returns `None` if the receiver was already taken or the lock is contended.
-    pub fn take_loop_receiver(&self) -> Option<UnboundedReceiver<String>> {
+    pub fn take_loop_receiver(&self) -> Option<UnboundedReceiver<StartedAgain>> {
         match self.loop_rx.try_lock() {
             Ok(mut guard) => {
                 if guard.is_none() {
@@ -2532,6 +2532,13 @@ impl AppService {
     /// it; Autoplay resumes playback when it moves.
     pub fn queue_ran_out_epoch(&self) -> u64 {
         self.playback.queue_ran_out_epoch()
+    }
+
+    /// How many tracks ended by themselves
+    /// ([`PlaybackController::went_on_epoch`]). The UI's tick carries it: moved
+    /// since a play began, that play ran to its end.
+    pub fn went_on_epoch(&self) -> u64 {
+        self.playback.went_on_epoch()
     }
 
     /// Remove queue rows by per-row `entry_id` and keep the audio engine in

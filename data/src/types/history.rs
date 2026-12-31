@@ -91,6 +91,24 @@ pub struct ListenText {
     pub length: Option<u32>,
 }
 
+/// An artist or a genre a song names.
+#[derive(Debug, Clone, PartialEq, Eq, bincode_next::Encode, bincode_next::Decode)]
+pub struct Credit {
+    pub id: String,
+    pub name: String,
+}
+
+impl Credit {
+    /// The one of `id` and `name`, where both say something.
+    fn of(id: Option<&str>, name: Option<&str>) -> Option<Self> {
+        let said = |text: Option<&str>| text.filter(|text| !text.is_empty()).map(str::to_owned);
+        Some(Self {
+            id: said(id)?,
+            name: said(name)?,
+        })
+    }
+}
+
 /// A library song as the history keeps it: once, however often it was played.
 ///
 /// `song` is a full [`Song`] without its `tags`, `participants` and `comment`
@@ -107,6 +125,12 @@ pub struct HistorySong {
     pub recording_mbid: Option<String>,
     /// Title, artist and album, lowercased for the search.
     pub searchable_lower: String,
+    /// Its artists, each once.
+    pub artists: Vec<Credit>,
+    pub genres: Vec<Credit>,
+    /// How often it was played before the server kept a log. `None`: not
+    /// known.
+    pub before_log: Option<u32>,
 }
 
 impl HistorySong {
@@ -115,6 +139,9 @@ impl HistorySong {
         song.tags = None;
         song.participants = None;
         song.comment = None;
+        let artist = Credit::of(song.artist_id.as_deref(), Some(&song.artist));
+        // A row says its genre's name alone.
+        let genre = Credit::of(song.genre.as_deref(), song.genre.as_deref());
         let searchable_lower =
             crate::utils::search::build_searchable_lower(&[&song.title, &song.artist, &song.album]);
         Self {
@@ -122,6 +149,9 @@ impl HistorySong {
             file_missing,
             recording_mbid: recording_mbid.filter(|id| !id.is_empty()),
             searchable_lower,
+            artists: artist.into_iter().collect(),
+            genres: genre.into_iter().collect(),
+            before_log: None,
         }
     }
 }

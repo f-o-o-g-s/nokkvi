@@ -99,6 +99,9 @@ pub struct ListItem<'a> {
     /// How many songs and albums the row says it holds.
     pub songs: u32,
     pub albums: u32,
+    /// How tall it is, where that is not what its kind says (Stats' charts and
+    /// tiles). Only for a row that stands alone: no album group, no open parent.
+    pub height: Option<f32>,
 }
 
 /// One row of the list.
@@ -228,7 +231,8 @@ impl ListLayout {
             };
             let end = start + run;
             if run == 1 {
-                let height = metrics.height_of(items[start].kind);
+                let own = items[start].height;
+                let height = own.unwrap_or_else(|| metrics.height_of(items[start].kind));
                 layout.push_song(start, None, height, &mut bottom);
                 start = end;
                 continue;
@@ -981,6 +985,17 @@ mod tests {
         let mut view = ListViewport::new(Arc::new(ListLayout::new(&[last], ONE_LINE, false)), 50.0);
         assert!(!view.reveal_opened(0), "it starts at the top already");
         assert_eq!(view.sticky_header(), None);
+    }
+
+    #[test]
+    fn a_row_that_names_its_height_has_it() {
+        let rows = [None, Some(240.0), None].map(|height| ListItem {
+            height,
+            ..ListItem::default()
+        });
+        let layout = ListLayout::new(&rows, ONE_LINE, false);
+        let heights: Vec<_> = (0..3).map(|row| layout.row_height(row)).collect();
+        assert_eq!(heights, [30.0, 240.0, 30.0]);
     }
 
     /// An open parent is a row like the others, taller, with its own rows in a

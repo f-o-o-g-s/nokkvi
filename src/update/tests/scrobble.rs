@@ -42,6 +42,7 @@ fn threshold_crossing_update(song_id: &str, pos: u32, dur: u32) -> PlaybackState
         stream_lost: false,
         autoplay_runway: None,
         queue_ran_out_epoch: 0,
+        went_on_epoch: 0,
         stream_status: crate::state::StreamStatus::default(),
         station_id: None,
     }

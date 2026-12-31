@@ -268,6 +268,9 @@ pub struct PlaybackStateUpdate {
     /// How many times the queue ran out (`AppService::queue_ran_out_epoch`;
     /// starts at 0 with every login). Autoplay resumes when it moves.
     pub queue_ran_out_epoch: u64,
+    /// How many tracks ended by themselves (`AppService::went_on_epoch`),
+    /// read under the same queue lock as `song_id`.
+    pub went_on_epoch: u64,
 }
 
 /// Async lyrics-resolve pipeline messages, carried by `Message::LyricsLoader`.
@@ -477,13 +480,13 @@ pub enum ScrobbleMessage {
     NowPlayingResult(Result<(), ScrobbleError>),
     /// The server took back its now-playing entry (private mode went on).
     NowPlayingWithdrawn(Result<(), ScrobbleError>),
-    /// song_id — the song starts again from its top with no song change in
+    /// The song starts again from its top with no song change in
     /// between, which the tick cannot see: a lap (a track ended and the same
     /// song plays again: repeat-one, a one-song queue under Repeat, the same
     /// song on the next queue row) or a start by hand (the playing row
     /// clicked again, Play after Stop, the first Play of a restored song).
     /// Submits the play before if it is owed and starts a new one.
-    SongStartedAgain(String),
+    SongStartedAgain(nokkvi_data::backend::playback_controller::StartedAgain),
     /// timer_id, song_id — periodic now-playing heartbeat. Fired ~30s after a
     /// successful now-playing send so the server's ephemeral now-playing entry
     /// does not age out during a long single track. Re-emits a `NowPlaying`
@@ -2497,6 +2500,11 @@ pub enum Message {
     ArtistsLoader(ArtistsLoaderMessage),
     SongsLoader(SongsLoaderMessage),
     HistoryLoader(HistoryLoaderMessage),
+    /// The Stats view's numbers, and what they were worked out from
+    StatsWorkedOut(
+        crate::state::StatsStamp,
+        std::sync::Arc<nokkvi_data::types::stats::Stats>,
+    ),
     GenresLoader(GenresLoaderMessage),
     PlaylistsLoader(PlaylistsLoaderMessage),
     QueueLoader(QueueLoaderMessage),
@@ -2590,6 +2598,10 @@ pub enum Message {
     /// Similar Songs page messages
     Similar(views::SimilarMessage),
     History(views::HistoryMessage),
+    /// The Stats view's messages
+    Stats(views::StatsMessage),
+    /// Your Year's messages
+    Recap(views::RecapMessage),
     /// Internet Radio page messages
     Radios(views::RadiosMessage),
     /// Harbour home view messages

@@ -62,6 +62,7 @@ fn ran_out_tick(epoch: u64) -> PlaybackStateUpdate {
         song_id: None,
         autoplay_runway: None,
         queue_ran_out_epoch: epoch,
+        went_on_epoch: 0,
         ..make_playback_update()
     }
 }
@@ -606,6 +607,7 @@ fn the_pending_resume_clears_on_a_playing_tick() {
     let mut app = ran_out_app();
     let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
         queue_ran_out_epoch: 1,
+        went_on_epoch: 0,
         ..make_playback_update()
     });
     assert!(!app.autoplay.resume_pending);

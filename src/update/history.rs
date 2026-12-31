@@ -293,10 +293,16 @@ impl Nokkvi {
         }
     }
 
+    /// Whether a view that lives on the play log is on screen, and the log to be
+    /// read and kept up to date for it.
+    pub(crate) fn plays_wanted(&self) -> bool {
+        self.view_on_screen(View::History)
+    }
+
     /// After every message while the view is drawn: the cover pane's words for
     /// the row at the cursor, and the small reads that are due.
     pub(super) fn settle_history(&mut self) -> Option<Task<Message>> {
-        if !self.view_on_screen(View::History) {
+        if !self.plays_wanted() {
             return None;
         }
         let source = self.settle_history_source();

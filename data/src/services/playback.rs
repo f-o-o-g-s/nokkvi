@@ -493,6 +493,9 @@ pub struct QueueNavigator {
     /// controller, which reads it without the navigator lock; Autoplay
     /// resumes playback when it moves.
     queue_ran_out: Arc<AtomicU64>,
+    /// Bumped each time a track ends by itself: every completion that no user
+    /// action overtook. Shared like `queue_ran_out`.
+    went_on: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for QueueNavigator {
@@ -517,6 +520,7 @@ impl QueueNavigator {
             queue_manager,
             current_song_id: Arc::new(Mutex::new(initial_song_id)),
             queue_ran_out: Arc::new(AtomicU64::new(0)),
+            went_on: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -524,6 +528,11 @@ impl QueueNavigator {
     /// navigator lock (see the field).
     pub(crate) fn queue_ran_out_counter(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.queue_ran_out)
+    }
+
+    /// The count of tracks that ended by themselves, for the same reader.
+    pub(crate) fn went_on_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.went_on)
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -678,6 +687,9 @@ impl QueueNavigator {
 
         // ── Single queue transition path ──
         let mut queue_manager = self.queue_manager.lock().await;
+        // Under the queue lock, so that a reader holding it sees the count and
+        // the song that follows together.
+        self.went_on.fetch_add(1, Ordering::SeqCst);
 
         // mpd consume-wins (Queue.cxx: single is disabled while consume is on):
         // a consuming queue ignores repeat-Track and falls through to the

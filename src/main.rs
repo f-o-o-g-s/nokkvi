@@ -221,6 +221,12 @@ pub struct Nokkvi {
     pub history_page: views::HistoryPage,
     /// The plays the History view shows.
     pub history: crate::state::HistoryState,
+    /// What the plays add up to, for the Stats view.
+    pub stats: crate::state::StatsState,
+    /// Where Escape leads back to from a view Stats opened.
+    pub stats_return: Option<crate::state::StatsReturn>,
+    /// Your Year.
+    pub recap: crate::state::RecapState,
     pub settings_page: views::SettingsPage,
     pub similar_page: views::SimilarPage,
     pub harbour_page: views::HarbourPage,
@@ -307,6 +313,8 @@ pub struct Nokkvi {
     /// Synced-lyrics state: resolved document, active-line cursor, store index.
     pub lyrics: crate::state::LyricsState,
     pub scrobble: crate::state::ScrobbleState,
+    /// The play heard now, for nokkvi's own play record.
+    pub play_recorder: crate::state::PlayRecorder,
     /// One-seek-in-flight arbitration plus the live Seek Step setting.
     /// See [`crate::state::SeekState`] for why every seek producer goes
     /// through it.
@@ -624,6 +632,9 @@ impl Nokkvi {
             radios_page: views::RadiosPage::new(),
             history_page: views::HistoryPage::new(),
             history: crate::state::HistoryState::default(),
+            stats: crate::state::StatsState::default(),
+            stats_return: None,
+            recap: crate::state::RecapState::default(),
             settings_page: views::SettingsPage::new(),
             similar_page: views::SimilarPage::new(),
             harbour_page: views::HarbourPage::new(),
@@ -671,6 +682,7 @@ impl Nokkvi {
             playback: crate::state::PlaybackState::default(),
             lyrics: crate::state::LyricsState::default(),
             scrobble: crate::state::ScrobbleState::default(),
+            play_recorder: crate::state::PlayRecorder::default(),
             seek: crate::state::SeekState::default(),
             radio_scrobble: crate::state::RadioScrobbleState::default(),
             modes: crate::state::PlaybackModes::default(),
@@ -1005,10 +1017,9 @@ impl Nokkvi {
         // Subscription for the scrobbler's "the same song starts again"
         // events (a lap, or a start by hand). `loop_subscription::run()`
         // reads from the global OnceLock receiver registered at login time;
-        // each emitted String is that song's ID.
-        let loop_sub = iced::Subscription::run(services::loop_subscription::run).map(|song_id| {
-            Message::Scrobble(app_message::ScrobbleMessage::SongStartedAgain(song_id))
-        });
+        // each event names that song and how it came to start again.
+        let loop_sub = iced::Subscription::run(services::loop_subscription::run)
+            .map(|again| Message::Scrobble(app_message::ScrobbleMessage::SongStartedAgain(again)));
 
         // Queue-changed subscription: fires after each track auto-advance
         // (post-consume, post-refresh_from_queue). Guarantees the UI gets

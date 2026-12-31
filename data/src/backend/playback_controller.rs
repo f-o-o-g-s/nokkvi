@@ -64,10 +64,22 @@ pub struct PlaybackController {
     /// ([`Self::queue_ran_out_epoch`]), held here so the UI tick reads it
     /// without the navigator lock.
     queue_ran_out: Arc<std::sync::atomic::AtomicU64>,
+    /// The navigator's count of tracks that ended by themselves
+    /// ([`Self::went_on_epoch`]), held here for the same reason.
+    went_on: Arc<std::sync::atomic::AtomicU64>,
     /// Tells the UI's scrobbler that a song starts again with no song
     /// change ([`Self::signal_started_again`]). The completion callback
     /// holds the other sender, for a lap.
-    started_again_tx: mpsc::UnboundedSender<String>,
+    started_again_tx: mpsc::UnboundedSender<StartedAgain>,
+}
+
+/// The song `song_id` starts again from its top with no song change
+/// ([`PlaybackController::signal_started_again`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedAgain {
+    pub song_id: String,
+    /// The play before ran to its end (a lap); else the user started it again.
+    pub by_itself: bool,
 }
 
 /// Which play of a queued row [`PlaybackController::play_queued_entry`]
@@ -104,13 +116,14 @@ impl PlaybackController {
         queue_service: QueueService,
         settings_service: SettingsService,
         task_manager: Arc<TaskManager>,
-    ) -> Result<(Self, UnboundedReceiver<String>, UnboundedReceiver<()>)> {
+    ) -> Result<(Self, UnboundedReceiver<StartedAgain>, UnboundedReceiver<()>)> {
         let queue_manager = queue_service.queue_manager();
         let navigator = QueueNavigator::new(queue_manager).await?;
         let queue_ran_out = navigator.queue_ran_out_counter();
+        let went_on = navigator.went_on_counter();
         let queue_navigator = Arc::new(Mutex::new(navigator));
         let audio_engine = Arc::new(Mutex::new(CustomAudioEngine::new()));
-        let (loop_tx, loop_rx) = mpsc::unbounded_channel::<String>();
+        let (loop_tx, loop_rx) = mpsc::unbounded_channel::<StartedAgain>();
         let (queue_changed_tx, queue_changed_rx) = mpsc::unbounded_channel::<()>();
 
         // Set up engine reference in renderer (required for on_renderer_finished callback)
@@ -196,7 +209,11 @@ impl PlaybackController {
                                     " [COMPLETION] The same song starts again, notifying scrobble layer: {}",
                                     song.id
                                 );
-                                if tx.send(song.id).is_err() {
+                                let again = StartedAgain {
+                                    song_id: song.id,
+                                    by_itself: true,
+                                };
+                                if tx.send(again).is_err() {
                                     debug!(" [COMPLETION] Lap listener is gone");
                                 }
                             }
@@ -229,6 +246,7 @@ impl PlaybackController {
                 task_manager,
                 skip_fade_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 queue_ran_out,
+                went_on,
                 started_again_tx: loop_tx,
             },
             loop_rx,
@@ -244,6 +262,14 @@ impl PlaybackController {
     /// emptying it.
     pub fn queue_ran_out_epoch(&self) -> u64 {
         self.queue_ran_out.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many tracks ended by themselves, whatever came after: the next one
+    /// joined, blended or loaded afresh, the same one again, or nothing. A
+    /// skip, a click or a Stop never counts. Read under the queue lock it
+    /// moves together with the queue's current song.
+    pub fn went_on_epoch(&self) -> u64 {
+        self.went_on.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Run the track-completion path for a track that ended (no gapless
@@ -355,7 +381,11 @@ impl PlaybackController {
     /// already named, and a Play from stopped ([`Self::play`]).
     fn signal_started_again(&self, song_id: &str) {
         debug!(" [PLAY] The same song starts again, notifying scrobble layer: {song_id}");
-        if self.started_again_tx.send(song_id.to_string()).is_err() {
+        let again = StartedAgain {
+            song_id: song_id.to_owned(),
+            by_itself: false,
+        };
+        if self.started_again_tx.send(again).is_err() {
             debug!(" [PLAY] Lap listener is gone");
         }
     }
@@ -2785,7 +2815,7 @@ mod tests {
         playback: PlaybackController,
         tasks: Arc<TaskManager>,
         /// The lap signals the controller sends the UI's scrobbler.
-        laps: UnboundedReceiver<String>,
+        laps: UnboundedReceiver<StartedAgain>,
         /// The "reload the queue view" signals.
         queue_changes: UnboundedReceiver<()>,
         /// Where the settings are saved.
@@ -3894,10 +3924,9 @@ mod tests {
 
     /// The next lap signal sent within `wait`, if any.
     async fn next_lap(fx: &mut ClickFixture, wait: std::time::Duration) -> Option<String> {
-        tokio::time::timeout(wait, fx.laps.recv())
-            .await
-            .ok()
-            .flatten()
+        let lap = tokio::time::timeout(wait, fx.laps.recv()).await.ok()??;
+        assert!(lap.by_itself, "nobody started it");
+        Some(lap.song_id)
     }
 
     /// With the engine lock held, as an action in progress holds it: `action`
@@ -4252,6 +4281,7 @@ mod tests {
                 assert_eq!(queue_current(&fx).await.as_deref(), Some("a"), "{case}");
                 assert!(paused_not_playing(&fx).await, "{case}: still paused");
                 assert_eq!(fx.laps.try_recv().ok(), None, "{case}: no lap");
+                assert_eq!(fx.playback.went_on_epoch(), 0, "{case}: nor an end");
 
                 if let Some(next) = next
                     && end < 10.0
@@ -4263,6 +4293,7 @@ mod tests {
                     settle().await;
                     let lap = fx.laps.try_recv().ok();
                     assert_eq!(lap.is_some(), repeat == RepeatMode::Track, "{case}");
+                    assert_eq!(fx.playback.went_on_epoch(), 1, "{case}: a join ends it");
                     let asked = Some(opens_of(&server, next));
                     // The seeks read "a" again, which is its own next song
                     // under repeat-one.
@@ -4405,6 +4436,7 @@ mod tests {
         assert!(completed, "the completion ran to its end");
         assert_eq!(current.as_deref(), Some("b"), "the queue moves on to b");
         assert_eq!(lap, None, "a song change signals no lap");
+        assert_eq!(fx.playback.went_on_epoch(), 1, "a ended by itself");
         Ok(())
     }
 
@@ -4434,6 +4466,7 @@ mod tests {
 
         assert_eq!(current.as_deref(), Some("b"), "the click stands");
         assert_eq!(lap, None, "the overtaken lap is not signalled");
+        assert_eq!(fx.playback.went_on_epoch(), 0, "the click ended it");
         Ok(())
     }
 
@@ -4445,7 +4478,9 @@ mod tests {
     /// The signal the controller has sent by now, if any. The user-driven
     /// paths send theirs before they return.
     fn started_again(fx: &mut ClickFixture) -> Option<String> {
-        fx.laps.try_recv().ok()
+        let again = fx.laps.try_recv().ok()?;
+        assert!(!again.by_itself, "no track ended");
+        Some(again.song_id)
     }
 
     async fn stop_engine(fx: &ClickFixture) {

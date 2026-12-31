@@ -801,8 +801,8 @@ impl Nokkvi {
             ScrobbleMessage::NowPlayingWithdrawn(result) => {
                 Self::handle_now_playing_withdrawn(result)
             }
-            ScrobbleMessage::SongStartedAgain(song_id) => {
-                self.handle_scrobble_song_started_again(song_id)
+            ScrobbleMessage::SongStartedAgain(again) => {
+                self.handle_scrobble_song_started_again(again.song_id)
             }
             ScrobbleMessage::NowPlayingRefresh(timer_id, song_id) => {
                 self.handle_scrobble_now_playing_refresh(timer_id, song_id)

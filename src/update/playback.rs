@@ -639,6 +639,7 @@ impl Nokkvi {
                     announced_row.filter(|entry_id| qm.index_of_entry(*entry_id).is_none());
                 let autoplay_runway = qm.runway();
                 let queue_ran_out_epoch = shell.queue_ran_out_epoch();
+                let went_on_epoch = shell.went_on_epoch();
                 let (
                     title,
                     artist,
@@ -789,6 +790,7 @@ impl Nokkvi {
                     stream_status,
                     autoplay_runway,
                     queue_ran_out_epoch,
+                    went_on_epoch,
                 }
             },
             |update| Message::Playback(PlaybackMessage::PlaybackStateUpdated(Box::new(update))),
@@ -839,6 +841,7 @@ impl Nokkvi {
             stream_status,
             autoplay_runway,
             queue_ran_out_epoch,
+            went_on_epoch: _,
         } = update;
 
         // Whether this tick was built for the item that is active now. One

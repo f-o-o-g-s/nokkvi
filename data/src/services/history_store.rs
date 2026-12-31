@@ -28,7 +28,7 @@ use crate::{
 const MAGIC: &[u8; 4] = b"NKHL";
 
 /// Goes up with any change to [`KeptLog`]'s layout, `Song`'s included.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 /// More than any log comes to. bincode sets aside what a text or list says it
 /// needs before it looks for it, and a damaged length can say terabytes, which
@@ -290,12 +290,13 @@ mod tests {
         }))
         .unwrap();
         let mut log = log();
-        let kept = HistorySong::new(song, true, Some("mbid-1".to_owned()));
+        let mut kept = HistorySong::new(song, true, Some("mbid-1".to_owned()));
+        kept.before_log = Some(9);
         log.songs = HashMap::from([("s1".to_owned(), Arc::new(kept))]);
         let sum = crate::utils::hash::hex_md5(&format!("{:?}", encode(&log).unwrap()));
         assert_eq!(
             (VERSION, sum.as_str()),
-            (1, "5ff9c048d6ff7cba53dbc22e1028bf3f")
+            (2, "83c510d543a83aa93175b5af96d2dd35")
         );
     }
 

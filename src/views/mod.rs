@@ -31,6 +31,7 @@ mod similar_list;
 pub(crate) mod song_list_pane;
 pub(crate) mod songs;
 pub(crate) mod sort_api;
+pub(crate) mod stats;
 pub(crate) mod toolbar;
 
 // Re-export commonly used items
@@ -57,6 +58,7 @@ pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
+pub(crate) use stats::{RecapMessage, StatsMessage};
 pub(crate) use toolbar::ToolbarData;
 
 use crate::{

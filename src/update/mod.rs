@@ -123,6 +123,7 @@ mod similar;
 mod similar_artists_modal;
 mod slot_list;
 mod songs;
+mod stats;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -805,6 +806,10 @@ impl Nokkvi {
             }
             Message::LoadHistory => self.handle_load_history(),
             Message::HistoryLoader(msg) => self.handle_history_loader(msg),
+            // No message of theirs exists yet.
+            Message::Stats(msg) => match msg {},
+            Message::StatsWorkedOut(stamp, stats) => self.handle_stats_worked_out(stamp, stats),
+            Message::Recap(msg) => match msg {},
             Message::LoadHarbour => self.handle_load_harbour(),
             Message::HarbourLoader(msg) => self.handle_harbour_loader(msg),
 

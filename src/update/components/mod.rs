@@ -1919,6 +1919,12 @@ impl Nokkvi {
             track_info: _,
             // The account's own plays; its load's counter carried.
             history: _,
+            // What those add up to, and the way back to it.
+            stats: _,
+            stats_return: _,
+            recap: _,
+            // The play heard now is this account's.
+            play_recorder: _,
             // The root modals, through `ActiveModal::STACK`.
             text_input_dialog: _,
             info_modal: _,
@@ -2027,6 +2033,10 @@ impl Nokkvi {
         self.autoplay = crate::state::AutoplayState::default();
         self.track_info = crate::state::TrackInfoState::default();
         self.history.reset_for_session();
+        self.stats.reset_for_session();
+        self.stats_return = None;
+        self.recap = crate::state::RecapState::default();
+        self.play_recorder = crate::state::PlayRecorder::default();
         self.song_notifier = crate::state::SongNotifier::default();
         // Phase 1: cache the storage handle for re-login, then build a single
         // async teardown Task that — in this strict order — (1) stops the audio

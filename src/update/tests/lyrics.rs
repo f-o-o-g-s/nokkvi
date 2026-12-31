@@ -84,6 +84,7 @@ pub(super) fn update_for(song_id: &str, position_ms: u32) -> PlaybackStateUpdate
         stream_lost: false,
         autoplay_runway: None,
         queue_ran_out_epoch: 0,
+        went_on_epoch: 0,
         stream_status: crate::state::StreamStatus::default(),
         station_id: None,
     }

@@ -23,6 +23,7 @@ use nokkvi_data::{
         history_facts::{date_text, moment_text, play_facts},
         history_rows::{HistoryFilter, HistoryRow, build_rows},
         song::Song,
+        stats::PlaysInput,
     },
     utils::{formatters::format_time, noun::Noun},
 };
@@ -189,6 +190,9 @@ pub struct HistoryState {
     /// Which read of those is the newest: the last song can leave one that is
     /// still on its way, and the next starts beside it.
     check: StaleDropGen,
+    /// Counts the changes of what Stats is worked out from: other plays, or
+    /// their songs. Not hearts, stars and play counts.
+    log_revision: u64,
     panel: Option<(PanelFor, Option<PanelText>)>,
     /// How often [`Self::row_near`] went through the rows.
     #[cfg(test)]
@@ -283,6 +287,32 @@ impl HistoryState {
             (HistorySource::ListenBrainz, Some(server)) => server.news_due = true,
             (HistorySource::ListenBrainz, None) => {}
         }
+    }
+
+    /// The state with the server's log: this one, or the one aside. `None`
+    /// before that log was on show.
+    fn of_server(&self) -> Option<&Self> {
+        if self.is_listens() {
+            self.aside.as_deref()
+        } else {
+            Some(self)
+        }
+    }
+
+    /// The server's log for Stats, wherever it is held; `None` while there is
+    /// nothing of it.
+    pub fn server_log(&self) -> Option<PlaysInput> {
+        let server = (self.of_server()).filter(|server| !server.plays.is_empty())?;
+        Some(PlaysInput {
+            plays: Arc::clone(&server.plays),
+            songs: server.songs.clone(),
+            songs_missing: 0,
+        })
+    }
+
+    /// Moves whenever [`Self::server_log`] gives other numbers.
+    pub fn log_revision(&self) -> u64 {
+        self.of_server().map_or(0, |server| server.log_revision)
     }
 
     /// What is held of ListenBrainz's plays, on show or aside; `None` before
