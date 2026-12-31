@@ -156,6 +156,37 @@ impl HistorySong {
     }
 }
 
+impl HistorySong {
+    /// The artists and genres the server lists for it, each once: an artist
+    /// comes again with every sub role. Where it lists none, those of
+    /// [`Self::new`] stay.
+    #[must_use]
+    pub fn credited(
+        mut self,
+        artists: impl Iterator<Item = Credit>,
+        genres: impl Iterator<Item = Credit>,
+    ) -> Self {
+        fn each_once(credits: impl Iterator<Item = Credit>) -> Vec<Credit> {
+            let mut kept: Vec<Credit> = Vec::new();
+            for credit in credits {
+                let says = !credit.id.is_empty() && !credit.name.is_empty();
+                if says && kept.iter().all(|other| other.id != credit.id) {
+                    kept.push(credit);
+                }
+            }
+            kept
+        }
+        let (artists, genres) = (each_once(artists), each_once(genres));
+        if !artists.is_empty() {
+            self.artists = artists;
+        }
+        if !genres.is_empty() {
+            self.genres = genres;
+        }
+        self
+    }
+}
+
 /// A local calendar day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Day {
@@ -187,6 +218,11 @@ impl Day {
 /// holds.
 pub fn day_of(at: i64) -> Option<Day> {
     Some(Day::of_date(local(at)?.date_naive()))
+}
+
+/// The unix second of a time as Navidrome writes one (`playDate`).
+pub fn unix_of(written: &str) -> Option<i64> {
+    Some(DateTime::parse_from_rfc3339(written).ok()?.timestamp())
 }
 
 /// The clock time of a play. The one place that decides how it reads.

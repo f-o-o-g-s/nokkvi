@@ -180,7 +180,7 @@ fn decode(bytes: &[u8]) -> Option<KeptLog> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::song::Song;
+    use crate::types::{history::Credit, song::Song};
 
     fn log() -> KeptLog {
         let song = Song {
@@ -190,7 +190,12 @@ mod tests {
             starred: true,
             ..Song::default()
         };
-        let kept = HistorySong::new(song, true, Some("mbid-1".to_owned()));
+        let mut kept = HistorySong::new(song, true, Some("mbid-1".to_owned()));
+        kept.genres = vec![Credit {
+            id: "g1".to_owned(),
+            name: "Dub".to_owned(),
+        }];
+        kept.before_log = Some(3);
         KeptLog {
             scrobbles: vec![Scrobble {
                 id: 7,
@@ -219,6 +224,8 @@ mod tests {
         assert_eq!((song.song.rating, song.song.starred), (Some(4), true));
         assert!(song.file_missing);
         assert_eq!(song.recording_mbid.as_deref(), Some("mbid-1"));
+        assert_eq!(song.genres, log().songs["s1"].genres);
+        assert_eq!((song.artists.len(), song.before_log), (0, Some(3)));
         assert_eq!(song.searchable_lower, log().songs["s1"].searchable_lower);
 
         assert!(store(dir.path(), "ben").load().is_none());

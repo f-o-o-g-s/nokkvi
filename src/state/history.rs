@@ -18,12 +18,12 @@ use nokkvi_data::{
         day_picker::{Month, MonthPlays},
         history::{
             Day, EARLIEST_PLAY, HistorySong, HistorySource, ListenText, Play, PlayId, PlayTrack,
-            clock_text, day_label, day_of,
+            clock_text, day_label, day_of, unix_of,
         },
         history_facts::{date_text, moment_text, play_facts},
         history_rows::{HistoryFilter, HistoryRow, build_rows},
         song::Song,
-        stats::PlaysInput,
+        stats::{PlaysInput, log_reach},
     },
     utils::{formatters::format_time, noun::Noun},
 };
@@ -109,6 +109,16 @@ pub struct RunSaid<'a> {
     pub count: String,
 }
 
+/// How often the log has a song.
+#[derive(Debug, Clone, Copy, Default)]
+struct Logged {
+    /// As the view shows it.
+    plays: u32,
+    /// Every row of it, those too that the view leaves out as from a client
+    /// without a clock. The server counted them.
+    rows: u32,
+}
+
 #[derive(Debug, Default)]
 pub struct HistoryState {
     /// Whose log this is. The other one waits in `aside`.
@@ -165,7 +175,7 @@ pub struct HistoryState {
     pub filling: bool,
     /// How often the log has each song: its count here, where the server's own
     /// also has the plays from before there was a log.
-    counts: HashMap<String, u32>,
+    counts: HashMap<String, Logged>,
     /// Songs still to ask for, those of the newest plays first.
     wanted: Vec<String>,
     /// Songs the server was asked for and doesn't know. Not asked for again,
@@ -205,6 +215,7 @@ impl HistoryState {
         *self = Self {
             generation: self.generation.carried_forward(),
             check: self.check.carried_forward(),
+            log_revision: self.log_revision() + 1,
             ..Self::default()
         };
     }
@@ -306,8 +317,20 @@ impl HistoryState {
         Some(PlaysInput {
             plays: Arc::clone(&server.plays),
             songs: server.songs.clone(),
-            songs_missing: 0,
+            songs_missing: server.songs_missing(),
         })
+    }
+
+    /// How many songs of the log are still to be read. After a failed load they
+    /// stay missing.
+    fn songs_missing(&self) -> usize {
+        let there = |id: &String| self.songs.contains_key(id) || self.unknown.contains(id);
+        self.counts.keys().filter(|id| !there(id)).count()
+    }
+
+    /// The first and the last day of the server's log.
+    pub fn log_reach(&self) -> Option<(Day, Day)> {
+        log_reach(&self.of_server()?.plays)
     }
 
     /// Moves whenever [`Self::server_log`] gives other numbers.
@@ -412,12 +435,15 @@ impl HistoryState {
             self.plays = plays;
             self.unsaved = true;
             self.counts.clear();
-            for play in self.plays.iter().filter(|play| play.at >= EARLIEST_PLAY) {
+            self.log_revision += 1;
+            for play in self.plays.iter() {
                 if let Some(id) = play.track.song_id() {
+                    if !self.counts.contains_key(id) {
+                        self.counts.insert(id.to_owned(), Logged::default());
+                    }
                     if let Some(count) = self.counts.get_mut(id) {
-                        *count += 1;
-                    } else {
-                        self.counts.insert(id.to_owned(), 1);
+                        count.rows += 1;
+                        count.plays += u32::from(play.at >= EARLIEST_PLAY);
                     }
                 }
             }
@@ -428,13 +454,18 @@ impl HistoryState {
     /// Note the songs the log names that are not held, worked out anew at every
     /// look at the log: [`Self::next_songs`] forgets those it hands out,
     /// whatever becomes of the read. The song of Show Plays is one of them,
-    /// played or not.
+    /// played or not. So is one whose answer was ahead of the log
+    /// ([`Self::plays_before_log`]).
     pub fn want_missing_songs(&mut self) {
         let mut seen = HashSet::new();
         let one = self.one_song.iter().map(|of| of.song_id.as_str());
+        let held = |id: &str| {
+            let song = self.songs.get(id);
+            song.is_some_and(|song| song.before_log.is_some() || self.is_listens())
+        };
         self.wanted = one
             .chain(self.plays.iter().filter_map(|play| play.track.song_id()))
-            .filter(|id| !self.songs.contains_key(*id) && !self.unknown.contains(*id))
+            .filter(|id| !held(id) && !self.unknown.contains(*id))
             .filter(|id| seen.insert(*id))
             .map(str::to_owned)
             .collect();
@@ -458,15 +489,47 @@ impl HistoryState {
         asked: Vec<String>,
         songs: HashMap<String, Arc<HistorySong>>,
     ) {
+        self.log_revision += u64::from(!asked.is_empty());
         let lacking = asked.into_iter().filter(|id| !songs.contains_key(id));
         self.unknown.extend(lacking);
         self.take_songs(songs);
     }
 
-    pub fn take_songs(&mut self, songs: HashMap<String, Arc<HistorySong>>) {
+    pub fn take_songs(&mut self, mut songs: HashMap<String, Arc<HistorySong>>) {
         self.unsaved |= !songs.is_empty();
+        self.log_revision += u64::from(!songs.is_empty());
+        for song in songs.values_mut() {
+            self.note_before_log(song);
+        }
         self.checked.extend(songs.keys().cloned());
         self.songs.extend(songs);
+    }
+
+    /// Note on `song`, as the server just gave it, how often it was played
+    /// before there was a log. The true number never grows, so the smallest of
+    /// several answers stands.
+    fn note_before_log(&self, song: &mut Arc<HistorySong>) {
+        if self.is_listens() {
+            return;
+        }
+        let known = (self.songs.get(&song.song.id)).and_then(|held| held.before_log);
+        let before = known.into_iter().chain(self.plays_before_log(song)).min();
+        if song.before_log != before {
+            Arc::make_mut(song).before_log = before;
+        }
+    }
+
+    /// The plays the server counted of `song` and the log doesn't have. `None`
+    /// where the server's last one is newer than the whole log held: that one
+    /// is on its way into it.
+    fn plays_before_log(&self, song: &HistorySong) -> Option<u32> {
+        let last = song.song.play_date.as_deref().and_then(unix_of);
+        let newest = self.plays.first().map(|play| play.at);
+        if last > newest {
+            return None;
+        }
+        let rows = (self.counts.get(&song.song.id)).map_or(0, |count| count.rows);
+        Some(song.song.play_count.unwrap_or(0).saturating_sub(rows))
     }
 
     /// A load starts, which reads what the smaller reads were for.
@@ -519,8 +582,12 @@ impl HistoryState {
         for id in std::mem::take(&mut self.checking) {
             // One the server left out is gone from the library: the next whole
             // log says which plays go with it.
-            if let Some(song) = songs.remove(&id) {
-                other_rows |= (self.songs.get(&id)).is_none_or(|held| !lists_alike(held, &song));
+            if let Some(mut song) = songs.remove(&id) {
+                self.note_before_log(&mut song);
+                let held = self.songs.get(&id);
+                other_rows |= held.is_none_or(|held| !lists_alike(held, &song));
+                let same_numbers = held.is_some_and(|held| counts_alike(held, &song));
+                self.log_revision += u64::from(!same_numbers);
                 self.songs.insert(id.clone(), song);
                 self.unsaved = true;
             }
@@ -963,7 +1030,7 @@ impl HistoryState {
 
     /// How often the log shown has the song `id`.
     pub fn plays_of(&self, id: &str) -> u32 {
-        self.counts.get(id).copied().unwrap_or(0)
+        self.counts.get(id).map_or(0, |count| count.plays)
     }
 
     /// The song of the play at row `index`; `None` for a day's heading and a
@@ -1279,4 +1346,12 @@ fn lists_alike(a: &HistorySong, b: &HistorySong) -> bool {
         && a.song.album == b.song.album
         && a.song.album_artist == b.song.album_artist
         && a.song.album_id == b.song.album_id
+}
+
+/// Whether two states of a song come to the same numbers in Stats.
+fn counts_alike(a: &HistorySong, b: &HistorySong) -> bool {
+    lists_alike(a, b)
+        && a.artists == b.artists
+        && a.genres == b.genres
+        && a.before_log == b.before_log
 }

@@ -6,10 +6,12 @@
 mod period;
 #[cfg(any(test, feature = "hermetic-test-dirs"))]
 pub mod sample;
+mod work;
 
 use std::{collections::HashMap, sync::Arc};
 
 pub use period::{Period, PeriodKind};
+pub use work::{log_reach, recap, recap_year, work_out};
 
 use crate::types::history::{Day, HistorySong, Play};
 
@@ -104,12 +106,6 @@ pub struct Stats {
     pub days: Vec<(Day, u32)>,
 }
 
-/// The numbers of `period`.
-pub fn work_out(input: &PlaysInput, period: Period, today: Day) -> Stats {
-    let _ = (input, period, today);
-    Stats::default()
-}
-
 /// A year in numbers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recap {
@@ -123,8 +119,5 @@ pub struct Recap {
     pub months: Vec<Option<Ranked>>,
 }
 
-/// The recap of `year`; `None` under [`RECAP_PLAYS`].
-pub fn recap(input: &PlaysInput, year: i32, today: Day) -> Option<Recap> {
-    let _ = (input, year, today);
-    None
-}
+#[cfg(test)]
+mod tests;

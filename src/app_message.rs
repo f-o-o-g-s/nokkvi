@@ -2500,10 +2500,11 @@ pub enum Message {
     ArtistsLoader(ArtistsLoaderMessage),
     SongsLoader(SongsLoaderMessage),
     HistoryLoader(HistoryLoaderMessage),
-    /// The Stats view's numbers, and what they were worked out from
+    /// The Stats view's numbers, and what they were worked out from; `None`
+    /// when that went wrong
     StatsWorkedOut(
         crate::state::StatsStamp,
-        std::sync::Arc<nokkvi_data::types::stats::Stats>,
+        Option<std::sync::Arc<nokkvi_data::types::stats::Stats>>,
     ),
     GenresLoader(GenresLoaderMessage),
     PlaylistsLoader(PlaylistsLoaderMessage),

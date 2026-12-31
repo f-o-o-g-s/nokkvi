@@ -74,6 +74,7 @@ mod panel_art;
 mod placeholders;
 mod playing;
 mod playing_cover;
+mod stats;
 #[macro_use]
 mod navigation_macros;
 mod nav_line;

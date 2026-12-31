@@ -125,7 +125,7 @@ impl Period {
 
     /// The one before or after; all of the log and days of the user's own have
     /// none.
-    fn stepped(self, forward: bool) -> Option<Self> {
+    pub(super) fn stepped(self, forward: bool) -> Option<Self> {
         match self {
             Self::Week(sunday) => Some(Self::Week(plus(sunday, if forward { 7 } else { -7 }))),
             Self::Month(month) => Some(Self::Month(month.stepped(forward))),

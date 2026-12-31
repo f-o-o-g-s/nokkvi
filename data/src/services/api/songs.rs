@@ -13,8 +13,12 @@ use crate::{
         sort::{self, SortDomain},
     },
     types::{
-        error::ServerTrouble, filter::LibraryFilter, genre::GenreRef, history::HistorySong,
-        library_query::LibraryQuery, song::Song,
+        error::ServerTrouble,
+        filter::LibraryFilter,
+        genre::GenreRef,
+        history::{Credit, HistorySong},
+        library_query::LibraryQuery,
+        song::Song,
     },
 };
 
@@ -304,7 +308,28 @@ impl SongsApiService {
             missing: bool,
             #[serde(rename = "mbzRecordingID", default)]
             recording_mbid: Option<String>,
+            #[serde(default)]
+            participants: Option<Credited>,
+            #[serde(default)]
+            genres: Option<Vec<Named>>,
         }
+        /// Who a song is by; its other participants are not counted.
+        #[derive(Deserialize)]
+        struct Credited {
+            #[serde(default)]
+            artist: Option<Vec<Named>>,
+        }
+        #[derive(Deserialize)]
+        struct Named {
+            #[serde(default)]
+            id: String,
+            #[serde(default)]
+            name: String,
+        }
+        let credits = |named: Option<Vec<Named>>| {
+            let named = named.unwrap_or_default().into_iter();
+            named.map(|Named { id, name }| Credit { id, name })
+        };
         let body = self
             .client
             .get("/api/song", params)
@@ -321,7 +346,12 @@ impl SongsApiService {
         Ok(songs
             .into_iter()
             .zip(beside)
-            .map(|(song, b)| HistorySong::new(song, b.missing, b.recording_mbid))
+            .map(|(song, b)| {
+                HistorySong::new(song, b.missing, b.recording_mbid).credited(
+                    credits(b.participants.and_then(|all| all.artist)),
+                    credits(b.genres),
+                )
+            })
             .collect())
     }
 
@@ -667,6 +697,52 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(server.requests().len(), 2, "nothing asked for nothing");
+    }
+
+    /// An artist comes once for every sub role, a composer is no artist of the
+    /// song, and a server that lists nobody still names one.
+    #[tokio::test]
+    async fn a_history_song_names_its_artists_and_genres_once_each() {
+        let server = ScriptedServer::start(|_| {
+            let rows = serde_json::json!([
+                {
+                    "id": "s1", "title": "T", "artist": "Ann & Ben", "artistId": "ar1",
+                    "genre": "Dub",
+                    "participants": {
+                        "artist": [
+                            {"id": "ar1", "name": "Ann", "subRole": "vocals"},
+                            {"id": "ar2", "name": "Ben"},
+                            {"id": "ar1", "name": "Ann", "subRole": "guitar"},
+                            {"id": "", "name": "Nobody"},
+                        ],
+                        "composer": [{"id": "ar3", "name": "Cid"}],
+                    },
+                    "genres": [{"id": "g1", "name": "Dub"}, {"id": "g2", "name": "Jazz"}],
+                },
+                {
+                    "id": "s2", "title": "T", "artist": "Dee", "artistId": "ar4",
+                    "genre": "Folk", "participants": {}, "genres": null,
+                },
+                {"id": "s3", "title": "T", "artist": ""},
+            ]);
+            (200, rows.to_string())
+        })
+        .await;
+        let songs = (api(&server).load_history_songs(&["s1", "s2", "s3"]).await).expect("loads");
+        let said = |credits: &[Credit]| -> Vec<String> {
+            (credits.iter())
+                .map(|credit| format!("{} {}", credit.id, credit.name))
+                .collect()
+        };
+        let of = |id: &str| (said(&songs[id].artists), said(&songs[id].genres));
+        let text = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            of("s1"),
+            (text(&["ar1 Ann", "ar2 Ben"]), text(&["g1 Dub", "g2 Jazz"]))
+        );
+        assert_eq!(of("s2"), (text(&["ar4 Dee"]), text(&["Folk Folk"])));
+        assert_eq!(of("s3"), (Vec::new(), Vec::new()));
+        assert_eq!(songs["s1"].before_log, None, "nothing here knows");
     }
 
     /// Navidrome before 0.66 answers a list of texts with a 500.

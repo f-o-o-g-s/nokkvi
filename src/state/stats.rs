@@ -28,6 +28,8 @@ pub struct StatsState {
     pub record: Option<Arc<RecordStats>>,
     /// The run on its way: one at a time.
     pub run: Option<StatsStamp>,
+    /// The run that came to nothing, not to be tried over and over.
+    pub failed: Option<StatsStamp>,
 }
 
 impl Default for StatsState {
@@ -37,6 +39,7 @@ impl Default for StatsState {
             shown: None,
             record: None,
             run: None,
+            failed: None,
         }
     }
 }
