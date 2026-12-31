@@ -86,7 +86,7 @@ impl AppService {
                 let api = self.songs_api().await;
                 let (mut found, trouble) = look_for(api, kind, &entries, &matcher, &known).await;
                 let shared = Shared::of(kind, &entries, &found);
-                shared.settle(&entries, &mut found, &self.own_mbids(kind, &shared).await);
+                shared.settle(&entries, &mut found, &self.own_mbids(&shared).await);
                 let mut top = ranked(kind, entries, found);
                 top.total = counted.value.total;
                 top.session_ended = trouble.as_ref().is_some_and(NokkviError::is_unauthorized);
@@ -97,19 +97,10 @@ impl AppService {
 
     /// The library's own MusicBrainz ids of what entries [`Shared`] want, one
     /// request each. One without is left out, and one that can't be read too.
-    async fn own_mbids(&self, kind: TopKind, shared: &Shared) -> HashMap<String, String> {
+    async fn own_mbids(&self, shared: &Shared) -> HashMap<String, String> {
         let read = async |id: String| {
-            let mbid = match kind {
-                TopKind::Artists => {
-                    let api = self.artists_api().await?;
-                    api.load_artist(&id).await?.mbz_artist_id
-                }
-                TopKind::Albums => {
-                    let api = self.albums_api().await?;
-                    api.load_album(&id).await?.mbz_album_id
-                }
-                TopKind::Songs => None,
-            };
+            let api = self.artists_api().await?;
+            let mbid = api.load_artist(&id).await?.mbz_artist_id;
             anyhow::Ok(mbid.map(|mbid| (id, mbid.to_lowercase())))
         };
         let reads: Vec<_> = shared.0.keys().cloned().map(read).collect();
@@ -330,16 +321,16 @@ impl Names {
     }
 }
 
-/// The library's artists and albums that entries with different MusicBrainz ids
-/// were found as, with the plays by each of those ids: two artists of one name,
-/// two editions of an album. Each can be one of them alone.
+/// The library's artists that entries with different MusicBrainz ids were found
+/// as, with the plays by each of those ids: two artists of one name, and the
+/// library's can be one of them alone. Two editions of an album are that album,
+/// and two recordings of a song that song.
 struct Shared(HashMap<String, Vec<(String, u32)>>);
 
 impl Shared {
     fn of(kind: TopKind, entries: &[TopEntry], found: &[Option<Found>]) -> Self {
         let mut wanted: HashMap<String, Vec<(String, u32)>> = HashMap::new();
-        if kind == TopKind::Songs {
-            // Recordings of one song, and the matcher has said which song.
+        if kind != TopKind::Artists {
             return Self(wanted);
         }
         for (entry, found) in entries.iter().zip(found) {
@@ -682,6 +673,21 @@ mod tests {
         one.song.album_artist = Some(String::new());
         let top = found(TopKind::Albums, theirs(), vec![one]);
         assert_eq!(said(&top), [(Some("al1"), "Greatest Hits", 12, Some("s1"))]);
+    }
+
+    /// ListenBrainz knows each edition by an id of its own. The library has the
+    /// album once, and its plays are the plays of both.
+    #[test]
+    fn two_editions_of_an_album_are_one_entry() {
+        let mut one = song("s1", "Steam", "Sample Trio", "Kettle Songs", 198);
+        one.song.album_id = Some("al1".into());
+        one.song.album_artist = Some("Sample Trio".into());
+        let entries = vec![
+            known_as("r-1", entry("Kettle Songs", "Sample Trio", 60)),
+            known_as("r-2", entry("Kettle Songs", "Sample Trio", 40)),
+        ];
+        let top = found_with(TopKind::Albums, entries, vec![one], &[("al1", "r-1")]);
+        assert_eq!(said(&top), [(Some("al1"), "Kettle Songs", 100, Some("s1"))]);
     }
 
     #[test]
