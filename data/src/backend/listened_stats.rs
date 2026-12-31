@@ -166,11 +166,52 @@ impl Found {
     }
 }
 
+impl Found {
+    /// The most played song stands for all of them; of two alike the first id,
+    /// so that the same one does every time.
+    fn worth(&self) -> (u32, std::cmp::Reverse<&str>) {
+        let song = &self.cover.song;
+        (
+            song.play_count.unwrap_or(0),
+            std::cmp::Reverse(song.id.as_str()),
+        )
+    }
+}
+
+/// Whether the credit `by` names `one` in whole words: "a + b" names "b". Both
+/// are [`name_key`]s.
+fn names(by: &str, one: &str) -> bool {
+    let words = |name: &str| -> Vec<String> {
+        name.split(|it: char| !it.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (by, one) = (words(by), words(one));
+    !one.is_empty() && by.windows(one.len()).any(|part| part == one)
+}
+
+/// The artists of a credit, by their [`name_key`]: "A + B" is by two, and "A B"
+/// by one, whom an "A" is not.
+fn credited(by: &str) -> Vec<String> {
+    const BETWEEN: [&str; 12] = [
+        " + ", " & ", ", ", "; ", " / ", " and ", " x ", " vs. ", " vs ", " with ", " feat. ",
+        " ft. ",
+    ];
+    let mut by = by.to_lowercase();
+    for between in BETWEEN {
+        by = by.replace(between, "\n");
+    }
+    by.lines().map(name_key).collect()
+}
+
 /// The artists or the albums some songs name.
 struct Names {
     kind: TopKind,
     /// By the name, and by the artist for an album.
     found: HashMap<(String, String), Found>,
+    /// The albums of a name, by one artist of those the album is by.
+    by_one: HashMap<String, Vec<(String, Found)>>,
 }
 
 impl Names {
@@ -178,6 +219,7 @@ impl Names {
         let mut names = Self {
             kind,
             found: HashMap::new(),
+            by_one: HashMap::new(),
         };
         names.learn(songs);
         names
@@ -209,30 +251,41 @@ impl Names {
                     cover: Arc::clone(song),
                 });
             }
+            let by = own.unwrap_or(&song.song.artist);
+            for credit in &song.artists {
+                let one = name_key(&credit.name);
+                // A guest on the song has no part in the album.
+                if !names(&name_key(by), &one) {
+                    continue;
+                }
+                let album = Found {
+                    id: id.clone(),
+                    name: song.song.album.clone(),
+                    by: by.to_owned(),
+                    cover: Arc::clone(song),
+                };
+                let albums = self.by_one.entry(name_key(&album.name)).or_default();
+                match (albums.iter_mut()).find(|(held, it)| *held == one && it.id == album.id) {
+                    Some((_, held)) if album.worth() > held.worth() => *held = album,
+                    Some(_) => {}
+                    None => albums.push((one, album)),
+                }
+            }
         }
     }
 
-    /// The most played song stands for all of them; of two alike the first id,
-    /// so that the same one does every time.
     fn put(&mut self, name: &str, by: &str, found: impl FnOnce() -> Found) {
         let key = (name_key(name), name_key(by));
         if key.0.is_empty() {
             return;
         }
-        let worth = |found: &Found| {
-            let song = &found.cover.song;
-            (
-                song.play_count.unwrap_or(0),
-                std::cmp::Reverse(song.id.clone()),
-            )
-        };
         let found = found();
         match self.found.entry(key) {
             Entry::Vacant(place) => {
                 place.insert(found);
             }
             Entry::Occupied(mut held) => {
-                if worth(&found) > worth(held.get()) {
+                if found.worth() > held.get().worth() {
                     held.insert(found);
                 }
             }
@@ -241,7 +294,17 @@ impl Names {
 
     fn find(&self, entry: &TopEntry) -> Option<Found> {
         let key = (name_key(&entry.name), name_key(&entry.artist));
-        self.found.get(&key).cloned()
+        if let Some(found) = self.found.get(&key) {
+            return Some(found.clone());
+        }
+        // An artist goes by another name now, or the credit is written another
+        // way: one artist in both will do, where that leaves one album.
+        let credited = credited(&entry.artist);
+        let mut fit = (self.by_one.get(&key.0)?.iter())
+            .filter(|(one, _)| credited.contains(one))
+            .map(|(_, album)| album);
+        let album = fit.next()?;
+        fit.all(|other| other.id == album.id).then(|| album.clone())
     }
 }
 
@@ -372,6 +435,46 @@ mod tests {
     }
 
     /// Two rows for one song would be one row for the ring and the menus.
+    /// ListenBrainz keeps the name an artist had: "Old Name + Sample Trio" is the
+    /// album "New Name & Sample Trio" of the library.
+    #[test]
+    fn an_album_of_two_is_found_by_the_one_that_kept_their_name() {
+        let album = |id: &str, album_id: &str, credits: [&str; 2]| {
+            let by = credits.join(" & ");
+            let mut song = song(id, "Steam", &by, "Kettle Songs", 198);
+            song.song.album_id = Some(album_id.into());
+            song.song.album_artist = Some(by);
+            song.artists = (credits.iter())
+                .map(|name| Credit {
+                    id: format!("id of {name}"),
+                    name: (*name).to_owned(),
+                })
+                .collect();
+            song
+        };
+        let entries = || {
+            vec![
+                entry("Kettle Songs", "Old Name + Sample Trio", 9),
+                entry("Kettle Songs", "Sample Trio Orchestra", 5),
+                entry("Other Songs", "Sample Trio", 2),
+            ]
+        };
+        let ids = |songs| {
+            let top = found(TopKind::Albums, entries(), songs);
+            let ids = top.entries.into_iter().map(|it| it.id);
+            ids.collect::<Vec<_>>()
+        };
+        let one = || album("s1", "al1", ["New Name", "Sample Trio"]);
+        assert_eq!(ids(vec![one()]), [Some("al1".to_owned()), None, None]);
+        // Two that fit are none: which one was played nobody knows.
+        let other = album("s2", "al2", ["Third Name", "Sample Trio"]);
+        assert_eq!(ids(vec![one(), other]), [None, None, None]);
+        // A guest on a song has no album by it.
+        let mut guest = one();
+        guest.song.album_artist = Some("New Name".into());
+        assert_eq!(ids(vec![guest]), [None, None, None]);
+    }
+
     #[test]
     fn two_recordings_of_a_song_are_one_entry() {
         let steam = Arc::new(song("s1", "Steam", "Sample Trio", "Kettle Songs", 198));
