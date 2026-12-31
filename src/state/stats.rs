@@ -5,9 +5,10 @@ use std::sync::Arc;
 use nokkvi_data::types::{
     history::Day,
     play_record::RecordStats,
-    stats::{Period, PeriodKind, Stats},
+    stats::{Period, PeriodKind, Ranked, Stats},
 };
 
+use super::RevisedRows;
 use crate::View;
 
 /// What a run of the numbers was worked out from.
@@ -30,6 +31,27 @@ pub struct StatsState {
     pub run: Option<StatsStamp>,
     /// The run that came to nothing, not to be tried over and over.
     pub failed: Option<StatsStamp>,
+    /// Which of the lists is on show.
+    pub tab: TopTab,
+    /// What the page is built from, top to bottom.
+    pub rows: RevisedRows<StatsRow>,
+}
+
+/// One stop of the page: a row of its list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatsRow {
+    Period,
+    Tiles,
+    /// The plays over time, under their heading.
+    Chart,
+    /// The heading of the lists.
+    MostPlayed,
+    /// An entry of the list on show.
+    Top(usize),
+    /// All the list has.
+    ShowMore,
+    /// A line in the place of what is missing.
+    Note(&'static str),
 }
 
 impl Default for StatsState {
@@ -40,6 +62,8 @@ impl Default for StatsState {
             record: None,
             run: None,
             failed: None,
+            tab: TopTab::default(),
+            rows: RevisedRows::default(),
         }
     }
 }
@@ -48,6 +72,32 @@ impl StatsState {
     /// The end of a session: the numbers are one account's.
     pub fn reset_for_session(&mut self) {
         *self = Self::default();
+    }
+
+    /// The entries of the list on show.
+    pub fn top(&self) -> &[Ranked] {
+        let Some((_, stats)) = &self.shown else {
+            return &[];
+        };
+        match self.tab {
+            TopTab::Songs => &stats.songs,
+            TopTab::Artists => &stats.artists,
+            TopTab::Albums => &stats.albums,
+            TopTab::Genres => &stats.genres,
+        }
+    }
+
+    /// The entry the row at `index` is of.
+    pub fn top_at(&self, index: usize) -> Option<&Ranked> {
+        match self.rows.get(index)? {
+            StatsRow::Top(place) => self.top().get(*place),
+            StatsRow::Period
+            | StatsRow::Tiles
+            | StatsRow::Chart
+            | StatsRow::MostPlayed
+            | StatsRow::ShowMore
+            | StatsRow::Note(_) => None,
+        }
     }
 }
 

@@ -1,9 +1,123 @@
-//! The Stats view and Your Year. Not on screen yet: their messages alone.
+//! The Stats view: what the plays the server has logged add up to over a
+//! week, a month, a year or all of the log.
+//!
+//! - `mod.rs`: the page, its messages and actions
+//! - `update.rs`: `StatsPage::update`
+//! - `view.rs`: toolbar, artwork panel, the states without numbers
+//!
+//! The page is a list whose rows have a height each (`state::StatsRow`), and
+//! its numbers are worked out ahead (`Nokkvi::settle_stats`), so `view` only
+//! draws.
+
+use std::collections::HashMap;
+
+use iced::widget::image;
+
+use super::list_menu::{ListMenuMessage, NoColumn};
+use crate::{
+    app_message::Message,
+    widgets::{SlotListPageMessage, SlotListPageState, view_header::SortMode},
+};
+
+mod update;
+mod view;
+
+#[derive(Debug)]
+pub struct StatsPage {
+    pub common: SlotListPageState,
+}
+
+pub struct StatsViewData<'a> {
+    pub stats: &'a crate::state::StatsState,
+    pub history: &'a crate::state::HistoryState,
+    pub album_art: &'a HashMap<String, image::Handle>,
+    pub placeholders: &'a HashMap<String, crate::state::Placeholder>,
+    pub large_artwork: &'a HashMap<String, image::Handle>,
+    pub chrome: crate::widgets::slot_list::SlotListChrome,
+    pub modifiers: iced::keyboard::Modifiers,
+    pub stable_viewport: bool,
+    pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
+    pub menus: crate::widgets::context_menu::RowMenus<'a>,
+}
 
 /// What the Stats page sends.
 #[derive(Debug, Clone)]
-pub enum StatsMessage {}
+pub enum StatsMessage {
+    SlotList(SlotListPageMessage),
+    /// Run a menu entry on this row.
+    ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
+    /// A pick in the menu of the rows: run at the root
+    /// (`Nokkvi::handle_list_menu`).
+    List(ListMenuMessage<NoColumn>),
+    // Run at the root (`dispatch_view_chrome`).
+    SetOpenMenu(Option<crate::app_message::OpenMenu>),
+    ArtworkColumnDrag(crate::widgets::artwork_split_handle::DragEvent),
+    ArtworkColumnVerticalDrag(crate::widgets::artwork_split_handle::DragEvent),
+}
+
+#[derive(Debug, Clone)]
+pub enum StatsAction {
+    /// Read the log again.
+    Refresh,
+    CenterOnPlaying,
+    None,
+}
 
 /// What Your Year sends.
 #[derive(Debug, Clone)]
 pub enum RecapMessage {}
+
+impl Default for StatsPage {
+    fn default() -> Self {
+        Self {
+            // There is no order to pick, and it is never read off the page.
+            common: SlotListPageState::new(SortMode::MostPlayed, false),
+        }
+    }
+}
+
+impl super::ViewPage for StatsPage {
+    fn common(&self) -> &SlotListPageState {
+        &self.common
+    }
+    fn common_mut(&mut self) -> &mut SlotListPageState {
+        &mut self.common
+    }
+
+    // No field has it: there is nothing to search.
+    fn search_input_id(&self) -> &'static str {
+        super::STATS_SEARCH_ID
+    }
+
+    fn sort_mode_options(&self) -> Option<&'static [SortMode]> {
+        None
+    }
+    fn sort_mode_selected_message(&self, _mode: SortMode) -> Option<Message> {
+        None
+    }
+    fn toggle_sort_order_message(&self) -> Message {
+        Message::NoOp
+    }
+
+    fn add_to_queue_message(&self) -> Option<Message> {
+        Some(self.slot_list_message(SlotListPageMessage::AddCenterToQueue))
+    }
+    fn reload_message(&self) -> Option<Message> {
+        Some(Message::LoadHistory)
+    }
+
+    fn synth_set_offset_message(&self, offset: usize) -> Option<Message> {
+        Some(self.slot_list_message(SlotListPageMessage::SetOffset(
+            offset,
+            iced::keyboard::Modifiers::default(),
+        )))
+    }
+
+    fn slot_list_message(&self, msg: SlotListPageMessage) -> Message {
+        Message::Stats(StatsMessage::SlotList(msg))
+    }
+
+    fn uses_horizontal_artwork_column(&self) -> bool {
+        true
+    }
+}

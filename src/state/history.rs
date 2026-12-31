@@ -321,6 +321,12 @@ impl HistoryState {
         })
     }
 
+    /// How the server's log came on, wherever it is held.
+    pub fn server_load(&self) -> HistoryLoad {
+        self.of_server()
+            .map_or(HistoryLoad::Idle, |server| server.load)
+    }
+
     /// How many songs of the log are still to be read. After a failed load they
     /// stay missing.
     fn songs_missing(&self) -> usize {

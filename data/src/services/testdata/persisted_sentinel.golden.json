@@ -63,6 +63,7 @@
     "album"
   ],
   "history_source": "listenbrainz",
+  "stats_period": "month",
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",

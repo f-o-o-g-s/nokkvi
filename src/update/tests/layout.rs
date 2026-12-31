@@ -4675,8 +4675,8 @@ fn a_navigation_pane_lists_the_bars_items_and_lights_the_focused_view() {
     assert!(app.panel_on_screen(NAVIGATION));
 
     let items = nav_pane_labels(&app);
-    // The eight tabs in the bars' order, then Harbour.
-    assert_eq!(items.len(), 9);
+    // The nine tabs in the bars' order, then Harbour.
+    assert_eq!(items.len(), 10);
     assert_eq!(items.last().map(|(label, _)| *label), Some("Harbour"));
     let lit: Vec<_> = items.iter().filter(|(_, active)| *active).collect();
     assert_eq!(lit.len(), 1);
@@ -4700,7 +4700,7 @@ fn a_navigation_pane_follows_the_hidden_items_and_the_tab_order() {
         .collect();
     let (radio, _) = crate::widgets::NavView::Radios.tab();
     let (songs, _) = crate::widgets::NavView::Songs.tab();
-    assert_eq!(labels.len(), 7);
+    assert_eq!(labels.len(), 8);
     assert_eq!(labels[0], radio);
     assert!(!labels.contains(&songs));
     assert!(!labels.contains(&"Harbour"));
@@ -4791,6 +4791,7 @@ fn a_drag_in_a_navigation_pane_moves_the_tab_on_the_bars_too() {
             NavView::Genres,
             NavView::Radios,
             NavView::History,
+            NavView::Stats,
         ]
     );
     // One order: the bars' tabs and the saved setting follow.
@@ -4815,15 +4816,15 @@ fn a_drag_in_a_navigation_pane_counts_the_items_it_draws() {
     // start behind it.
     app.settings.nav_tab_order = vec!["harbour".to_string()];
     let tabs = nav_pane_tabs(&app);
-    assert_eq!(tabs.len(), 7);
+    assert_eq!(tabs.len(), 8);
     // The pane's last tab dropped right behind its first.
-    let last = tabs[6];
+    let last = tabs[7];
     let actions = crate::layout_view::nav_pane_actions();
     let _ = app.update((actions.on_move)(NavFocus::Tab(last), 2));
     let moved = nav_pane_tabs(&app);
     assert_eq!(moved[1], last);
     assert_eq!(moved[0], tabs[0]);
-    assert_eq!(moved[2..], tabs[1..6]);
+    assert_eq!(moved[2..], tabs[1..7]);
     // The hidden tab kept its place in the saved order, and Harbour its own.
     assert_eq!(app.nav_tab_order().views()[1], NavView::Albums);
     assert_eq!(nav_pane_labels(&app)[0].0, "Harbour");
@@ -4870,7 +4871,7 @@ fn harbour_drags_among_a_navigation_panes_tabs() {
     assert_eq!(app.side_nav_view_data(false).items[0], NavFocus::Harbour);
 
     // Dropped last: the shipped order again, saved as no list at all.
-    let _ = app.update((actions.on_move)(NavFocus::Harbour, 8));
+    let _ = app.update((actions.on_move)(NavFocus::Harbour, 9));
     assert_eq!(labels(&app).last().copied(), Some("Harbour"));
     assert!(app.settings.nav_tab_order.is_empty());
 }
@@ -5036,9 +5037,9 @@ fn a_navigation_panes_harbour_item_sits_where_the_order_puts_it() {
     app.settings.nav_tab_order = vec!["harbour".to_string()];
     let moved = labels(&app);
     assert_eq!(moved.first().copied(), Some("Harbour"));
-    assert_eq!(moved.len(), 9);
+    assert_eq!(moved.len(), 10);
     // The tabs keep their order behind it.
-    assert_eq!(moved[1..], shipped[..8]);
+    assert_eq!(moved[1..], shipped[..9]);
     // And anywhere among them.
     app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
     assert_eq!(labels(&app)[1], "Harbour");
@@ -7707,14 +7708,14 @@ fn a_navigation_panes_lone_icons_have_tooltips() {
         tips(&grown(pane), tag)
     };
     let icons = NavDisplayMode::IconsOnly;
-    assert_eq!(count(icons, 60.0, None), 10);
+    assert_eq!(count(icons, 60.0, None), 11);
     let harbour = NavPaneTarget::Item(NavFocus::Harbour);
     for own in [harbour, NavPaneTarget::Menu] {
         assert_eq!(count(icons, 60.0, Some(own)), 0, "{own:?}");
     }
     let words = NavDisplayMode::TextOnly;
     assert_eq!(count(words, 240.0, None), 0);
-    assert_eq!(count(words, 60.0, None), 10, "no room for the words");
+    assert_eq!(count(words, 60.0, None), 11, "no room for the words");
 }
 
 /// The names hang into the window: away from the edge the pane is on.

@@ -308,14 +308,14 @@ mod tests {
         assert!(!subtitle.contains("opens Queue"), "got {subtitle:?}");
     }
 
-    /// With two tabs hidden, 7 is past the last shown tab and keeps its view:
+    /// With three tabs hidden, 7 is past the last shown tab and keeps its view:
     /// the Radios row (bound to 7 by default) has nothing to add.
     #[test]
     fn a_row_on_a_number_past_the_shown_tabs_keeps_the_rebind_hint() {
         let config = HotkeyConfig::default();
         let seven = config.get_binding(&HotkeyAction::SwitchToRadios);
         assert_eq!(seven.display(), "7", "the default this test leans on");
-        let tabs = dragged_hiding(&[NavView::Radios, NavView::Genres]);
+        let tabs = dragged_hiding(&[NavView::Radios, NavView::Genres, NavView::Stats]);
         assert_eq!(
             hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, Some(&tabs)),
             hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, None),

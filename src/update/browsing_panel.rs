@@ -129,6 +129,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => return false,

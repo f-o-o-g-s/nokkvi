@@ -71,7 +71,8 @@ mod nav_tab_order {
                 "songs",
                 "genres",
                 "playlists",
-                "history"
+                "history",
+                "stats"
             ])
         );
         assert_eq!(app.nav_tab_order().views()[0], NavView::Radios);
@@ -92,7 +93,8 @@ mod nav_tab_order {
                 "genres",
                 "playlists",
                 "queue",
-                "history"
+                "history",
+                "stats"
             ])
         );
     }
@@ -101,7 +103,7 @@ mod nav_tab_order {
     fn a_drop_in_place_or_out_of_range_changes_nothing() {
         let mut app = test_app();
         move_tab(&mut app, NavView::Artists, 2);
-        move_tab(&mut app, NavView::Queue, 9);
+        move_tab(&mut app, NavView::Queue, 10);
         assert!(app.settings.nav_tab_order.is_empty());
         assert_eq!(app.nav_tab_order(), NavTabOrder::default());
     }
@@ -176,6 +178,7 @@ mod nav_tab_order {
                 NavView::Playlists,
                 NavView::Radios,
                 NavView::History,
+                NavView::Stats,
             ]
         );
     }
@@ -341,6 +344,7 @@ mod nav_hidden_items {
                 NavView::Genres,
                 NavView::Playlists,
                 NavView::History,
+                NavView::Stats,
             ]
         );
         // The order itself still holds every tab.
@@ -348,7 +352,7 @@ mod nav_hidden_items {
             app.settings.nav_tab_order,
             keys(&["radio", "albums", "queue"])
         );
-        assert_eq!(app.nav_tab_order().views().len(), 8);
+        assert_eq!(app.nav_tab_order().views().len(), 9);
     }
 
     #[test]
@@ -382,7 +386,8 @@ mod nav_hidden_items {
                 "genres",
                 "playlists",
                 "radio",
-                "history"
+                "history",
+                "stats"
             ])
         );
         // Harbour is its own choice.
@@ -405,6 +410,7 @@ mod nav_hidden_items {
             NavView::Songs,
             NavView::Radios,
             NavView::History,
+            NavView::Stats,
         ] {
             badge(&mut app, NavItem::Tab(view), false);
         }
@@ -418,7 +424,7 @@ mod nav_hidden_items {
                 NavView::Genres
             ]
         );
-        // Each hidden tab is where it was: first, fourth and the last two.
+        // Each hidden tab is where it was: first, fourth and the last three.
         assert_eq!(
             app.settings.nav_tab_order,
             keys(&[
@@ -429,7 +435,8 @@ mod nav_hidden_items {
                 "artists",
                 "genres",
                 "radio",
-                "history"
+                "history",
+                "stats"
             ])
         );
 
@@ -538,7 +545,7 @@ mod nav_hidden_items {
         assert!(app.nav_hidden().hides(NavItem::Tab(NavView::Songs)));
         assert!(app.nav_hidden().hides(NavItem::Harbour));
         assert!(!bar_tabs(&app).contains(&NavView::Songs));
-        assert_eq!(bar_tabs(&app).len(), 7);
+        assert_eq!(bar_tabs(&app).len(), 8);
         // The next change saves the items it knows, dropping the stray key.
         app.set_nav_item_hidden(NavItem::Libraries, true);
         assert_eq!(
@@ -620,7 +627,7 @@ mod nav_hidden_items {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let mut app = app_on_interface_settings();
         let all_on = |badges: Vec<(String, bool)>| badges.iter().all(|(_, on)| *on);
-        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 9);
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 10);
         assert!(all_on(row_badges(&app, "__toggle_nav_tabs")));
         assert_eq!(row_badges(&app, "__toggle_nav_buttons").len(), 1);
         assert!(all_on(row_badges(&app, "__toggle_nav_buttons")));
@@ -638,6 +645,7 @@ mod nav_hidden_items {
             ("Genres", true),
             ("Playlists", true),
             ("History", true),
+            ("Stats", true),
             ("Harbour", true),
         ]
         .map(|(label, on)| (label.to_string(), on));
@@ -2782,8 +2790,8 @@ mod nav_menu_button_and_harbour {
         let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
         assert!(!top.menu_at_end && !side.menu_at_end);
         assert_eq!(
-            top.items[7..],
-            [NavFocus::Tab(NavView::History), NavFocus::Harbour]
+            top.items[8..],
+            [NavFocus::Tab(NavView::Stats), NavFocus::Harbour]
         );
         assert_eq!(side.items, top.items);
 
@@ -2813,7 +2821,7 @@ mod nav_menu_button_and_harbour {
         drop_at(&mut app, 2);
         assert_eq!(app.nav_items()[2], NavFocus::Harbour);
         assert_eq!(app.settings.nav_tab_order[2], "harbour");
-        drop_at(&mut app, 8);
+        drop_at(&mut app, 9);
         assert!(app.settings.nav_tab_order.is_empty());
     }
 
@@ -2878,7 +2886,7 @@ mod nav_menu_button_and_harbour {
         for (mode, cells) in [
             (NavDisplayMode::TextOnly, 1),
             (NavDisplayMode::TextAndIcons, 1),
-            (NavDisplayMode::IconsOnly, 9),
+            (NavDisplayMode::IconsOnly, 10),
         ] {
             crate::theme::set_nav_display_mode(mode);
             let mut app = home_app();

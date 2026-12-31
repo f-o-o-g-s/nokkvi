@@ -310,3 +310,55 @@ fn a_kept_log_is_worked_out_before_the_servers_is_here() {
     }
     assert_eq!(plays_shown(&session), Some(1));
 }
+
+// ---- The view ----
+
+#[test]
+fn zero_opens_the_view() {
+    let mut app = crate::test_helpers::home_app();
+    let key = iced::keyboard::Key::Character("0".into());
+    let modifiers = iced::keyboard::Modifiers::default();
+    let _ = app.handle_raw_key_event(key, None, modifiers, iced::event::Status::Ignored);
+    assert_eq!(app.current_view, View::Stats);
+}
+
+/// Entering the view asks for the log its numbers are of.
+#[test]
+fn opening_the_view_reads_the_log() {
+    let (mut session, _) = server(vec![(first_rows(), vec![song("old", 5, history_time(8))])]);
+    session.app.current_view = View::Albums;
+    let open = crate::app_message::NavigationMessage::SwitchView(View::Stats);
+    let mut next = session.send(Message::Navigation(open));
+    while let Some(message) = next.pop() {
+        if matches!(
+            message,
+            Message::HistoryLoader(_) | Message::StatsWorkedOut(..)
+        ) {
+            next.extend(session.send(message));
+        }
+    }
+    assert_eq!(session.app.current_view, View::Stats);
+    let log = session.app.history.server_log().expect("the log");
+    assert_eq!(log.plays.len(), 4);
+}
+
+/// The History shows ListenBrainz's plays; the numbers are the server's.
+#[test]
+fn the_view_waits_for_the_servers_log_whatever_the_history_shows() {
+    let mut app = crate::test_helpers::home_app();
+    app.current_view = View::History;
+    app.history = history_of(&[("s0", 9)]);
+    app.history.listens_token = Some(1);
+    let _ = app.update(Message::History(crate::views::HistoryMessage::PickSource(
+        HistorySource::ListenBrainz,
+    )));
+    assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+
+    let _ = app.handle_switch_view(View::Stats);
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.source(), HistorySource::Server);
+    // The pick stays, and is back with its view.
+    let _ = app.handle_switch_view(View::History);
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.source(), HistorySource::ListenBrainz);
+}

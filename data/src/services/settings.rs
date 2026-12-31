@@ -1061,6 +1061,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_stats_period(&mut self, kind: crate::types::stats::PeriodKind) -> Result<()> {
+        self.settings.player.stats_period = kind;
+        self.save()
+    }
+
     pub fn set_library_lists(&mut self, lists: crate::types::name_set::NameSet) -> Result<()> {
         self.settings.player.library_lists = lists;
         self.save()
@@ -2322,6 +2327,7 @@ mod sentinel_roundtrip_tests {
             similar_list_columns: own_columns(&["artist"]),
             history_list_columns: own_columns(&["time", "album"]),
             history_source: crate::types::history::HistorySource::ListenBrainz, // default Server
+            stats_period: crate::types::stats::PeriodKind::Month,               // default Year
             icon_set: crate::types::player_settings::IconSet::Lucide,           // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()],      // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
@@ -3541,6 +3547,7 @@ q = 2
             "interface.similar_list_columns",
             "interface.history_list_columns",
             "interface.history_source",
+            "interface.stats_period",
             "interface.player_bar_menu_modes",
             "interface.player_bar_card",
             "interface.pane_layout",
@@ -3669,6 +3676,7 @@ q = 2
             out.history_source, src.history_source,
             "history_source residual"
         );
+        assert_eq!(out.stats_period, src.stats_period, "stats_period residual");
         // player_bar_menu_modes (Vec<String>, Interface).
         assert_eq!(
             out.player_bar_menu_modes, src.player_bar_menu_modes,

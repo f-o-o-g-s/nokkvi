@@ -58,7 +58,7 @@ pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
-pub(crate) use stats::{RecapMessage, StatsMessage};
+pub(crate) use stats::{RecapMessage, StatsAction, StatsMessage, StatsPage, StatsViewData};
 pub(crate) use toolbar::ToolbarData;
 
 use crate::{
@@ -576,6 +576,7 @@ pub(crate) const RADIOS_SEARCH_ID: &str = "radios_search_input";
 
 /// Search input ID for the History view
 pub(crate) const HISTORY_SEARCH_ID: &str = "history_search_input";
+pub(crate) const STATS_SEARCH_ID: &str = "stats_search_input";
 
 /// Search input ID for the Harbour home view's whole-library search
 pub(crate) const HARBOUR_SEARCH_ID: &str = "harbour_search_input";

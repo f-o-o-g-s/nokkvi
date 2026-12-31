@@ -1972,6 +1972,7 @@ impl Nokkvi {
             settings_page: _,
             similar_page: _,
             harbour_page: _,
+            stats_page: _,
             // Set (not cleared) in phase 1 to the live redb handle, which
             // re-login must reuse (exclusive lock).
             cached_storage: _,

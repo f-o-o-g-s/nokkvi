@@ -78,6 +78,7 @@ define_settings! {
                     "Genres",
                     "Playlists",
                     "History",
+                    "Stats",
                     "Harbour",
                 ],
                 read_field: |d| d.start_view.as_ref(),

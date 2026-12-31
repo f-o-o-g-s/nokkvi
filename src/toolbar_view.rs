@@ -56,7 +56,8 @@ impl Nokkvi {
             | LibraryPage::Playlists
             | LibraryPage::Songs
             | LibraryPage::Radios
-            | LibraryPage::History => page.view(),
+            | LibraryPage::History
+            | LibraryPage::Stats => page.view(),
             LibraryPage::Similar | LibraryPage::Harbour => None,
         };
         view.is_some_and(|view| {
@@ -120,6 +121,13 @@ impl Nokkvi {
             // Before the first page there is nothing "loaded" to speak of.
             whole: history.has_whole_log() || history.known == 0,
             day_shown: self.history_day_shown(),
+        }
+    }
+
+    pub(crate) fn stats_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
+        ToolbarData {
+            counted: Counted::Uncounted,
+            ..self.page_toolbar_data(room, View::Stats, 0, 0)
         }
     }
 
@@ -310,6 +318,10 @@ impl Nokkvi {
                     .toolbar_config(&self.history_toolbar_data(room)),
                 0.0,
             ),
+            View::Stats => LineTools::of(
+                &views::StatsPage::toolbar_config(&self.stats_toolbar_data(room)),
+                0.0,
+            ),
             View::Harbour => LineTools::of(
                 &views::HarbourPage::toolbar_config(&self.harbour_toolbar_data(room)),
                 0.0,
@@ -374,6 +386,9 @@ impl Nokkvi {
                 .history_page
                 .toolbar(&self.history_toolbar_data(room))
                 .map(Message::History)
+                .boxed(),
+            View::Stats => views::StatsPage::toolbar(&self.stats_toolbar_data(room))
+                .map(Message::Stats)
                 .boxed(),
             View::Harbour => views::HarbourPage::toolbar(&self.harbour_toolbar_data(room))
                 .map(Message::Harbour)

@@ -55,6 +55,10 @@ const NAME_MAP: &[(&str, &str)] = &[
     ("blend", "assets/icons-phosphor/intersect-regular.svg"),
     ("calendar", "assets/icons-phosphor/calendar-regular.svg"),
     ("captions", "assets/icons-phosphor/subtitles-regular.svg"),
+    (
+        "chart-column",
+        "assets/icons-phosphor/chart-bar-regular.svg",
+    ),
     ("check", "assets/icons-phosphor/check-regular.svg"),
     (
         "chevron-down",

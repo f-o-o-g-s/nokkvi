@@ -30,6 +30,7 @@ use crate::{
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
         sort_mode::SortMode,
+        stats::PeriodKind,
         view_columns::ViewColumns,
     },
 };
@@ -182,6 +183,9 @@ crate::player_settings_schema! {
     /// Whose log of plays the History view shows.
     #[serde(default)]
     same history_source: HistorySource = HistorySource::Server,
+    /// Which stretch of time the Stats view opens on.
+    #[serde(default)]
+    same stats_period: PeriodKind = PeriodKind::Year,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

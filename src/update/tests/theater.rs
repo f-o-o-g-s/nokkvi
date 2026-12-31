@@ -261,6 +261,7 @@ fn policy_table_is_pinned() {
         A::SwitchToPlaylists,
         A::SwitchToRadios,
         A::SwitchToHistory,
+        A::SwitchToStats,
         A::SwitchToHarbour,
         A::GoHome,
         A::SwitchToSettings,

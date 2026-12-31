@@ -95,6 +95,7 @@ fn fallback_api_string(view: View) -> &'static str {
         View::Queue
         | View::Radios
         | View::History
+        | View::Stats
         | View::Harbour
         | View::Settings
         | View::PlaylistEditor => "name",
@@ -156,7 +157,7 @@ pub(crate) fn sort_modes_for_view(view: View) -> &'static [SortMode] {
         View::Queue => &[],
         View::Radios => &[],
         // Newest first, always.
-        View::History => &[],
+        View::History | View::Stats => &[],
         // Harbour is not a slot-list view — no sort dropdown.
         View::Harbour => &[],
         View::Settings => &[],

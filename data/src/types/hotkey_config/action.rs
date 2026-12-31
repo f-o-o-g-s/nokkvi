@@ -189,6 +189,14 @@ define_hotkey_actions! {
             settings_key: "hotkey.switch_to_history",
             default: KeyCombo::key(KeyCode::Char('9')),
         },
+        SwitchToStats {
+            display: "Stats",
+            description: "Switch to the stats view: what your plays add up to",
+            category: "Views",
+            toml_key: "switch_to_stats",
+            settings_key: "hotkey.switch_to_stats",
+            default: KeyCombo::key(KeyCode::Char('0')),
+        },
         SwitchToHarbour {
             display: "Harbour",
             description: "Switch to the Harbour home view",

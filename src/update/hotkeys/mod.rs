@@ -103,6 +103,7 @@ impl Nokkvi {
             View::Queue => Some(&self.queue_page),
             View::Radios => Some(&self.radios_page),
             View::History => Some(&self.history_page),
+            View::Stats => Some(&self.stats_page),
             View::Harbour => Some(&self.harbour_page),
             // No `ViewPage` impl — the editor routes its slot events through
             // `EditorMessage::SlotList`, not the generic page dispatch.
@@ -121,6 +122,7 @@ impl Nokkvi {
             View::Queue => Some(&mut self.queue_page),
             View::Radios => Some(&mut self.radios_page),
             View::History => Some(&mut self.history_page),
+            View::Stats => Some(&mut self.stats_page),
             View::Harbour => Some(&mut self.harbour_page),
             View::Settings | View::PlaylistEditor => None,
         }
@@ -170,6 +172,16 @@ impl Nokkvi {
                     (self.history_page.common).get_center_item_index(self.history.rows.len());
                 if let Some(song) = center.and_then(|row| self.history.song_at(row)) {
                     let id = song.song.id.clone();
+                    return self.song_info_fetch_task(id);
+                }
+            }
+            // Of its lists the songs alone, asked for by id like the History's.
+            View::Stats => {
+                let center = (self.stats_page.common).get_center_item_index(self.stats.rows.len());
+                let song = (center.and_then(|row| self.stats.top_at(row)))
+                    .filter(|_| self.stats.tab == crate::state::TopTab::Songs)
+                    .and_then(|song| song.id.clone());
+                if let Some(id) = song {
                     return self.song_info_fetch_task(id);
                 }
             }

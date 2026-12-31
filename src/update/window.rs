@@ -249,6 +249,11 @@ impl Nokkvi {
                 }
                 Task::batch(tasks)
             }
+            // A list always, whose thumbnails go with its rows
+            // (`StatsTarget::on_show`).
+            View::Stats => {
+                (self.center_large_artwork_load_task(View::Stats)).unwrap_or_else(Task::none)
+            }
             View::Artists => {
                 let mut tasks = vec![self.prefetch_artist_mini_artwork_tasks()];
                 if let Some(task) = self.center_large_artwork_load_task(View::Artists) {
@@ -377,6 +382,7 @@ impl Nokkvi {
             | View::Genres
             | View::Playlists
             | View::Settings
+            | View::Stats
             | View::PlaylistEditor => None,
         }
     }

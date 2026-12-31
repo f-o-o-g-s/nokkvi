@@ -200,6 +200,13 @@ impl Nokkvi {
             View::Radios => LibraryList::Radios,
             View::History => LibraryList::History,
             View::PlaylistEditor => LibraryList::PlaylistEditor,
+            // Always a list, which Show as a List leaves out.
+            View::Stats => {
+                return ListToolbar {
+                    is_list: true,
+                    ..self.list_toolbar(LibraryList::Similar)
+                };
+            }
             View::Queue | View::Harbour | View::Settings => {
                 return ListToolbar {
                     is_list: false,

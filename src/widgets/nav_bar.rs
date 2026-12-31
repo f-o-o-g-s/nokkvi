@@ -42,11 +42,12 @@ pub enum NavView {
     Playlists,
     Radios,
     History,
+    Stats,
 }
 
 impl NavView {
     /// Every tab, in the built-in order.
-    pub const ALL: [NavView; 8] = [
+    pub const ALL: [NavView; 9] = [
         NavView::Queue,
         NavView::Albums,
         NavView::Artists,
@@ -55,6 +56,7 @@ impl NavView {
         NavView::Playlists,
         NavView::Radios,
         NavView::History,
+        NavView::Stats,
     ];
 }
 
@@ -71,6 +73,7 @@ impl NavView {
             Self::Playlists => "playlists",
             Self::Radios => "radio",
             Self::History => "history",
+            Self::Stats => "stats",
         }
     }
 
@@ -97,6 +100,7 @@ impl NavView {
             Self::Playlists => HotkeyAction::SwitchToPlaylists,
             Self::Radios => HotkeyAction::SwitchToRadios,
             Self::History => HotkeyAction::SwitchToHistory,
+            Self::Stats => HotkeyAction::SwitchToStats,
         }
     }
 
@@ -186,7 +190,7 @@ impl NavTabOrder {
 
     /// The full order of the tabs, hidden ones too.
     #[cfg(test)]
-    pub(crate) fn views(&self) -> &[NavView; 8] {
+    pub(crate) fn views(&self) -> &[NavView; 9] {
         &self.tabs
     }
 
@@ -292,7 +296,7 @@ pub enum NavItem {
 
 impl NavItem {
     /// Every item, the tabs in the built-in order first.
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Tab(NavView::Queue),
         Self::Tab(NavView::Albums),
         Self::Tab(NavView::Artists),
@@ -301,6 +305,7 @@ impl NavItem {
         Self::Tab(NavView::Playlists),
         Self::Tab(NavView::Radios),
         Self::Tab(NavView::History),
+        Self::Tab(NavView::Stats),
         Self::Harbour,
         Self::Libraries,
     ];
@@ -350,6 +355,7 @@ impl NavItem {
             Self::Tab(NavView::Playlists) => "general.nav_show_playlists",
             Self::Tab(NavView::Radios) => "general.nav_show_radio",
             Self::Tab(NavView::History) => "general.nav_show_history",
+            Self::Tab(NavView::Stats) => "general.nav_show_stats",
             Self::Harbour => "general.nav_show_harbour",
             Self::Libraries => "general.nav_show_libraries",
         }
@@ -765,6 +771,7 @@ pub(crate) const NAV_TABS: &[(&str, &str, NavView)] = &[
         NavView::Radios,
     ),
     ("History", "assets/icons/clock.svg", NavView::History),
+    ("Stats", "assets/icons/chart-column.svg", NavView::Stats),
 ];
 
 /// Harbour's label and icon, wherever an icon stands for the view. (The
@@ -1281,9 +1288,9 @@ pub(super) fn tab_content_width(label: &str, display_mode: NavDisplayMode, text_
 }
 
 /// The width the metadata breakpoints are read at. They were tuned with the
-/// first seven tabs beside the metadata, before there was a History: each of
-/// those hidden hands the metadata the width it would have taken, and the
-/// fields collapse that much later; History takes its own while it shows.
+/// first seven tabs beside the metadata, before there were History and Stats:
+/// each of those hidden hands the metadata the width it would have taken, and
+/// the fields collapse that much later; the two take their own while they show.
 /// Counted from a lower bound of each tab's width ([`tab_min_width`]), so a
 /// field never shows in less room than it has with seven tabs.
 fn metadata_breakpoint_width(
@@ -1297,8 +1304,8 @@ fn metadata_breakpoint_width(
         .map(|view| {
             let width = || tab_min_width(view, display_mode, text_size);
             match (view, items.contains(&NavFocus::Tab(view))) {
-                (NavView::History, true) => -width(),
-                (NavView::History, false) | (_, true) => 0.0,
+                (NavView::History | NavView::Stats, true) => -width(),
+                (NavView::History | NavView::Stats, false) | (_, true) => 0.0,
                 (_, false) => width(),
             }
         })
@@ -3208,9 +3215,17 @@ mod nav_items {
         let shown = order.shown(&hiding_tabs(&[Albums, Songs]));
         assert_eq!(
             shown.views(),
-            [Radios, Queue, Artists, Genres, Playlists, History]
+            [
+                Radios,
+                Queue,
+                Artists,
+                Genres,
+                Playlists,
+                History,
+                NavView::Stats
+            ]
         );
-        assert_eq!(shown.len(), 6);
+        assert_eq!(shown.len(), 7);
         // The buttons are not tabs: hiding them leaves the tabs alone.
         let buttons = hiding(&[NavItem::Harbour, NavItem::Libraries]);
         assert_eq!(order.shown(&buttons).views(), order.views().as_slice());
@@ -3229,10 +3244,10 @@ mod nav_items {
         assert_eq!(strip_portion(&items, NavDisplayMode::TextOnly), None);
     }
 
-    /// Queue, Songs, Radios and History hidden: before, between and after
+    /// Queue, Songs, Radios, History and Stats hidden: before, between and after
     /// the tabs on screen (Albums, Artists, Genres, Playlists).
     fn hidden_around() -> NavHidden {
-        hiding_tabs(&[Queue, Songs, Radios, History])
+        hiding_tabs(&[Queue, Songs, Radios, History, NavView::Stats])
     }
 
     #[test]
@@ -3242,7 +3257,7 @@ mod nav_items {
         assert_eq!(order.shown_places(&hidden), [1, 2, 4, 5]);
         assert_eq!(
             order.shown_places(&NavHidden::default()),
-            [0, 1, 2, 3, 4, 5, 6, 7]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8]
         );
         assert!(order.shown_places(&hiding_tabs(&NavView::ALL)).is_empty());
         // The strip's tabs are the tabs in those places.
@@ -3264,7 +3279,15 @@ mod nav_items {
         assert_eq!(
             moved.views(),
             &[
-                Queue, Playlists, Albums, Songs, Artists, Genres, Radios, History
+                Queue,
+                Playlists,
+                Albums,
+                Songs,
+                Artists,
+                Genres,
+                Radios,
+                History,
+                NavView::Stats
             ]
         );
         assert_eq!(
@@ -3277,7 +3300,15 @@ mod nav_items {
         assert_eq!(
             moved.views(),
             &[
-                Queue, Artists, Genres, Songs, Playlists, Albums, Radios, History
+                Queue,
+                Artists,
+                Genres,
+                Songs,
+                Playlists,
+                Albums,
+                Radios,
+                History,
+                NavView::Stats
             ]
         );
 
@@ -3286,7 +3317,15 @@ mod nav_items {
         assert_eq!(
             moved.views(),
             &[
-                Queue, Albums, Genres, Songs, Artists, Playlists, Radios, History
+                Queue,
+                Albums,
+                Genres,
+                Songs,
+                Artists,
+                Playlists,
+                Radios,
+                History,
+                NavView::Stats
             ]
         );
     }
@@ -3310,10 +3349,10 @@ mod nav_items {
         let none = NavHidden::default();
         let shipped = NavTabOrder::default();
         assert_eq!(shipped.items(&none).last(), Some(&H));
-        assert_eq!(shipped.items(&none).len(), 9);
+        assert_eq!(shipped.items(&none).len(), 10);
         // Last is what a list without the key means, so none is written:
         // an order that never moved Harbour reads as older builds wrote it.
-        assert_eq!(shipped.keys().len(), 8);
+        assert_eq!(shipped.keys().len(), 9);
         assert!(!shipped.keys().contains(&"harbour".to_string()));
 
         // After the tabs listed before it, any case, a repeat counted once.
@@ -3329,7 +3368,8 @@ mod nav_items {
                 "genres",
                 "playlists",
                 "radio",
-                "history"
+                "history",
+                "stats"
             ]
         );
         assert_eq!(order.views(), &NavView::ALL);
@@ -3343,7 +3383,7 @@ mod nav_items {
         // Hidden, it is not an item, and keeps its place.
         let hidden = hiding(&[NavItem::Harbour]);
         assert!(!order.items(&hidden).contains(&H));
-        assert_eq!(order.items(&hidden).len(), 8);
+        assert_eq!(order.items(&hidden).len(), 9);
     }
 
     #[test]
@@ -3368,11 +3408,11 @@ mod nav_items {
         // To the front, and back to the end, which is the shipped place.
         let front = order.moved_item(H, 0, &none);
         assert_eq!(front.items(&none).first(), Some(&H));
-        assert_eq!(front.moved_item(H, 8, &none), order);
+        assert_eq!(front.moved_item(H, 9, &none), order);
 
         // A drop in place, one past the items and a hidden item change nothing.
-        assert_eq!(order.moved_item(H, 8, &none), order);
         assert_eq!(order.moved_item(H, 9, &none), order);
+        assert_eq!(order.moved_item(H, 10, &none), order);
         assert_eq!(order.moved_item(H, 0, &hiding(&[NavItem::Harbour])), order);
     }
 
@@ -3387,7 +3427,7 @@ mod nav_items {
         // First on screen: before the hidden Queue too.
         let front = order.moved_item(H, 0, &hidden);
         assert_eq!(front.items(&none).first(), Some(&H));
-        // Last on screen: after the hidden Radios and History too.
+        // Last on screen: after the hidden Radios, History and Stats too.
         assert_eq!(front.moved_item(H, 4, &hidden), order);
         // In between: right behind the tab it was dropped behind.
         let middle = order.moved_item(H, 2, &hidden);
@@ -3402,7 +3442,8 @@ mod nav_items {
                 "genres",
                 "playlists",
                 "radio",
-                "history"
+                "history",
+                "stats"
             ]
         );
         assert_eq!(middle.views(), &NavView::ALL);
@@ -3495,7 +3536,7 @@ mod nav_items {
         let none = NavHidden::default();
         let order = NavTabOrder::from_keys(&keys(&["genres", "harbour", "queue"]));
         for &item in order.items(&none).iter() {
-            for to in 0..10 {
+            for to in 0..11 {
                 let mut plain = order.items(&none).to_vec();
                 if to < plain.len() {
                     plain.retain(|v| *v != item);
@@ -3515,7 +3556,7 @@ mod nav_items {
         let order = NavTabOrder::default();
         let hidden = hidden_around();
         // Four tabs and Harbour show: index 5 is past them, though the order
-        // holds nine.
+        // holds ten.
         assert_eq!(order.moved_item(NavFocus::Tab(Albums), 5, &hidden), order);
         assert_eq!(order.moved_item(NavFocus::Tab(Albums), 6, &hidden), order);
         // A hidden tab is not on the strip.
@@ -3565,7 +3606,8 @@ mod nav_items {
     #[test]
     fn the_highlight_ring_skips_hidden_tabs_and_a_hidden_harbour() {
         let order = NavTabOrder::default();
-        let hidden = hiding_tabs(&[Albums, Radios, History]).with(NavItem::Harbour, true);
+        let hidden =
+            hiding_tabs(&[Albums, Radios, History, NavView::Stats]).with(NavItem::Harbour, true);
         let ring = ring(&order, &hidden);
         assert_eq!(
             ring,
@@ -3675,8 +3717,8 @@ mod nav_items {
             (NavDisplayMode::IconsOnly, 1),
         ] {
             for (hidden, tabs) in [
-                (NavHidden::default(), 8),
-                (hiding_tabs(&[Queue, Genres, Radios]), 5),
+                (NavHidden::default(), 9),
+                (hiding_tabs(&[Queue, Genres, Radios]), 6),
             ] {
                 assert_eq!(
                     strip_portion(&order.items(&hidden), mode),
@@ -3698,7 +3740,7 @@ mod nav_items {
     #[test]
     fn fewer_cells_keep_their_label_size_in_a_narrower_window() {
         for width in [300.0_f32, 499.0, 500.0, 649.0, 650.0, 799.0, 800.0, 1920.0] {
-            for cells in [0, 7, 8, 9] {
+            for cells in [0, 7, 8, 9, 10] {
                 assert_eq!(seven_cell_width(width, cells), width, "{cells} at {width}");
                 assert_eq!(nav_tab_text_size(width, cells), tab_text_size(width));
             }
@@ -3722,16 +3764,22 @@ mod nav_items {
     }
 
     /// The metadata breakpoints were tuned beside the seven tabs before
-    /// History: with those they read the window, each of them hidden gives its
-    /// width back, and History takes its own.
+    /// History and Stats: with those they read the window, each of them hidden
+    /// gives its width back, and History and Stats take their own.
     #[test]
     fn hidden_tabs_hand_their_width_to_the_metadata() {
         // The tab labels are measured in the UI font.
         let _font = crate::theme::THEME_MODE_LOCK.lock();
         let order = NavTabOrder::default();
         let every = order.items(&NavHidden::default());
-        let all = order.items(&hiding_tabs(&[History]));
-        let four = order.items(&hiding_tabs(&[Queue, Genres, Radios, History]));
+        let all = order.items(&hiding_tabs(&[History, NavView::Stats]));
+        let four = order.items(&hiding_tabs(&[
+            Queue,
+            Genres,
+            Radios,
+            History,
+            NavView::Stats,
+        ]));
         let none = order.items(&hiding_tabs(&NavView::ALL));
         for mode in [
             NavDisplayMode::TextOnly,
@@ -3742,8 +3790,9 @@ mod nav_items {
                 let size = tab_text_size(width);
                 let at = |tabs: &ShownItems| metadata_breakpoint_width(width, tabs, mode, size);
                 assert_eq!(at(&all), width, "{mode:?}");
-                let history = tab_min_width(History, mode, size);
-                assert!((at(&every) - (width - history)).abs() < 0.01, "{mode:?}");
+                let later =
+                    tab_min_width(History, mode, size) + tab_min_width(NavView::Stats, mode, size);
+                assert!((at(&every) - (width - later)).abs() < 0.01, "{mode:?}");
                 let freed: f32 = [Queue, Genres, Radios]
                     .into_iter()
                     .map(|view| tab_min_width(view, mode, size))
@@ -3939,6 +3988,7 @@ mod view_button {
                 ("Albums", idle),
                 ("Artists", idle),
                 ("History", idle),
+                ("Stats", idle),
                 ("Harbour", idle),
             ]
         );
@@ -3976,7 +4026,7 @@ mod view_button {
         ));
         app.settings.nav_hidden_items = vec!["harbour".into()];
         let data = app.nav_bar_view_data_on(1200.0, NavLine::Shared(View::Harbour));
-        assert_eq!(rows(&data).len(), 8);
+        assert_eq!(rows(&data).len(), 9);
         assert!(
             rows(&data)
                 .iter()
@@ -4100,9 +4150,8 @@ mod view_button {
             .display();
         let expected: Vec<_> = (1..=7)
             .map(|n: u32| Some(n.to_string()))
-            // History's own number is Harbour's key, so its row has the key it is
-            // bound to.
-            .chain([Some("9".to_owned()), Some(harbour)])
+            // 8 is Harbour's.
+            .chain([Some("9".to_owned()), Some("0".to_owned()), Some(harbour)])
             .collect();
         assert_eq!(keys(&app), expected);
     }

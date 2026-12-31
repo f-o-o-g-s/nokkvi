@@ -216,9 +216,12 @@ fn every_view_is_in_slots_with_no_list_setting_on() {
     list::<SimilarTarget>(&mut app, None);
     app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
     app.resync_slot_counts();
-    for common in app.all_slot_list_commons_mut() {
-        assert!(common.slot_list.list().is_none());
-    }
+    // Stats has no slots: its page is always one list.
+    assert!(app.stats_page.common.slot_list.list().is_some());
+    let lists = (app.all_slot_list_commons_mut().iter())
+        .filter(|common| common.slot_list.list().is_some())
+        .count();
+    assert_eq!(lists, 1);
 }
 
 /// The same song twice in a playlist, and an album both under its artist and

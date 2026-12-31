@@ -458,8 +458,8 @@ fn the_labels_shrink_before_they_turn_to_icons() {
                 0.0
             };
             let cell = bold_width("PLAYLISTS", 9.0) + icon + 12.0 + 1.0;
-            // App menu, picker, divider, eight cells, Harbour's.
-            let least = 32.0 + 32.0 + 1.0 + 8.0 * cell + 33.0;
+            // App menu, picker, divider, nine cells, Harbour's.
+            let least = 32.0 + 32.0 + 1.0 + 9.0 * cell + 33.0;
             let first = f32::from(steps[0].1);
             assert!((first - least).abs() <= 1.0, "{first} against {least}");
         }
@@ -878,7 +878,7 @@ async fn every_sidebar_label_is_inside_its_cell() {
                     .chain(data.editor_session_active.then_some("Editing"))
                     .collect();
                 let mut sizes = Vec::new();
-                for height in (120_u16..1200).step_by(13).map(f32::from) {
+                for height in (120_u16..1400).step_by(13).map(f32::from) {
                     let case = format!("{name}, {display:?}, rounded {rounded}, {height} px");
                     let fit = data.fit(height);
                     let mut bar = sidebar(&data, height);
@@ -923,7 +923,7 @@ async fn the_sidebar_counts_the_cells_it_lays_out() {
     for rounded in [false, true] {
         let _look = BarLook::set(NavDisplayMode::TextOnly, rounded, TrackInfoDisplay::Off);
         for (name, data) in sidebars() {
-            for height in [800.0, 871.0, 1100.0] {
+            for height in [900.0, 971.0, 1200.0] {
                 let mut bar = sidebar(&data, height);
                 let size = Size::new(side_nav_total_width(), height);
                 let tree = mount(&renderer, &mut bar, size);

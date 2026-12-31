@@ -178,6 +178,8 @@ pub enum Counted {
     /// Nothing: the list couldn't be loaded and says why in its place. "0 plays"
     /// beside that would be wrong, so there is no count.
     Failed,
+    /// Nothing: the page is no list of rows to count (Stats).
+    Uncounted,
 }
 
 impl Counted {
@@ -188,7 +190,7 @@ impl Counted {
             // Before the first of its rows there is nothing to count.
             Self::StillFilling if total == 0 => "Loading...".to_owned(),
             Self::StillFilling => format!("Loading... {count}"),
-            Self::Failed => String::new(),
+            Self::Failed | Self::Uncounted => String::new(),
         }
     }
 
@@ -196,7 +198,7 @@ impl Counted {
     fn over(self) -> Option<&'static str> {
         match self {
             Self::Again(words) => Some(words),
-            Self::Whole | Self::StillFilling | Self::Failed => None,
+            Self::Whole | Self::StillFilling | Self::Failed | Self::Uncounted => None,
         }
     }
 }

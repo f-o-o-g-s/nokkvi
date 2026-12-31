@@ -14,7 +14,7 @@ use crate::{
     app_message::{Message, OpenMenu, RouletteMessage},
     views::{
         AlbumsMessage, ArtistsMessage, GenresMessage, HarbourMessage, HistoryMessage,
-        PlaylistsMessage, QueueMessage, RadiosMessage, SimilarMessage, SongsMessage,
+        PlaylistsMessage, QueueMessage, RadiosMessage, SimilarMessage, SongsMessage, StatsMessage,
         playlists::PlaylistContextEntry,
     },
     widgets::{artwork_split_handle::DragEvent, context_menu::LibraryContextEntry},
@@ -252,6 +252,13 @@ impl_view_chrome!(HarbourMessage {
 impl_view_chrome!(HistoryMessage {
     roulette: no,
     expand: harbour,
+    drag: yes
+});
+
+// Its rows open nothing.
+impl_view_chrome!(StatsMessage {
+    roulette: no,
+    expand: no,
     drag: yes
 });
 

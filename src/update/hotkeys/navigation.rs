@@ -617,8 +617,12 @@ impl Nokkvi {
             // A queue song plays: no station to centre.
             View::Radios => None,
             View::History => return self.center_history_on(&song_id),
-            View::Playlists | View::Harbour | View::Settings | View::PlaylistEditor => {
-                // No meaningful match for playlists, Harbour, settings, or the editor
+            View::Playlists
+            | View::Stats
+            | View::Harbour
+            | View::Settings
+            | View::PlaylistEditor => {
+                // No meaningful match for playlists, Stats, Harbour, settings, or the editor
                 trace!(" CenterOnPlaying: No-op for {view:?} view");
                 return Task::none();
             }
@@ -658,6 +662,7 @@ impl Nokkvi {
                 }
                 View::Radios
                 | View::History
+                | View::Stats
                 | View::Playlists
                 | View::Harbour
                 | View::Settings
@@ -706,6 +711,7 @@ impl Nokkvi {
                 | View::Playlists
                 | View::Radios
                 | View::History
+                | View::Stats
                 | View::Harbour
                 | View::Settings
                 | View::PlaylistEditor => {
@@ -778,6 +784,11 @@ impl Nokkvi {
         // focus (the focus operation below targets a widget that only renders
         // while the toolbar is revealed). No-op for Settings (its own search).
         self.reveal_current_toolbar();
+
+        // Stats has none.
+        if self.current_target_view() == Some(View::Stats) {
+            return Task::none();
+        }
 
         // Settings has its own search — must be checked before current_view_page_mut()
         // which would incorrectly route to the browsing panel's page when it's open

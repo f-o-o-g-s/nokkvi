@@ -296,7 +296,7 @@ impl Nokkvi {
     /// Whether a view that lives on the play log is on screen, and the log to be
     /// read and kept up to date for it.
     pub(crate) fn plays_wanted(&self) -> bool {
-        self.view_on_screen(View::History)
+        self.view_on_screen(View::History) || self.view_on_screen(View::Stats)
     }
 
     /// After every message while the view is drawn: the cover pane's words for
@@ -306,13 +306,15 @@ impl Nokkvi {
             return None;
         }
         let source = self.settle_history_source();
-        if self.view_artwork_shown(View::History) {
+        let history = self.view_on_screen(View::History);
+        if history && self.view_artwork_shown(View::History) {
             let row = (self.history_page.common).get_center_item_index(self.history.rows.len());
             self.history.settle_panel(row, Day::today());
         }
         let news = self.check_history_news();
-        let songs = self.check_history_songs();
-        let more = self.read_more_listens();
+        // What its own rows on show want.
+        let songs = (history.then(|| self.check_history_songs())).flatten();
+        let more = (history.then(|| self.read_more_listens())).flatten();
         let due: Vec<_> = [source, news, songs, more].into_iter().flatten().collect();
         (!due.is_empty()).then(|| Task::batch(due))
     }
@@ -481,7 +483,7 @@ impl Nokkvi {
 
     /// Other views took the History's place: write what came since the load.
     pub(super) fn history_left_task(&mut self) -> Task<Message> {
-        if self.history.load == HistoryLoad::Ready && !self.view_on_screen(View::History) {
+        if self.history.load == HistoryLoad::Ready && !self.plays_wanted() {
             self.keep_history_task()
         } else {
             Task::none()

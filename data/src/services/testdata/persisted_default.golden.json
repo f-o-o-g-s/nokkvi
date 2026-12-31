@@ -85,6 +85,7 @@
     "love"
   ],
   "history_source": "server",
+  "stats_period": "year",
   "icon_set": "phosphor",
   "nav_tab_order": [],
   "nav_hidden_items": [],

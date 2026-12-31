@@ -113,11 +113,11 @@ fn a_tab_on_a_custom_key_keeps_its_view_and_frees_its_number_for_the_place() {
     assert_eq!(app.current_view, View::Radios);
 }
 
-/// Radios and Queue hidden: the bars show Albums, Artists, Songs, Genres,
-/// Playlists, History, and `1` to `6` open those.
-fn app_hiding_two() -> Nokkvi {
+/// Radios, Queue and Stats hidden: the bars show Albums, Artists, Songs,
+/// Genres, Playlists, History, and `1` to `6` open those.
+fn app_hiding_three() -> Nokkvi {
     let mut app = app(true);
-    app.settings.nav_hidden_items = ["radio", "queue"].map(str::to_string).to_vec();
+    app.settings.nav_hidden_items = ["radio", "queue", "stats"].map(str::to_string).to_vec();
     app
 }
 
@@ -132,22 +132,21 @@ fn with_tabs_hidden_the_numbers_open_the_tabs_that_show() {
         View::History,
     ];
     for (n, view) in shown.into_iter().enumerate() {
-        let mut app = app_hiding_two();
+        let mut app = app_hiding_three();
         press(&mut app, &(n + 1).to_string());
         assert_eq!(app.current_view, view, "{}", n + 1);
     }
 }
 
-/// A number past the last tab on screen is a number with no tab, like `0`:
-/// it keeps the view it is bound to, which a hidden tab's view still is.
+/// A number past the last tab on screen is a number with no tab: it keeps the view it is bound to, which a hidden tab's view still is.
 #[test]
 fn a_number_past_the_last_shown_tab_keeps_its_view() {
-    let mut app = app_hiding_two();
+    let mut app = app_hiding_three();
     press(&mut app, "7");
     assert_eq!(app.current_view, View::Radios, "7 is bound to Radios");
 
-    // Unbound, it does nothing, as a free 0 does.
-    let mut app = app_hiding_two();
+    // Unbound, it does nothing, as another free key does.
+    let mut app = app_hiding_three();
     let shift_a = KeyCombo {
         shift: true,
         ..bare('a')
@@ -198,14 +197,14 @@ fn off_hidden_tabs_leave_the_numbers_alone() {
 fn a_number_given_to_another_action_keeps_it() {
     let mut app = app(true);
     app.hotkey_config
-        .set_binding(HotkeyAction::SwitchToArtists, bare('0'));
+        .set_binding(HotkeyAction::SwitchToArtists, bare('8'));
     app.hotkey_config
         .set_binding(HotkeyAction::SwitchToHarbour, bare('3'));
     app.current_view = View::Albums;
 
     press(&mut app, "3");
     assert_eq!(app.current_view, View::Harbour);
-    press(&mut app, "0");
+    press(&mut app, "8");
     assert_eq!(app.current_view, View::Artists);
 }
 

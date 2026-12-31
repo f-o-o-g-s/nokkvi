@@ -86,10 +86,24 @@ impl Nokkvi {
     /// ids. `None` when it is on show.
     pub(super) fn settle_history_source(&mut self) -> Option<Task<Message>> {
         let source = match self.history.listens_token {
-            Some(_) if self.history.one_song().is_none() => self.settings.history_source,
+            Some(_) if self.history.one_song().is_none() && !self.stats_need_the_log() => {
+                self.settings.history_source
+            }
             _ => HistorySource::Server,
         };
         (source != self.history.source()).then(|| self.show_history_source(source))
+    }
+
+    /// Whether Stats waits for the server's log: it is read, and kept up to
+    /// date, while it is the one on show. With the History beside it that has
+    /// its way again once the log is there.
+    fn stats_need_the_log(&self) -> bool {
+        self.view_on_screen(View::Stats)
+            && (!self.view_on_screen(View::History)
+                || matches!(
+                    self.history.server_load(),
+                    HistoryLoad::Idle | HistoryLoad::Loading
+                ))
     }
 
     fn show_history_source(&mut self, source: HistorySource) -> Task<Message> {
@@ -124,7 +138,7 @@ impl Nokkvi {
             rows = Task::batch([rows, self.history_covers()]);
         }
         let load = match self.history.load {
-            HistoryLoad::Idle | HistoryLoad::Failed if self.view_on_screen(View::History) => {
+            HistoryLoad::Idle | HistoryLoad::Failed if self.plays_wanted() => {
                 self.handle_load_history()
             }
             HistoryLoad::Idle | HistoryLoad::Failed | HistoryLoad::Loading => Task::none(),

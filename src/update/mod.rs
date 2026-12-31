@@ -233,6 +233,11 @@ impl Nokkvi {
         if let Some(history) = self.settle_history() {
             task = Task::batch([task, history]);
         }
+        if self.view_on_screen(View::Stats)
+            && let Some(stats) = self.settle_stats(nokkvi_data::types::history::Day::today())
+        {
+            task = Task::batch([task, stats]);
+        }
         self.sync_harbour_feed();
         self.scope_artwork(task)
     }
@@ -807,10 +812,19 @@ impl Nokkvi {
             }
             Message::LoadHistory => self.handle_load_history(),
             Message::HistoryLoader(msg) => self.handle_history_loader(msg),
-            // No message of theirs exists yet.
-            Message::Stats(msg) => match msg {},
             Message::PlayRecord(msg) => self.handle_play_record(msg),
+            Message::Stats(msg) => {
+                dispatch_view_with_seek!(
+                    self,
+                    msg,
+                    handle_stats,
+                    crate::views::StatsMessage::SlotList,
+                    View::Stats,
+                    stats::StatsTarget
+                )
+            }
             Message::StatsWorkedOut(stamp, stats) => self.handle_stats_worked_out(stamp, stats),
+            // No message of its own exists yet.
             Message::Recap(msg) => match msg {},
             Message::LoadHarbour => self.handle_load_harbour(),
             Message::HarbourLoader(msg) => self.handle_harbour_loader(msg),

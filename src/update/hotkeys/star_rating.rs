@@ -292,6 +292,12 @@ impl Nokkvi {
                     }
                 }
             }
+            // A song, artist, album or genre of its lists: added from there, but
+            // not rated.
+            View::Stats => {
+                let row = (self.stats_page.common).get_center_item_index(self.stats.rows.len())?;
+                Some(CenterItem::Named(self.stats.top_at(row)?.name.clone()))
+            }
             View::Harbour => self.harbour_center_name().map(CenterItem::Named),
             // Nothing centered here is starred, rated or enqueued — a new
             // view must opt in explicitly.

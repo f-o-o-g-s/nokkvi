@@ -82,6 +82,8 @@ pub enum View {
     Playlists,
     Radios,
     History,
+    /// What the plays add up to. Always a list, whatever `library_lists` says.
+    Stats,
     /// Harbour home / landing view. A start-view-eligible top-level destination
     /// with a place of its own among the navigation's tabs
     /// (`nav_bar::NavFocus::Harbour`) but no `NAV_TABS` entry — so it maps to
@@ -110,6 +112,7 @@ impl View {
         View::Playlists,
         View::Radios,
         View::History,
+        View::Stats,
         View::Harbour,
         View::Settings,
         View::PlaylistEditor,
@@ -128,6 +131,7 @@ impl View {
             View::Playlists => const { Self::listed_at(View::Playlists) },
             View::Radios => const { Self::listed_at(View::Radios) },
             View::History => const { Self::listed_at(View::History) },
+            View::Stats => const { Self::listed_at(View::Stats) },
             View::Harbour => const { Self::listed_at(View::Harbour) },
             View::Settings => const { Self::listed_at(View::Settings) },
             View::PlaylistEditor => const { Self::listed_at(View::PlaylistEditor) },
@@ -165,6 +169,7 @@ impl View {
             View::Genres => Some("Genres"),
             View::Playlists => Some("Playlists"),
             View::History => Some("History"),
+            View::Stats => Some("Stats"),
             View::Harbour => Some("Harbour"),
             // None = not start-view eligible: Settings and PlaylistEditor
             // are contextual destinations, and Radios has stayed out of the
@@ -219,6 +224,7 @@ pub struct Nokkvi {
     pub songs_page: views::SongsPage,
     pub radios_page: views::RadiosPage,
     pub history_page: views::HistoryPage,
+    pub stats_page: views::StatsPage,
     /// The plays the History view shows.
     pub history: crate::state::HistoryState,
     /// What the plays add up to, for the Stats view.
@@ -631,6 +637,7 @@ impl Nokkvi {
             songs_page: views::SongsPage::new(),
             radios_page: views::RadiosPage::new(),
             history_page: views::HistoryPage::new(),
+            stats_page: views::StatsPage::default(),
             history: crate::state::HistoryState::default(),
             stats: crate::state::StatsState::default(),
             stats_return: None,

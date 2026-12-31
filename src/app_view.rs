@@ -89,6 +89,7 @@ impl From<View> for Option<widgets::NavView> {
             View::Playlists => Some(widgets::NavView::Playlists),
             View::Radios => Some(widgets::NavView::Radios),
             View::History => Some(widgets::NavView::History),
+            View::Stats => Some(widgets::NavView::Stats),
             // Contextual destinations with no permanent nav tab.
             View::Settings
             | View::PlaylistEditor
@@ -129,6 +130,7 @@ impl From<widgets::NavView> for View {
             widgets::NavView::Playlists => View::Playlists,
             widgets::NavView::Radios => View::Radios,
             widgets::NavView::History => View::History,
+            widgets::NavView::Stats => View::Stats,
         }
     }
 }
@@ -325,6 +327,7 @@ pub(crate) enum LibraryPage {
     Songs,
     Radios,
     History,
+    Stats,
     Similar,
     Harbour,
 }
@@ -341,12 +344,13 @@ impl LibraryPage {
             Self::Songs => Some(View::Songs),
             Self::Radios => Some(View::Radios),
             Self::History => Some(View::History),
+            Self::Stats => Some(View::Stats),
             Self::Harbour => Some(View::Harbour),
             Self::Similar => None,
         }
     }
 
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Albums,
         Self::Artists,
         Self::Genres,
@@ -354,6 +358,7 @@ impl LibraryPage {
         Self::Songs,
         Self::Radios,
         Self::History,
+        Self::Stats,
         Self::Similar,
         Self::Harbour,
     ];
@@ -2989,6 +2994,25 @@ impl Nokkvi {
         }
     }
 
+    pub(crate) fn build_stats_view_data(
+        &self,
+        stable_viewport: bool,
+        bleed: ArtworkBleed,
+    ) -> views::StatsViewData<'_> {
+        views::StatsViewData {
+            stats: &self.stats,
+            history: &self.history,
+            album_art: &self.artwork.album_art.snapshot,
+            placeholders: &self.artwork.placeholders.snapshot,
+            large_artwork: &self.artwork.large_artwork.snapshot,
+            chrome: self.library_page_chrome(LibraryPage::Stats),
+            modifiers: self.window.keyboard_modifiers,
+            stable_viewport,
+            bleed,
+            menus: self.row_menus(),
+        }
+    }
+
     /// Build `SimilarViewData` from current app state, for the browsing
     /// panel's tab.
     pub(crate) fn build_similar_view_data(&self) -> views::SimilarViewData<'_> {
@@ -3431,6 +3455,7 @@ impl Nokkvi {
             LibraryPage::Playlists
             | LibraryPage::Radios
             | LibraryPage::History
+            | LibraryPage::Stats
             | LibraryPage::Harbour => return false,
         };
         self.split_view_active()
@@ -3453,6 +3478,7 @@ impl Nokkvi {
             LibraryPage::Songs => &self.songs_page.common,
             LibraryPage::Radios => &self.radios_page.common,
             LibraryPage::History => &self.history_page.common,
+            LibraryPage::Stats => &self.stats_page.common,
             LibraryPage::Similar => &self.similar_page.common,
             LibraryPage::Harbour => &self.harbour_page.common,
         }
@@ -3471,6 +3497,7 @@ impl Nokkvi {
             LibraryPage::Songs => &mut self.songs_page.common,
             LibraryPage::Radios => &mut self.radios_page.common,
             LibraryPage::History => &mut self.history_page.common,
+            LibraryPage::Stats => &mut self.stats_page.common,
             LibraryPage::Similar => &mut self.similar_page.common,
             LibraryPage::Harbour => &mut self.harbour_page.common,
         }
@@ -3524,8 +3551,8 @@ impl Nokkvi {
                 LibraryList::History,
                 self.history_page.column_visibility.select,
             ),
-            // Neither has a select column.
-            LibraryPage::Radios | LibraryPage::Harbour => false,
+            // None of them has a select column.
+            LibraryPage::Radios | LibraryPage::Stats | LibraryPage::Harbour => false,
         };
         let in_browsing_pane = self.library_page_in_browsing_pane(page);
         let (pane_width, pane_height, in_pane) = if in_browsing_pane {
@@ -4357,6 +4384,16 @@ impl Nokkvi {
                     .map(Message::History)
                     .boxed()
             }
+            View::Stats => {
+                let view_data = self.build_stats_view_data(self.settings.stable_viewport, bleed);
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.stats_toolbar_data(room));
+                views::StatsPage::view(&view_data, toolbar)
+                    .map(Message::Stats)
+                    .boxed()
+            }
             View::Playlists => {
                 let view_data = self.build_playlists_view_data(bleed);
                 let toolbar = view_data
@@ -4495,6 +4532,7 @@ mod tests {
         assert_eq!(View::from(widgets::NavView::Playlists), View::Playlists);
         assert_eq!(View::from(widgets::NavView::Radios), View::Radios);
         assert_eq!(View::from(widgets::NavView::History), View::History);
+        assert_eq!(View::from(widgets::NavView::Stats), View::Stats);
     }
 
     #[test]

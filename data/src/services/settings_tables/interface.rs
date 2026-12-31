@@ -1107,6 +1107,13 @@ define_settings! {
             read: |src, out| out.history_source = src.history_source,
             write: |ps, ts| ts.history_source = ps.history_source,
         },
+        // Persists from the period bar of the Stats view.
+        StatsPeriod {
+            key: "interface.stats_period",
+            toml_apply: |ts, p| p.stats_period = ts.stats_period,
+            read: |src, out| out.stats_period = src.stats_period,
+            write: |ps, ts| ts.stats_period = ps.stats_period,
+        },
         // `player_bar_menu_modes` persists from the two Mode Buttons rows
         // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
         // handles itself, like the nav's.

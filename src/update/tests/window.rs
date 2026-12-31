@@ -616,7 +616,7 @@ mod library_resync_parity {
             LibraryPage::Songs => app.songs_page.column_visibility.select = true,
             LibraryPage::Similar => app.similar_page.column_visibility.select = true,
             LibraryPage::History => app.history_page.column_visibility.select = true,
-            LibraryPage::Radios | LibraryPage::Harbour => {
+            LibraryPage::Radios | LibraryPage::Harbour | LibraryPage::Stats => {
                 panic!("{page:?} has no select column")
             }
         }

@@ -246,6 +246,11 @@ impl SettingsService {
         crate::types::history::HistorySource
     );
     delegate_setter!(
+        /// Set which stretch of time the Stats view opens on
+        set_stats_period,
+        crate::types::stats::PeriodKind
+    );
+    delegate_setter!(
         /// Set the nav items the bars leave out (tab keys, `harbour`,
         /// `libraries`)
         set_nav_hidden_items,

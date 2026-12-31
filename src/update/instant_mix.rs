@@ -404,7 +404,7 @@ impl Nokkvi {
         use crate::{
             views::{
                 AlbumsMessage, ArtistsMessage, GenresMessage, HistoryMessage, PlaylistsMessage,
-                QueueMessage, SimilarMessage, SongsMessage, expansion::SlotListEntry,
+                QueueMessage, SimilarMessage, SongsMessage, StatsMessage, expansion::SlotListEntry,
                 playlists::PlaylistContextEntry, queue::QueueContextEntry,
             },
             widgets::{SlotListPageState, context_menu::LibraryContextEntry},
@@ -455,6 +455,11 @@ impl Nokkvi {
             View::History => {
                 let row = menu_row(&self.history_page.common, self.history.rows.len())?;
                 Message::History(HistoryMessage::ContextMenuAction(row, MIX))
+            }
+            View::Stats => {
+                let row = menu_row(&self.stats_page.common, self.stats.rows.len())?;
+                self.stats.top_at(row)?;
+                Message::Stats(StatsMessage::ContextMenuAction(row, MIX))
             }
             View::Playlists => {
                 let page = &self.playlists_page;

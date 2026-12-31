@@ -1,27 +1,32 @@
 //! Number keys that follow the nav tabs' order (the "Number Keys Follow Tab
-//! Order" setting): a plain `1` to `8` opens the tab in that place, like a
+//! Order" setting): a plain number opens the tab in that place, like a
 //! desktop's workspace keys, instead of a fixed view.
 
 use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
 
 use crate::widgets::nav_bar::{NavFocus, NavView, ShownTabs};
 
+/// The number keys, by the place among the tabs they open: as they lie on the
+/// keyboard, less `8`, which is Harbour's, and Harbour is not counted. So the
+/// tabs in their shipped order keep the keys they are bound to.
+const PLACES: [char; 9] = ['1', '2', '3', '4', '5', '6', '7', '9', '0'];
+
 /// The tab a plain number key opens by its place among the tabs on screen
 /// (`tabs`, the user's order less the hidden ones): `1` the first that
 /// shows. `None` for a chord, a number past the last shown tab, or any other
 /// key.
 pub(crate) fn numbered_tab(combo: &KeyCombo, tabs: &ShownTabs) -> Option<NavView> {
-    let place = (1..)
-        .zip(tabs.views())
-        .find(|(number, _)| *combo == number_key(*number));
-    place.map(|(_, view)| *view)
+    numbered(tabs)
+        .find(|(key, _)| key == combo)
+        .map(|(_, view)| view)
 }
 
-/// The plain number key `number` (a single digit).
-fn number_key(number: u32) -> KeyCombo {
-    KeyCombo::key(KeyCode::Char(
-        char::from_digit(number, 10).unwrap_or_default(),
-    ))
+/// The tabs on screen, each with the number key of its place.
+fn numbered(tabs: &ShownTabs) -> impl Iterator<Item = (KeyCombo, NavView)> {
+    PLACES
+        .map(|number| KeyCombo::key(KeyCode::Char(number)))
+        .into_iter()
+        .zip(tabs.views().iter().copied())
 }
 
 /// `action` (what `combo` is bound to, if anything) with the tab order
@@ -67,8 +72,7 @@ pub(crate) fn number_that_opens(
     view: NavView,
     tabs: &ShownTabs,
 ) -> Option<KeyCombo> {
-    let (number, _) = (1..).zip(tabs.views()).find(|(_, shown)| **shown == view)?;
-    let key = number_key(number);
+    let (key, _) = numbered(tabs).find(|(_, shown)| *shown == view)?;
     (opened_by(config, &key, Some(tabs)) == Some(view.hotkey_action())).then_some(key)
 }
 
@@ -118,8 +122,8 @@ mod tests {
     #[test]
     fn a_plain_number_names_the_tab_in_that_place() {
         let order = dragged();
-        let tabs: Vec<_> = "12345678"
-            .chars()
+        let tabs: Vec<_> = PLACES
+            .into_iter()
             .map(|c| numbered_tab(&bare(c), &order))
             .collect();
         let wanted: Vec<_> = order.views().iter().copied().map(Some).collect();
@@ -127,11 +131,11 @@ mod tests {
     }
 
     /// Radios and Queue hidden: albums, artists, songs, genres, playlists,
-    /// history.
+    /// history, stats.
     #[test]
     fn the_numbers_count_only_the_tabs_that_show() {
         let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
-        let opened: Vec<_> = "1234567"
+        let opened: Vec<_> = "123456790"
             .chars()
             .map(|c| numbered_tab(&bare(c), &tabs))
             .collect();
@@ -144,6 +148,8 @@ mod tests {
                 Some(NavView::Genres),
                 Some(NavView::Playlists),
                 Some(NavView::History),
+                Some(NavView::Stats),
+                None,
                 None,
             ]
         );
@@ -153,7 +159,7 @@ mod tests {
     /// what it is bound to, a hidden tab's view included.
     #[test]
     fn a_number_past_the_shown_tabs_keeps_its_binding() {
-        let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
+        let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue, NavView::Stats]);
         let radios = Some(HotkeyAction::SwitchToRadios);
         assert_eq!(by_tab_order(&bare('7'), radios, &tabs), radios);
         assert_eq!(by_tab_order(&bare('7'), None, &tabs), None);
@@ -167,7 +173,7 @@ mod tests {
     #[test]
     fn with_every_tab_hidden_no_number_follows_a_place() {
         let tabs = dragged_hiding(&NavView::ALL);
-        for (c, view) in "12345678".chars().zip(NavView::ALL) {
+        for (c, view) in PLACES.into_iter().zip(NavView::ALL) {
             assert_eq!(numbered_tab(&bare(c), &tabs), None, "{c}");
             let bound = Some(view.hotkey_action());
             assert_eq!(by_tab_order(&bare(c), bound, &tabs), bound, "{c}");
@@ -177,7 +183,8 @@ mod tests {
     #[test]
     fn numbers_past_the_tabs_other_keys_and_chords_name_none() {
         let order = dragged();
-        for c in ['0', '9', 'a', '`'] {
+        // 8 is Harbour's.
+        for c in ['8', 'a', '`'] {
             assert_eq!(numbered_tab(&bare(c), &order), None, "{c}");
         }
         assert_eq!(numbered_tab(&KeyCombo::key(KeyCode::Enter), &order), None);
@@ -318,8 +325,21 @@ mod tests {
             .iter()
             .map(|view| key_that_opens(&config, NavFocus::Tab(*view), Some(&tabs)))
             .collect();
-        let places: Vec<_> = "1234567".chars().map(|c| Some(bare(c))).collect();
+        let places: Vec<_> = PLACES[..8].iter().map(|c| Some(bare(*c))).collect();
         assert_eq!(listed, places);
+    }
+
+    /// A ninth tab took `9` from History, whose place's number is Harbour's,
+    /// and left it without a key.
+    #[test]
+    fn the_shipped_order_opens_what_the_shipped_keys_open() {
+        let config = HotkeyConfig::default();
+        for view in NavView::ALL {
+            let item = NavFocus::Tab(view);
+            let tabs = ShownTabs::default();
+            let bound = config.get_binding(&view.hotkey_action());
+            assert_eq!(key_that_opens(&config, item, Some(&tabs)), Some(bound));
+        }
     }
 
     #[test]
@@ -330,7 +350,7 @@ mod tests {
             shift: true,
             ..bare('a')
         };
-        for combo in [shift_a, bare('9'), bare('0'), KeyCombo::key(KeyCode::Enter)] {
+        for combo in [shift_a, bare('8'), KeyCombo::key(KeyCode::Enter)] {
             assert_eq!(by_tab_order(&combo, albums, &order), albums, "{combo}");
             assert_eq!(by_tab_order(&combo, None, &order), None, "{combo}");
         }

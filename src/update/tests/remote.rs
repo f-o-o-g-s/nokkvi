@@ -292,7 +292,7 @@ mod nav_focus {
     #[test]
     fn enter_on_harbours_item_opens_harbour() {
         with_layout(NavLayout::Top, || {
-            let mut app = home_app(View::History);
+            let mut app = home_app(View::Stats);
             menu(&mut app);
             named(&mut app, Named::ArrowRight);
             assert_eq!(app.nav_focus, Some(NavFocus::Harbour));
@@ -487,18 +487,18 @@ mod nav_focus {
         );
         assert_eq!(NavFocus::Harbour.step(true, &order), NavFocus::Harbour);
         assert_eq!(
-            NavFocus::Tab(NavView::History).step(true, &order),
+            NavFocus::Tab(NavView::Stats).step(true, &order),
             NavFocus::Harbour
         );
         assert_eq!(
             NavFocus::Harbour.step(false, &order),
-            NavFocus::Tab(NavView::History)
+            NavFocus::Tab(NavView::Stats)
         );
     }
 
     #[test]
     fn the_highlight_walks_the_tabs_in_their_dragged_order() {
-        // Radio dragged to the front: Radio, Queue, Albums, …, History.
+        // Radio dragged to the front: Radio, Queue, Albums, …, Stats.
         let order = ring(&NavTabOrder::default().moved_item(
             NavFocus::Tab(NavView::Radios),
             0,
@@ -514,7 +514,7 @@ mod nav_focus {
         );
         assert_eq!(
             NavFocus::Harbour.step(false, &order),
-            NavFocus::Tab(NavView::History)
+            NavFocus::Tab(NavView::Stats)
         );
     }
 
@@ -531,12 +531,12 @@ mod nav_focus {
             assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Artists)));
             named(&mut app, Named::ArrowLeft);
             assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Queue)));
-            for _ in 0..9 {
+            for _ in 0..10 {
                 named(&mut app, Named::ArrowRight);
             }
-            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::History)));
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Stats)));
             named(&mut app, Named::Enter);
-            assert_eq!(app.current_view, View::History);
+            assert_eq!(app.current_view, View::Stats);
         });
     }
 

@@ -94,6 +94,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::View(PaneView::Playlists) => "assets/icons/list-video.svg",
         PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
         PanelKind::View(PaneView::History) => "assets/icons/clock.svg",
+        PanelKind::View(PaneView::Stats) => "assets/icons/chart-column.svg",
         PanelKind::View(PaneView::Harbour) => crate::widgets::nav_bar::HARBOUR_TAB.1,
         PanelKind::NowPlaying => "assets/icons/circle-play.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
@@ -1068,6 +1069,10 @@ impl Nokkvi {
                     .artwork_panel(&self.build_history_view_data(stable, bleed), shape),
                 Message::History,
             ),
+            View::Stats => rooted(
+                crate::views::StatsPage::artwork_panel(shape),
+                Message::Stats,
+            ),
             View::Harbour => rooted(
                 self.harbour_page
                     .artwork_panel(&self.build_harbour_view_data(bleed), shape),
@@ -1114,6 +1119,7 @@ impl Nokkvi {
             ArtSubject::View(View::Songs) => "Song",
             // A play's cover, or on a day's line the day with its newest one.
             ArtSubject::View(View::History) => "History",
+            ArtSubject::View(View::Stats) => "Stats",
             ArtSubject::View(View::Genres) => "Genre",
             ArtSubject::View(View::Playlists) => "Playlist",
             // The playing station's logo, else the centred station's.

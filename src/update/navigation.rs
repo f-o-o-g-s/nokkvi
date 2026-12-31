@@ -641,7 +641,7 @@ impl Nokkvi {
     /// catch a page silently left out.
     pub(super) fn all_slot_list_commons_mut(
         &mut self,
-    ) -> [&mut crate::widgets::SlotListPageState; 10] {
+    ) -> [&mut crate::widgets::SlotListPageState; 11] {
         [
             &mut self.albums_page.common,
             &mut self.artists_page.common,
@@ -651,6 +651,7 @@ impl Nokkvi {
             &mut self.songs_page.common,
             &mut self.radios_page.common,
             &mut self.history_page.common,
+            &mut self.stats_page.common,
             &mut self.similar_page.common,
             &mut self.harbour_page.common,
         ]
@@ -931,7 +932,7 @@ impl Nokkvi {
                 Task::done(Message::LoadRadioStations)
             }
             // Read once per session, and again after a failure.
-            View::History
+            View::History | View::Stats
                 if matches!(
                     self.history.load,
                     crate::state::HistoryLoad::Idle | crate::state::HistoryLoad::Failed
@@ -940,7 +941,7 @@ impl Nokkvi {
                 Task::batch([self.handle_load_history(), self.prefetch_view_artwork(view)])
             }
             // The rows are there; plays may have come while it was away.
-            View::History => {
+            View::History | View::Stats => {
                 self.history.news_due = true;
                 let forgotten = self.read_listens_token();
                 Task::batch([forgotten, self.prefetch_view_artwork(view)])
@@ -1468,6 +1469,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => {}
@@ -1483,6 +1485,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => Task::none(),
@@ -1534,6 +1537,7 @@ impl Nokkvi {
             View::Queue
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => Task::none(),
@@ -1808,6 +1812,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => None,
@@ -1848,6 +1853,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => {}
@@ -1863,6 +1869,7 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios
             | View::History
+            | View::Stats
             | View::Harbour
             | View::Settings
             | View::PlaylistEditor => Task::none(),

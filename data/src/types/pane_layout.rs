@@ -36,6 +36,7 @@ pub enum PaneView {
     Playlists,
     Radios,
     History,
+    Stats,
     Harbour,
 }
 
@@ -43,7 +44,7 @@ impl PaneView {
     /// Every pinnable view, in the order pickers list them, each once:
     /// [`Self::ordinal`] and the check below the impl refuse to compile a
     /// list that leaves one out or holds one twice.
-    pub const ALL: [PaneView; 9] = [
+    pub const ALL: [PaneView; 10] = [
         PaneView::Queue,
         PaneView::Albums,
         PaneView::Artists,
@@ -52,6 +53,7 @@ impl PaneView {
         PaneView::Playlists,
         PaneView::Radios,
         PaneView::History,
+        PaneView::Stats,
         PaneView::Harbour,
     ];
 
@@ -68,6 +70,7 @@ impl PaneView {
             PaneView::Playlists => const { Self::listed_at(PaneView::Playlists) },
             PaneView::Radios => const { Self::listed_at(PaneView::Radios) },
             PaneView::History => const { Self::listed_at(PaneView::History) },
+            PaneView::Stats => const { Self::listed_at(PaneView::Stats) },
             PaneView::Harbour => const { Self::listed_at(PaneView::Harbour) },
         }
     }
@@ -97,6 +100,7 @@ impl PaneView {
             PaneView::Playlists => "playlists",
             PaneView::Radios => "radios",
             PaneView::History => "history",
+            PaneView::Stats => "stats",
             PaneView::Harbour => "harbour",
         }
     }
@@ -112,6 +116,7 @@ impl PaneView {
             PaneView::Playlists => "Playlists",
             PaneView::Radios => "Radios",
             PaneView::History => "History",
+            PaneView::Stats => "Stats",
             PaneView::Harbour => "Harbour",
         }
     }

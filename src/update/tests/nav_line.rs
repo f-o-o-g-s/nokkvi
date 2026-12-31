@@ -915,7 +915,7 @@ async fn a_press_on_the_tools_focuses_the_lists_pane() {
                 )
             })
     };
-    assert!(focuses(&app, 600.0), "the open stretch");
+    assert!(focuses(&app, 700.0), "the open stretch");
     assert!(!focuses(&app, 60.0), "a tab");
     // One view filling the window has no pane to focus.
     let app = line_app(View::Albums, "");
@@ -1322,7 +1322,7 @@ async fn a_tab_keeps_its_place_whatever_view_is_current() {
         for form in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
             let base = app.nav_bar_view_data(800.0);
             let places = tab_places(&renderer, &base, form, 800.0);
-            assert_eq!(places.len(), 9, "{display:?} {form:?}");
+            assert_eq!(places.len(), 10, "{display:?} {form:?}");
             for current in NavView::ALL {
                 let mut data = base.clone();
                 data.lit = Some(NavFocus::Tab(current));

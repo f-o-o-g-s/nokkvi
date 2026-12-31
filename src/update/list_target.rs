@@ -13,6 +13,7 @@ use iced::Task;
 use super::{
     AlbumsTarget, ArtistsTarget, GenresTarget, PlaylistsTarget, SongsTarget, editor::EditorTarget,
     history::HistoryTarget, queue::QueueTarget, radios::RadiosTarget, similar::SimilarTarget,
+    stats::StatsTarget,
 };
 use crate::{
     Nokkvi, View,
@@ -103,6 +104,10 @@ macro_rules! with_list_target {
                 type $target = HistoryTarget;
                 $body
             }
+            Some(View::Stats) => {
+                type $target = StatsTarget;
+                $body
+            }
             Some(View::PlaylistEditor) => {
                 type $target = EditorTarget;
                 $body
@@ -117,7 +122,7 @@ macro_rules! with_list_target {
 }
 
 /// Every [`ListTarget::VIEW`].
-const LISTS: [Option<View>; 10] = [
+const LISTS: [Option<View>; 11] = [
     Some(View::Queue),
     Some(View::Albums),
     Some(View::Artists),
@@ -126,6 +131,7 @@ const LISTS: [Option<View>; 10] = [
     Some(View::Playlists),
     Some(View::Radios),
     Some(View::History),
+    Some(View::Stats),
     Some(View::PlaylistEditor),
     None,
 ];
