@@ -63,8 +63,8 @@ pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
 #[cfg(test)]
 pub(crate) use stats::top_entries;
 pub(crate) use stats::{
-    StatsAction, StatsMessage, StatsPage, StatsSizes, StatsToolbarData, StatsViewData,
-    your_year_fits,
+    FoundArtist, PeriodBar, StatsAction, StatsMessage, StatsPage, StatsSizes, StatsToolbarData,
+    StatsViewData,
 };
 pub(crate) use toolbar::ToolbarData;
 

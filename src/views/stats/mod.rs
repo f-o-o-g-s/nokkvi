@@ -25,9 +25,9 @@ mod sizes;
 mod update;
 mod view;
 
+pub(crate) use page::PeriodBar;
 #[cfg(test)]
 pub(crate) use page::top_entries;
-pub(crate) use page::your_year_fits;
 pub(crate) use sizes::StatsSizes;
 
 #[derive(Debug)]
@@ -58,6 +58,17 @@ pub struct StatsToolbarData {
     pub your_year: Option<i32>,
 }
 
+/// An artist of the lists, on the way to where their songs are.
+#[derive(Debug, Clone)]
+pub struct FoundArtist {
+    pub id: String,
+    pub name: String,
+    /// Where Escape comes back to.
+    pub stop: crate::state::StopKey,
+    /// The Artists view has them.
+    pub is_listed: bool,
+}
+
 /// What the Stats page sends.
 #[derive(Debug, Clone)]
 pub enum StatsMessage {
@@ -74,6 +85,8 @@ pub enum StatsMessage {
     PointHour(Option<usize>),
     /// Open the recap on offer.
     YourYear,
+    /// An artist was looked up on the server.
+    OpenArtist(FoundArtist),
     /// The source picked in the menu, the History's too.
     PickSource(nokkvi_data::types::history::HistorySource),
     /// Run a menu entry on this row.
@@ -98,6 +111,7 @@ pub enum StatsAction {
     PickTab(crate::state::TopTab),
     PressHour(usize),
     YourYear,
+    OpenArtist(FoundArtist),
     PickSource(nokkvi_data::types::history::HistorySource),
     /// Enter on this row, or a click on the one the cursor is on.
     Activate(usize),

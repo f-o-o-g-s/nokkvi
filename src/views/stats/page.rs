@@ -6,6 +6,7 @@ use iced::{
 };
 use nokkvi_data::{
     types::{
+        day_picker::Month,
         history::{Day, day_of},
         stats::{Period, PeriodKind, Ranked, Stats, long_date},
     },
@@ -68,33 +69,72 @@ fn step_size(sizes: &StatsSizes) -> f32 {
     (sizes.title * 1.3).round()
 }
 
-/// Room for the longest name a period of this kind has.
-fn label_width(state: &StatsState, sizes: &StatsSizes) -> f32 {
-    let face = TextFace::new(
-        sizes.title,
-        theme::weighted_ui_font(iced::font::Weight::Bold),
-    );
-    let own = state.period.label();
-    let least = match state.period.kind() {
-        Some(PeriodKind::Month) => "September 2026",
-        Some(PeriodKind::Year) => "2026",
-        Some(PeriodKind::Week | PeriodKind::AllTime) | None => "",
-    };
-    text_width(&own, face).max(text_width(least, face)).ceil() + 8.0
+/// How the period bar is laid out in the width it has: every name of a kind in
+/// the same place, so that the arrows stay where they are.
+pub(crate) struct PeriodBar {
+    /// The period's name, or what stands there for all of the log.
+    name: String,
+    pub name_width: f32,
+    /// There is room for the recap's button beside everything else.
+    pub has_your_year: bool,
 }
 
-/// Whether the period bar of a page `width` px wide has room for the recap's
-/// button beside everything else.
-pub(crate) fn your_year_fits(state: &StatsState, sizes: &StatsSizes, width: f32) -> bool {
-    let face = TextFace::new(sizes.small, theme::ui_font());
-    let words = |says: &str| text_width(says, face) + 2.0 * sizes.small * CHIP_SIDE + 2.0;
-    let kinds: f32 = PeriodKind::ALL
-        .map(|kind| words(kind_label(kind)) + 2.0)
-        .iter()
-        .sum();
-    let steps = 2.0 * (step_size(sizes) + 2.0 * STEP_SIDE) + label_width(state, sizes);
-    let year = YEAR_APART + words("Your 2026") + sizes.small * YEAR_GLYPH + YEAR_GAP;
-    kinds + steps + year + 2.0 * SLOT_LIST_SLOT_PADDING + 16.0 <= width
+impl PeriodBar {
+    /// `first` is the day of the log's first play, `width` the page's.
+    pub(crate) fn new(
+        state: &StatsState,
+        sizes: &StatsSizes,
+        first: Option<Day>,
+        width: f32,
+    ) -> Self {
+        let small = TextFace::new(sizes.small, theme::ui_font());
+        let bold = theme::weighted_ui_font(iced::font::Weight::Bold);
+        let chip = |says: &str| text_width(says, small) + 2.0 * sizes.small * CHIP_SIDE + 2.0;
+        let kinds: f32 = PeriodKind::ALL
+            .map(|kind| chip(kind_label(kind)) + 2.0)
+            .iter()
+            .sum();
+        let year = YEAR_APART + chip("Your 2026") + sizes.small * YEAR_GLYPH + YEAR_GAP;
+        let room = width - 2.0 * SLOT_LIST_SLOT_PADDING - kinds - 8.0;
+
+        // All of the log has no neighbours, but a beginning.
+        let (face, arrows) = if state.period == Period::AllTime {
+            (small, 0.0)
+        } else {
+            let arrows = 2.0 * (step_size(sizes) + 2.0 * STEP_SIDE);
+            (TextFace::new(sizes.title, bold), arrows)
+        };
+        let names = match (state.period, first) {
+            (Period::AllTime, Some(first)) => {
+                let [_, short] = Period::Month(Month::of(first)).short_labels();
+                let short = short.get(..3).unwrap_or(&short);
+                [
+                    format!("Since {}", long_date(first)),
+                    format!("Since {short} {}, {}", first.day, first.year),
+                ]
+            }
+            (Period::AllTime, None) => [String::new(), String::new()],
+            (period, _) => period.short_labels(),
+        };
+        let widest = |which: usize| {
+            let others = (state.period.alike().into_iter())
+                .filter(|other| *other != Period::AllTime)
+                .map(|other| other.short_labels()[which].clone());
+            others
+                .chain([names[which].clone()])
+                .map(|name| text_width(&name, face))
+                .fold(0.0, f32::max)
+                + 8.0
+        };
+        let which = usize::from(arrows + widest(0) > room);
+        // Even the shortest is cut before an arrow goes.
+        let name_width = widest(which).min((room - arrows).max(0.0));
+        Self {
+            has_your_year: arrows + name_width + year <= room,
+            name: names[which].clone(),
+            name_width,
+        }
+    }
 }
 
 /// The rows a long list shows once it is unfolded.
@@ -111,6 +151,7 @@ struct Drawn<'a> {
     menus: widgets::context_menu::RowMenus<'a>,
     today: Day,
     sizes: StatsSizes,
+    width: f32,
     /// How many tiles stand side by side.
     in_a_row: usize,
     /// The bars of Most Played, and the widest count after them.
@@ -147,6 +188,7 @@ impl StatsPage {
             menus: data.menus,
             today: Day::today(),
             sizes,
+            width,
             in_a_row,
             keeps_record: data.keeps_record,
             top_bar: (width * share).round(),
@@ -176,7 +218,6 @@ impl StatsPage {
                 StatsRow::MostPlayed => drawn.most_played(ctx),
                 StatsRow::Top(place) => drawn.top_row(*place, lines, ctx),
                 StatsRow::ShowMore => drawn.quiet_row(drawn.show_more(), lines, ctx),
-                StatsRow::Note(says) => drawn.note(says),
                 StatsRow::Hours => drawn.hours(ctx),
                 StatsRow::NewArtists => {
                     let says = new_artists_note(drawn.stats.totals.new_artists);
@@ -216,7 +257,6 @@ fn row_press(row: &StatsRow) -> RowPress {
         | StatsRow::Tiles
         | StatsRow::Chart
         | StatsRow::MostPlayed
-        | StatsRow::Note(_)
         | StatsRow::Hours
         | StatsRow::NewArtists
         | StatsRow::Record
@@ -250,9 +290,16 @@ impl<'a> Drawn<'a> {
             )
         });
         let step = |pick, icon| self.step(icon, picked == Some(pick), there.contains(&pick), pick);
-        let label = Self::bold(state.period.label(), self.sizes.title, theme::fg0());
-        // As much room for every month's name, so the arrows stand still.
-        let widest = self.label_width();
+        let PeriodBar {
+            name,
+            name_width: widest,
+            has_your_year,
+        } = PeriodBar::new(
+            state,
+            &self.sizes,
+            reach.map(|(first, _)| first),
+            self.width,
+        );
         let row = Row::<Element<'a, StatsMessage>>::new()
             .extend(kinds)
             .spacing(2.0)
@@ -267,23 +314,24 @@ impl<'a> Drawn<'a> {
                 },
                 ..container::Style::default()
             });
-        let steps = Row::<Element<'a, StatsMessage>>::new()
-            .push(step(PeriodPick::Earlier, "assets/icons/chevron-left.svg"))
-            .push(
-                container(label)
-                    .width(Length::Fixed(widest))
-                    .align_x(Alignment::Center)
-                    .boxed(),
-            )
-            .push(step(PeriodPick::Later, "assets/icons/chevron-right.svg"))
-            .align_y(Alignment::Center);
         // All of the log has no neighbours.
-        let steps = if state.period.kind() == Some(PeriodKind::AllTime) {
-            Space::new().boxed()
+        let steps = if state.period == Period::AllTime {
+            container(slot_list_text(name, self.sizes.small, theme::fg3()))
+                .width(Length::Fixed(widest))
+                .align_x(Alignment::End)
+                .boxed()
         } else {
-            steps.boxed()
+            let label = container(Self::bold(name, self.sizes.title, theme::fg0()))
+                .width(Length::Fixed(widest))
+                .align_x(Alignment::Center);
+            Row::<Element<'a, StatsMessage>>::new()
+                .push(step(PeriodPick::Earlier, "assets/icons/chevron-left.svg"))
+                .push(label.boxed())
+                .push(step(PeriodPick::Later, "assets/icons/chevron-right.svg"))
+                .align_y(Alignment::Center)
+                .boxed()
         };
-        let year = (state.your_year()).filter(|_| state.your_year_fits);
+        let year = (state.your_year()).filter(|_| has_your_year);
         let year = year.map(|year| {
             let button = self.your_year(year, picked == Some(PeriodPick::YourYear));
             container(button)
@@ -296,11 +344,27 @@ impl<'a> Drawn<'a> {
             .push(steps)
             .extend(year)
             .align_y(Alignment::Center);
-        Self::ringed(line.boxed(), Some(theme::bg0()), ctx)
+        let bar = Self::ringed(line.boxed(), Some(theme::bg0()), ctx);
+        self.over_note(StatsRow::Period, bar)
     }
 
-    fn label_width(&self) -> f32 {
-        label_width(self.state, &self.sizes)
+    /// The `row` as it is drawn, over the plain words that belong to it.
+    fn over_note(
+        &self,
+        row: StatsRow,
+        drawn: Element<'a, StatsMessage>,
+    ) -> Element<'a, StatsMessage> {
+        let Some(says) = self.state.note_under(row) else {
+            return drawn;
+        };
+        let note = container(slot_list_text(says, self.sizes.small, theme::fg4()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fixed(self.sizes.note()))
+            .clip(true);
+        Column::<Element<'a, StatsMessage>>::new()
+            .push(container(drawn).height(Length::Fill).boxed())
+            .push(note.boxed())
+            .boxed()
     }
 
     /// The button that opens the recap of `year`.
@@ -641,12 +705,17 @@ impl<'a> Drawn<'a> {
                 (time_heard(record.radio), "radio"),
             ];
             let tiles =
-                tiles.map(|(figure, says)| self.figure_card(figure, vec![says.to_owned()], on));
-            self.side_by_side(tiles.into())
+                tiles.map(|(figure, says)| self.figure_card(figure, vec![says.to_owned()], false));
+            // Nothing is picked among them: one ring round the four.
+            let ring = container(Space::new())
+                .style(move |_theme| ground(on, None))
+                .width(Length::Fill)
+                .height(Length::Fill);
+            iced::widget::stack![self.side_by_side(tiles.into()), ring].boxed()
         } else {
             let says = match (record.since, self.keeps_record) {
                 (Some(_), _) => "Nothing heard in nokkvi in this period.",
-                (None, true) => "nokkvi started keeping this today. It fills up as you listen.",
+                (None, true) => "Nothing here yet. It fills up as you listen in nokkvi.",
                 (None, false) => "Keep Listening Time is off, in Settings under Playback.",
             };
             container(self.fitting(vec![says.to_owned()], theme::fg3(), true))
@@ -787,7 +856,7 @@ impl<'a> Drawn<'a> {
             .push(container(title).width(Length::Fill).boxed())
             .push(tabs.boxed())
             .align_y(Alignment::Center);
-        Self::ringed(line.boxed(), None, ctx)
+        self.over_note(StatsRow::MostPlayed, Self::ringed(line.boxed(), None, ctx))
     }
 
     fn top_row(
@@ -808,7 +877,7 @@ impl<'a> Drawn<'a> {
             note: None,
         };
         let tail = self.top_tail(entry, ctx);
-        lines.rows.row_ending_in(row, &lines.columns, tail, ctx)
+        (lines.rows.by_place()).row_ending_in(row, &lines.columns, tail, ctx)
     }
 
     /// The bar of an entry beside the others', and its plays.
@@ -875,14 +944,6 @@ impl<'a> Drawn<'a> {
             .boxed()
     }
 
-    fn note(&self, says: &'static str) -> Element<'a, StatsMessage> {
-        container(slot_list_text(says, self.sizes.small, theme::fg4()))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .clip(true)
-            .boxed()
-    }
-
     /// `button` with the menu of what the row stands for.
     fn with_menu(
         &self,
@@ -907,7 +968,6 @@ impl<'a> Drawn<'a> {
             | StatsRow::Chart
             | StatsRow::MostPlayed
             | StatsRow::ShowMore
-            | StatsRow::Note(_)
             | StatsRow::Hours
             | StatsRow::NewArtists
             | StatsRow::Record

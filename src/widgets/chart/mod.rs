@@ -17,6 +17,7 @@ use iced::{
     },
     alignment,
     border::Radius,
+    window,
 };
 
 use self::plan::{BarsPlan, DAYS, HOURS, HoursPlan, Labels, grid_values};
@@ -446,9 +447,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Chart<M> {
                     shell.capture_event();
                 }
             }
-            // A scroll moves the chart under a pointer at rest, which the
-            // pointer's next move tells.
-            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+            // A frame too: a scroll takes the chart away under a pointer at
+            // rest.
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+            | Event::Window(window::Event::RedrawRequested(_)) => {
                 if let Some(point) = self.hands.point {
                     let over = self.under(layout, cursor, viewport);
                     if over != self.hands.pointed {
@@ -582,6 +584,32 @@ mod tests {
         let down = hand.down(None);
         let days: Vec<_> = down.iter().map(|cell| cell / HOURS).collect();
         assert_eq!(days, [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    /// The page scrolls and the pointer rests: the next frame tells.
+    #[tokio::test]
+    async fn a_chart_that_moves_away_lets_go_of_its_bar() {
+        let renderer = software_renderer().await;
+        for (y, told) in [(HEIGHT + 60.0, vec![None]), (60.0, vec![])] {
+            let hands = Hands {
+                press: None,
+                point: Some(|over| over),
+                pointed: Some(11),
+            };
+            let mut chart = bars(months(), HEIGHT, look(), None, hands);
+            let room = Size::new(600.0, HEIGHT);
+            let mut tree = crate::test_helpers::mount(&renderer, &mut chart, room);
+            let laid_out = Layout::new(tree.size);
+            let frame = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+            let cursor = mouse::Cursor::Available(Point::new(580.0, y));
+            let sent = crate::test_helpers::answer(|shell| {
+                let whole = Rectangle::with_size(room);
+                chart.update(
+                    &mut tree, &frame, laid_out, cursor, &renderer, shell, &whole,
+                );
+            });
+            assert_eq!(sent.sent, told);
+        }
     }
 
     /// The pointer over the bar it is known to be over sends nothing more: a

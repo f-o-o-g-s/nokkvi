@@ -149,7 +149,7 @@ impl Tile {
     pub fn figure(self, totals: &Totals) -> String {
         let count = match self {
             Self::Plays => totals.plays,
-            Self::Hours => return hours(totals.seconds),
+            Self::Hours => return estimate(totals.seconds).0,
             Self::Songs => totals.songs,
             Self::Artists => totals.artists,
             Self::Albums => totals.albums,
@@ -186,7 +186,7 @@ impl Tile {
                 says.push(word.to_owned());
                 says
             }
-            Self::Hours => vec!["estimated hours".to_owned()],
+            Self::Hours => vec![estimate(totals.seconds).1.to_owned()],
             Self::Songs => counted(Noun::SONG, totals.songs),
             Self::Artists => counted(Noun::ARTIST, totals.artists),
             Self::Albums => counted(Noun::ALBUM, totals.albums),
@@ -211,16 +211,21 @@ impl Tile {
     }
 }
 
-/// "~1,350", and to a tenth where there are few.
-fn hours(seconds: u64) -> String {
-    if seconds < 36_000 {
-        return format!("~{:.1}", seconds as f64 / 3600.0);
+/// What the songs' lengths add up to, and in what: "~1,350" and "estimated
+/// hours", to a tenth where there are few, or minutes for less than one.
+fn estimate(seconds: u64) -> (String, &'static str) {
+    const MINUTES: Noun = Noun::new("estimated minute", "estimated minutes");
+    const HOURS: &str = "estimated hours";
+    let few = seconds as f64 / 3600.0;
+    if seconds < 3600 {
+        let minutes = (((seconds + 30) / 60) as u32).max(1);
+        (format!("~{minutes}"), MINUTES.word(minutes))
+    } else if seconds < 36_000 {
+        (format!("~{few:.1}"), HOURS)
+    } else {
+        let whole = u32::try_from((seconds + 1800) / 3600).unwrap_or(u32::MAX);
+        (format!("~{}", format_count_with_commas(whole)), HOURS)
     }
-    let whole = (seconds + 1800) / 3600;
-    format!(
-        "~{}",
-        format_count_with_commas(u32::try_from(whole).unwrap_or(u32::MAX))
-    )
 }
 
 fn short_month(day: Day) -> &'static str {
@@ -309,8 +314,6 @@ pub enum StatsRow {
     Top(usize),
     /// All the list has, or the first of it again.
     ShowMore,
-    /// A line in the place of what is missing.
-    Note(&'static str),
     /// The hours of the week, under their heading.
     Hours,
     /// The heading of the artists never played before.
@@ -409,7 +412,6 @@ impl StatsState {
             | StatsRow::Chart
             | StatsRow::MostPlayed
             | StatsRow::ShowMore
-            | StatsRow::Note(_)
             | StatsRow::Hours
             | StatsRow::NewArtists
             | StatsRow::Record
@@ -431,7 +433,6 @@ impl StatsState {
                 | StatsRow::Chart
                 | StatsRow::Top(_)
                 | StatsRow::ShowMore
-                | StatsRow::Note(_)
                 | StatsRow::Hours
                 | StatsRow::NewArtist(_)
                 | StatsRow::Record
@@ -466,26 +467,21 @@ impl StatsState {
         let mut rows = Vec::new();
         if let Some(stats) = self.stats() {
             rows.push(StatsRow::Period);
-            if stats.totals.plays == 0 {
-                rows.push(StatsRow::Note("No plays in this period."));
-            } else {
+            if stats.totals.plays > 0 {
                 rows.extend([StatsRow::Tiles, StatsRow::Chart, StatsRow::MostPlayed]);
-                let listed = self.top().len();
-                if self.waits_for_songs {
-                    rows.push(StatsRow::Note("Loading..."));
-                } else if listed == 0 {
-                    // Songs without an album or a genre, or gone from the server.
-                    rows.push(StatsRow::Note("Nothing to list here."));
+                let listed = if self.waits_for_songs {
+                    0
                 } else {
-                    let shown = if self.whole_list {
-                        listed
-                    } else {
-                        listed.min(TOP_FIRST)
-                    };
-                    rows.extend((0..shown).map(StatsRow::Top));
-                    if listed > TOP_FIRST {
-                        rows.push(StatsRow::ShowMore);
-                    }
+                    self.top().len()
+                };
+                let shown = if self.whole_list {
+                    listed
+                } else {
+                    listed.min(TOP_FIRST)
+                };
+                rows.extend((0..shown).map(StatsRow::Top));
+                if listed > TOP_FIRST {
+                    rows.push(StatsRow::ShowMore);
                 }
                 if stats.hours.is_some() {
                     rows.push(StatsRow::Hours);
@@ -513,10 +509,22 @@ impl StatsState {
         self.rows = rows.into();
     }
 
+    /// A line of plain words under the heading `row`, where what belongs there
+    /// is missing. It is a part of that row: nothing in it can be picked.
+    pub fn note_under(&self, row: StatsRow) -> Option<&'static str> {
+        match row {
+            StatsRow::Period if self.stats()?.totals.plays == 0 => Some("No plays in this period."),
+            StatsRow::MostPlayed if self.waits_for_songs => Some("Loading..."),
+            // Songs without an album or a genre, or gone from the server.
+            StatsRow::MostPlayed if self.top().is_empty() => Some("Nothing to list here."),
+            _ => None,
+        }
+    }
+
     /// The stop at row `index`.
     pub fn stop_at(&self, index: usize) -> Option<StopKey> {
         Some(match self.rows.get(index)? {
-            StatsRow::Period | StatsRow::Note(_) => StopKey::Period,
+            StatsRow::Period => StopKey::Period,
             StatsRow::Tiles => StopKey::Tiles,
             StatsRow::Chart => StopKey::Chart,
             StatsRow::MostPlayed => StopKey::MostPlayed,
@@ -810,19 +818,17 @@ impl StatsState {
                     cover_song: song.cover_song.clone(),
                 })
             }
-            StatsRow::Period
-            | StatsRow::Tiles
-            | StatsRow::MostPlayed
-            | StatsRow::ShowMore
-            | StatsRow::Note(_) => Some(StatsPanel {
-                words: PanelText {
-                    title: period.label(),
-                    subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
-                    facts: most_played(top),
-                    before: None,
-                },
-                cover_song: top_cover(),
-            }),
+            StatsRow::Period | StatsRow::Tiles | StatsRow::MostPlayed | StatsRow::ShowMore => {
+                Some(StatsPanel {
+                    words: PanelText {
+                        title: period.label(),
+                        subtitle: self.sum(stats.totals.plays, stats.totals.seconds),
+                        facts: most_played(top),
+                        before: None,
+                    },
+                    cover_song: top_cover(),
+                })
+            }
         }
     }
 
@@ -832,7 +838,8 @@ impl StatsState {
         if self.waits_for_songs || seconds == 0 {
             plays
         } else {
-            format!("{plays}, {} estimated hours", hours(seconds))
+            let (figure, unit) = estimate(seconds);
+            format!("{plays}, {figure} {unit}")
         }
     }
 
@@ -892,7 +899,8 @@ impl StatsState {
                 }
             }
         } else if entry.seconds > 0 {
-            facts.push(format!("{} estimated hours", hours(entry.seconds)));
+            let (figure, unit) = estimate(entry.seconds);
+            facts.push(format!("{figure} {unit}"));
         }
         facts.push(counted);
         StatsPanel {

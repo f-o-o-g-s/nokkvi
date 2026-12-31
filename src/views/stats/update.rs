@@ -47,6 +47,7 @@ impl StatsPage {
                 StatsAction::None
             }
             StatsMessage::YourYear => StatsAction::YourYear,
+            StatsMessage::OpenArtist(artist) => StatsAction::OpenArtist(artist),
             StatsMessage::PickSource(source) => StatsAction::PickSource(source),
             StatsMessage::ContextMenuAction(row, entry) => StatsAction::Menu(row, entry),
             // Run at the root before the page sees them.

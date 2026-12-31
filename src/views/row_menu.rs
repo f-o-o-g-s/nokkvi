@@ -18,6 +18,7 @@ use nokkvi_data::{
     },
     types::{
         batch::{BatchItem, BatchPayload},
+        history_rows::Whose,
         info_modal::InfoModalItem,
         song::Song,
         trawl::TrawlSeed,
@@ -62,11 +63,21 @@ pub enum RowAction {
     SimilarArtists(ArtistRef),
 }
 
-/// The song whose plays alone the History view shows.
+/// The song or artist whose plays alone the History view shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaysOf {
-    pub song_id: String,
+    pub whose: Whose,
+    /// Their name, for the bar over the rows.
     pub title: String,
+}
+
+impl PlaysOf {
+    pub fn song(id: String, title: String) -> Self {
+        Self {
+            whose: Whose::Song(id),
+            title,
+        }
+    }
 }
 
 /// What Get Info shows.
@@ -288,10 +299,10 @@ pub(crate) fn row_action(
         Entry::ShowPlays => match row {
             MenuRow::Song(song) => {
                 let (id, title, ..) = song.fields();
-                Some(RowAction::ShowPlays(PlaysOf {
-                    song_id: id.to_owned(),
-                    title: title.to_owned(),
-                }))
+                Some(RowAction::ShowPlays(PlaysOf::song(
+                    id.to_owned(),
+                    title.to_owned(),
+                )))
             }
             MenuRow::Album { .. }
             | MenuRow::Artist(_)

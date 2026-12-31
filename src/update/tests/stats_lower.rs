@@ -163,6 +163,7 @@ fn left_and_right_go_through_the_hours() {
 #[test]
 fn a_new_artist_opens_in_artists_and_escape_comes_back() {
     let mut app = page();
+    app.settings.show_album_artists_only = false;
     go_to(&mut app, StatsRow::NewArtist(0));
     let artist = app.stats.stats().unwrap().new_artists[0].clone();
     let words = app.stats.panel().expect("words").words.clone();
@@ -196,7 +197,9 @@ fn a_skipped_song_opens_its_plays_and_escape_comes_back() {
     enter(&mut app);
     assert_eq!(app.current_view, View::History);
     assert_eq!(
-        app.history.one_song().map(|song| song.song_id.clone()),
+        app.history
+            .one_song()
+            .and_then(|of| of.whose.song().map(str::to_owned)),
         Some("s1".to_owned())
     );
     let _ = app.handle_back(false);
@@ -287,7 +290,7 @@ fn the_button_is_a_stop_where_it_fits_and_the_menu_has_it_always() {
     assert!(opens_2026(&pressed), "{pressed:?}");
     assert_eq!(app.stats.period, Period::Year(2026));
 
-    app.window.width = 420.0;
+    app.window.width = 340.0;
     let _ = app.update(Message::NoOp);
     assert!(!picks(&app).contains(&PeriodPick::YourYear));
     app.open_menu = Some(OpenMenu::CheckboxDropdown {

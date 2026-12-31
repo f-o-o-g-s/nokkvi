@@ -1505,7 +1505,10 @@ fn a_picked_entry_is_for_the_play_the_menu_was_opened_on() {
     news(&mut app, more);
     let pick = Message::History(HistoryMessage::MenuPick(LibraryContextEntry::ShowPlays));
     let _ = app.update(pick);
-    let of = app.history.one_song().map(|of| of.song_id.clone());
+    let of = app
+        .history
+        .one_song()
+        .and_then(|of| of.whose.song().map(str::to_owned));
     assert_eq!(of.as_deref(), Some("s1"));
 
     // With its play gone there is nothing left to pick for.
@@ -2448,10 +2451,7 @@ fn random_moves_never_leave_the_history_broken() {
 const SHOW_PLAYS: LibraryContextEntry = LibraryContextEntry::ShowPlays;
 
 fn plays_of(song: &str) -> crate::views::row_menu::PlaysOf {
-    crate::views::row_menu::PlaysOf {
-        song_id: song.to_owned(),
-        title: format!("Song {song}"),
-    }
+    crate::views::row_menu::PlaysOf::song(song.to_owned(), format!("Song {song}"))
 }
 
 /// Pick Show Plays on `row` of the History.
@@ -2563,10 +2563,7 @@ fn show_plays_from_theater_keeps_the_history_over_the_panes() {
     app.layout.main_zoomed = true;
     assert!(app.main_view_zoomed());
     app.theater.active = true;
-    let _ = app.show_plays_of(crate::views::row_menu::PlaysOf {
-        song_id: "s2".to_owned(),
-        title: "Song s2".to_owned(),
-    });
+    let _ = app.show_plays_of(plays_of("s2"));
     assert!(!app.theater.active);
     assert!(app.view_on_screen(View::History));
     assert_eq!(rows(&app.history), ["8", "s2"]);

@@ -1774,7 +1774,7 @@ impl Nokkvi {
             return Task::none();
         };
         let title = self.playing_text().title.to_owned();
-        self.show_plays_of(crate::views::row_menu::PlaysOf { song_id, title })
+        self.show_plays_of(crate::views::row_menu::PlaysOf::song(song_id, title))
     }
 
     pub(crate) fn handle_show_in_folder_for_playing_track(&mut self) -> Task<Message> {

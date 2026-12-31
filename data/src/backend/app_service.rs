@@ -1846,6 +1846,14 @@ impl AppService {
         }
     }
 
+    /// Whether an artist has albums of their own, and so a place in a list of
+    /// album artists. One a server before Navidrome 0.56 tells nothing of has.
+    pub async fn artist_has_albums(&self, artist_id: &str) -> Result<bool> {
+        let artist = self.artists_api().await?.load_artist(artist_id).await?;
+        Ok(artist.stats.is_empty()
+            || (artist.stats.get("albumartist")).is_some_and(|own| own.album_count > 0))
+    }
+
     /// The artists ListenBrainz and Deezer find similar to one artist, at
     /// most `limit` of them, each stamped with its standing in the library,
     /// the artists the library lacks first. ListenBrainz is asked by the

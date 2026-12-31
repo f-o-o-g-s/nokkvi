@@ -470,6 +470,19 @@ pub(crate) fn index_cell<'a, M: 'a>(
     framed(small(label, sizes, beside, ink), width, Alignment::End)
 }
 
+/// The index cell where it says a place that is read, as in a list of the most
+/// played: the same ink in full.
+pub(crate) fn place_cell<'a, M: 'a>(
+    label: String,
+    width: f32,
+    sizes: &RowSizes,
+    beside: f32,
+    style: SlotListSlotStyle,
+) -> Element<'a, M> {
+    let ink = slot_list::slot_list_static_icon_color(style, crate::theme::fg4(), 1.0);
+    framed(small(label, sizes, beside, ink), width, Alignment::End)
+}
+
 /// The index cell where it says when: a clock time, in the second ink.
 pub(crate) fn clock_cell<'a, M: 'a>(
     label: String,

@@ -1209,10 +1209,7 @@ fn the_log_aside_hears_of_changes() {
 #[test]
 fn show_plays_borrows_the_servers_log() {
     use crate::views::row_menu::PlaysOf;
-    let of = || PlaysOf {
-        song_id: "s0".to_owned(),
-        title: "Song s0".to_owned(),
-    };
+    let of = || PlaysOf::song("s0".to_owned(), "Song s0".to_owned());
     let mut app = showing();
     let _ = app.show_plays_of(of());
     let _ = app.update(Message::NoOp);

@@ -90,9 +90,38 @@ pub struct HistoryFilter<'a> {
     /// The runs that are open, each by any play of it; `None` shows every play
     /// as a row of its own. A search never makes runs: it is about plays.
     pub runs: Option<&'a HashSet<PlayId>>,
-    /// The id of the one song whose plays there are to see: the rest are not
-    /// counted as known either. Its plays are no runs.
-    pub song: Option<&'a str>,
+    /// Whose plays alone there are to see: the rest are not counted as known
+    /// either. They are no runs.
+    pub whose: Option<&'a Whose>,
+}
+
+/// A song or an artist by its id on the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whose {
+    Song(String),
+    /// Every song that names them among its artists.
+    Artist(String),
+}
+
+impl Whose {
+    /// The one song it is about.
+    pub fn song(&self) -> Option<&str> {
+        match self {
+            Self::Song(id) => Some(id),
+            Self::Artist(_) => None,
+        }
+    }
+
+    fn has(&self, play: &Play, songs: &HashMap<String, Arc<HistorySong>>) -> bool {
+        let Some(song) = play.track.song_id() else {
+            return false;
+        };
+        match self {
+            Self::Song(id) => id == song,
+            Self::Artist(id) => (songs.get(song))
+                .is_some_and(|song| song.artists.iter().any(|artist| artist.id == *id)),
+        }
+    }
 }
 
 /// The rows, and how many plays they stand for.
@@ -122,7 +151,7 @@ pub fn build_rows(
         if play.at < EARLIEST_PLAY {
             break;
         }
-        if filter.song.is_some() && filter.song != play.track.song_id() {
+        if filter.whose.is_some_and(|whose| !whose.has(play, songs)) {
             continue;
         }
         let matches = match &play.track {
@@ -176,7 +205,7 @@ pub fn build_rows(
     }
     if let Some(open) = filter
         .runs
-        .filter(|_| query.is_empty() && filter.song.is_none())
+        .filter(|_| query.is_empty() && filter.whose.is_none())
     {
         built.rows = with_runs(&built, plays, songs, open);
     }
@@ -231,7 +260,7 @@ mod tests {
 
     use super::{HistoryRow::Play as Row, *};
     use crate::types::{
-        history::{ListenText, PlayId},
+        history::{Credit, ListenText, PlayId},
         song::Song,
     };
 
@@ -294,7 +323,7 @@ mod tests {
                 query,
                 folded: &folded,
                 runs: None,
-                song: None,
+                whose: None,
             },
         )
     }
@@ -325,7 +354,7 @@ mod tests {
                 query,
                 folded: &folded.iter().copied().collect(),
                 runs: Some(&open.iter().map(|id| PlayId::Server(*id)).collect()),
-                song: None,
+                whose: None,
             },
         )
     }
@@ -378,7 +407,7 @@ mod tests {
                 query: "",
                 folded: &HashSet::new(),
                 runs: Some(&HashSet::new()),
-                song: None,
+                whose: None,
             },
         );
         assert!(plays_alone(built));
@@ -523,12 +552,13 @@ mod tests {
             play(2, at(29, 8), "red"),
             play(1, at(28, 8), "bus"),
         ];
-        let of = |query, song| {
+        let of = |query, song: &str| {
+            let whose = Whose::Song(song.to_owned());
             let filter = HistoryFilter {
                 query,
                 folded: &HashSet::new(),
                 runs: Some(&HashSet::new()),
-                song: Some(song),
+                whose: Some(&whose),
             };
             build_rows(&plays, &songs(), filter)
         };
@@ -544,5 +574,39 @@ mod tests {
         let none = of("nothing like it", "bus");
         assert_eq!((none.known, none.shown.len()), (2, 0));
         assert_eq!(of("", "never").known, 0);
+    }
+
+    /// An artist's are those of every song that credits them.
+    #[test]
+    fn an_artists_plays_are_of_all_their_songs() {
+        let plays = [
+            play(3, at(30, 10), "bus"),
+            play(2, at(30, 9), "red"),
+            play(1, at(29, 8), "gone"),
+        ];
+        let mut songs = songs();
+        for (song, artists) in [("bus", &["a", "guest"][..]), ("red", &["a"][..])] {
+            let made = Arc::make_mut(songs.get_mut(song).expect("a song"));
+            made.artists = (artists.iter())
+                .map(|id| Credit {
+                    id: (*id).to_owned(),
+                    name: String::new(),
+                })
+                .collect();
+        }
+        let of = |artist: &str| {
+            let whose = Whose::Artist(artist.to_owned());
+            let filter = HistoryFilter {
+                query: "",
+                folded: &HashSet::new(),
+                runs: None,
+                whose: Some(&whose),
+            };
+            build_rows(&plays, &songs, filter).shown
+        };
+        assert_eq!(
+            (of("a"), of("guest"), of("b")),
+            (vec![0, 1], vec![0], vec![])
+        );
     }
 }

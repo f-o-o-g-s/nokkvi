@@ -68,6 +68,11 @@ impl StatsSizes {
         }
     }
 
+    /// A line of plain words under a heading.
+    pub(crate) fn note(&self) -> f32 {
+        self.period * 2.0
+    }
+
     /// The room `tiles` of them take.
     pub(crate) fn tiles_height(&self, tiles: usize, in_a_row: usize) -> f32 {
         tiles.div_ceil(in_a_row.max(1)) as f32 * (self.tile + self.gap)

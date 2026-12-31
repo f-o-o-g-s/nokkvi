@@ -37,7 +37,7 @@ use super::{
     line_columns::{LineColumn, LineColumns, LineLead},
     one_line_row::{
         LineCell, NameLink, NameShare, RowLead, RowSizes, cells_in_a_row, clock_cell, column_cells,
-        index_cell, lead_cell,
+        index_cell, lead_cell, place_cell,
     },
     song_list_pane::{SONG_ROW_COLUMN_SPACING, two_line_cover},
 };
@@ -580,6 +580,17 @@ pub(crate) struct LibraryRow<'a, M> {
     pub note: Option<NameLink<M>>,
 }
 
+/// What the Index column says, which sets its ink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndexSays {
+    /// Where the row is in the list, the faintest.
+    Row,
+    /// A clock time ([`LibraryRows::on_the_clock`]).
+    Time,
+    /// A place ([`LibraryRows::by_place`]).
+    Place,
+}
+
 /// The rows of one library list: the sizes of its closed, open and child rows
 /// and the room their figures need. Built once per view build.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -590,8 +601,7 @@ pub(crate) struct LibraryRows {
     two_lines: bool,
     /// Some of them stand under album headers, and lead with a track number.
     numbered: bool,
-    /// Their Index column says a clock time ([`Self::on_the_clock`]).
-    clock: bool,
+    index: IndexSays,
     figures: RowFigures,
 }
 
@@ -620,7 +630,7 @@ impl LibraryRows {
             open,
             two_lines: !metrics.one_line,
             numbered: false,
-            clock: false,
+            index: IndexSays::Row,
             figures: RowFigures::of(longest, &row),
         }
     }
@@ -638,7 +648,15 @@ impl LibraryRows {
     /// place in the list is not, and stands fainter.
     pub(crate) fn on_the_clock(self) -> Self {
         Self {
-            clock: true,
+            index: IndexSays::Time,
+            ..self
+        }
+    }
+
+    /// The same where that place is what the list is about.
+    pub(crate) fn by_place(self) -> Self {
+        Self {
+            index: IndexSays::Place,
             ..self
         }
     }
@@ -814,7 +832,11 @@ impl LibraryRows {
             (sizes.title, SecondName::Beside(shares))
         };
         let index = columns.index.map(|width| {
-            let cell = if self.clock { clock_cell } else { index_cell };
+            let cell = match self.index {
+                IndexSays::Row => index_cell,
+                IndexSays::Time => clock_cell,
+                IndexSays::Place => place_cell,
+            };
             cell(index, width, sizes, beside, style)
         });
         let lead = lead_cell(lead, columns, sizes, style);

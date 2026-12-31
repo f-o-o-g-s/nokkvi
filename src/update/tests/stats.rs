@@ -20,7 +20,7 @@ use crate::{
     test_helpers::{Hand, history_day, history_of, history_time},
     test_session::{Session, ready},
     update::{components::SessionEnd, hotkeys::navigation::HorizontalArrowOwner},
-    views::StatsMessage,
+    views::{PeriodBar, StatsMessage, StatsSizes},
     widgets::{
         SlotListPageMessage, base_slot_list_layout::ArtworkBleed, context_menu::LibraryContextEntry,
     },
@@ -528,10 +528,7 @@ fn the_page_is_its_numbers_then_its_chart_then_its_lists() {
 fn a_period_without_plays_says_so_and_keeps_its_bar() {
     let app = page_of(|stats| stats.totals.plays = 0);
     let rows = &app.stats.rows[..];
-    assert!(
-        matches!(rows, [StatsRow::Period, StatsRow::Note(_)]),
-        "{rows:?}"
-    );
+    assert!(matches!(rows, [StatsRow::Period]), "{rows:?}");
 }
 
 /// Songs of the log are still to come: no list is made of half of them.
@@ -545,9 +542,12 @@ fn the_lists_wait_for_the_songs() {
     let _ = app.update(Message::StatsWorkedOut(stamp, Some(stats)));
     assert!(app.stats.waits_for_songs);
     // Days and hours are known.
-    use StatsRow::{Chart, Hours, MostPlayed, Note, Period, Tiles};
-    let known = [Period, Tiles, Chart, MostPlayed, Note("Loading..."), Hours];
-    assert_eq!(app.stats.rows[..], known);
+    use StatsRow::{Chart, Hours, MostPlayed, Period, Tiles};
+    assert_eq!(
+        app.stats.rows[..],
+        [Period, Tiles, Chart, MostPlayed, Hours]
+    );
+    assert_eq!(app.stats.note_under(MostPlayed), Some("Loading..."));
 }
 
 #[test]
@@ -561,7 +561,9 @@ fn a_long_list_shows_ten_and_then_all() {
     go_to(&mut app, StatsRow::ShowMore);
     enter(&mut app);
     assert_eq!(tops(&app), 25);
-    assert_eq!(at_cursor(&app), Some(StatsRow::ShowMore), "still on it");
+    // On the first of those that came.
+    assert_eq!(at_cursor(&app), Some(StatsRow::Top(10)));
+    go_to(&mut app, StatsRow::ShowMore);
     enter(&mut app);
     assert_eq!(tops(&app), 10);
     assert_eq!(at_cursor(&app), Some(StatsRow::ShowMore));
@@ -641,7 +643,10 @@ fn a_song_opens_its_plays_and_escape_comes_back() {
     let id = app.stats.top()[1].id.clone();
     enter(&mut app);
     assert_eq!(app.current_view, View::History);
-    let shown = app.history.one_song().map(|of| of.song_id.clone());
+    let shown = app
+        .history
+        .one_song()
+        .and_then(|of| of.whose.song().map(str::to_owned));
     assert_eq!(shown, id);
 
     let _ = app.handle_back(false);
@@ -658,6 +663,8 @@ fn an_album_an_artist_and_a_genre_open_in_their_own_view() {
         (TopTab::Genres, View::Genres),
     ] {
         let mut app = page();
+        // Else one who isn't loaded is asked about first.
+        app.settings.show_album_artists_only = false;
         let _ = press(&mut app, StatsMessage::PickTab(tab));
         go_to(&mut app, StatsRow::Top(1));
         let entry = app.stats.top()[1].clone();
@@ -1034,4 +1041,146 @@ fn beside_listenbrainzs_plays_the_servers_log_goes_on() {
     session
         .run(|app| app.handle_stats(StatsMessage::SlotList(SlotListPageMessage::RefreshViewData)));
     assert_eq!(session.app.history.source(), HistorySource::Server);
+}
+
+// ---- What a tester found ----
+
+#[test]
+fn few_minutes_are_said_in_minutes() {
+    let says = |seconds: u64| {
+        let app = page_of(|stats| stats.totals.seconds = seconds);
+        let totals = &app.stats.stats().unwrap().totals;
+        let words = app.stats.panel().expect("words").words.subtitle.clone();
+        let tile = Tile::Hours.says(totals, app.stats.period, TODAY);
+        (Tile::Hours.figure(totals), tile[0].clone(), words)
+    };
+    for (seconds, figure, unit) in [
+        (20, "~1", "estimated minute"),
+        (79, "~1", "estimated minute"),
+        (200, "~3", "estimated minutes"),
+        (3_599, "~60", "estimated minutes"),
+        (3_600, "~1.0", "estimated hours"),
+        (40_000, "~11", "estimated hours"),
+    ] {
+        let (number, tile, words) = says(seconds);
+        assert_eq!((&number[..], &tile[..]), (figure, unit), "{seconds}");
+        assert!(words.ends_with(&format!(", {figure} {unit}")), "{words}");
+    }
+}
+
+/// The names of a kind stand in one place, so the arrows do too, and in a
+/// narrow page they are still there.
+#[tokio::test]
+async fn both_arrows_stay_in_their_place() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let sent_at = |app: &Nokkvi, width: f32| {
+        let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+        let view = app.stats_page.view(&data, None);
+        let mut hand = Hand::new(&renderer, view, (width, 900.0));
+        format!("{:?}", hand.across(Some("Month")))
+    };
+    let mut app = page();
+    let weeks = [Day::new(2026, 12, 20), Day::new(2026, 11, 29)];
+    let long = Period::holding(PeriodKind::Week, Day::new(2025, 12, 30));
+    let periods = (weeks
+        .map(|day| Period::holding(PeriodKind::Week, day))
+        .into_iter())
+    .chain([long, Period::Month(Month::new(2026, 9))]);
+    for period in periods {
+        app.stats.period = period;
+        for width in [420.0, 480.0, 564.0, 1400.0] {
+            let sent = sent_at(&app, width);
+            for arrow in ["Earlier", "Later"] {
+                assert!(
+                    sent.contains(arrow),
+                    "{arrow} at {width}: {period:?} {sent}"
+                );
+            }
+        }
+    }
+    let sizes = StatsSizes::of(&crate::widgets::list_view::list_metrics(
+        app.list_scale(),
+        app.settings.list_row_height,
+        app.settings.list_spacing,
+    ));
+    let places = weeks.map(|day| {
+        app.stats.period = Period::holding(PeriodKind::Week, day);
+        PeriodBar::new(&app.stats, &sizes, None, 1400.0).name_width
+    });
+    assert_eq!(places[0], places[1]);
+}
+
+#[tokio::test]
+async fn all_time_says_since_when() {
+    let renderer = crate::test_helpers::software_renderer().await;
+    let mut app = page();
+    app.stats.period = Period::AllTime;
+    let _ = app.update(Message::NoOp);
+    let first = app.history.log_reach().expect("plays").0;
+    let says = format!("Since {}", nokkvi_data::types::stats::long_date(first));
+    let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+    let view = app.stats_page.view(&data, None);
+    let _ = Hand::new(&renderer, view, (1400.0, 900.0)).click_on(&says);
+}
+
+/// An artist without albums of their own is in no list of album artists: their
+/// plays open instead, and Escape comes back.
+#[test]
+fn a_guest_artist_opens_as_their_plays() {
+    for has_albums in [true, false] {
+        let mut session = Session::answering(move |request| {
+            (request.path.starts_with("/api/artist/")).then(|| {
+                let own = serde_json::json!({"artist": {"albumCount": 1, "songCount": 2},
+                    "albumartist": {"albumCount": u32::from(has_albums)}});
+                serde_json::json!({"id": "x", "name": "X", "stats": own}).to_string()
+            })
+        });
+        let made = page();
+        let shell = session.app.app_service.take();
+        session.app = made;
+        session.app.app_service = shell;
+        session.app.settings.show_album_artists_only = true;
+        let _ = press(&mut session.app, StatsMessage::PickTab(TopTab::Artists));
+        go_to(&mut session.app, StatsRow::Top(1));
+        let artist = session.app.stats.top()[1].clone();
+        let toasts = session.app.toast.toasts.len();
+        let go = SlotListPageMessage::ActivateCenter(false);
+        let sent = session.send(Message::Stats(StatsMessage::SlotList(go)));
+        let found = (sent.into_iter())
+            .find(|message| matches!(message, Message::Stats(StatsMessage::OpenArtist(_))));
+        let sent = ready(session.app.update(found.expect("the server's answer")));
+        if has_albums {
+            assert!(
+                matches!(
+                    &sent[..],
+                    [Message::Navigation(NavigationMessage::Expand(_))]
+                ),
+                "{sent:?}"
+            );
+            continue;
+        }
+        let app = &mut session.app;
+        assert_eq!(app.current_view, View::History);
+        let theirs = |play: &&nokkvi_data::types::history::Play| {
+            let song = play
+                .track
+                .song_id()
+                .and_then(|id| app.history.server_song(id));
+            song.is_some_and(|song| {
+                song.artists
+                    .iter()
+                    .any(|it| Some(&it.id) == artist.id.as_ref())
+            })
+        };
+        let all = app.history.server_plays().iter().filter(theirs).count();
+        let shown = app.history.rows.iter().filter(|row| row.play().is_some());
+        assert_eq!(shown.count(), all);
+        assert!(all >= artist.plays as usize && all < app.history.server_plays().len());
+        assert_eq!(app.history.one_song().expect("theirs").title, artist.name);
+        assert_eq!(app.toast.toasts.len(), toasts);
+        let _ = app.handle_back(false);
+        assert_eq!(app.current_view, View::Stats);
+        assert_eq!(at_cursor(app), Some(StatsRow::Top(1)));
+        assert!(app.history.one_song().is_none());
+    }
 }

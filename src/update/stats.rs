@@ -8,12 +8,13 @@ use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData, genres::GenreUIViewData},
     types::{
         history::{Day, HistorySong},
+        history_rows::Whose,
         song::SongCover,
         stats::{Period, Ranked, Stats, recap_year, work_out},
     },
     utils::noun::Noun,
 };
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 use super::{
     components::{ArtworkGate, song_cover_entry, song_cover_tasks},
@@ -24,12 +25,12 @@ use crate::{
     app_message::{ContextMenuId, HotkeyMessage, Message, NavigationMessage, OpenMenu},
     state::{
         HistoryLoad, PanelArt, PendingExpand, PeriodPick, StatsReturn, StatsRow, StatsStamp,
-        StatsState, StopKey, Tile, TopTab,
+        StatsState, StopKey, TOP_FIRST, Tile, TopTab,
     },
     views::{
-        HistoryMessage, RecapMessage, RowAction, StatsAction, StatsMessage, StatsSizes,
+        FoundArtist, HistoryMessage, PeriodBar, RecapMessage, RowAction, StatsAction, StatsMessage,
+        StatsSizes,
         row_menu::{MenuRow, PlaysOf, SongRow, row_action},
-        your_year_fits,
     },
     widgets::{
         SlotListPageState,
@@ -116,14 +117,16 @@ impl ListTarget for StatsTarget {
                         Some(sizes.heading + sizes.tiles_height(4, in_a_row))
                     }
                     StatsRow::Record => Some(sizes.heading + sizes.period),
-                    StatsRow::Note(_) => Some(sizes.period * 2.0),
                     StatsRow::Top(_)
                     | StatsRow::ShowMore
                     | StatsRow::NewArtist(_)
                     | StatsRow::Skipped(_)
                     | StatsRow::ClearRecord => None,
                 }
-                .map(|height| sizes.whole(height)),
+                .map(|height| {
+                    let note = app.stats.note_under(*row).map_or(0.0, |_| sizes.note());
+                    sizes.whole(height) + note
+                }),
                 ..ListItem::default()
             })
             .collect()
@@ -237,6 +240,7 @@ impl Nokkvi {
                 self.open_menu = None;
                 self.open_your_year()
             }
+            StatsAction::OpenArtist(artist) => self.open_artist(artist),
             StatsAction::PickSource(source) => self.pick_history_source(source),
             StatsAction::PickTab(tab) => {
                 self.put_stats_cursor(&StopKey::MostPlayed);
@@ -360,7 +364,6 @@ impl Nokkvi {
             Some(
                 StatsRow::Top(_)
                 | StatsRow::ShowMore
-                | StatsRow::Note(_)
                 | StatsRow::NewArtists
                 | StatsRow::NewArtist(_)
                 | StatsRow::Record
@@ -445,6 +448,18 @@ impl Nokkvi {
             }
             Some(StatsRow::ShowMore) => {
                 self.change_stats(|stats| stats.whole_list = !stats.whole_list);
+                // Unfolded, on the first of those that came; folded, on the
+                // same button, which is up there now.
+                let rows = &self.stats.rows;
+                let to = (rows.iter())
+                    .position(|row| *row == StatsRow::Top(TOP_FIRST))
+                    .or_else(|| rows.iter().position(|row| *row == StatsRow::ShowMore));
+                if let Some(to) = to {
+                    let total = rows.len();
+                    let common = &mut self.stats_page.common;
+                    common.clear_selection_for_refresh();
+                    common.handle_set_offset(to, total);
+                }
                 Task::none()
             }
             Some(StatsRow::ClearRecord) => {
@@ -453,7 +468,6 @@ impl Nokkvi {
             }
             Some(
                 StatsRow::MostPlayed
-                | StatsRow::Note(_)
                 | StatsRow::Hours
                 | StatsRow::NewArtists
                 | StatsRow::Record
@@ -536,12 +550,9 @@ impl Nokkvi {
         let view = match kind {
             TopTab::Songs => {
                 self.leave_stats_for(View::History, row);
-                return self.handle_row_action(RowAction::ShowPlays(PlaysOf {
-                    song_id: id,
-                    title: entry.name,
-                }));
+                return self.show_plays_of(PlaysOf::song(id, entry.name));
             }
-            TopTab::Artists => View::Artists,
+            TopTab::Artists => return self.look_for_artist(id, entry.name, row),
             TopTab::Albums => View::Albums,
             TopTab::Genres => View::Genres,
         };
@@ -549,21 +560,82 @@ impl Nokkvi {
         if !for_browsing_pane {
             self.leave_stats_for(view, row);
         }
-        let expand = match kind {
-            TopTab::Artists | TopTab::Songs => PendingExpand::Artist {
+        let expand = if view == View::Genres {
+            PendingExpand::Genre {
+                genre_name: entry.name,
+                for_browsing_pane,
+            }
+        } else {
+            PendingExpand::Album {
+                album_id: id,
+                for_browsing_pane,
+            }
+        };
+        Task::done(Message::Navigation(NavigationMessage::Expand(expand)))
+    }
+
+    /// Open the artist of `row`. The Artists view lists those with albums of
+    /// their own unless the user wants them all, so one who isn't loaded there
+    /// is asked about first.
+    fn look_for_artist(&mut self, id: String, name: String, row: usize) -> Task<Message> {
+        let is_listed = !self.settings.show_album_artists_only
+            || self.library.artists.iter().any(|artist| artist.id == id);
+        let Some(stop) = self.stats.stop_at(row) else {
+            return Task::none();
+        };
+        let mut found = FoundArtist {
+            id,
+            name,
+            stop,
+            is_listed,
+        };
+        if is_listed {
+            return self.open_artist(found);
+        }
+        let asked = found.id.clone();
+        self.shell_task(
+            move |shell| async move { shell.artist_has_albums(&asked).await },
+            move |answer| {
+                found.is_listed = answer.unwrap_or_else(|e| {
+                    warn!(" [STATS] Can't look the artist up: {e:#}");
+                    true
+                });
+                Message::Stats(StatsMessage::OpenArtist(found))
+            },
+        )
+    }
+
+    /// The artist in the Artists view, or their plays where it doesn't have
+    /// them.
+    fn open_artist(&mut self, artist: FoundArtist) -> Task<Message> {
+        // Gone elsewhere while the server was asked.
+        if self.current_view != View::Stats {
+            return Task::none();
+        }
+        let FoundArtist {
+            id,
+            name,
+            stop,
+            is_listed,
+        } = artist;
+        let row = self.stats.row_of(&stop).unwrap_or_default();
+        if !is_listed {
+            self.leave_stats_for(View::History, row);
+            return self.show_plays_of(PlaysOf {
+                whose: Whose::Artist(id),
+                title: name,
+            });
+        }
+        let for_browsing_pane = self.jump_lands_in_browsing_pane(View::Artists);
+        if !for_browsing_pane {
+            self.leave_stats_for(View::Artists, row);
+        }
+        Task::done(Message::Navigation(NavigationMessage::Expand(
+            PendingExpand::Artist {
                 artist_id: id,
                 for_browsing_pane,
             },
-            TopTab::Albums => PendingExpand::Album {
-                album_id: id,
-                for_browsing_pane,
-            },
-            TopTab::Genres => PendingExpand::Genre {
-                genre_name: entry.name,
-                for_browsing_pane,
-            },
-        };
-        Task::done(Message::Navigation(NavigationMessage::Expand(expand)))
+        )))
     }
 
     /// Escape in a view that Stats opened: Stats as it was, the ring where the
@@ -734,7 +806,9 @@ impl Nokkvi {
             let data = self.build_stats_view_data(false, ArtworkBleed::NONE);
             list_column_width(&data.layout())
         };
-        self.stats.your_year_fits = your_year_fits(&self.stats, &StatsTarget::sizes(self), width);
+        let first = self.history.log_reach().map(|(first, _)| first);
+        let bar = PeriodBar::new(&self.stats, &StatsTarget::sizes(self), first, width);
+        self.stats.your_year_fits = bar.has_your_year;
     }
 
     /// The words and the cover for the row at the cursor.

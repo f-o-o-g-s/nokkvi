@@ -512,7 +512,7 @@ impl HistoryState {
     /// has moved on ([`Self::ahead`]).
     pub fn want_missing_songs(&mut self) {
         let mut seen = HashSet::new();
-        let one = self.one_song.iter().map(|of| of.song_id.as_str());
+        let one = self.one_song.iter().filter_map(|of| of.whose.song());
         let newest = self.newest_play();
         let held = |id: &str| {
             let song = self.songs.get(id);
@@ -709,7 +709,7 @@ impl HistoryState {
                     &self.folded
                 },
                 runs: self.shows_runs.then_some(&self.open_runs),
-                song: self.one_song.as_ref().map(|of| of.song_id.as_str()),
+                whose: self.one_song.as_ref().map(|of| &of.whose),
             },
         );
         let mut rows = built.rows;
@@ -1047,7 +1047,7 @@ impl HistoryState {
             .position(|row| matches!(row, HistoryRow::Day { day, .. } if *day == wanted))
     }
 
-    /// The song whose plays alone are shown.
+    /// The song or artist whose plays alone are shown.
     pub fn one_song(&self) -> Option<&PlaysOf> {
         self.one_song.as_ref()
     }
@@ -1146,7 +1146,7 @@ impl HistoryState {
     /// The song of Show Plays while the log has no play of it.
     fn never_played(&self) -> Option<&Song> {
         let of = self.one_song.as_ref().filter(|_| self.known == 0)?;
-        self.songs.get(&of.song_id).map(|kept| &kept.song)
+        self.songs.get(of.whose.song()?).map(|kept| &kept.song)
     }
 
     /// Work out what the cover pane says for the row at the cursor, unless it
@@ -1304,7 +1304,12 @@ impl HistoryState {
     /// whose file is gone is left out. Under Show Plays every row is the one
     /// song, which plays once.
     pub fn plays_from(&self, index: usize, most: usize) -> Vec<Song> {
-        let most = if self.one_song.is_some() { 1 } else { most };
+        let one = self.one_song.as_ref();
+        let most = if one.is_some_and(|of| of.whose.song().is_some()) {
+            1
+        } else {
+            most
+        };
         (self.rows.iter().skip(index))
             .filter(|row| row.takes_tick())
             .flat_map(|row| self.plays_of_row(row))

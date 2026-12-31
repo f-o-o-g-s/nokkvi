@@ -123,6 +123,43 @@ impl Period {
         }
     }
 
+    /// Its name where it has a place of its own to fit in, and the shortest it
+    /// can have: "Dec 27 to Jan 2, 2027" and "Dec 27 to Jan 2".
+    pub fn short_labels(self) -> [String; 2] {
+        match self {
+            Self::Week(sunday) => {
+                let saturday = plus(sunday, 6);
+                let to = if sunday.month == saturday.month {
+                    saturday.day.to_string()
+                } else {
+                    short_day(saturday)
+                };
+                let short = format!("{} to {to}", short_day(sunday));
+                [format!("{short}, {}", saturday.year), short]
+            }
+            Self::Month(month) => {
+                let name = month.grid().month_name;
+                let short = format!("{} {}", name.get(..3).unwrap_or(name), month.year);
+                [self.label(), short]
+            }
+            Self::Year(_) | Self::AllTime | Self::Days { .. } => [self.label(), self.label()],
+        }
+    }
+
+    /// Others of its kind, for the widest name of them.
+    pub fn alike(self) -> Vec<Self> {
+        let months = || (1..=12).map(|month| Month::new(2026, month));
+        match self {
+            // One that ends in the next month, where there are two names.
+            Self::Week(_) => (months())
+                .map(|month| Self::holding(PeriodKind::Week, last_of(month)))
+                .chain(months().map(|month| Self::holding(PeriodKind::Week, month.day(20))))
+                .collect(),
+            Self::Month(_) => months().map(Self::Month).collect(),
+            Self::Year(_) | Self::AllTime | Self::Days { .. } => vec![self],
+        }
+    }
+
     /// The one before or after; all of the log and days of the user's own have
     /// none.
     pub(super) fn stepped(self, forward: bool) -> Option<Self> {
@@ -145,12 +182,15 @@ pub(super) fn last_of(month: Month) -> Day {
     month.day(calendar::days_in_month(month.year, month.month))
 }
 
+/// "Jul 5".
+fn short_day(day: Day) -> String {
+    let name = Month::of(day).grid().month_name;
+    format!("{} {}", name.get(..3).unwrap_or(name), day.day)
+}
+
 /// "Jul 5 to 11, 2026", with whatever the two don't share said twice.
 fn span_label(from: Day, to: Day) -> String {
-    let short = |day: Day| {
-        let name = Month::of(day).grid().month_name;
-        format!("{} {}", name.get(..3).unwrap_or(name), day.day)
-    };
+    let short = short_day;
     if from == to {
         format!("{}, {}", short(from), from.year)
     } else if from.year != to.year {
@@ -292,5 +332,26 @@ mod tests {
                 Period::holding(kind, newest)
             );
         }
+    }
+
+    #[test]
+    fn a_name_for_a_place_of_its_own() {
+        let names = |period: Period| period.short_labels();
+        let new_year = Period::Week(Day::new(2026, 12, 27));
+        assert_eq!(
+            names(new_year),
+            ["Dec 27 to Jan 2, 2027", "Dec 27 to Jan 2"]
+        );
+        let one_month = Period::Week(Day::new(2026, 12, 20));
+        assert_eq!(names(one_month), ["Dec 20 to 26, 2026", "Dec 20 to 26"]);
+        let september = Period::Month(Month::new(2026, 9));
+        assert_eq!(names(september), ["September 2026", "Sep 2026"]);
+        assert_eq!(new_year.alike().len(), 24);
+        assert!(
+            new_year
+                .alike()
+                .iter()
+                .any(|week| names(*week)[1] == "Sep 27 to Oct 3")
+        );
     }
 }
