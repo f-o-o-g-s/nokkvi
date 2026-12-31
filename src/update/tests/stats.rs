@@ -629,6 +629,16 @@ fn a_switch_of_the_users_own_forgets_the_way_back() {
     assert!(app.stats_return.is_none());
     let _ = app.handle_back(false);
     assert_eq!(app.current_view, View::History);
+
+    // One that comes between the click and what it opens.
+    let mut app = page();
+    let _ = press(&mut app, StatsMessage::PickTab(TopTab::Albums));
+    go_to(&mut app, StatsRow::Top(0));
+    let go = SlotListPageMessage::ActivateCenter(false);
+    let _ = press(&mut app, StatsMessage::SlotList(go));
+    let _ = app.handle_switch_view(View::Radios);
+    let _ = app.handle_switch_view(View::Albums);
+    assert!(app.stats_return.is_none());
 }
 
 /// Numbers that come again while the user is away leave the ring on its song,
