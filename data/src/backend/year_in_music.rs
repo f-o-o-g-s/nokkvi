@@ -13,7 +13,7 @@ use crate::{
     },
     types::{
         history::{Day, HistorySong, ListenText, Play, PlayId, PlayTrack},
-        stats::{Bar, Recap, Stats},
+        stats::{Bar, BarSpan, Recap, Stats},
     },
 };
 
@@ -86,6 +86,7 @@ fn year_of(year: i32, listened: YearInMusic, lists: [ListenedTop; 3]) -> Listene
             year,
             stats: Stats {
                 bars: months_of(year, &listened.days),
+                span: BarSpan::Month,
                 totals: listened.totals,
                 songs,
                 artists,

@@ -23,7 +23,7 @@ use crate::{
     types::{
         day_picker::Month,
         history::Day,
-        stats::{Period, PeriodKind, Totals, longest_run},
+        stats::{BarSpan, Period, PeriodKind, Totals, longest_run},
     },
 };
 
@@ -84,6 +84,15 @@ impl StatsRange {
             Self::ThisMonth | Self::LastMonth => PeriodKind::Month,
             Self::ThisYear | Self::LastYear => PeriodKind::Year,
             Self::AllTime => PeriodKind::AllTime,
+        }
+    }
+
+    /// What each bar of [`ListensClient::activity`] stands for.
+    pub fn bar_span(self) -> BarSpan {
+        match self.kind() {
+            PeriodKind::Week | PeriodKind::Month => BarSpan::Day,
+            PeriodKind::Year => BarSpan::Month,
+            PeriodKind::AllTime => BarSpan::Year,
         }
     }
 

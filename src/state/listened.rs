@@ -420,7 +420,11 @@ impl Listened {
     }
 
     pub fn stats(&self) -> Stats {
-        self.stretch().map(Stretch::stats).unwrap_or_default()
+        let stats = self.stretch().map(Stretch::stats).unwrap_or_default();
+        Stats {
+            span: self.range.bar_span(),
+            ..stats
+        }
     }
 
     pub fn state_of(&self, part: ListenedPart) -> PartState {

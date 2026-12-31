@@ -21,8 +21,8 @@ use super::{
 use crate::{
     View,
     state::{
-        BarSpan, Entry, PartState, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab,
-        bar_labels, bar_name, hour_name, new_artists_note, time_heard,
+        Entry, PartState, PeriodPick, StatsRow, StatsStamp, StatsState, Tile, TopTab, bar_labels,
+        bar_name, chart_title, hour_name, new_artists_note, time_heard,
     },
     theme,
     views::{
@@ -869,19 +869,19 @@ impl<'a> Drawn<'a> {
 
     fn chart(&self, ctx: &SlotListRowContext) -> Element<'a, StatsMessage> {
         let (stats, period) = (self.stats, self.stamp.period);
-        let title = (stats.bars.first()).map_or("Plays", |bar| BarSpan::of(bar).title());
+        let title = chart_title(stats.span);
         let picked = self.state.bar_picked().filter(|_| ctx.is_center);
         let pointed = self.state.pointed;
         let value = (self.state.bar_named(ctx.is_center)).and_then(|bar| stats.bars.get(bar));
         let value = value.map(|bar| {
             let plays = widgets::count_with_commas(bar.plays as usize, Noun::PLAY);
-            format!("{}: {plays}", bar_name(bar, period))
+            format!("{}: {plays}", bar_name(bar, stats.span, period))
         });
         let value = value.or_else(|| self.state.chart_words(self.today));
         let heading = self.heading(title, value.into_iter().collect());
 
         let labels = stats.bars.iter().map(|bar| {
-            let (full, short) = bar_labels(bar, period);
+            let (full, short) = bar_labels(bar, stats.span, period);
             BarLabel { full, short }
         });
         let drawn = bars(

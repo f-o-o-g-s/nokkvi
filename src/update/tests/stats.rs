@@ -8,7 +8,7 @@ use std::sync::{
 use nokkvi_data::types::{
     day_picker::Month,
     history::{Day, HistorySource},
-    stats::{Period, PeriodKind, Ranked, Stats, sample},
+    stats::{Period, PeriodKind, Ranked, Stats, sample, work_out},
 };
 
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
     app_message::{ContextMenuId, HistoryLoaderMessage, Message, NavigationMessage, OpenMenu},
     state::{
         HistoryLoad, HistoryState, PendingExpand, PeriodPick, StatsRow, StatsStamp, Tile, TopTab,
+        bar_labels, bar_name, chart_title,
     },
     test_helpers::{Hand, history_day, history_of, history_time},
     test_session::{Session, ready},
@@ -1237,4 +1238,98 @@ fn a_guest_artist_opens_as_their_plays() {
         assert_eq!(at_cursor(app), Some(StatsRow::Top(1)));
         assert!(app.history.one_song().is_none());
     }
+}
+
+// ---- What a bar stands for ----
+
+/// `period` on `today` over a log with a play on each of `days`, the ring on
+/// bar `bar` of its chart.
+fn on_bar(days: &[Day], period: Period, today: Day, bar: usize) -> Nokkvi {
+    let song = sample::song("tea", "Green Tea", "Trio", "Kettle", 200);
+    let plays = days
+        .iter()
+        .map(|day| (sample::at(*day, 9, 0), "tea".to_owned()));
+    let log = sample::log_of(plays, vec![song]);
+    let mut app = page_of(|stats| *stats = work_out(&log, period, today));
+    app.stats.period = period;
+    if let Some((stamp, _)) = &mut app.stats.shown {
+        stamp.period = period;
+    }
+    go_to(&mut app, StatsRow::Chart);
+    app.stats.bar = Some(bar);
+    let _ = app.settle_stats(today);
+    app
+}
+
+/// What the chart says of its bar `bar`: heading, name, both labels, and the
+/// cover pane's title and word about Enter.
+fn said(app: &Nokkvi, bar: usize) -> [String; 6] {
+    let stats = app.stats.stats().expect("numbers");
+    let (period, one) = (app.stats.period, &stats.bars[bar]);
+    let (label, short) = bar_labels(one, stats.span, period);
+    let words = &app.stats.panel().expect("a panel").words;
+    [
+        chart_title(stats.span).to_owned(),
+        bar_name(one, stats.span, period),
+        label,
+        short,
+        words.title.clone(),
+        words.before.clone().unwrap_or_default(),
+    ]
+}
+
+/// The first and the last bar are cut to the days there are: one that covers a
+/// day or a month is what the others are all the same.
+#[tokio::test]
+async fn a_bar_cut_short_is_called_what_the_others_are() {
+    const MONTH: &str = "Enter shows the month in History";
+    const YEAR: &str = "Enter shows the year in History";
+    let new_year = Day::new(2027, 1, 1);
+
+    // On the 1st the newest month has a single day.
+    let log = [Day::new(2026, 11, 20), new_year];
+    let app = on_bar(&log, Period::AllTime, new_year, 2);
+    let name = "January 2027";
+    let january = ["Plays by Month", name, "Jan 27", "J", name, MONTH];
+    assert_eq!(said(&app, 2), january);
+    // The page's own words are those.
+    let renderer = crate::test_helpers::software_renderer().await;
+    let data = app.build_stats_view_data(false, ArtworkBleed::NONE);
+    let view = app.stats_page.view(&data, None);
+    let mut hand = Hand::new(&renderer, view, (1400.0, 2000.0));
+    let _ = hand.click_on("Plays by Month");
+    let _ = hand.click_on("January 2027: 1 play");
+
+    // So has the whole log on its first day.
+    let app = on_bar(&[new_year], Period::AllTime, new_year, 0);
+    assert_eq!(said(&app, 0), january);
+
+    // By years, from a December to a January.
+    let log = [Day::new(2023, 12, 5), Day::new(2025, 6, 1), new_year];
+    for (bar, year, short) in [(0, "2023", "23"), (4, "2027", "27")] {
+        let app = on_bar(&log, Period::AllTime, new_year, bar);
+        let says = ["Plays by Year", year, year, short, year, YEAR];
+        assert_eq!(said(&app, bar), says);
+    }
+
+    // Days of one's own from a 31st on, by month.
+    let from = Day::new(2026, 1, 31);
+    let to = Day::new(2026, 6, 1);
+    for (bar, day, name, label) in [
+        (0, from, "January 2026", "Jan 26"),
+        (5, to, "June 2026", "Jun 26"),
+    ] {
+        let app = on_bar(&[from, to], Period::Days { from, to }, new_year, bar);
+        let one = &app.stats.stats().expect("numbers").bars[bar];
+        assert_eq!((one.from, one.to), (day, day), "precondition");
+        let says = ["Plays by Month", name, label, "J", name, MONTH];
+        assert_eq!(said(&app, bar), says);
+    }
+
+    // And by day a day is a day.
+    let to = Day::new(2026, 2, 2);
+    let app = on_bar(&[from, to], Period::Days { from, to }, new_year, 0);
+    let says = said(&app, 0);
+    assert_eq!(says[..3], ["Plays by Day", "January 31, 2026", "31"]);
+    assert_eq!(says[5], "Enter shows the day in History");
 }

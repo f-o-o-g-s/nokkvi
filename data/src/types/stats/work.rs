@@ -9,7 +9,8 @@ use std::{
 use chrono::{Datelike, Timelike};
 
 use super::{
-    Bar, MOST_LISTED, NewArtist, Period, PlaysInput, RECAP_PLAYS, Ranked, Recap, Stats, Totals,
+    Bar, BarSpan, MOST_LISTED, NewArtist, Period, PlaysInput, RECAP_PLAYS, Ranked, Recap, Stats,
+    Totals,
     period::{last_of, plus},
 };
 use crate::types::{
@@ -78,9 +79,11 @@ pub fn work_out(input: &PlaysInput, period: Period, today: Day) -> Stats {
         busiest: days.iter().copied().max_by_key(|(_, plays)| *plays),
         before: plays_before(&input.plays, period, first, today),
     };
+    let span = span_of(period, from, to);
     Stats {
         totals,
-        bars: bars(input, period, from, to),
+        bars: bars(input, span, from, to),
+        span,
         songs: listed(songs),
         artists: listed(artists),
         albums: listed(albums),
@@ -218,8 +221,8 @@ pub(super) fn days_from(from: Day, to: Day) -> i64 {
 
 // ── Over time ───────────────────────────────────────────────────────────────
 
-fn bars(input: &PlaysInput, period: Period, from: Day, to: Day) -> Vec<Bar> {
-    stretches(period, from, to)
+fn bars(input: &PlaysInput, span: BarSpan, from: Day, to: Day) -> Vec<Bar> {
+    stretches(span, from, to)
         .into_iter()
         .map(|(from, to)| {
             let plays = between(&input.plays, from, to);
@@ -236,22 +239,29 @@ fn bars(input: &PlaysInput, period: Period, from: Day, to: Day) -> Vec<Bar> {
         .collect()
 }
 
-/// What each bar covers of the days `from` to `to`.
-fn stretches(period: Period, from: Day, to: Day) -> Vec<(Day, Day)> {
+/// What a bar stands for in the chart of the days `from` to `to`.
+fn span_of(period: Period, from: Day, to: Day) -> BarSpan {
     let months = (to.year - from.year) * 12 + to.month as i32 - from.month as i32 + 1;
     let by_day = match period {
         Period::Week(_) | Period::Month(_) => true,
         Period::Year(_) | Period::AllTime => false,
         Period::Days { .. } => days_from(from, to) < i64::from(DAY_BARS),
     };
-    let last = |start: Day| {
-        if by_day {
-            start
-        } else if months <= MONTH_BARS {
-            last_of(Month::of(start))
-        } else {
-            Day::new(start.year, 12, 31)
-        }
+    if by_day {
+        BarSpan::Day
+    } else if months <= MONTH_BARS {
+        BarSpan::Month
+    } else {
+        BarSpan::Year
+    }
+}
+
+/// What each bar covers of the days `from` to `to`.
+fn stretches(span: BarSpan, from: Day, to: Day) -> Vec<(Day, Day)> {
+    let last = |start: Day| match span {
+        BarSpan::Day => start,
+        BarSpan::Month => last_of(Month::of(start)),
+        BarSpan::Year => Day::new(start.year, 12, 31),
     };
     let next = |(_, end): &(Day, Day)| {
         let start = plus(*end, 1);

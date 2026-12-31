@@ -66,6 +66,16 @@ pub struct Bar {
     pub top_album: Option<Ranked>,
 }
 
+/// What one bar of the plays over time stands for. The first and the last are
+/// cut to the days there are, so a bar's own days don't tell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BarSpan {
+    Day,
+    #[default]
+    Month,
+    Year,
+}
+
 /// An artist never played before the period.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewArtist {
@@ -98,6 +108,8 @@ pub struct Totals {
 pub struct Stats {
     pub totals: Totals,
     pub bars: Vec<Bar>,
+    /// What each of `bars` stands for.
+    pub span: BarSpan,
     /// The four lists go up to [`MOST_LISTED`], the most played first.
     pub songs: Vec<Ranked>,
     pub artists: Vec<Ranked>,

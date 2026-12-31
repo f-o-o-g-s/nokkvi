@@ -12,7 +12,7 @@ use nokkvi_data::{
     types::{
         day_picker::{DayPicker, DayPickerMessage, Month, MonthState},
         history::{Day, HistorySource},
-        stats::{Period, PeriodKind, Ranked, sample},
+        stats::{BarSpan, Period, PeriodKind, Ranked, sample},
     },
 };
 
@@ -577,6 +577,31 @@ fn the_page_says_when_it_was_counted() {
     answer(app, counted(first, ListenedNumbers::Activity(activity)));
     let says = "ListenBrainz, counted Dec 27, days in UTC";
     assert_eq!(on_chart(app).as_deref(), Some(says));
+}
+
+/// Its running bar can have a single day too: in January's first days this year
+/// is that, and so is all time for who began then.
+#[test]
+fn a_bar_of_a_day_stands_for_what_the_period_is_drawn_by() {
+    let first = Day::new(2027, 1, 1);
+    for (kind, span) in [
+        (PeriodKind::Month, BarSpan::Day),
+        (PeriodKind::Year, BarSpan::Month),
+        (PeriodKind::AllTime, BarSpan::Year),
+    ] {
+        let mut session = opened(kind);
+        let app = &mut session.app;
+        let bars = vec![ActivityBar {
+            from: first,
+            to: first,
+            plays: 3,
+        }];
+        let activity = Activity { bars, before: None };
+        answer(app, counted(first, ListenedNumbers::Activity(activity)));
+        assert_eq!(app.stats.stats().map(|it| it.span), Some(span), "{kind:?}");
+        let words = app.stats.chart_words(first).unwrap_or_default();
+        assert_eq!(words.contains("days in UTC"), span == BarSpan::Day);
+    }
 }
 
 /// The server log's last play of a song is not ListenBrainz's.

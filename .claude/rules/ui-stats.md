@@ -51,6 +51,7 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 ## What the numbers mean
 
 - **Hours are song lengths added up**, and always say "estimated" (`estimate`; minutes under an hour). The own record's are "heard". The two are never added together.
+- **What a bar stands for is the chart's to say** (`Stats::span`), set by whoever builds the bars: the first and the last are cut to the days there are, so on the 1st of a month the newest month has one day. Never read it off a bar's `from` and `to`.
 - **A song the server lost** counts in plays, days, hours and bars, but in no list and in no number of songs, artists or albums.
 - **"New" needs the plays from before the log** (`before_log`): an artist with a song whose count isn't known is not called new.
 - **The period before is cut to the same length** while the period runs: a month up to today against the last one up to the same day. The words then say "by now" or "by then", in every length of them (`Tile::says`).

@@ -14,7 +14,7 @@ use nokkvi_data::{
         history_facts::date_text,
         play_record::RecordStats,
         song::Song,
-        stats::{Bar, Period, PeriodKind, Ranked, Stats, Totals},
+        stats::{Bar, BarSpan, Period, PeriodKind, Ranked, Stats, Totals},
     },
     utils::noun::Noun,
 };
@@ -264,43 +264,24 @@ fn short_month(day: Day) -> &'static str {
     name.get(..3).unwrap_or(name)
 }
 
-/// The bars of a period, by what one of them covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BarSpan {
-    Day,
-    Month,
-    Year,
-}
-
-impl BarSpan {
-    pub(crate) fn of(bar: &Bar) -> Self {
-        if bar.from == bar.to {
-            Self::Day
-        } else if Month::of(bar.from) == Month::of(bar.to) {
-            Self::Month
-        } else {
-            Self::Year
-        }
-    }
-
-    pub(crate) fn title(self) -> &'static str {
-        match self {
-            Self::Day => "Plays by Day",
-            Self::Month => "Plays by Month",
-            Self::Year => "Plays by Year",
-        }
+/// The heading of a chart whose bars are each a `span`.
+pub(crate) fn chart_title(span: BarSpan) -> &'static str {
+    match span {
+        BarSpan::Day => "Plays by Day",
+        BarSpan::Month => "Plays by Month",
+        BarSpan::Year => "Plays by Year",
     }
 }
 
 /// The name of a bar beside its value: "July", "July 24", "2026". With its
 /// year where the page shows more than one.
-pub(crate) fn bar_name(bar: &Bar, period: Period) -> String {
+pub(crate) fn bar_name(bar: &Bar, span: BarSpan, period: Period) -> String {
     let month = Month::of(bar.from).grid().month_name;
     let year = match period {
         Period::AllTime | Period::Days { .. } => format!(" {}", bar.from.year),
         Period::Week(_) | Period::Month(_) | Period::Year(_) => String::new(),
     };
-    match BarSpan::of(bar) {
+    match span {
         BarSpan::Day if year.is_empty() => format!("{month} {}", bar.from.day),
         BarSpan::Day => format!("{month} {},{year}", bar.from.day),
         BarSpan::Month => format!("{month}{year}"),
@@ -309,10 +290,10 @@ pub(crate) fn bar_name(bar: &Bar, period: Period) -> String {
 }
 
 /// What stands under a bar, in full and short.
-pub(crate) fn bar_labels(bar: &Bar, period: Period) -> (String, String) {
+pub(crate) fn bar_labels(bar: &Bar, span: BarSpan, period: Period) -> (String, String) {
     let month = short_month(bar.from);
     let letter = month.get(..1).unwrap_or(month).to_owned();
-    match (BarSpan::of(bar), period) {
+    match (span, period) {
         (BarSpan::Day, Period::Week(_)) => {
             const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
             let day = DAYS[bar.from.weekday() % 7];
@@ -535,9 +516,7 @@ impl StatsState {
     /// Greenwich counts for the day after, while the hours are the clock's here.
     pub fn chart_words(&self, today: Day) -> Option<String> {
         let words = self.counted_words(today)?;
-        let bars = &self.stats()?.bars;
-        let by_day = bars.first().is_some_and(|bar| bar.from == bar.to);
-        Some(if by_day {
+        Some(if self.stats()?.span == BarSpan::Day {
             format!("{words}, days in UTC")
         } else {
             words
@@ -923,7 +902,7 @@ impl StatsState {
         match row {
             StatsRow::Chart => {
                 let bar = stats.bars.get(self.bar_picked()?)?;
-                let mut panel = self.bar_panel(bar, period, today);
+                let mut panel = self.bar_panel(bar, stats.span, period, today);
                 if self.is_listens() {
                     // Which album led a month it doesn't say.
                     panel.cover_song = top_cover();
@@ -1066,8 +1045,8 @@ impl StatsState {
         }
     }
 
-    fn bar_panel(&self, bar: &Bar, period: Period, today: Day) -> StatsPanel {
-        let (title, enter) = match BarSpan::of(bar) {
+    fn bar_panel(&self, bar: &Bar, span: BarSpan, period: Period, today: Day) -> StatsPanel {
+        let (title, enter) = match span {
             BarSpan::Day => {
                 let (name, date) = day_label(bar.from, today);
                 let title = if date.is_empty() { name } else { date };
@@ -1077,7 +1056,10 @@ impl StatsState {
                 Period::Month(Month::of(bar.from)).label(),
                 "Enter shows the month in History",
             ),
-            BarSpan::Year => (bar_name(bar, period), "Enter shows the year in History"),
+            BarSpan::Year => (
+                bar_name(bar, span, period),
+                "Enter shows the year in History",
+            ),
         };
         let top = (bar.top_album.as_ref()).filter(|_| !self.waits_for_songs);
         StatsPanel {
