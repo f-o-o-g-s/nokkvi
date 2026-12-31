@@ -18,7 +18,7 @@ pub(crate) const CURRENT_ACCOUNT_TAG: &str = "current";
 /// storage cannot tell an account that was logged out (its key is already
 /// revoked) from one whose session ran out (its key is still there).
 pub(crate) const REMOVE_ACCOUNT_NOTE: &str = "Removing forgets this account's saved login on this \
-     computer. To take nokkvi's API key off the server as well, log out of the account first, \
+     computer and deletes nokkvi's own record of what you heard with it. To take nokkvi's API key off the server as well, log out of the account first, \
      or revoke the key on Navidrome's Players page.";
 
 /// One saved account as a surface draws it.

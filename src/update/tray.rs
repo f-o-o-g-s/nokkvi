@@ -185,6 +185,7 @@ impl Nokkvi {
         // Theater Mode must not linger into exit.
         self.exit_theater_for_closing_window();
         self.milkdrop_on_window_closed();
+        self.end_recorded_plays();
         self.begin_shutdown()
     }
 

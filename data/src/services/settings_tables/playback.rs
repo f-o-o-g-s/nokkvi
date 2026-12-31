@@ -773,6 +773,24 @@ define_settings! {
             },
         },
 
+        KeepListeningTime {
+            key: "general.keep_listening_time",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_keep_listening_time(v),
+            toml_apply: |ts, p| p.keep_listening_time = ts.keep_listening_time,
+            read: |src, out| out.keep_listening_time = src.keep_listening_time,
+            write: |ps, ts| ts.keep_listening_time = ps.keep_listening_time,
+            ui_meta: {
+                label: "Keep Listening Time",
+                category: "Scrobbling",
+                subtitle: Some(
+                    "Keeps how long each song and station played and whether you skipped it. \
+                     Stays on this PC and works with scrobbling off. Off keeps nothing new and \
+                     deletes nothing. Private Mode plays are never kept",
+                ),
+                read_field: |d| d.keep_listening_time,
+            },
+        },
         // -- Radio scrobbling (direct to ListenBrainz) ------------------------
         RadioScrobblingEnabled {
             key: "general.radio_scrobbling_enabled",
@@ -1209,6 +1227,7 @@ mod tests {
             replay_gain_prevent_clipping: true,
             scrobbling_enabled: true,
             scrobble_threshold: 0.50,
+            keep_listening_time: true,
             radio_scrobbling_enabled: false,
             radio_scrobble_threshold_secs: 60,
             radio_now_playing_enabled: true,
@@ -1241,7 +1260,7 @@ mod tests {
     /// the duration rows are emitted here unconditionally but the UI builder
     /// only splices each in when its enable/mode is on — plus
     /// fade-radio-transitions and the three M8 rows: skip-silence,
-    /// gap/overlap trim, bar-snap), 3 Radio Scrobbling, 2 Scrobbling,
+    /// gap/overlap trim, bar-snap), 3 Radio Scrobbling, 3 Scrobbling,
     /// 1 UI Sounds (volume), 1 Notifications (song change), 5 Rating Reminder (enable,
     /// rating-change-notification, love-change-notification, trigger,
     /// percentage), and 2 Playlists.
@@ -1256,7 +1275,7 @@ mod tests {
     fn build_playback_tab_settings_items_emits_the_pinned_row_count() {
         let data = default_playback_data();
         let entries = build_playback_tab_settings_items(&data);
-        assert_eq!(entries.len(), 46);
+        assert_eq!(entries.len(), 47);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }

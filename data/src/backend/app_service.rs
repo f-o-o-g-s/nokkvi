@@ -17,6 +17,7 @@ use crate::{
         albums::AlbumsService,
         artists::ArtistsService,
         auth::AuthGateway,
+        play_record::PlayRecordService,
         playback_controller::{PlaybackController, StartedAgain},
         queue::QueueService,
         queue_orchestrator::{QueueVerb, StartPosition},
@@ -129,6 +130,8 @@ pub struct AppService {
     /// The signed-in account's kept play log, once it was asked for. Every
     /// clone shares the one store, so its "closed" flag reaches them all.
     history_store: Arc<tokio::sync::OnceCell<Arc<crate::services::history_store::HistoryStore>>>,
+    /// nokkvi's own record of the signed-in account's plays.
+    play_record: PlayRecordService,
     /// The reader of the token owner's ListenBrainz listens, once ListenBrainz
     /// has said who that is ([`AppService::own_listens_client`]).
     listens_client: Arc<Mutex<Option<crate::services::listenbrainz_history::ListensClient>>>,
@@ -234,6 +237,7 @@ impl AppService {
         // happens lazily on the first `refresh_libraries` call.
         let active_library_ids = stored_library_selection(&storage);
 
+        let play_record = PlayRecordService::new(auth_gateway.clone(), &storage);
         let task_manager = Arc::new(TaskManager::new());
         // The queue's one writer, for this session (`services::queue::saver`).
         queue_service.start_saver(&task_manager);
@@ -278,6 +282,7 @@ impl AppService {
             waveforms,
             autoeq: Arc::new(crate::services::autoeq::AutoEqService::new()),
             history_store: Arc::default(),
+            play_record,
             listens_client: Arc::default(),
         })
     }
@@ -1085,6 +1090,12 @@ impl AppService {
 }
 
 impl AppService {
+    /// nokkvi's own record of how long each play was heard and how it ended,
+    /// the signed-in account's.
+    pub fn play_record(&self) -> &PlayRecordService {
+        &self.play_record
+    }
+
     /// The signed-in account's kept play log (server and user, as its queue
     /// is).
     pub async fn history_store(&self) -> Result<Arc<crate::services::history_store::HistoryStore>> {
@@ -2934,8 +2945,10 @@ impl AppService {
     /// is a no-op when already cancelled; `shutdown_all` with nothing in flight
     /// returns 0 at once.
     pub async fn request_shutdown(&self) {
-        // The queue first: the engine lock below can be held for a whole
-        // HTTP probe (a hard load), and quit gives this call 750 ms.
+        // The last play and the queue first: the engine lock below can be
+        // held for a whole HTTP probe (a hard load), and quit gives this call
+        // 750 ms. The play is one small row nothing can give back.
+        self.play_record.flush_or_log().await;
         self.queue_service.flush().await;
         debug!(" [APP SERVICE] request_shutdown: locking audio engine");
         let engine_arc = self.audio_engine();

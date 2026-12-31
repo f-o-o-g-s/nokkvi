@@ -252,6 +252,7 @@ pub(crate) fn build_playback_items(data: &PlaybackSettingsData) -> Vec<SettingsE
         },
         macro_rows.take("general.scrobbling_enabled"),
         macro_rows.take("general.scrobble_threshold"),
+        macro_rows.take("general.keep_listening_time"),
         // --- Radio Scrobbling (direct to ListenBrainz) ---
         SettingsEntry::Header {
             label: "Radio Scrobbling",

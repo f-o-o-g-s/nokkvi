@@ -273,6 +273,18 @@ pub struct PlaybackStateUpdate {
     pub went_on_epoch: u64,
 }
 
+/// What nokkvi's own play record answers (`update/play_record.rs`).
+#[derive(Debug, Clone)]
+pub enum PlayRecordMessage {
+    /// What it adds up to over `period`, or why it can't be read.
+    AddedUp {
+        period: nokkvi_data::types::stats::Period,
+        record: Result<std::sync::Arc<nokkvi_data::types::play_record::RecordStats>, String>,
+    },
+    /// It was deleted, or why it couldn't be.
+    Cleared(Result<(), String>),
+}
+
 /// Async lyrics-resolve pipeline messages, carried by `Message::LyricsLoader`.
 #[derive(Debug, Clone)]
 pub enum LyricsLoaderMessage {
@@ -2500,6 +2512,8 @@ pub enum Message {
     ArtistsLoader(ArtistsLoaderMessage),
     SongsLoader(SongsLoaderMessage),
     HistoryLoader(HistoryLoaderMessage),
+    /// nokkvi's own play record answers
+    PlayRecord(PlayRecordMessage),
     /// The Stats view's numbers, and what they were worked out from; `None`
     /// when that went wrong
     StatsWorkedOut(

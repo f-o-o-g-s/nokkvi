@@ -67,6 +67,10 @@ crate::player_settings_schema! {
     /// (default: true)
     #[serde(default = "default_radio_now_playing_enabled")]
     same radio_now_playing_enabled: bool = default_radio_now_playing_enabled(),
+    /// Whether nokkvi keeps its own record of how long each play was heard
+    /// and how it ended (default: true). It has nothing to do with scrobbling.
+    #[serde(default = "default_keep_listening_time")]
+    same keep_listening_time: bool = default_keep_listening_time(),
     /// Start view name ("Queue", "Albums", etc. — default "Harbour")
     #[serde(default = "default_start_view")]
     same start_view: String = default_start_view(),
@@ -911,6 +915,9 @@ fn default_radio_scrobble_threshold_secs() -> u32 {
 pub(crate) const RADIO_SCROBBLE_THRESHOLD_MIN: u32 = 20;
 pub(crate) const RADIO_SCROBBLE_THRESHOLD_MAX: u32 = 240;
 fn default_radio_now_playing_enabled() -> bool {
+    true
+}
+fn default_keep_listening_time() -> bool {
     true
 }
 fn default_start_view() -> String {

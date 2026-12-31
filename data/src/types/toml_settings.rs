@@ -377,6 +377,7 @@ pub struct TomlSettings {
     pub scrobbling_enabled: bool,
     #[serde(serialize_with = "round_f32")]
     pub scrobble_threshold: f32,
+    pub keep_listening_time: bool,
 
     // -- Radio scrobbling (direct to ListenBrainz) --
     pub radio_scrobbling_enabled: bool,
@@ -658,6 +659,7 @@ impl Default for TomlSettings {
             sfx_volume: 0.68,
             scrobbling_enabled: true,
             scrobble_threshold: 0.50,
+            keep_listening_time: true,
             radio_scrobbling_enabled: false,
             radio_scrobble_threshold_secs: 60,
             radio_now_playing_enabled: true,

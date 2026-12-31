@@ -780,6 +780,7 @@ mod tests {
                 "general.stream_max_bitrate",
                 "general.scrobbling_enabled",
                 "general.scrobble_threshold",
+                "general.keep_listening_time",
                 "general.radio_scrobbling_enabled",
                 "general.radio_scrobble_threshold_secs",
                 "general.radio_now_playing_enabled",

@@ -83,6 +83,7 @@ mod navigation;
 mod notifications;
 mod page_loader;
 mod pane_settings;
+mod play_record;
 mod playback;
 mod player_style;
 mod playlist_artwork;

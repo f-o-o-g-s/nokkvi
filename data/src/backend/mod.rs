@@ -14,6 +14,7 @@ pub mod instant_mix;
 pub mod lazy_authed_service;
 pub mod library_orchestrator;
 pub mod listens;
+pub mod play_record;
 pub mod playback_controller;
 pub mod playlists;
 pub mod queue;

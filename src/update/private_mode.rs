@@ -105,6 +105,7 @@ impl Nokkvi {
         self.private_mode.set(on);
         // Both ways: what plays was heard, or is about to be, with it on.
         self.keep_current_play_private();
+        self.record_private_mode();
         debug!("Private mode: turned {}", if on { "on" } else { "off" });
         self.tell_tray(|tray| tray.set_private_mode(on));
         if !on {

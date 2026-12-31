@@ -6,6 +6,17 @@ use serde::{Deserialize, Serialize};
 
 const STATE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("queue");
 
+/// nokkvi's own play record: one row per play, keyed by the account's owner key
+/// (`QueueOwner`) and the play's start in unix milliseconds, a JSON `PlayRow`.
+/// A table of its own, so an older nokkvi, which opens only the one above,
+/// leaves it alone. See `services::play_record_store`.
+const PLAY_RECORD_TABLE: TableDefinition<(&str, i64), &[u8]> = TableDefinition::new("play_record");
+
+/// The play record's table inside a write transaction.
+pub(crate) type PlayRecordTable<'txn> = redb::Table<'txn, (&'static str, i64), &'static [u8]>;
+/// The play record's table as it stood when it was opened.
+pub(crate) type PlayRecordRows = redb::ReadOnlyTable<(&'static str, i64), &'static [u8]>;
+
 /// Redb-based storage backend for application state persistence
 ///
 /// This provides ACID transaction guarantees and better performance
@@ -313,6 +324,27 @@ impl StateStorage {
         Ok(out)
     }
 
+    /// Run `f` on the play record inside one write transaction: all of it
+    /// commits, or on an `Err` none.
+    pub(crate) fn write_play_record(
+        &self,
+        f: impl FnOnce(&mut PlayRecordTable<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let write_txn = self.begin_write()?;
+        f(&mut write_txn.open_table(PLAY_RECORD_TABLE)?)?;
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    /// The play record; `None` before its first row was written.
+    pub(crate) fn play_record(&self) -> Result<Option<PlayRecordRows>> {
+        match self.db.begin_read()?.open_table(PLAY_RECORD_TABLE) {
+            Ok(table) => Ok(Some(table)),
+            Err(redb::TableError::TableDoesNotExist(_)) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// The raw bytes stored under `key`, undecoded.
     pub fn load_raw(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let read_txn = self.db.begin_read()?;
@@ -475,11 +507,20 @@ mod tests {
         storage
             .save_binary("binary", &(300_u32, "a".to_owned()))
             .unwrap();
+        storage
+            .write_play_record(|table| {
+                table.insert(("owner", -5), b"row".as_slice())?;
+                Ok(())
+            })
+            .unwrap();
         drop(storage);
 
         let table: TableDefinition<&str, &[u8]> = TableDefinition::new("queue");
+        let plays: TableDefinition<(&str, i64), &[u8]> = TableDefinition::new("play_record");
         let txn = Database::open(&path).unwrap().begin_read().unwrap();
         let table = txn.open_table(table).expect("the table is still named so");
+        let plays = txn.open_table(plays).expect("the play record's too");
+        assert_eq!(plays.get(("owner", -5)).unwrap().unwrap().value(), b"row");
         let raw = |key: &str| table.get(key).unwrap().unwrap().value().to_vec();
         assert_eq!(raw("json"), br#"["a","b"]"#);
         assert_eq!(raw("binary"), [251, 44, 1, 1, b'a']);

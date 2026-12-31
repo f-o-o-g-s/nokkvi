@@ -105,6 +105,7 @@ mod notifications;
 pub(crate) mod nsp_import;
 pub(crate) mod pane_settings;
 mod pending_expand_resolve;
+mod play_record;
 mod playback;
 mod player_bar;
 mod player_style;
@@ -808,6 +809,7 @@ impl Nokkvi {
             Message::HistoryLoader(msg) => self.handle_history_loader(msg),
             // No message of theirs exists yet.
             Message::Stats(msg) => match msg {},
+            Message::PlayRecord(msg) => self.handle_play_record(msg),
             Message::StatsWorkedOut(stamp, stats) => self.handle_stats_worked_out(stamp, stats),
             Message::Recap(msg) => match msg {},
             Message::LoadHarbour => self.handle_load_harbour(),

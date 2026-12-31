@@ -2036,6 +2036,7 @@ impl Nokkvi {
         self.stats.reset_for_session();
         self.stats_return = None;
         self.recap = crate::state::RecapState::default();
+        self.end_recorded_plays();
         self.play_recorder = crate::state::PlayRecorder::default();
         self.song_notifier = crate::state::SongNotifier::default();
         // Phase 1: cache the storage handle for re-login, then build a single
@@ -2070,6 +2071,7 @@ impl Nokkvi {
             let storage = shell.storage().clone();
             let auth = shell.auth().clone();
             let queue = shell.queue().clone();
+            let play_record = shell.play_record().clone();
             // Whatever starts the next session waits for this teardown
             // (`AccountsState::teardown_finished`). The sender lives exactly
             // as long as the teardown's future.
@@ -2091,7 +2093,9 @@ impl Nokkvi {
                     // draft's DELETE, the engine stop behind a hard load's
                     // probe): a quit meanwhile ends the process with this
                     // future, and the app service is already gone, so quit
-                    // saves nothing itself.
+                    // saves nothing itself. The play that was on goes with
+                    // it.
+                    play_record.flush_or_log().await;
                     queue.flush().await;
                     if let Some((draft_id, shell)) = draft_cleanup {
                         if let Ok(api) = shell.playlists_api().await

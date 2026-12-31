@@ -11,7 +11,8 @@ use iced::Task;
 use nokkvi_data::{
     credentials::SessionOwner,
     services::{
-        history_store::HistoryStore, queue::slots::QueueOwner, state_storage::StateStorage,
+        history_store::HistoryStore, play_record_store::PlayRecordStore, queue::slots::QueueOwner,
+        state_storage::StateStorage,
     },
 };
 use tracing::{debug, info, warn};
@@ -191,12 +192,15 @@ impl Nokkvi {
         Task::perform(
             async move {
                 teardown.await;
+                // nokkvi's own record first: with the account still listed, a
+                // failure leaves something to remove again.
+                let key = QueueOwner::new(&owner.server_url, &owner.username);
+                PlayRecordStore::new(storage.session_view(), &key).clear()?;
                 nokkvi_data::accounts::remove(&storage, &owner)?;
                 // Its queue comes back with the account; its plays are the
                 // server's to give again.
-                let owner = QueueOwner::new(&owner.server_url, &owner.username);
                 if let Err(e) =
-                    HistoryStore::for_owner(&owner).and_then(|store| store.delete_and_close())
+                    HistoryStore::for_owner(&key).and_then(|store| store.delete_and_close())
                 {
                     warn!(" [HISTORY] The kept play log can't be deleted: {e:#}");
                 }

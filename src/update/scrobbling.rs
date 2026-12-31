@@ -367,6 +367,10 @@ impl Nokkvi {
         position: f32,
         duration: u32,
     ) -> Option<ScrobbleMessage> {
+        // nokkvi's own record closes the play first: the reset below forgets
+        // whether it was private.
+        let same_song = next.is_some() && next == self.scrobble.tracked_song_id;
+        self.record_next_play(next.as_deref(), same_song);
         let submit = owed.map(|song_id| ScrobbleMessage::Submit {
             song_id,
             play: self.scrobble.play.current(),
@@ -802,6 +806,13 @@ impl Nokkvi {
                 Self::handle_now_playing_withdrawn(result)
             }
             ScrobbleMessage::SongStartedAgain(again) => {
+                // For nokkvi's own record, which `track_new_play` closes the
+                // play in: it alone asks how the play ended. A signal that
+                // names another song starts nothing there either.
+                if again.by_itself && self.scrobble.tracked_song_id.as_ref() == Some(&again.song_id)
+                {
+                    self.play_recorder.lap_ended();
+                }
                 self.handle_scrobble_song_started_again(again.song_id)
             }
             ScrobbleMessage::NowPlayingRefresh(timer_id, song_id) => {

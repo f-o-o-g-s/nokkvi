@@ -9,7 +9,7 @@ paths:
 
 # Radio Scrobbling and Private Mode
 
-Queue-song scrobbling (the tracker, laps, late answers): gotchas/scrobbling.md.
+Queue-song scrobbling (the tracker, laps, late answers): gotchas/scrobbling.md. nokkvi's own play record, which Private Mode also masks: play-record.md.
 
 ## Radio scrobbling (`services/radio_scrobble/`)
 

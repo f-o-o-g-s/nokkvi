@@ -841,7 +841,7 @@ impl Nokkvi {
             stream_status,
             autoplay_runway,
             queue_ran_out_epoch,
-            went_on_epoch: _,
+            went_on_epoch,
         } = update;
 
         // Whether this tick was built for the item that is active now. One
@@ -863,6 +863,9 @@ impl Nokkvi {
         if stream_lost {
             self.toast_warn("The server stopped sending this song.");
         }
+
+        // Before the song change below asks how the play before it ended.
+        self.play_recorder.saw(went_on_epoch, stream_lost);
 
         let is_stopped = !playing && !paused;
         let song_changed = self.scrobble.tracked_song_id != song_id;
@@ -1447,6 +1450,13 @@ impl Nokkvi {
         // Discord below read what is hidden from here on.
         self.observe_private_play();
 
+        // nokkvi's own record: a pause, a stop, a station's clock. After
+        // private mode, which it asks. The song's seconds are in already.
+        if tick_current {
+            self.record_tick(playing, paused, engine_on_item);
+        }
+        self.write_play_record();
+
         // Desktop notification on a song change. After private mode, which it
         // asks. A tick built for the item before a station or queue/radio
         // switch says nothing about what plays.
@@ -1652,6 +1662,15 @@ impl Nokkvi {
         // comes back.
         if !self.seek.in_flight() && delta > 0.0 && delta < 10.0 {
             self.scrobble.listening_time += delta;
+            // The same step for nokkvi's own record, scrobbled or not.
+            if let Some(sid) = song_id {
+                let step = crate::state::Step {
+                    seconds: delta,
+                    position: pos,
+                    length: dur,
+                };
+                self.record_song_step(sid, step);
+            }
         }
         self.scrobble.last_position = current_pos;
 
@@ -2991,6 +3010,7 @@ impl Nokkvi {
             // The anti-seek-fraud base: the next tick's delta is measured from
             // where the seek actually put us.
             self.scrobble.last_position = landed;
+            self.play_recorder.seek_landed(landed as u32);
             // Jump the bar at once rather than waiting up to 100 ms for a
             // tick; its interpolation restarts from this value.
             self.playback.seek_to(landed);

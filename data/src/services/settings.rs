@@ -612,6 +612,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_keep_listening_time(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.keep_listening_time = enabled;
+        self.save()
+    }
+
     pub fn set_radio_scrobbling_enabled(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.radio_scrobbling_enabled = enabled;
         self.save()
@@ -2276,6 +2281,7 @@ mod sentinel_roundtrip_tests {
             light_mode: true, // default false; UI-PS lacks this field — excluded from the round-trip
             scrobbling_enabled: false, // default true
             scrobble_threshold: 0.8123, // default 0.50
+            keep_listening_time: false, // default true
             radio_scrobbling_enabled: true, // default false
             radio_scrobble_threshold_secs: 90, // default 60
             radio_now_playing_enabled: false, // default true

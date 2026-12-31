@@ -282,6 +282,52 @@ fn removing_the_account_in_use_is_refused() {
     assert_eq!(app.screen, Screen::Home);
 }
 
+/// nokkvi's own play record goes with the account it is of, and with no other.
+#[test]
+fn removing_an_account_deletes_its_play_record() {
+    use nokkvi_data::{
+        services::{play_record_store::PlayRecordStore, queue::slots::QueueOwner},
+        types::play_record::{Heard, PlayRow, RecordWrite},
+    };
+
+    let mut session = crate::test_session::Session::start();
+    let storage = session.shell.storage().session_view();
+    let record = |who: &SessionOwner| {
+        let key = QueueOwner::new(&who.server_url, &who.username);
+        PlayRecordStore::new(storage.session_view(), &key)
+    };
+    let (foogs, demo) = (owner(LOCAL, "foogs"), owner(DEMO, "demo"));
+    let put = RecordWrite::Put(PlayRow {
+        started_ms: 1,
+        what: Heard::Radio {
+            station: "Station".to_owned(),
+        },
+        seconds: 9,
+        left_at: 0,
+        ended: None,
+    });
+    for who in [&foogs, &demo] {
+        record(who).apply(std::slice::from_ref(&put)).unwrap();
+    }
+    session.app.cached_storage = Some(storage.session_view());
+    let _ = session
+        .app
+        .handle_accounts(AccountsMessage::Loaded(vec![account(
+            DEMO,
+            "demo",
+            SavedSessionState::None,
+        )]));
+
+    let sent = session.run(|app| app.handle_accounts(AccountsMessage::Remove(demo.clone())));
+
+    assert!(
+        matches!(sent[..], [Message::Accounts(AccountsMessage::Loaded(_))]),
+        "{sent:?}"
+    );
+    assert_eq!(record(&demo).rows().unwrap().len(), 0);
+    assert_eq!(record(&foogs).rows().unwrap().len(), 1);
+}
+
 #[test]
 fn a_failed_account_write_is_toasted() {
     let mut app = app_with_accounts();

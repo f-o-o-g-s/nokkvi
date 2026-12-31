@@ -910,6 +910,15 @@ keyword_table! {
         // ── Playback · Scrobbling / Rating ───────────────────────────────────
         "general.scrobbling_enabled" => &["last.fm", "lastfm", "listenbrainz", "play history"],
         "general.scrobble_threshold" => &["last.fm", "lastfm", "play count", "submit point"],
+        "general.keep_listening_time" => &[
+            "statistics",
+            "stats",
+            "play record",
+            "skips",
+            "hours",
+            "history",
+            "tracking",
+        ],
         "general.sfx_volume" => &[
             "sfx",
             "sound effects",

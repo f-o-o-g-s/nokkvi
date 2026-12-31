@@ -445,6 +445,8 @@ pub struct PlaybackSettingsData {
     pub scrobbling_enabled: bool,
     /// Scrobble threshold as a fraction (0.25–0.90).
     pub scrobble_threshold: f64,
+    /// Whether nokkvi keeps its own record of the plays.
+    pub keep_listening_time: bool,
     /// Whether internet-radio scrobbling (direct to ListenBrainz) is enabled.
     pub radio_scrobbling_enabled: bool,
     /// Absolute seconds a radio track must play before it scrobbles.
@@ -532,6 +534,7 @@ impl PlaybackSettingsData {
             replay_gain_prevent_clipping: live.replay_gain_prevent_clipping,
             scrobbling_enabled: live.scrobbling_enabled,
             scrobble_threshold: f64::from(live.scrobble_threshold),
+            keep_listening_time: live.keep_listening_time,
             radio_scrobbling_enabled: live.radio_scrobbling_enabled,
             radio_scrobble_threshold_secs: i64::from(live.radio_scrobble_threshold_secs),
             radio_now_playing_enabled: live.radio_now_playing_enabled,
@@ -595,6 +598,7 @@ impl Default for PlaybackSettingsData {
             replay_gain_prevent_clipping: false,
             scrobbling_enabled: false,
             scrobble_threshold: 0.0,
+            keep_listening_time: false,
             radio_scrobbling_enabled: false,
             radio_scrobble_threshold_secs: 0,
             radio_now_playing_enabled: false,

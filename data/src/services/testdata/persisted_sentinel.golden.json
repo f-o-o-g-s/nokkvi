@@ -9,6 +9,7 @@
   "radio_scrobbling_enabled": true,
   "radio_scrobble_threshold_secs": 90,
   "radio_now_playing_enabled": false,
+  "keep_listening_time": false,
   "start_view": "Albums",
   "stable_viewport": false,
   "auto_follow_playing": false,
