@@ -296,7 +296,7 @@ fn removing_an_account_deletes_its_play_record() {
         let key = QueueOwner::new(&who.server_url, &who.username);
         PlayRecordStore::new(storage.session_view(), &key)
     };
-    let (foogs, demo) = (owner(LOCAL, "foogs"), owner(DEMO, "demo"));
+    let (listener, demo) = (owner(LOCAL, "listener"), owner(DEMO, "demo"));
     let put = RecordWrite::Put(PlayRow {
         started_ms: 1,
         what: Heard::Radio {
@@ -306,7 +306,7 @@ fn removing_an_account_deletes_its_play_record() {
         left_at: 0,
         ended: None,
     });
-    for who in [&foogs, &demo] {
+    for who in [&listener, &demo] {
         record(who).apply(std::slice::from_ref(&put)).unwrap();
     }
     session.app.cached_storage = Some(storage.session_view());
@@ -325,7 +325,7 @@ fn removing_an_account_deletes_its_play_record() {
         "{sent:?}"
     );
     assert_eq!(record(&demo).rows().unwrap().len(), 0);
-    assert_eq!(record(&foogs).rows().unwrap().len(), 1);
+    assert_eq!(record(&listener).rows().unwrap().len(), 1);
 }
 
 #[test]
