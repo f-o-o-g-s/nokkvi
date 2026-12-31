@@ -11,7 +11,10 @@ All notable changes to this project will be documented in this file.
 - History (key 9) lists every play your Navidrome (0.64 or newer) logged, live. Search it or jump to a day in a calendar.
 - Show Plays, in a song's right-click menu, opens History with that song's plays alone. Beside its list you see when you first played it.
 - In History's columns menu, Albums Played in a Row shows an album you played through as one row that opens.
-- With a ListenBrainz token set, History's columns menu can show your plays from there instead, back to your very first.
+- With a ListenBrainz token set, History and Stats can show ListenBrainz's numbers instead; History then goes back to your very first play.
+- Stats (key 0) shows what your plays add up to by week, month, year or days you pick, with a chart and your most played.
+- Your Year, a button in Stats, shows a year of listening page by page over the whole window and saves it as a picture.
+- Stats also shows how long you really listened and what you skip, from a record kept on your PC (Keep Listening Time, in Settings).
 
 ### Changed
 
