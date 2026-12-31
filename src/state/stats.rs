@@ -534,13 +534,13 @@ impl StatsState {
         }
     }
 
-    /// "1,850 plays, ~120 h".
+    /// "1,850 plays, ~120 estimated hours".
     fn sum(&self, plays: u32, seconds: u64) -> String {
         let plays = count_with_commas(plays as usize, Noun::PLAY);
         if self.waits_for_songs || seconds == 0 {
             plays
         } else {
-            format!("{plays}, {} h", hours(seconds))
+            format!("{plays}, {} estimated hours", hours(seconds))
         }
     }
 

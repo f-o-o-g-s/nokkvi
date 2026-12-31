@@ -712,6 +712,8 @@ fn the_cover_pane_speaks_of_the_row_at_the_cursor() {
     let words = says(&app);
     assert_eq!(words.title, "December 2026");
     assert!(words.subtitle.starts_with(&format!("{} play", bar.plays)));
+    // Worked out from the songs' lengths, and it says so.
+    assert!(words.subtitle.ends_with(" estimated hours"), "{words:?}");
     let album = bar.top_album.expect("an album");
     assert_eq!(words.facts[0], format!("Most played: {}", album.name));
     assert_eq!(
