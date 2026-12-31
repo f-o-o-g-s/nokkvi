@@ -349,6 +349,13 @@ impl HistoryState {
         self.counts.keys().filter(|id| !there(id)).count()
     }
 
+    /// Whether songs of the server's log are on their way. Those a failed load
+    /// left out are not.
+    pub fn is_reading_songs(&self) -> bool {
+        (self.of_server())
+            .is_some_and(|server| server.load == HistoryLoad::Loading && server.songs_missing() > 0)
+    }
+
     /// The first and the last day of the server's log.
     pub fn log_reach(&self) -> Option<(Day, Day)> {
         log_reach(&self.of_server()?.plays)

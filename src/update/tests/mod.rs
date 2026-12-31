@@ -96,6 +96,7 @@ mod queue_columns;
 mod queue_list;
 mod radio_artwork;
 mod radios_list;
+mod recap;
 mod redesign_chrome;
 mod remote;
 mod roulette;

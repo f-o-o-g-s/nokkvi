@@ -2763,6 +2763,12 @@ impl Nokkvi {
                 .map(Message::MilkdropPicker)
                 .boxed()
             }),
+            ActiveModal::Recap => self.recap.open.as_ref().map(|open| {
+                let window = iced::Size::new(self.window.width, self.window.height);
+                crate::views::recap::recap_overlay(open, window)
+                    .map(Message::Recap)
+                    .boxed()
+            }),
             ActiveModal::Trawl => self.trawl.modal.as_ref().map(|trawl_state| {
                 crate::widgets::trawl_modal::trawl_modal_overlay(
                     trawl_state,

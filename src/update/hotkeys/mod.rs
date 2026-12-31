@@ -999,6 +999,10 @@ impl Nokkvi {
                     },
                 );
             }
+            // Your Year turns its plates on the arrows, which seek elsewhere.
+            if let Some(turn) = self.recap_key(&key, modifiers) {
+                return self.handle_recap(turn);
+            }
             let takes_key = resolved_action.is_some_and(|action| modal.takes_action(action));
             if !is_escape && !takes_key {
                 return Task::none();

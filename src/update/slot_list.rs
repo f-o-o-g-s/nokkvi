@@ -166,6 +166,19 @@ impl Nokkvi {
                     _ => Task::none(),
                 }
             }
+            // The keys turn the plates, Enter goes on or saves the picture.
+            ActiveModal::Recap => match msg {
+                SlotListMessage::NavigateUp => {
+                    self.handle_recap(crate::views::RecapMessage::Step { forward: false })
+                }
+                SlotListMessage::NavigateDown => {
+                    self.handle_recap(crate::views::RecapMessage::Step { forward: true })
+                }
+                SlotListMessage::ActivateCenter | SlotListMessage::ActivateCenterShuffled => {
+                    self.activate_recap_plate()
+                }
+                _ => Task::none(),
+            },
             // Enter toggles the centered seed; Ctrl+Enter plays the mix, the
             // one playable thing in here.
             ActiveModal::Trawl => {

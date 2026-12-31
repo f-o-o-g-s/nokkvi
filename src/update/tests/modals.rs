@@ -50,6 +50,9 @@ pub(super) fn open_modal(app: &mut Nokkvi, modal: ActiveModal) {
         ActiveModal::Trawl => {
             app.trawl.modal = Some(crate::widgets::trawl_modal::TrawlModalState::default());
         }
+        ActiveModal::Recap => {
+            app.recap.open = Some(crate::state::OpenRecap::new(Default::default()));
+        }
     }
 }
 
@@ -81,6 +84,7 @@ fn stack_order_is_pinned() {
             ActiveModal::DefaultPlaylistPicker,
             ActiveModal::MilkdropPicker,
             ActiveModal::Trawl,
+            ActiveModal::Recap,
         ]
     );
 }
@@ -111,6 +115,7 @@ fn the_highest_open_modal_is_top() {
             ActiveModal::DefaultPlaylistPicker => app.default_playlist_picker = None,
             ActiveModal::MilkdropPicker => app.milkdrop.picker = None,
             ActiveModal::Trawl => app.trawl.modal = None,
+            ActiveModal::Recap => app.recap.open = None,
         }
     }
     assert_eq!(app.top_modal(), None);

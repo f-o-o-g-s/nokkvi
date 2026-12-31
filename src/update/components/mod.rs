@@ -2036,7 +2036,7 @@ impl Nokkvi {
         self.history.reset_for_session();
         self.stats.reset_for_session();
         self.stats_return = None;
-        self.recap = crate::state::RecapState::default();
+        self.recap.close();
         self.end_recorded_plays();
         self.play_recorder = crate::state::PlayRecorder::default();
         self.song_notifier = crate::state::SongNotifier::default();

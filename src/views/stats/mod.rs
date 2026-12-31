@@ -85,10 +85,6 @@ pub enum StatsAction {
     None,
 }
 
-/// What Your Year sends.
-#[derive(Debug, Clone)]
-pub enum RecapMessage {}
-
 impl Default for StatsPage {
     fn default() -> Self {
         Self {

@@ -116,6 +116,7 @@ mod progressive_queue;
 mod queue;
 mod radio_artwork;
 mod radios;
+mod recap;
 mod roulette;
 pub(crate) mod rules_editor;
 mod scrobbling;
@@ -827,8 +828,7 @@ impl Nokkvi {
                 )
             }
             Message::StatsWorkedOut(stamp, stats) => self.handle_stats_worked_out(stamp, stats),
-            // No message of its own exists yet.
-            Message::Recap(msg) => match msg {},
+            Message::Recap(msg) => self.handle_recap(msg),
             Message::LoadHarbour => self.handle_load_harbour(),
             Message::HarbourLoader(msg) => self.handle_harbour_loader(msg),
 

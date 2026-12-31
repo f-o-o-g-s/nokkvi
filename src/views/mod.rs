@@ -24,6 +24,7 @@ pub(crate) mod playlists;
 pub(crate) mod queue;
 pub(crate) mod radios;
 mod radios_list;
+pub(crate) mod recap;
 pub(crate) mod row_menu;
 pub(crate) mod settings;
 pub(crate) mod similar;
@@ -54,15 +55,14 @@ pub(crate) use queue::{
     QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData, QueueViewData,
 };
 pub(crate) use radios::{RadiosAction, RadiosMessage, RadiosPage, RadiosViewData};
+pub(crate) use recap::RecapMessage;
 pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
 #[cfg(test)]
 pub(crate) use stats::top_entries;
-pub(crate) use stats::{
-    RecapMessage, StatsAction, StatsMessage, StatsPage, StatsSizes, StatsViewData,
-};
+pub(crate) use stats::{StatsAction, StatsMessage, StatsPage, StatsSizes, StatsViewData};
 pub(crate) use toolbar::ToolbarData;
 
 use crate::{

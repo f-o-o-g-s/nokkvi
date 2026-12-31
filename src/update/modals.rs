@@ -44,6 +44,8 @@ pub(crate) enum ActiveModal {
     MilkdropPicker,
     /// The Trawl mix builder.
     Trawl,
+    /// Your Year, over the whole window.
+    Recap,
 }
 
 impl ActiveModal {
@@ -52,11 +54,11 @@ impl ActiveModal {
     ///
     /// The smaller, more transient surface sits higher: the prompt above the
     /// panels, the panels above the pickers, the pickers above the Trawl
-    /// workspace. So a dialog that a server reply opens late lands on top of
+    /// workspace, and Your Year, which covers the window, under them all. So a dialog that a server reply opens late lands on top of
     /// whatever the user opened meanwhile, and a future flow that opens a
     /// small surface from a big one (say, Get Info from inside Trawl) needs
     /// no reordering.
-    pub(crate) const STACK: [Self; 9] = [
+    pub(crate) const STACK: [Self; 10] = [
         Self::TextInputDialog,
         Self::Eq,
         Self::About,
@@ -66,6 +68,7 @@ impl ActiveModal {
         Self::DefaultPlaylistPicker,
         Self::MilkdropPicker,
         Self::Trawl,
+        Self::Recap,
     ];
 
     /// Whether this modal, on top, takes the key bound to `action`. Escape
@@ -110,6 +113,8 @@ impl ActiveModal {
                     )
                     || TRAWL_TRAY_ACTIONS.contains(&action)
             }
+            // Space still plays and pauses: nothing here is typed or ticked.
+            Self::Recap => list_key || arrow_key || action == HotkeyAction::TogglePlay,
             Self::Eq => action == HotkeyAction::ToggleEqModal,
             Self::Info => action == HotkeyAction::GetInfo,
             Self::TextInputDialog | Self::About => false,
@@ -173,6 +178,7 @@ impl Nokkvi {
             ActiveModal::DefaultPlaylistPicker => self.default_playlist_picker.is_some(),
             ActiveModal::MilkdropPicker => self.milkdrop.picker.is_some(),
             ActiveModal::Trawl => self.trawl.modal.is_some(),
+            ActiveModal::Recap => self.recap.open.is_some(),
         }
     }
 
@@ -217,6 +223,7 @@ impl Nokkvi {
                 self.handle_milkdrop_picker(MilkdropPickerMessage::Close)
             }
             ActiveModal::Trawl => self.handle_trawl_modal(TrawlModalMessage::Close),
+            ActiveModal::Recap => self.handle_recap(crate::views::RecapMessage::Close),
         }
     }
 
@@ -245,6 +252,7 @@ impl Nokkvi {
             ActiveModal::DefaultPlaylistPicker => self.default_playlist_picker = None,
             ActiveModal::MilkdropPicker => self.milkdrop_picker_discard(),
             ActiveModal::Trawl => self.trawl.modal = None,
+            ActiveModal::Recap => self.recap.close(),
         }
     }
 }

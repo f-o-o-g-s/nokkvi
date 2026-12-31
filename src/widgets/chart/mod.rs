@@ -141,10 +141,6 @@ pub(crate) fn bars<'a, M: 'a>(
 }
 
 /// Cells are numbered day by day: `weekday * 24 + hour`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the hours come onto the page after the lists")
-)]
 pub(crate) fn hour_grid<'a, M: 'a>(
     grid: HourGrid,
     height: f32,

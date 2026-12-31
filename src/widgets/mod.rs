@@ -13,6 +13,7 @@ pub(crate) mod chart;
 pub(crate) mod cover_card;
 pub(crate) mod cover_edge_fill;
 pub(crate) mod cover_frost;
+pub(crate) mod day_squares;
 pub(crate) mod drag_column;
 pub(crate) mod drag_strip;
 pub(crate) mod dropdown;
