@@ -411,16 +411,20 @@ pub(super) fn name(artist: &str, title: &str) -> Name {
     (fold(artist), fold(title))
 }
 
-/// The title past guests, notes of the plain song, accents, punctuation and
-/// spaces.
-pub(super) fn loose_title(title: &str) -> String {
+/// The title past guests and notes of the plain song.
+pub(super) fn plain_title(title: &str) -> String {
     let title = without_guests(title);
     let kept: Vec<_> = pieces(&title)
         .into_iter()
         .filter(|(text, is_note)| !(*is_note && is_plain_note(&fold(text))))
         .map(|(text, _)| text)
         .collect();
-    squash(&kept.join(" "))
+    kept.join(" ")
+}
+
+/// [`plain_title`] past accents, punctuation and spaces.
+pub(super) fn loose_title(title: &str) -> String {
+    squash(&plain_title(title))
 }
 
 /// The folded words of `title` itself, and its notes: "day night" and "harbour
@@ -513,7 +517,7 @@ fn credited(credit: &str) -> impl Iterator<Item = &str> {
 /// `title` in lowercase without its guests: a "(feat. ...)" in brackets, or a
 /// bare "feat. ..." up to the end. Whatever else is in brackets stays, since a
 /// live take is another recording.
-pub(super) fn without_guests(title: &str) -> String {
+fn without_guests(title: &str) -> String {
     const BRACKETED: [(&str, char); 4] =
         [("(feat", ')'), ("(ft", ')'), ("[feat", ']'), ("[ft", ']')];
     const BARE: [&str; 3] = [" feat. ", " ft. ", " featuring "];

@@ -31,7 +31,7 @@ use crate::types::{
     history::{HistorySong, ListenText},
     history_names::{
         Name, Version, artists, first_artist, fold, guests, is_live_album, loose_title, name,
-        names_no_song, own_words, without_guests,
+        names_no_song, own_words, plain_title,
     },
     lyrics::normalize::{casefold, reduce},
 };
@@ -519,13 +519,10 @@ fn goes_on(a: &str, b: &str) -> bool {
 }
 
 /// What to search the server's songs for: every word has to be in the song's
-/// title, artist or album, so guests are left out, and "and" too: the library
-/// may write `&`, which no search finds by "and".
+/// title, artist or album, so guests and "Remastered 2011" are left out, and
+/// "and" too: the library may write `&`, which no search finds by "and".
 fn search_words(listen: &ListenText) -> String {
-    words_of(&[
-        &without_guests(&listen.title),
-        &first_artist(&listen.artist),
-    ])
+    words_of(&[&plain_title(&listen.title), &first_artist(&listen.artist)])
 }
 
 /// What the names of an album and its artist, or of an artist alone, are
@@ -548,7 +545,7 @@ fn other_words(listen: &ListenText) -> Option<(u8, String)> {
     }
     let album = listen.album.as_deref()?;
     let one_artist = artist == listen.artist.to_lowercase();
-    let words = words_of(&[&without_guests(&listen.title), album]);
+    let words = words_of(&[&plain_title(&listen.title), album]);
     (!words.is_empty()).then_some((if one_artist { 2 } else { 1 }, words))
 }
 
@@ -952,6 +949,26 @@ mod tests {
         index.extend(&[song("plain", "A", "Tide", "One", Some("r1"))]);
         assert!(index.wanted_recordings(&live).is_empty());
         assert_eq!(index.wanted_texts(&live), ["tide live a"]);
+    }
+
+    /// Streaming services write "Tide - Remastered 2011". A search wants every
+    /// word of it in the library's own title, where those two seldom are.
+    #[test]
+    fn a_remaster_is_searched_for_by_the_songs_own_title() {
+        let titles = [
+            ("Tide - Remastered 2011", "tide a", "tide box"),
+            ("Ebb (2009 Remaster) [feat. C]", "ebb a", "ebb box"),
+            ("Flow (Album Version)", "flow a", "flow box"),
+            // Another recording keeps its note.
+            ("Surf (Live)", "surf live a", "surf live box"),
+            ("Foam - Part 2", "foam part 2 a", "foam part 2 box"),
+        ];
+        for (title, by_artist, by_album) in titles {
+            let listens = [on("Box", listen("A", title))];
+            let index = SongIndex::default();
+            assert_eq!(index.wanted_texts(&listens), [by_artist], "{title}");
+            assert_eq!(index.wanted_more(&listens), [by_album], "{title}");
+        }
     }
 
     #[test]
