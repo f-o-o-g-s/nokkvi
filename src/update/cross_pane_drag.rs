@@ -304,12 +304,21 @@ impl Nokkvi {
                     ..
                 }),
             )) => {
-                let list = &self.drag_source_common(source).slot_list;
-                // An album's header stands for all its songs.
-                let rows = list
-                    .list()
-                    .and_then(|_| list.items_at_slot(slot.slot_index(), items_len))
-                    .unwrap_or(item_index..item_index + 1);
+                let slots = &self.drag_source_common(source).slot_list;
+                let rows = if slots.list().is_some() {
+                    // An album's header stands for all its songs.
+                    (slots.items_at_slot(slot.slot_index(), items_len))
+                        .unwrap_or(item_index..item_index + 1)
+                } else {
+                    // The slot's row by now: under a pointer at rest the wheel,
+                    // or rows that came in, put another one there, and it says
+                    // so at the next move only.
+                    let len = self.drag_source_len(source);
+                    let Some(rows) = slots.items_at_slot(slot.slot_index(), len) else {
+                        return Task::none();
+                    };
+                    rows
+                };
                 (source, rows)
             }
             Some((_, HoveredSlot::Empty { .. })) | None => return Task::none(),

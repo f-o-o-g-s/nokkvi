@@ -1917,7 +1917,7 @@ fn the_count_says_that_the_first_load_still_runs() {
 /// its plays, and rows that come in under the drag don't change what is held.
 #[test]
 fn a_play_and_a_day_drag_into_the_queue() {
-    use crate::{app_message::CrossPaneDragMessage as Drag, widgets::HoveredSlot};
+    use crate::app_message::CrossPaneDragMessage as Drag;
     for (row, moves, lands) in [
         (2, false, &["s1"][..]),
         (3, false, &["s2", "s0"]),
@@ -1932,13 +1932,7 @@ fn a_play_and_a_day_drag_into_the_queue() {
         two_panes(app);
         app.history = history_of(&TWO_DAYS);
         app.resync_slot_counts();
-        let over = |item_index, items_len| {
-            Some(HoveredSlot::Item {
-                slot_index: 0,
-                item_index,
-                items_len,
-            })
-        };
+        let over = |item_index, items_len| Some(over(item_index, items_len));
         app.history_page.common.slot_list.hovered_slot = over(row, 6);
         let drag = |message| Message::CrossPaneDrag(message);
         let _ = session.send(drag(Drag::Moved(iced::Point::new(10.0, 10.0))));
@@ -1991,9 +1985,10 @@ fn dragging(plays: &[(&str, i64)], row: usize) -> Session {
     session
 }
 
+/// The pointer on `item_index` of a few rows, which fill the slots from the top.
 fn over(item_index: usize, items_len: usize) -> crate::widgets::HoveredSlot {
     crate::widgets::HoveredSlot::Item {
-        slot_index: 0,
+        slot_index: item_index,
         item_index,
         items_len,
     }

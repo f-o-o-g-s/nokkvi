@@ -16,7 +16,8 @@
 //!   hovered slot — the press at the "wrong-track-dragged" scenario from
 //!   the math-fix branch is now structurally unreachable because the
 //!   handler asks the rendered widget tree instead of reconstructing slot
-//!   positions from chrome constants.
+//!   positions from chrome constants. In slots it asks which row that slot
+//!   has by now (`drawn_rows`).
 //!
 //! Bug-class coverage relative to the math-fix commit
 //! (`worktree-fix-crosspane-drag-vertical-artwork::c19e7ae`):
@@ -25,8 +26,9 @@
 //!    structurally unreachable: no chrome math here.
 //! 2. Stored vs inline `slot_count` divergence — structurally unreachable:
 //!    `HoveredSlot::Item { item_index }` is baked at render time with the
-//!    same `effective_center` the slots use, so no separate slot→item
-//!    resolution runs at consume time.
+//!    same `effective_center` the slots use, so a drop runs no slot→item
+//!    resolution of its own. A press does, on the count
+//!    `resync_slot_counts` keeps equal to the rendered one (`drawn_rows`).
 //! 3. Nav-mode-insensitive press chrome math → wrong-track-dragged —
 //!    structurally unreachable: `handle_cross_pane_drag_pressed` reads
 //!    `hovered_slot` published by the slot's own `mouse_area`, so the
@@ -1055,5 +1057,280 @@ mod left_behind {
         let _ = app.update(Message::WindowResized(1500.0, 800.0));
         let _ = app.handle_cross_pane_drag_pressed();
         assert_eq!(app.cross_pane_drag.pressed_item, Some(4));
+    }
+}
+
+// ============================================================================
+// The row under the pointer, asked of the drawn window
+// ============================================================================
+
+mod drawn_rows {
+    use iced::{Event, Point, mouse};
+    use nokkvi_data::types::{
+        history::PlayId, library_lists::LibraryList, name_set::Named as _, pane_layout::PaneLayout,
+        player_settings::QueueLayout,
+    };
+
+    use super::*;
+    use crate::{
+        Nokkvi, View,
+        app_message::HistoryLoaderMessage,
+        state::{SimilarSongsState, SimilarSource},
+        test_helpers::{Ui, history_of, home_app, songs_indexed},
+        views::BrowsingView,
+        widgets::{SlotListPageState, SlotListView},
+    };
+
+    /// Over the rows of the list beside the queue, and how far to carry one.
+    const X: f32 = 1200.0;
+    const Y: f32 = 450.0;
+
+    /// A list beside the queue, in the browsing panel or a pane.
+    struct Beside {
+        name: &'static str,
+        show: fn(&mut Nokkvi),
+        slots: fn(&Nokkvi) -> &SlotListView,
+        page: fn(&mut Nokkvi) -> &mut SlotListPageState,
+    }
+
+    /// Every list a row can be dragged out of, in slots, longer than its pane;
+    /// those with parents have one open.
+    const LISTS: [Beside; 6] = [
+        Beside {
+            name: "songs",
+            show: |app| {
+                app.library.songs.set_from_vec(songs_indexed(80));
+                open_browsing_panel(app, BrowsingView::Songs);
+            },
+            slots: |app| &app.songs_page.common.slot_list,
+            page: |app| &mut app.songs_page.common,
+        },
+        Beside {
+            name: "albums",
+            show: |app| {
+                seed_albums(app, albums_indexed(80));
+                expand_albums_with(app, "a0", songs_indexed(7));
+                open_browsing_panel(app, BrowsingView::Albums);
+            },
+            slots: |app| &app.albums_page.common.slot_list,
+            page: |app| &mut app.albums_page.common,
+        },
+        Beside {
+            name: "artists",
+            show: |app| {
+                seed_artists(app, artists_indexed(80));
+                expand_artists_with(app, "ar0", albums_indexed(7));
+                open_browsing_panel(app, BrowsingView::Artists);
+            },
+            slots: |app| &app.artists_page.common.slot_list,
+            page: |app| &mut app.artists_page.common,
+        },
+        Beside {
+            name: "genres",
+            show: |app| {
+                seed_genres(app, genres_indexed(80));
+                expand_genres_with(app, "uuid-0", albums_indexed(7));
+                open_browsing_panel(app, BrowsingView::Genres);
+            },
+            slots: |app| &app.genres_page.common.slot_list,
+            page: |app| &mut app.genres_page.common,
+        },
+        Beside {
+            name: "similar",
+            show: |app| {
+                let songs: Vec<_> = songs_indexed(80).into_iter().map(Into::into).collect();
+                app.similar_songs = Some(SimilarSongsState {
+                    songs: songs.into(),
+                    source: SimilarSource::SimilarTo("Song".to_owned()),
+                    loading: false,
+                });
+                open_browsing_panel(app, BrowsingView::Similar);
+            },
+            slots: |app| &app.similar_page.common.slot_list,
+            page: |app| &mut app.similar_page.common,
+        },
+        Beside {
+            name: "history",
+            show: |app| {
+                let plays: Vec<_> = (0..80).map(|play| ("s1", 28 - play / 6)).collect();
+                app.history = history_of(&plays);
+                let layout = PaneLayout::parse("row(50, queue, history)");
+                app.layout.set_layout(&layout.expect("a layout"));
+            },
+            slots: |app| &app.history_page.common.slot_list,
+            page: |app| &mut app.history_page.common,
+        },
+    ];
+
+    async fn beside_the_queue(list: &Beside) -> Ui {
+        let mut app = home_app();
+        app.current_view = View::Queue;
+        (app.window.width, app.window.height) = (1600.0, 900.0);
+        for list in LibraryList::ALL {
+            app.settings.library_lists.set(*list, false);
+        }
+        app.settings.queue_layout = QueueLayout::Slots;
+        populate_queue(&mut app, 40);
+        (list.show)(&mut app);
+        Ui::new(app, list.slots).await
+    }
+
+    fn point_at(ui: &mut Ui, x: f32, y: f32) {
+        let position = Point::new(x, y);
+        ui.send(
+            Event::Mouse(mouse::Event::CursorMoved { position }),
+            position,
+        );
+    }
+
+    /// The row the pointer said it is on, as drawn.
+    fn row_under(ui: &Ui) -> usize {
+        match ui.hovered() {
+            Some(HoveredSlot::Item { item_index, .. }) => item_index,
+            other => panic!("no row under the pointer: {other:?}"),
+        }
+    }
+
+    /// Press at the pointer and carry the row off. Which row that is.
+    fn carry(app: &mut Nokkvi, y: f32) -> Option<usize> {
+        for step in [
+            CrossPaneDragMessage::Moved(Point::new(X, y)),
+            CrossPaneDragMessage::Pressed,
+            CrossPaneDragMessage::Moved(Point::new(X - 40.0, y)),
+        ] {
+            let _ = app.update(Message::CrossPaneDrag(step));
+        }
+        app.cross_pane_drag.active.as_ref()?.center_index
+    }
+
+    /// The wheel turns under a pointer at rest, which says nothing of the row it
+    /// is on by then: a drag took the one from before.
+    #[tokio::test]
+    async fn a_drag_after_the_wheel_takes_the_row_on_show() {
+        for list in &LISTS {
+            let mut ui = beside_the_queue(list).await;
+            let name = list.name;
+            point_at(&mut ui, X, Y);
+            let before = row_under(&ui);
+            let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 };
+            // Down from the top the slots stand still at first.
+            for _ in 0..20 {
+                let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+                ui.send(wheel, Point::new(X, Y));
+            }
+            assert_eq!(
+                row_under(&ui),
+                before,
+                "{name}: precondition, a still pointer"
+            );
+            let taken = carry(&mut ui.app, Y);
+            ui.app.cancel_cross_pane_drag();
+            point_at(&mut ui, X, Y + 1.0);
+            let shown = row_under(&ui);
+            assert!(shown > before, "{name}: precondition, it scrolled");
+            assert_eq!(taken, Some(shown), "{name}");
+        }
+    }
+
+    /// So does a play that lands in a History scrolled down: its rows stand still,
+    /// and their numbers go up by one.
+    #[tokio::test]
+    async fn a_drag_after_a_new_play_takes_the_row_on_show() {
+        let mut ui = beside_the_queue(&LISTS[5]).await;
+        let rows = ui.app.history.rows.len();
+        ui.app.history_page.common.slot_list.set_offset(40, rows);
+        point_at(&mut ui, X, Y);
+        let row = row_under(&ui);
+        let history = &ui.app.history;
+        let on = history.id_at(row);
+        let mut plays = (*history.plays).clone();
+        let mut news = plays[0].clone();
+        news.id = PlayId::Server(500);
+        plays.insert(0, news);
+        let generation = history.generation.current();
+        let result = Ok(Some(std::sync::Arc::new(plays)));
+        let news = HistoryLoaderMessage::News { generation, result };
+        let _ = ui.app.update(Message::HistoryLoader(news));
+        let taken = carry(&mut ui.app, Y).expect("a drag");
+        assert_eq!(taken, row + 1);
+        assert_eq!(ui.app.history.id_at(taken), on);
+    }
+
+    /// A pointer that moved there takes the row it is on, at the top, in the
+    /// middle and at the end of every list, under an open parent too; on a
+    /// ticked one it takes them all, and on another it alone.
+    #[tokio::test]
+    async fn an_ordinary_drag_takes_the_row_it_is_on() {
+        for list in &LISTS {
+            let mut ui = beside_the_queue(list).await;
+            let name = list.name;
+            for offset in [0, 30, usize::MAX] {
+                point_at(&mut ui, X, Y);
+                let Some(HoveredSlot::Item { items_len, .. }) = ui.hovered() else {
+                    panic!("{name}: no row");
+                };
+                let offset = offset.min(items_len - 1);
+                ((list.page)(&mut ui.app).slot_list).set_offset(offset, items_len);
+                for y in [200.0, 330.0, Y, 620.0, 800.0] {
+                    point_at(&mut ui, X, y + 1.0);
+                    point_at(&mut ui, X, y);
+                    let row = row_under(&ui);
+                    let at = format!("{name}, scrolled to {offset}, {y} down");
+                    for (ticks, count) in [
+                        (vec![], 1),
+                        (vec![row, (row + 2) % items_len], 2),
+                        (vec![(row + 1) % items_len, (row + 2) % items_len], 1),
+                    ] {
+                        let slots = &mut (list.page)(&mut ui.app).slot_list;
+                        slots.selected_indices = ticks.into_iter().collect();
+                        assert_eq!(carry(&mut ui.app, y), Some(row), "{at}");
+                        assert_eq!(ui.app.cross_pane_drag.selection_count, count, "{at}");
+                        let slots = (list.slots)(&ui.app);
+                        assert!(slots.selected_indices.contains(&row), "{at}");
+                        ui.app.cancel_cross_pane_drag();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The queue's own rows move as they did, and none of the list beside it is
+    /// carried along.
+    #[tokio::test]
+    async fn a_queue_row_still_moves_in_its_queue() {
+        let mut ui = beside_the_queue(&LISTS[0]).await;
+        assert!(ui.app.queue_page.common.slot_list.list().is_none());
+        let order = |app: &Nokkvi| -> Vec<String> {
+            let songs = app.library.queue_songs.iter();
+            songs.map(|song| song.id.clone()).collect()
+        };
+        let before = order(&ui.app);
+        // Where the queue's rows say they are.
+        let slot_at = |ui: &mut Ui, y: f32| {
+            ui.move_to(y);
+            let hovered = ui.app.queue_page.common.slot_list.hovered_slot;
+            hovered.map(HoveredSlot::slot_index)
+        };
+        let ys = (0..90).map(|step| step as f32 * 10.0);
+        let places: Vec<_> = ys.filter_map(|y| Some((slot_at(&mut ui, y)?, y))).collect();
+        let y_of = |slot: usize| {
+            let (_, y) = places.iter().find(|(at, _)| *at == slot).expect("a row");
+            *y + 5.0
+        };
+        ui.press(y_of(4));
+        let _ = ui
+            .app
+            .update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+        ui.move_to(y_of(3));
+        ui.move_to(y_of(1));
+        ui.release(y_of(1));
+        assert!(ui.app.cross_pane_drag.active.is_none());
+        let after = order(&ui.app);
+        let mut wanted = before;
+        let moved = wanted.remove(4);
+        let to = after.iter().position(|id| *id == moved).expect("it");
+        assert!(to == 1 || to == 2, "q4 went to {to}");
+        wanted.insert(to, moved);
+        assert_eq!(after, wanted);
     }
 }
