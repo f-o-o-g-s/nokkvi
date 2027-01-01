@@ -130,8 +130,8 @@ define_settings! {
                 label: "Number Keys Follow Tab Order",
                 category: "Layout",
                 subtitle: Some(
-                    "On: 1 to 7 open the first to seventh tab, wherever you dragged them; \
-                     Harbour is not counted. Off: each number keeps its view. A number bound to \
+                    "On: 1 to 7, then 9 and 0, open the tabs in order, wherever you dragged them; \
+                     8 stays Harbour's. Off: each number keeps its view. A number bound to \
                      anything but a tab keeps it.",
                 ),
                 read_field: |d| d.number_keys_follow_tab_order,

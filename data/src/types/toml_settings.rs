@@ -210,7 +210,8 @@ pub struct TomlSettings {
     pub player_bar_card_keys: CoverCardKeys,
     /// Whether the Over the Cover card or bar slides away when idle.
     pub player_bar_over_cover_auto_hide: bool,
-    /// Whether 1 to 7 open the tab in that place instead of a fixed view.
+    /// Whether 1 to 7, then 9 and 0, open the tab in that place instead of a
+    /// fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
     pub pane_layout: String,
