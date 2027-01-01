@@ -20,13 +20,13 @@
 //! holds. When that is not the `value` it is about to be handed, an overwrite
 //! is coming, so the input lays out once in another font and then in its own.
 //! Both passes change the font, which makes iced re-apply it to the buffer
-//! the overwrite just reset. That never rebuilds the input's state, so focus,
-//! caret, selection and an IME composition all stay.
+//! the overwrite just reset. That never rebuilds the state of an input being
+//! typed in, so focus, caret, selection and an IME composition all stay.
 //!
 //! The first letter: an editor laid out without room for text (a toolbar's
 //! field folded to its icon) scrolls past the letter at its caret, and doesn't
-//! scroll back once it is wide. Words the app put there start afresh as the
-//! field widens, or once nobody types in it.
+//! scroll back once it is wide. So words the app puts into a field nobody types
+//! in start afresh.
 //!
 //! Every text input in nokkvi is built through [`text_field`]
 //! (`every_text_input_is_a_text_field` scans the sources for a bare one).
@@ -93,8 +93,6 @@ where
 struct Laid {
     id: Option<Id>,
     value: String,
-    /// How wide the field was when the app last put `value` into it.
-    put_at: Option<f32>,
 }
 
 /// Reads a `text_input`'s id and the text it holds. An empty input reports
@@ -220,6 +218,10 @@ where
         }
 
         if pending {
+            if !held.is_focused {
+                // Its sideways scroll is that of the old words and width.
+                *child = Tree::new::<Message, Theme, Renderer>(&input);
+            }
             // The overwrite happens inside this pass and resets the buffer's
             // attributes; the font differing from the editor's own makes iced
             // write it back, and the pass below does the same with ours.
@@ -228,17 +230,6 @@ where
             input = input.font(self.font);
         }
         Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
-        let width = child.size.width;
-        if pending {
-            laid.put_at = Some(width);
-        } else if !held.is_focused && laid.put_at.is_some_and(|put_at| put_at < width) {
-            laid.put_at = None;
-            *child = Tree::new::<Message, Theme, Renderer>(&input);
-            input = input.font(other_font(self.font));
-            Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
-            input = input.font(self.font);
-            Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
-        }
         tree.size = child.size;
         self.input = Some(input);
     }
@@ -672,6 +663,11 @@ mod tests {
     #[test]
     fn words_put_into_a_folded_field_show_from_the_first_letter() {
         let mut mounted = Mounted::new(&mut field("0040"));
+        // It widens as it gets them, as on the way back from Show Plays.
+        mounted.show_in(10.0, &mut field(""));
+        assert_eq!(mounted.show(&mut field("0040")), IN_APP_FONT);
+        assert_eq!(mounted.probe.scrolled.get(), 0.0);
+
         mounted.show_in(10.0, &mut field(""));
         mounted.show_in(10.0, &mut field("0040"));
         assert_eq!(mounted.show(&mut field("0040")), IN_APP_FONT);
@@ -681,10 +677,9 @@ mod tests {
         let mut typed = field("0041");
         assert!(focused(&mut typed, &mut mounted, Some(true)));
         mounted.show(&mut typed);
-        assert!(focused(&mut typed, &mut mounted, None));
-        assert!(!focused(&mut typed, &mut mounted, Some(false)));
-        mounted.show(&mut typed);
         assert_eq!(mounted.probe.scrolled.get(), 0.0);
+        mounted.show(&mut field("0042"));
+        assert!(focused(&mut typed, &mut mounted, None));
     }
 
     #[test]
