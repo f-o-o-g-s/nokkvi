@@ -308,6 +308,12 @@ pub(crate) fn names_a_part(title: &str) -> bool {
             .all(|word| WORK_PARTS.contains(&word) || PART_WORDS.contains(&word) || is_number(word))
 }
 
+/// Whether the album tells which recording this is, where no length does: a
+/// part of a work, or a song of a concert.
+pub(crate) fn is_told_by_album(title: &str, album: &str) -> bool {
+    names_a_part(title) || is_live_album(album)
+}
+
 /// `word` as [`VERSION_WORDS`] has it, with the words for a mix as one.
 fn version_word(word: &str) -> Option<&'static str> {
     let word = VERSION_WORDS.iter().find(|known| **known == word)?;
@@ -375,7 +381,7 @@ pub(super) fn fold(text: &str) -> String {
 }
 
 /// "C sharp" for "C#" and "C♯", "E flat" for "E♭": after a letter that is a note
-/// and a word of its own.
+/// and a word of its own. In "B#tch" the sign stands for a letter.
 fn with_key_signs(text: &str) -> Cow<'_, str> {
     if !text.contains(['#', '♯', '♭']) {
         return Cow::Borrowed(text);
@@ -383,10 +389,16 @@ fn with_key_signs(text: &str) -> Cow<'_, str> {
     let mut written = String::with_capacity(text.len() + 8);
     // Whether the letter before is a note, and whether a word is running.
     let (mut is_note, mut in_word) = (false, false);
-    for letter in text.chars() {
+    for (at, letter) in text.char_indices() {
+        let mut after = text[at + letter.len_utf8()..].chars();
+        // "C#m" is a key too.
+        let is_end =
+            |next: Option<char>| next.is_none_or(|c| c.is_whitespace() || "()[],.;:/-".contains(c));
+        let next = after.next();
+        let is_sign = is_note && (is_end(next) || next == Some('m') && is_end(after.next()));
         match letter {
-            '#' | '♯' if is_note => written.push_str(" sharp "),
-            '♭' if is_note => written.push_str(" flat "),
+            '#' | '♯' if is_sign => written.push_str(" sharp "),
+            '♭' if is_sign => written.push_str(" flat "),
             letter => written.push(letter),
         }
         is_note = !in_word && matches!(letter.to_ascii_lowercase(), 'a'..='h');
@@ -637,5 +649,22 @@ mod tests {
             ["btwoandc", "btwo", "c"]
         );
         assert!(guests("Left. Right").is_empty());
+    }
+
+    /// A sign is a key's only where its word ends: elsewhere it stands for a
+    /// letter.
+    #[test]
+    fn a_sign_within_a_word_is_no_key() {
+        assert_eq!(fold("H#*k It"), fold("H**k It"));
+        assert_eq!(fold("B#rn"), fold("B*rn"));
+        for (with_sign, in_words) in [
+            ("Etude in C#", "Etude in C sharp"),
+            ("Waltz (C#)", "Waltz (C sharp)"),
+            ("Prelude in F# minor", "Prelude in F sharp minor"),
+            ("Nocturne in E\u{266d}, No. 2", "Nocturne in E flat, No. 2"),
+        ] {
+            assert_eq!(fold(with_sign), fold(in_words));
+        }
+        assert_ne!(fold("Prelude in C#m"), fold("Prelude in Cm"));
     }
 }

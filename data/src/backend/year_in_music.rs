@@ -13,6 +13,7 @@ use crate::{
     },
     types::{
         history::{Day, HistorySong, ListenText, Play, PlayId, PlayTrack},
+        history_match,
         stats::{Bar, BarSpan, Recap, Stats},
     },
 };
@@ -57,7 +58,12 @@ pub(super) fn as_play(song: &TopEntry) -> Play {
         track: PlayTrack::Unmatched(ListenText {
             title: song.name.clone(),
             artist: song.artist.clone(),
-            album: song.album.clone(),
+            // A top song has no length, so another album would speak against
+            // every one from a single or a best-of.
+            album: song
+                .album
+                .clone()
+                .filter(|album| history_match::is_told_by_album(&song.name, album)),
             guessed_mbid: song.mbid.clone(),
             ..ListenText::default()
         }),

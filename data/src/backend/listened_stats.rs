@@ -845,4 +845,37 @@ mod tests {
             ]
         );
     }
+
+    /// A top entry has no length, and its release is often a single or a
+    /// compilation: another album says nothing against an ordinary song whose
+    /// credit is written another way. It does for a part of a work and for a
+    /// concert.
+    #[tokio::test]
+    async fn a_top_song_from_another_release_is_the_librarys() {
+        let server = ScriptedServer::start(|_| (200, "[]".to_owned())).await;
+        for (artist, title, album, has, is_found) in [
+            ("Ann feat. Ben", "Glow", "Hits of 1999", "Glow", true),
+            (
+                "Ann & Ben",
+                "Glow",
+                "Hits of 1999",
+                "Glow (feat. Ben)",
+                true,
+            ),
+            ("Ann", "Glow (feat. Ben)", "Glow (Single)", "Glow", true),
+            ("Ann", "Don't Glow", "Hits of 1999", "Dont Glow", true),
+            ("Ann", "I. Allegro", "Sonata No. 5", "I. Allegro", false),
+            ("Ann", "Glow", "Live at the Pier", "Glow", false),
+        ] {
+            let known = [Arc::new(song("s1", has, "Ann", "Debut", 200))];
+            let entries = [TopEntry {
+                album: Some(album.to_owned()),
+                ..known_as("guess", entry(title, artist, 9))
+            }];
+            let api = Ok(songs_api_of(&server));
+            let matcher = ListenMatcher::default();
+            let (found, _) = look_for(api, TopKind::Songs, &entries, &matcher, &known).await;
+            assert_eq!(found[0].is_some(), is_found, "{artist}: {title}, {album}");
+        }
+    }
 }

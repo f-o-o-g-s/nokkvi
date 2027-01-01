@@ -26,7 +26,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-pub(crate) use crate::types::history_names::names_a_part;
+pub(crate) use crate::types::history_names::{is_told_by_album, names_a_part};
 use crate::types::{
     history::{HistorySong, ListenText},
     history_names::{
