@@ -1163,6 +1163,11 @@ struct DecodeLoopChannels {
     /// the decoder's place: the song plays on then, and left set the flag
     /// would refuse every further seek to its end.
     track_ended_by_seek: Arc<AtomicBool>,
+    /// The user's pause (`CustomAudioEngine::paused`), for the decode loop: a
+    /// station that has filled its first seconds starts the output unless
+    /// this is set. The renderer's own pause can't tell, as the loop pauses
+    /// it while it fills. Set by `pause()` and at every start of the loop.
+    user_paused: Arc<AtomicBool>,
 }
 
 /// Sentinel for `DecodeLoopChannels::skip_fade_pending`: no skip-fade plan
@@ -1186,6 +1191,7 @@ struct ClonedDecodeLoopChannels {
     stream_lost: Arc<AtomicBool>,
     cut_short: Arc<AtomicBool>,
     track_ended_by_seek: Arc<AtomicBool>,
+    user_paused: Arc<AtomicBool>,
 }
 
 impl DecodeLoopChannels {
@@ -1202,6 +1208,7 @@ impl DecodeLoopChannels {
             stream_lost: Arc::new(AtomicBool::new(false)),
             cut_short: Arc::new(AtomicBool::new(false)),
             track_ended_by_seek: Arc::new(AtomicBool::new(false)),
+            user_paused: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1220,6 +1227,7 @@ impl DecodeLoopChannels {
             stream_lost: self.stream_lost.clone(),
             cut_short: self.cut_short.clone(),
             track_ended_by_seek: self.track_ended_by_seek.clone(),
+            user_paused: self.user_paused.clone(),
         }
     }
 }
@@ -1317,10 +1325,14 @@ fn log_stream_health(
 /// while the buffer is short of the target and re-issues `pause()` each time, so
 /// a racing front-end `engine.play()` cannot unpause the stream prematurely —
 /// there is no run-once guard or hoist short-circuiting that re-pause.
+///
+/// While `user_paused` holds, a full buffer starts nothing: the user's Play
+/// starts a loop of its own, which finds the buffer full and starts it.
 fn radio_jitter_prebuffer_step(
     renderer: &PlMutex<AudioRenderer>,
     frame_rate: u32,
     is_infinite: bool,
+    user_paused: &AtomicBool,
     radio_music_jitter_filled: &mut bool,
 ) {
     // Radio jitter buffer: initial prebuffer only, then never pause.
@@ -1336,9 +1348,13 @@ fn radio_jitter_prebuffer_step(
             // UI events (like `engine.play()`) from unpausing prematurely.
             renderer.lock().pause();
         } else {
+            let mut renderer = renderer.lock();
+            if user_paused.load(Ordering::Acquire) {
+                return;
+            }
             tracing::info!("📻 [DECODE LOOP] Pre-buffered 5+ seconds of radio, starting playback.");
             *radio_music_jitter_filled = true;
-            renderer.lock().start();
+            renderer.start();
         }
     }
 }
@@ -3066,6 +3082,7 @@ impl CustomAudioEngine {
             stream_lost,
             cut_short,
             track_ended_by_seek,
+            user_paused,
         } = self.channels.clone_for_decode_loop();
 
         // Gapless: pass next-track state so the decode loop can swap inline
@@ -3084,6 +3101,9 @@ impl CustomAudioEngine {
         // Clear EOF flag — this decoder is starting fresh
         self.channels.decoder_eof.store(false, Ordering::Release);
         self.channels.cut_short.store(false, Ordering::Release);
+        self.channels
+            .user_paused
+            .store(self.paused, Ordering::Release);
 
         // Increment decode generation — invalidates any previous decode loop.
         // Each loop captures its generation at spawn time and exits when
@@ -3249,6 +3269,7 @@ impl CustomAudioEngine {
                         &renderer,
                         frame_rate,
                         is_infinite,
+                        &user_paused,
                         &mut radio_music_jitter_filled,
                     );
 
@@ -3451,6 +3472,9 @@ impl CustomAudioEngine {
 
         self.paused = true;
         self.playing = false;
+        // Before the renderer's lock: a station's prebuffer step reads it
+        // under that lock, so it either sees the pause or is paused after.
+        self.channels.user_paused.store(true, Ordering::Release);
         {
             // M5: with "Fade on Pause / Resume" on, hand the renderer the
             // out-ramp — engine state flips to Paused immediately (position
@@ -11347,14 +11371,15 @@ mod tests {
         let target = samples_for_duration(RATE, RADIO_JITTER_PREBUFFER_MS);
         let renderer = PlMutex::new(AudioRenderer::new());
         let (_source, handle) = renderer.lock().force_primary_stream_for_test(target - 2);
+        let not_paused = AtomicBool::new(false);
         let mut filled = false;
 
-        radio_jitter_prebuffer_step(&renderer, RATE, true, &mut filled);
+        radio_jitter_prebuffer_step(&renderer, RATE, true, &not_paused, &mut filled);
         assert!(handle.paused.load(Ordering::Acquire), "one frame short");
         assert!(!filled);
 
         renderer.lock().write_samples(&[0.0, 0.0]);
-        radio_jitter_prebuffer_step(&renderer, RATE, true, &mut filled);
+        radio_jitter_prebuffer_step(&renderer, RATE, true, &not_paused, &mut filled);
         assert!(!handle.paused.load(Ordering::Acquire), "it sounds");
         assert!(filled);
     }
@@ -11634,6 +11659,54 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         true
+    }
+
+    /// The output's paused state once five seconds of a station are in the ring,
+    /// or `None` if they don't arrive.
+    async fn paused_once_filled(engine: &tokio::sync::Mutex<CustomAudioEngine>) -> Option<bool> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let renderer = engine.lock().await.renderer.clone();
+        let target = samples_for_duration(88_200, RADIO_JITTER_PREBUFFER_MS);
+        while renderer.lock().buffer_count() < target {
+            if std::time::Instant::now() > deadline {
+                return None;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // The step that starts a filled station follows the write.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let paused = renderer.lock().is_paused();
+        Some(paused)
+    }
+
+    /// A station paused while its first seconds fill up stays silent once they
+    /// are there, and sounds at the next Play.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_paused_while_it_fills_stays_paused() {
+        use crate::audio::decoder::tests::LEFT_TONE_44K;
+        let (engine, _ended, _mixer) = engine_on_a_station(vec![LEFT_TONE_44K.to_vec()]).await;
+        engine.lock().await.pause();
+
+        let while_paused = paused_once_filled(&engine).await;
+        engine.lock().await.play().await.expect("a resume");
+        let after_play = paused_once_filled(&engine).await;
+        engine.lock().await.stop().await;
+        assert_eq!(while_paused, Some(true), "it sounds under a pause");
+        assert_eq!(after_play, Some(false), "it stays silent after Play");
+    }
+
+    /// The same for a pause while a dropped station is being reached again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_station_back_under_a_pause_stays_paused() {
+        use crate::audio::decoder::tests::LEFT_TONE_44K;
+        let bodies = vec![LEFT_TONE_44K.to_vec(), Vec::new(), LEFT_TONE_44K.to_vec()];
+        let (engine, _ended, _mixer) = engine_on_a_station(bodies).await;
+        assert!(decoder_gets(&engine, false).await, "one attempt failed");
+        engine.lock().await.pause();
+
+        let while_paused = paused_once_filled(&engine).await;
+        engine.lock().await.stop().await;
+        assert_eq!(while_paused, Some(true), "it sounds under a pause");
     }
 
     async fn pause_and_play_once_it_is_away(engine: &tokio::sync::Mutex<CustomAudioEngine>) {

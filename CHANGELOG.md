@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - FLAC, WAV and ALAC songs with more than two channels (5.1, say) now play them all, mixed to stereo, not just the front two.
 - A station that changes format mid-stream (Ogg) or after a reconnect (any) no longer plays at the wrong speed or with swapped channels.
 - A radio station that goes away and doesn't come back no longer shows as playing: after about 45 seconds nokkvi says so and stops.
+- A radio station you pause in its first seconds, or while it reconnects, stays paused instead of starting to play by itself.
 - A click to the left or right of a picker or of Trawl closes it, as a click above or below already did.
 - When the saved queue can't be read and starts empty, the Queue no longer names the playlist it was playing from.
 - Importing a smart playlist, Create new without a name no longer takes the Update button away.
