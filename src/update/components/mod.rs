@@ -905,7 +905,12 @@ impl Nokkvi {
     /// Star or unstar an item via the Subsonic API.
     /// Optimistic local state updates should be done inline at the call site before calling this.
     /// On failure, emits a revert message to restore the original starred state.
-    pub(crate) fn star_item_task(&self, id: String, kind: ItemKind, star: bool) -> Task<Message> {
+    pub(crate) fn star_item_task(
+        &mut self,
+        id: String,
+        kind: ItemKind,
+        star: bool,
+    ) -> Task<Message> {
         let revert_id = id.clone();
         debug!(
             " {} {} {}",
@@ -913,7 +918,8 @@ impl Nokkvi {
             kind,
             id
         );
-        self.shell_task(
+        let item_id = id.clone();
+        let write = self.shell_task(
             move |shell| async move {
                 let auth_vm = shell.auth().clone();
                 let client = auth_vm
@@ -942,7 +948,8 @@ impl Nokkvi {
                 }
             },
             move |result| Self::star_result_message(result, revert_id, kind, star),
-        )
+        );
+        self.counting_change(kind, &item_id, write)
     }
 
     /// Map a star / unstar call's outcome: a failure toasts the error and
@@ -1004,7 +1011,7 @@ impl Nokkvi {
 
     /// Toggle a star on any item, applying an optimistic UI update that reverts on API failure.
     pub(crate) fn toggle_star_with_revert_task(
-        &self,
+        &mut self,
         id: String,
         kind: ItemKind,
         star: bool,
@@ -1033,7 +1040,7 @@ impl Nokkvi {
     /// Set an absolute rating on an item via the Subsonic API.
     /// Applies optimistic UI update immediately, reverts on failure.
     pub(crate) fn set_item_rating_task(
-        &self,
+        &mut self,
         id: String,
         kind: ItemKind,
         new_rating: usize,
@@ -1049,7 +1056,7 @@ impl Nokkvi {
         let optimistic_msg = Self::rating_revert_message(id.clone(), kind, new_rating_u32);
 
         let revert_id = id.clone();
-        let item_id = id;
+        let item_id = id.clone();
 
         let api_task = self.shell_task(
             move |shell| async move {
@@ -1073,6 +1080,7 @@ impl Nokkvi {
             },
             move |result| Self::rating_result_message(result, revert_id, kind, current_rating),
         );
+        let api_task = self.counting_change(kind, &id, api_task);
 
         Task::batch(vec![Task::done(optimistic_msg), api_task])
     }

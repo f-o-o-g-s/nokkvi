@@ -730,6 +730,7 @@ impl Nokkvi {
                 artist: String::new(),
                 artist_id: None,
                 drawn: None,
+                shows_heart: false,
             }),
             Some(Entity::Album(album)) => CenterItem::Unread(UnreadItem {
                 kind: ItemKind::Album,
@@ -738,6 +739,7 @@ impl Nokkvi {
                 artist: album.artist,
                 artist_id: Some(album.artist_id).filter(|id| !id.is_empty()),
                 drawn: None,
+                shows_heart: false,
             }),
             Some(Entity::Genre(_)) | None => CenterItem::Named(entry.ranked.name.clone()),
         })

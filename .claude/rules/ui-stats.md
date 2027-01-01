@@ -6,7 +6,8 @@ paths:
   - "src/views/recap/**"
   - "data/src/backend/listened_stats.rs"
   - "data/src/services/listenbrainz_stats.rs"
-  - "src/update/tests/{stats*,recap}.rs"
+  - "src/update/tests/{stats*,recap,queued_marks}.rs"
+  - "src/{state,update/hotkeys}/marks.rs"
   - "data/src/types/stats/**"
 ---
 # Stats
@@ -26,8 +27,10 @@ Numbers over the server's play log for a week, month, year or all of it. The log
 - **Songs still being read** (`waits_for_songs`) hold back the lists and the hours only; plays, days and bars are right without them.
 - **The period bar is planned in one place** (`PeriodBar`): the name has the room of the widest of its kind, so the arrows stay under the pointer. In a narrow page the recap's button goes first, then the name gets short (three forms), then it is cut; both arrows stay.
 - **An artist can be missing from the Artists view** (a guest, a compilation, with only album artists listed there): `look_for_artist` asks the server first, and opens their plays in the History (`Whose::Artist`) instead.
-- **Love and rating keys never go by a copy held here** (`CenterItem::Unread`, `Marks`, `update/hotkeys/marks.rs`): the log's songs come off the disk and the page shows no heart, so an old copy would overwrite a rating unseen. The server is asked first, then told the change; what is pressed meanwhile adds up and waits for both (a song's love is through with its five stars). No answer in 10 s: words, and no change. Loaded library rows and ListenBrainz's songs have no say either. Where nothing can be marked `stats_unmarkable` says why.
+- **Love and rating keys never go by a copy held here** (`CenterItem::Unread`, `Marks`, `update/hotkeys/marks.rs`): the log's songs come off the disk and the page shows no heart, so an old copy would overwrite a rating unseen. The server is asked first, then told the change; what is pressed meanwhile adds up and waits for both (a song's love is through with its five stars). Words after half a second of waiting. No answer in 10 s: words, and what waits is dropped. Loaded library rows and ListenBrainz's songs have no say either. Where nothing can be marked `stats_unmarkable` says why.
 - **A song queued from here or from the History plays at once and has its marks read after** (`reading_marks`, around the play or add): it goes in as the old copy, over a good one the queue may hold. The answer is one change of the queue and one reload of its rows; a love or rating given in nokkvi since, or up to 10 s before, wins over it (`OwnMarks`). A new way to queue a kept song goes through it.
+- **Shift+L means the opposite of the heart its row draws** (the History; `MarkPress::Love { drawn }`): where the server has that already nothing is sent, or a love would put five stars over a rating given elsewhere. Without a heart to see (Stats, a hidden column) it turns around what the server has. Two presses for the same heart are none, and say so.
+- **Every love and rating that goes to the server is counted while it is on its way** (`counting_change`, in `star_item_task`, `set_item_rating_task` and a love's five stars): a key that asks first waits for it, whatever view it came from, and an answer asked for before it is asked for again. A new write of either goes through it.
 - **An artist's menu has Show Plays where the others have Get Info**; an album's has neither, as the History can't be narrowed to an album.
 - **Leave through `leave_stats_for(view, row)`** right before the switch: Escape comes back to that row.
 - **Days of the user's own** are picked in the History's calendar in its span mode (`DayPicker::for_span`): two presses or Enters, either end first, days without plays too. The arrows then step by as many days (`Period::Days`). It opens from the toolbar and from the period's name, a stop between the arrows (`PeriodPick::Days`): a menu with empty `trigger_bounds` hangs from the name, as a key knows no place.

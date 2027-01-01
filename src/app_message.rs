@@ -610,8 +610,14 @@ pub enum HotkeyMessage {
         String,
         Option<crate::state::Mark>,
     ),
-    /// The change a key made is through, taken or refused.
-    MarkWritten(nokkvi_data::types::ItemKind, String),
+    /// The server takes its time over a love or a rating of this: an answer
+    /// asked for by a key, or a change.
+    MarkSlow(nokkvi_data::types::ItemKind, String),
+    /// A love or a rating is through, taken or refused. The changes are
+    /// numbered (`Marks::writes`).
+    MarkWritten(nokkvi_data::types::ItemKind, String, u64),
+    /// The server has neither taken nor refused it in time.
+    MarkUnanswered(nokkvi_data::types::ItemKind, String, u64),
     /// Songs were queued from copies that can be old, at that time: read how
     /// the server has them marked.
     ReadQueuedMarks(Vec<String>, std::time::Instant),

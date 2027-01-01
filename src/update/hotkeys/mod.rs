@@ -325,7 +325,13 @@ impl Nokkvi {
             }
             HotkeyMessage::SongLoved(song_id) => self.handle_song_loved(song_id),
             HotkeyMessage::MarkRead(kind, id, mark) => self.handle_mark_read(kind, &id, mark),
-            HotkeyMessage::MarkWritten(kind, id) => self.handle_mark_written(kind, &id),
+            HotkeyMessage::MarkSlow(kind, id) => self.handle_mark_slow(kind, &id),
+            HotkeyMessage::MarkWritten(kind, id, write) => {
+                self.handle_mark_written(kind, &id, write)
+            }
+            HotkeyMessage::MarkUnanswered(kind, id, write) => {
+                self.handle_mark_unanswered(kind, &id, write)
+            }
             HotkeyMessage::ReadQueuedMarks(ids, asked) => self.read_queued_marks(ids, asked),
             HotkeyMessage::QueuedMarksRead(marks, asked) => {
                 self.handle_queued_marks_read(marks, asked)

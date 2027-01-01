@@ -1,10 +1,9 @@
 //! Presses of a key that loves or rates something whose copy here can be old:
-//! the play log's songs come off the disk, and it knows an artist and an album
-//! by id alone. The server is asked for the love and the rating first, then
-//! told the new one, and what is pressed meanwhile waits its turn.
-//!
-//! Songs queued from such a copy have theirs read once they are in the queue
-//! ([`OwnMarks`]).
+//! the play log's songs come off the disk, it knows an artist and an album by id
+//! alone, and a song queued from it lies in the queue as that copy until its
+//! love and rating are read ([`OwnMarks`]). The server is asked for both first,
+//! then told the new one, and what is pressed meanwhile waits its turn. So does
+//! a press for the changes other views have on their way.
 
 use std::{
     collections::HashMap,
@@ -16,8 +15,15 @@ use nokkvi_data::types::{ItemKind, song::Song};
 /// A key that loves or rates what the ring is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkPress {
-    Love,
-    Rate { up: bool },
+    Love {
+        /// Whether the row drew a heart as the key was pressed, which is then
+        /// pressed for the opposite. `None` where it says nothing of it: the key
+        /// turns around what the server has.
+        drawn: Option<bool>,
+    },
+    Rate {
+        up: bool,
+    },
 }
 
 /// Whether something is loved, and its stars.
@@ -32,8 +38,8 @@ impl Mark {
     #[must_use]
     pub fn after(self, press: MarkPress) -> Self {
         match press {
-            MarkPress::Love => Self {
-                starred: !self.starred,
+            MarkPress::Love { drawn } => Self {
+                starred: !drawn.unwrap_or(self.starred),
                 ..self
             },
             MarkPress::Rate { up: true } => Self {
@@ -48,6 +54,20 @@ impl Mark {
     }
 }
 
+/// `presses` without the loves that take each other back: two for the same
+/// heart, or two where none was drawn.
+fn that_count(presses: impl IntoIterator<Item = MarkPress>) -> Vec<MarkPress> {
+    let mut count: Vec<MarkPress> = Vec::new();
+    for press in presses {
+        if matches!(press, MarkPress::Love { .. }) && count.last() == Some(&press) {
+            count.pop();
+        } else {
+            count.push(press);
+        }
+    }
+    count
+}
+
 /// Something whose love and rating the server is asked for before a key
 /// changes them.
 #[derive(Debug, Clone)]
@@ -58,9 +78,11 @@ pub struct UnreadItem {
     /// The artist of a song or an album, and their id where it is known.
     pub artist: String,
     pub artist_id: Option<String>,
-    /// How its row draws it, for whoever only wants to read that; `None` where
-    /// the row says nothing of it.
+    /// What its row has of it, for whoever only wants to read that; `None`
+    /// where the row says nothing of it.
     pub drawn: Option<Mark>,
+    /// Whether the row draws the heart too: its column can be hidden.
+    pub shows_heart: bool,
 }
 
 impl UnreadItem {
@@ -72,6 +94,16 @@ impl UnreadItem {
             artist: song.artist.clone(),
             artist_id: song.artist_id.clone(),
             drawn: None,
+            shows_heart: false,
+        }
+    }
+
+    /// The key for its heart.
+    #[must_use]
+    pub fn love(&self) -> MarkPress {
+        let drawn = self.drawn.filter(|_| self.shows_heart);
+        MarkPress::Love {
+            drawn: drawn.map(|mark| mark.starred),
         }
     }
 }
@@ -79,6 +111,10 @@ impl UnreadItem {
 /// How long the server has to say how something is marked, and to take a
 /// change: the API client itself waits for ever.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the server takes before whoever pressed a key hears that it is being
+/// waited for.
+pub(crate) const SLOW_AFTER: Duration = Duration::from_millis(500);
 
 /// The loves and ratings of songs changed in nokkvi itself, and when: an answer
 /// asked for before one, or right after it, can be older than it.
@@ -114,20 +150,55 @@ impl OwnMarks {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Turn {
-    item: UnreadItem,
+    /// As its row stood at the last press.
+    item: Option<UnreadItem>,
     /// What was pressed and not yet done, in order.
     presses: Vec<MarkPress>,
-    /// Changes on their way to the server.
-    writes: u32,
-    since: Instant,
+    /// The server is being asked.
+    is_asked: bool,
+    /// A change began since then, so the answer can be from before it.
+    is_outrun: bool,
+    /// Changes on their way to the server, by their number.
+    writes: Vec<u64>,
+    /// The server takes its time over what is on its way.
+    is_slow: bool,
 }
 
-/// What was pressed on each thing, one ask and one change of it at a time.
+impl Turn {
+    /// Whether the server is to be asked now, which then counts as done: for a
+    /// press, and once nothing is on its way.
+    fn asks(&mut self) -> Option<UnreadItem> {
+        if self.presses.is_empty() || self.is_asked || !self.writes.is_empty() {
+            return None;
+        }
+        self.is_asked = true;
+        self.item.clone()
+    }
+
+    fn is_over(&self) -> bool {
+        self.presses.is_empty() && !self.is_asked && self.writes.is_empty()
+    }
+}
+
+/// What to do once the server has said how something is marked.
+#[derive(Debug)]
+pub enum Answered {
+    /// Nothing was pressed, or a change is on its way: its word comes.
+    Waits,
+    /// A change was made meanwhile.
+    AskAgain(UnreadItem),
+    Do(UnreadItem, Vec<MarkPress>),
+}
+
+/// What was pressed on each thing, one ask and one change of it at a time, and
+/// every change on its way.
 #[derive(Debug)]
 pub struct Marks {
     turns: HashMap<(ItemKind, String), Turn>,
+    /// The number of the last change.
+    last_write: u64,
     pub patience: Duration,
     pub own: OwnMarks,
 }
@@ -136,6 +207,7 @@ impl Default for Marks {
     fn default() -> Self {
         Self {
             turns: HashMap::new(),
+            last_write: 0,
             patience: PATIENCE,
             own: OwnMarks::default(),
         }
@@ -143,77 +215,116 @@ impl Default for Marks {
 }
 
 impl Marks {
-    /// Keep `press` until its turn. Whether the server has to be asked now: not
-    /// while an ask or a change is on its way, unless the change got no answer.
-    pub fn press(&mut self, item: UnreadItem, press: MarkPress) -> bool {
-        let patience = self.patience;
-        let mut is_new = false;
-        let turn = (self.turns)
-            .entry((item.kind, item.id.clone()))
-            .or_insert_with(|| {
-                is_new = true;
-                Turn {
-                    item,
-                    presses: Vec::new(),
-                    writes: 0,
-                    since: Instant::now(),
-                }
-            });
-        turn.presses.push(press);
-        if turn.writes > 0 && turn.since.elapsed() > patience {
-            turn.writes = 0;
-            is_new = true;
+    /// The turn of this, to change; one that is over is forgotten.
+    fn turn<T>(&mut self, kind: ItemKind, id: &str, change: impl FnOnce(&mut Turn) -> T) -> T {
+        let of = (kind, id.to_owned());
+        let turn = self.turns.entry(of.clone()).or_default();
+        let result = change(turn);
+        if turn.is_over() {
+            self.turns.remove(&of);
         }
-        is_new
+        result
+    }
+
+    /// Keep `press` until its turn. Returns what the server has to be asked
+    /// about now: nothing while an ask or a change is on its way.
+    pub fn press(&mut self, item: UnreadItem, press: MarkPress) -> Option<UnreadItem> {
+        let (kind, id) = (item.kind, item.id.clone());
+        self.turn(kind, &id, |turn| {
+            turn.item = Some(item);
+            turn.presses.push(press);
+            turn.asks()
+        })
+    }
+
+    /// The server takes its time over this. Returns what waits for it.
+    pub fn slow(&mut self, kind: ItemKind, id: &str) -> Option<UnreadItem> {
+        self.turn(kind, id, |turn| {
+            turn.is_slow = true;
+            turn.item.clone().filter(|_| !turn.presses.is_empty())
+        })
+    }
+
+    #[must_use]
+    pub fn is_slow(&self, kind: ItemKind, id: &str) -> bool {
+        (self.turns.get(&(kind, id.to_owned()))).is_some_and(|turn| turn.is_slow)
     }
 
     /// The server didn't say: nothing that was pressed is done.
     pub fn give_up(&mut self, kind: ItemKind, id: &str) -> Option<UnreadItem> {
-        let turn = self.turns.remove(&(kind, id.to_owned()))?;
-        Some(turn.item)
+        self.turn(kind, id, |turn| {
+            (turn.is_asked, turn.is_slow) = (false, false);
+            let dropped = std::mem::take(&mut turn.presses);
+            turn.item.take().filter(|_| !dropped.is_empty())
+        })
     }
 
     /// The server said: what to change now. Loves or ratings, not both: a
     /// song's love gives it five stars, so a rating after it goes by the next
-    /// answer.
-    pub fn take(&mut self, kind: ItemKind, id: &str) -> Option<(UnreadItem, Vec<MarkPress>)> {
-        let turn = self.turns.get_mut(&(kind, id.to_owned()))?;
-        let is_love = |press: &MarkPress| matches!(press, MarkPress::Love);
-        let first = turn.presses.first().is_some_and(is_love);
-        let run = (turn.presses.iter())
-            .take_while(|press| is_love(press) == first)
-            .count();
-        turn.writes = 1;
-        turn.since = Instant::now();
-        Some((turn.item.clone(), turn.presses.drain(..run).collect()))
+    /// answer ([`Self::next`]).
+    pub fn answered(&mut self, kind: ItemKind, id: &str) -> Answered {
+        self.turn(kind, id, |turn| {
+            (turn.is_asked, turn.is_slow) = (false, false);
+            let is_outrun = std::mem::take(&mut turn.is_outrun);
+            if turn.presses.is_empty() || !turn.writes.is_empty() {
+                return Answered::Waits;
+            }
+            if is_outrun {
+                return turn.asks().map_or(Answered::Waits, Answered::AskAgain);
+            }
+            let Some(item) = turn.item.clone() else {
+                return Answered::Waits;
+            };
+            let is_love = |press: &MarkPress| matches!(press, MarkPress::Love { .. });
+            let first = turn.presses.first().is_some_and(is_love);
+            let run = (turn.presses.iter())
+                .take_while(|press| is_love(press) == first)
+                .count();
+            Answered::Do(item, that_count(turn.presses.drain(..run)))
+        })
     }
 
-    /// A change leads to another one, a song's love to its five stars. Whether
-    /// it is one of these: [`Self::written`] is then said of it too.
-    pub fn writes_more(&mut self, kind: ItemKind, id: &str) -> bool {
-        let turn = self.turns.get_mut(&(kind, id.to_owned()));
-        let turn = turn.filter(|turn| turn.writes > 0);
-        turn.map(|turn| turn.writes += 1).is_some()
+    /// What the server has to be asked about now that one thing is done.
+    pub fn next(&mut self, kind: ItemKind, id: &str) -> Option<UnreadItem> {
+        self.turn(kind, id, Turn::asks)
     }
 
-    /// The server took a change, or refused it. What waited since then is to be
-    /// asked about.
-    pub fn written(&mut self, kind: ItemKind, id: &str) -> Option<UnreadItem> {
-        let of = (kind, id.to_owned());
-        let turn = self.turns.get_mut(&of)?;
-        // One that was no longer waited for.
-        if turn.writes == 0 {
-            return None;
-        }
-        turn.writes -= 1;
-        if turn.writes > 0 {
-            return None;
-        }
-        if turn.presses.is_empty() {
-            self.turns.remove(&of);
-            return None;
-        }
-        Some(turn.item.clone())
+    /// A change goes to the server, whoever makes it. Returns its number, for
+    /// [`Self::written`] or [`Self::unanswered`].
+    pub fn writes(&mut self, kind: ItemKind, id: &str) -> u64 {
+        self.last_write += 1;
+        let write = self.last_write;
+        self.turn(kind, id, |turn| {
+            turn.writes.push(write);
+            turn.is_outrun = turn.is_asked;
+        });
+        write
+    }
+
+    /// The server took a change, or refused it. Returns what waited for it and
+    /// is to be asked about.
+    pub fn written(&mut self, kind: ItemKind, id: &str, write: u64) -> Option<UnreadItem> {
+        self.turn(kind, id, |turn| {
+            turn.writes.retain(|other| *other != write);
+            turn.is_slow &= !turn.writes.is_empty();
+            turn.asks()
+        })
+    }
+
+    /// A change got no answer in time: it is no longer waited for. Returns what
+    /// was pressed on since, which is not done: done later, or together with
+    /// the next press, it would come as a surprise.
+    pub fn unanswered(&mut self, kind: ItemKind, id: &str, write: u64) -> Option<UnreadItem> {
+        self.turn(kind, id, |turn| {
+            let before = turn.writes.len();
+            turn.writes.retain(|other| *other != write);
+            turn.is_slow &= !turn.writes.is_empty();
+            if turn.writes.len() == before || turn.presses.is_empty() {
+                return None;
+            }
+            turn.presses.clear();
+            turn.item.take()
+        })
     }
 }
 
@@ -232,6 +343,15 @@ mod tests {
             artist: String::new(),
             artist_id: None,
             drawn: None,
+            shows_heart: false,
+        }
+    }
+
+    /// What the server's answer has done; that it is asked instead fails.
+    fn done(marks: &mut Marks) -> Vec<MarkPress> {
+        match marks.answered(SONG, "s1") {
+            Answered::Do(_, presses) => presses,
+            other => panic!("{other:?}"),
         }
     }
 
@@ -240,19 +360,70 @@ mod tests {
     #[test]
     fn presses_take_turns() {
         let mut marks = Marks::default();
-        assert!(marks.press(song(), MarkPress::Love));
-        assert!(!marks.press(song(), UP));
-        let (_, run) = marks.take(SONG, "s1").expect("a turn");
-        assert_eq!(run, [MarkPress::Love]);
-        assert!(marks.writes_more(SONG, "s1"), "its five stars");
-        assert!(marks.written(SONG, "s1").is_none(), "the stars to come");
-        assert!(!marks.press(song(), UP));
-        assert!(marks.written(SONG, "s1").is_some(), "the stars wait");
-        let (_, run) = marks.take(SONG, "s1").expect("a turn");
-        assert_eq!(run, [UP, UP]);
-        assert!(marks.written(SONG, "s1").is_none());
-        assert!(!marks.writes_more(SONG, "s1"), "a love from elsewhere");
-        assert!(marks.press(song(), UP), "all done: asked anew");
+        let love = song().love();
+        assert!(marks.press(song(), love).is_some());
+        assert!(marks.press(song(), UP).is_none());
+        assert_eq!(done(&mut marks), [love]);
+        let star = marks.writes(SONG, "s1");
+        assert!(marks.next(SONG, "s1").is_none(), "the star is on its way");
+        let stars = marks.writes(SONG, "s1");
+        assert!(marks.written(SONG, "s1", star).is_none(), "its five stars");
+        assert!(marks.press(song(), UP).is_none());
+        assert!(marks.written(SONG, "s1", stars).is_some(), "the rating");
+        assert_eq!(done(&mut marks), [UP, UP]);
+        assert!(marks.turns.is_empty(), "nothing is left over");
+        assert!(marks.press(song(), UP).is_some(), "all done: asked anew");
+    }
+
+    /// An answer asked for before a change from another view says nothing of it,
+    /// whether that is through by then or not.
+    #[test]
+    fn an_answer_from_before_a_change_is_asked_for_again() {
+        for is_through in [true, false] {
+            let mut marks = Marks::default();
+            assert!(marks.press(song(), UP).is_some());
+            let click = marks.writes(SONG, "s1");
+            if is_through {
+                assert!(marks.written(SONG, "s1", click).is_none(), "one ask");
+                let answer = marks.answered(SONG, "s1");
+                assert!(matches!(answer, Answered::AskAgain(_)), "{answer:?}");
+            } else {
+                let answer = marks.answered(SONG, "s1");
+                assert!(matches!(answer, Answered::Waits), "{answer:?}");
+                assert!(marks.written(SONG, "s1", click).is_some());
+            }
+            assert_eq!(done(&mut marks), [UP]);
+            assert!(marks.turns.is_empty());
+        }
+    }
+
+    /// Two loves for the same heart are none; where the row has changed since
+    /// the first, the second one is for what it draws then.
+    #[test]
+    fn loves_for_the_same_heart_cancel_out() {
+        let love = |drawn| MarkPress::Love { drawn };
+        let (unseen, empty, full) = (love(None), love(Some(false)), love(Some(true)));
+        for (presses, on_server, is) in [
+            (vec![empty], true, true),
+            (vec![empty], false, true),
+            (vec![full], false, false),
+            (vec![empty; 2], true, true),
+            (vec![empty; 2], false, false),
+            (vec![empty; 3], false, true),
+            (vec![empty, full], true, false),
+            (vec![unseen], true, false),
+            (vec![unseen; 2], true, true),
+            (vec![unseen, full], false, false),
+        ] {
+            let was = Mark {
+                starred: on_server,
+                rating: 3,
+            };
+            let now = (that_count(presses.clone()).into_iter()).fold(was, Mark::after);
+            let is = Mark { starred: is, ..was };
+            assert_eq!(now, is, "{presses:?} on {on_server}");
+        }
+        assert_eq!(that_count([UP, UP]), [UP, UP], "stars add up");
     }
 
     /// nokkvi's own change counts over an answer asked for before it or right
@@ -278,20 +449,43 @@ mod tests {
     }
 
     /// A change that never gets an answer doesn't keep the keys for good, and
-    /// its late answer ends nobody else's turn.
+    /// its late answer ends no other change's turn.
     #[test]
     fn a_change_without_an_answer_is_not_waited_for() {
-        let mut marks = Marks {
-            patience: Duration::ZERO,
-            ..Marks::default()
-        };
-        assert!(marks.press(song(), UP));
-        assert!(!marks.press(song(), UP), "an ask ends by itself");
-        let _ = marks.take(SONG, "s1");
-        std::thread::sleep(Duration::from_millis(2));
-        assert!(marks.press(song(), UP));
-        assert!(marks.written(SONG, "s1").is_none(), "too late");
-        let (_, run) = marks.take(SONG, "s1").expect("still its turn");
-        assert_eq!(run, [UP]);
+        let mut marks = Marks::default();
+        let lost = marks.writes(SONG, "s1");
+        assert!(marks.unanswered(SONG, "s1", lost).is_none(), "none waits");
+        assert!(marks.press(song(), UP).is_some(), "the keys work again");
+        assert_eq!(done(&mut marks), [UP]);
+        let second = marks.writes(SONG, "s1");
+        assert!(marks.press(song(), UP).is_none(), "it waits for the second");
+        assert!(marks.written(SONG, "s1", lost).is_none(), "too late");
+        assert!(marks.unanswered(SONG, "s1", lost).is_none(), "nor that");
+        assert!(marks.written(SONG, "s1", second).is_some(), "its own word");
+
+        // What waits for one that is lost is dropped, and not done later.
+        let _ = done(&mut marks);
+        let lost = marks.writes(SONG, "s1");
+        assert!(marks.press(song(), UP).is_none());
+        assert!(marks.unanswered(SONG, "s1", lost).is_some());
+        assert!(marks.turns.is_empty());
+    }
+
+    /// A press behind something slow is told of, one that waits for nothing
+    /// slow isn't.
+    #[test]
+    fn slow_is_what_is_on_its_way() {
+        let mut marks = Marks::default();
+        let click = marks.writes(SONG, "s1");
+        assert!(marks.slow(SONG, "s1").is_none(), "nobody waits");
+        assert!(marks.is_slow(SONG, "s1"));
+        let _ = marks.press(song(), UP);
+        assert!(marks.slow(SONG, "s1").is_some());
+        assert!(marks.written(SONG, "s1", click).is_some());
+        assert!(!marks.is_slow(SONG, "s1"), "the ask has only begun");
+        let _ = marks.slow(SONG, "s1");
+        let _ = done(&mut marks);
+        assert!(marks.slow(SONG, "s1").is_none());
+        assert!(!marks.is_slow(SONG, "s1"), "nothing is on its way");
     }
 }

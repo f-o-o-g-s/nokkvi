@@ -1105,6 +1105,15 @@ impl Nokkvi {
         }
     }
 
+    /// Why the row at the cursor can't be loved or rated; `None` where the
+    /// cursor is on no row.
+    pub(super) fn history_unmarkable(&self) -> Option<String> {
+        let total = self.history.rows.len();
+        let row = self.history_page.common.get_center_item_index(total)?;
+        let lacked = (self.history.words_at(row)).and_then(|_| self.history.files_gone([row]));
+        Some(lacked.unwrap_or_else(|| "Pick a song first".to_owned()))
+    }
+
     /// Enter on the play at `row`: the row alone, or the plays on show from it
     /// down, a song as often as it was played.
     fn play_history_row(&mut self, row: usize, force: bool) -> Task<Message> {

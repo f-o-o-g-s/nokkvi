@@ -1,10 +1,12 @@
-//! The love and rating keys on what is only a copy here (Stats, the History):
-//! the server is asked how it is marked, then told the change. Songs queued
-//! from there play at once, and the queue's copies are put right after it.
+//! The love and rating keys on what is only a copy here (Stats, the History, a
+//! song queued from there): the server is asked how it is marked, then told the
+//! change. Songs queued from such a copy play at once, and the queue's copies
+//! are put right after it. Every view's changes are counted while they are on
+//! their way, so such a key comes after them.
 
 use std::{
     collections::{HashMap, HashSet},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use iced::Task;
@@ -21,7 +23,7 @@ use super::CenterItemInfo;
 use crate::{
     Nokkvi,
     app_message::{HotkeyMessage, Message},
-    state::{Mark, MarkPress, UnreadItem},
+    state::{Answered, Mark, MarkPress, SLOW_AFTER, UnreadItem},
     update::components::session_expired_message,
     views::RowAction,
 };
@@ -102,17 +104,54 @@ async fn read_mark(shell: AppService, kind: ItemKind, id: String) -> anyhow::Res
 impl Nokkvi {
     /// Do what `press` says to `item` once the server has said how it is marked
     /// now.
-    pub(super) fn press_mark(&mut self, item: UnreadItem, press: MarkPress) -> Task<Message> {
-        if self.app_service.is_none() || !self.marks.press(item.clone(), press) {
+    pub(in crate::update) fn press_mark(
+        &mut self,
+        item: UnreadItem,
+        press: MarkPress,
+    ) -> Task<Message> {
+        if self.app_service.is_none() {
             return Task::none();
         }
-        self.ask_for_mark(&item)
+        let (kind, id) = (item.kind, item.id.clone());
+        let asks = self.marks.press(item, press);
+        // What it waits for has been said to be slow already.
+        if asks.is_none() && self.marks.is_slow(kind, &id) {
+            return self.handle_mark_slow(kind, &id);
+        }
+        self.ask_for_marks_of(asks)
+    }
+
+    fn ask_for_marks_of(&self, item: Option<UnreadItem>) -> Task<Message> {
+        item.map_or_else(Task::none, |item| self.ask_for_mark(&item))
+    }
+
+    /// `work`, and `word` once it takes longer than `time`.
+    fn with_word_after(
+        &self,
+        time: Duration,
+        word: HotkeyMessage,
+        work: Task<Message>,
+    ) -> Task<Message> {
+        let word = Self::session_scoped(self.session_generation.current(), Message::Hotkey(word));
+        let (running, ended) = futures::channel::oneshot::channel::<()>();
+        // The sender goes with the work, whether it came to its end or not.
+        let late = async move { tokio::time::timeout(time, ended).await.is_err() };
+        let late = Task::future(late).then(move |is_late| {
+            if is_late {
+                Task::done(word.clone())
+            } else {
+                Task::none()
+            }
+        });
+        let end = Task::future(async move { drop(running) }).discard();
+        Task::batch([work.chain(end), late])
     }
 
     fn ask_for_mark(&self, item: &UnreadItem) -> Task<Message> {
         let (kind, id) = (item.kind, item.id.clone());
         let (asked, patience) = (id.clone(), self.marks.patience);
-        self.shell_task(
+        let slow = HotkeyMessage::MarkSlow(kind, id.clone());
+        let ask = self.shell_task(
             move |shell| tokio::time::timeout(patience, read_mark(shell, kind, asked)),
             move |answer| {
                 // The error itself stays out of the log: it can quote the
@@ -133,7 +172,16 @@ impl Nokkvi {
                 };
                 Message::Hotkey(HotkeyMessage::MarkRead(kind, id, mark))
             },
-        )
+        );
+        self.with_word_after(SLOW_AFTER, slow, ask)
+    }
+
+    /// Nothing shows of a press that waits, so it would be made again.
+    pub(super) fn handle_mark_slow(&mut self, kind: ItemKind, id: &str) -> Task<Message> {
+        if let Some(item) = self.marks.slow(kind, id) {
+            self.toast_info(format!("Waiting for the server: {}", item.name));
+        }
+        Task::none()
     }
 
     /// The server's answer: what was pressed until now is one change.
@@ -149,8 +197,10 @@ impl Nokkvi {
             }
             return Task::none();
         };
-        let Some((item, presses)) = self.marks.take(kind, id) else {
-            return Task::none();
+        let (item, presses) = match self.marks.answered(kind, id) {
+            Answered::Do(item, presses) => (item, presses),
+            Answered::AskAgain(item) => return self.ask_for_mark(&item),
+            Answered::Waits => return Task::none(),
         };
         if kind == ItemKind::Song && item.drawn.is_some_and(|drawn| drawn != was) {
             self.history
@@ -159,24 +209,70 @@ impl Nokkvi {
         let now = presses.iter().copied().fold(was, Mark::after);
         let item = item.with(was);
         let write = match presses.first() {
-            Some(MarkPress::Love) if now.starred != was.starred => self.toggle_star_of(item),
             Some(MarkPress::Rate { .. }) => self.rate_item(item, now.rating),
-            // Loved and unloved again.
-            Some(MarkPress::Love) | None => Task::none(),
+            Some(MarkPress::Love { .. }) if now.starred != was.starred => self.toggle_star_of(item),
+            // What its row didn't draw, or loved and unloved again.
+            Some(MarkPress::Love { .. }) | None => {
+                let is = if was.starred {
+                    "★ Already starred"
+                } else {
+                    "☆ Already unstarred"
+                };
+                self.toast_info(format!("{is}: {}", item.name));
+                Task::none()
+            }
         };
-        self.then_written(write, kind, id.to_owned())
+        // Nothing more goes out while the change is on its way.
+        let next = self.marks.next(kind, id);
+        Task::batch([write, self.ask_for_marks_of(next)])
     }
 
-    /// `write`, and word that it is through, whichever way it went.
-    pub(super) fn then_written(
-        &self,
-        write: Task<Message>,
+    /// `write`, a love or a rating of this that goes to the server, and the word
+    /// that it is through, whichever way it went. Every one goes through here:
+    /// a key that asks the server first waits for it.
+    pub(in crate::update) fn counting_change(
+        &mut self,
         kind: ItemKind,
-        id: String,
+        id: &str,
+        write: Task<Message>,
     ) -> Task<Message> {
-        let written = Message::Hotkey(HotkeyMessage::MarkWritten(kind, id));
+        if self.app_service.is_none() {
+            return write;
+        }
+        let number = self.marks.writes(kind, id);
+        let slow = HotkeyMessage::MarkSlow(kind, id.to_owned());
+        let unanswered = HotkeyMessage::MarkUnanswered(kind, id.to_owned(), number);
+        let written = Message::Hotkey(HotkeyMessage::MarkWritten(kind, id.to_owned(), number));
+        let write = self.with_word_after(SLOW_AFTER, slow, write);
+        let write = self.with_word_after(self.marks.patience, unanswered, write);
         let generation = self.session_generation.current();
         write.chain(Task::done(Self::session_scoped(generation, written)))
+    }
+
+    /// A change is through: ask again for what was pressed since.
+    pub(super) fn handle_mark_written(
+        &mut self,
+        kind: ItemKind,
+        id: &str,
+        write: u64,
+    ) -> Task<Message> {
+        let next = self.marks.written(kind, id, write);
+        self.ask_for_marks_of(next)
+    }
+
+    pub(super) fn handle_mark_unanswered(
+        &mut self,
+        kind: ItemKind,
+        id: &str,
+        write: u64,
+    ) -> Task<Message> {
+        if let Some(item) = self.marks.unanswered(kind, id, write) {
+            self.toast_error(format!(
+                "No answer from the server yet: \"{}\" wasn't changed again",
+                item.name
+            ));
+        }
+        Task::none()
     }
 
     /// `play`, which queues the songs `ids` from copies that can be old, and
@@ -253,10 +349,5 @@ impl Nokkvi {
                 }
             },
         )
-    }
-
-    /// A change is through: ask again for what was pressed since.
-    pub(super) fn handle_mark_written(&mut self, kind: ItemKind, id: &str) -> Task<Message> {
-        (self.marks.written(kind, id)).map_or_else(Task::none, |item| self.ask_for_mark(&item))
     }
 }

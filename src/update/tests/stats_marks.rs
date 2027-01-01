@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use iced::Task;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
     services::api::test_server::{NO_ANSWER, Recorded},
@@ -41,6 +42,14 @@ pub(super) struct OnServer {
     is_silent: bool,
     /// Loves and ratings are refused.
     refuses: bool,
+    /// Loves and ratings are taken and never answered.
+    holds_writes: bool,
+    /// The session's token is no good any more.
+    is_expired: bool,
+    /// The read that names this song fails, or gets no answer (`true`).
+    pub(super) lost: Option<(String, bool)>,
+    /// How often it counts every song played.
+    pub(super) plays: u32,
 }
 
 impl OnServer {
@@ -64,7 +73,7 @@ impl OnServer {
                 Some(rating) => mark.1 = rating,
                 None => mark.0 = call == "star",
             }
-            return None;
+            return self.holds_writes.then(|| (NO_ANSWER, String::new()));
         }
         let one = (path.strip_prefix("/api/artist/")).or_else(|| path.strip_prefix("/api/album/"));
         let songs = (path == "/api/song").then(|| {
@@ -78,9 +87,17 @@ impl OnServer {
         if self.is_silent {
             return Some((NO_ANSWER, String::new()));
         }
+        if self.is_expired {
+            return Some((401, String::new()));
+        }
+        let lost = (self.lost.as_ref()).filter(|(lost, _)| ids.contains(lost));
+        if let Some((_, is_silent)) = lost {
+            return Some((if *is_silent { NO_ANSWER } else { 500 }, String::new()));
+        }
         if self.is_down {
             return Some((500, String::new()));
         }
+        let plays = self.plays;
         let mut rows: Vec<_> = (ids.iter())
             .map(|id| {
                 let (starred, rating) = *self.of(id);
@@ -91,6 +108,7 @@ impl OnServer {
                 let name = song.unwrap_or_else(|| id.clone());
                 serde_json::json!({
                     "id": id, "name": name, "title": name, "starred": starred, "rating": rating,
+                    "playCount": plays,
                 })
             })
             .collect();
@@ -133,6 +151,19 @@ pub(super) fn hand_on(session: &mut Session, first: impl IntoIterator<Item = Mes
     panic!("still at it: {next:?}");
 }
 
+/// What `message` leads to within `time`, as the root gets it; what is still on
+/// its way then is given up.
+fn send_for(session: &mut Session, message: Message, time: Duration) -> Vec<Message> {
+    session.run_stamped(|app| {
+        let (work, handle) = app.update(message).abortable();
+        let end = Task::future(tokio::time::sleep(time)).then(move |()| {
+            handle.abort();
+            Task::none()
+        });
+        Task::batch([work, end])
+    })
+}
+
 /// Press a key and see it through.
 pub(super) fn all(session: &mut Session, message: Message) {
     hand_on(session, [message]);
@@ -142,11 +173,11 @@ fn key(key: HotkeyMessage) -> Message {
     Message::Hotkey(key)
 }
 
-fn love() -> Message {
+pub(super) fn love() -> Message {
     key(HotkeyMessage::ToggleStar)
 }
 
-fn up() -> Message {
+pub(super) fn up() -> Message {
     key(HotkeyMessage::IncreaseRating)
 }
 
@@ -162,7 +193,7 @@ fn on_first(app: &mut Nokkvi, tab: TopTab) -> String {
 }
 
 /// The loves and ratings the server was sent, in order: `star s1`, `s1 = 4`.
-fn writes(session: &Session) -> Vec<String> {
+pub(super) fn writes(session: &Session) -> Vec<String> {
     let requests = session.server.requests().into_iter();
     requests
         .filter_map(|it| {
@@ -177,7 +208,7 @@ fn writes(session: &Session) -> Vec<String> {
 }
 
 /// How often the server was asked how a thing is marked.
-fn reads(session: &Session) -> usize {
+pub(super) fn reads(session: &Session) -> usize {
     let requests = session.server.requests().into_iter();
     let read = ["/api/artist/", "/api/album/", "/api/song"];
     requests
@@ -530,14 +561,12 @@ pub(super) fn history(is_checked: Option<bool>) -> (Session, Server) {
 }
 
 #[test]
-fn the_historys_keys_go_by_what_the_server_has() {
+fn the_historys_rating_keys_go_by_what_the_server_has() {
     for is_checked in [None, Some(false), Some(true)] {
-        for (press, sent) in [(up(), "s1 = 5"), (love(), "unstar s1")] {
-            let (mut session, server) = history(is_checked);
-            server.lock().marks.insert("s1".to_owned(), (true, 4));
-            all(&mut session, press);
-            assert_eq!(writes(&session), [sent], "checked: {is_checked:?}");
-        }
+        let (mut session, server) = history(is_checked);
+        server.lock().marks.insert("s1".to_owned(), (true, 4));
+        all(&mut session, up());
+        assert_eq!(writes(&session), ["s1 = 5"], "checked: {is_checked:?}");
     }
 }
 
@@ -562,4 +591,259 @@ fn a_history_row_still_says_what_it_draws() {
     };
     let drawn = item.drawn.expect("hearts and stars");
     assert_eq!((drawn.starred, drawn.rating), (true, 2));
+}
+
+/// What the History's one song draws.
+fn drawn(session: &Session) -> (bool, u32) {
+    let song = &session.app.history.songs["s1"].song;
+    (song.starred, song.rating.unwrap_or(0))
+}
+
+/// Shift+L is pressed for the heart its row draws: what the server has already
+/// is not turned around, and a rating given on a phone stays.
+#[test]
+fn a_love_in_the_history_is_the_opposite_of_its_heart() {
+    const NONE: [&str; 0] = [];
+    for (is_loved, on_server, sent, says) in [
+        (true, (false, 3), &NONE[..], "☆ Already unstarred"),
+        (false, (true, 3), &NONE[..], "★ Already starred"),
+        (true, (true, 3), &["unstar s1"][..], "☆ Unstarred"),
+        (false, (false, 3), &["star s1", "s1 = 5"][..], "★ Starred"),
+    ] {
+        let case = format!("draws {is_loved}, server {on_server:?}");
+        let (mut session, server) = history(Some(is_loved));
+        assert_eq!(drawn(&session).0, is_loved, "{case}: precondition");
+        let name = session.app.history.songs["s1"].song.title.clone();
+        server.lock().marks.insert("s1".to_owned(), on_server);
+        all(&mut session, love());
+        assert_eq!(writes(&session), sent, "{case}");
+        let says = format!("{says}: {name}");
+        assert_eq!(toasts(&session.app).last(), Some(&says.as_str()), "{case}");
+        // The row is put right.
+        assert_eq!(drawn(&session), server.lock().marks["s1"], "{case}");
+    }
+}
+
+/// Pressed twice it is taken back, whatever the server has.
+#[test]
+fn two_loves_in_the_history_change_nothing() {
+    for (is_loved, on_server) in [(true, false), (false, true), (true, true), (false, false)] {
+        let (mut session, server) = history(Some(is_loved));
+        server.lock().marks.insert("s1".to_owned(), (on_server, 3));
+        let mut answers = session.send(love());
+        answers.extend(session.send(love()));
+        hand_on(&mut session, answers);
+        assert_eq!(writes(&session), [""; 0], "{is_loved}, {on_server}");
+    }
+}
+
+/// With its column hidden no heart says what the key is for: it goes by the
+/// server, as in Stats.
+#[test]
+fn without_a_heart_to_see_a_love_goes_by_the_server() {
+    let (mut session, server) = history(Some(false));
+    session.app.history_page.column_visibility.love = false;
+    server.lock().marks.insert("s1".to_owned(), (true, 3));
+    all(&mut session, love());
+    assert_eq!(writes(&session), ["unstar s1"]);
+}
+
+/// A second press that waits for the first one's change goes by the heart that
+/// change drew.
+#[test]
+fn a_love_that_waits_goes_by_the_heart_of_its_own_press() {
+    let (mut session, server) = history(Some(false));
+    server.lock().marks.insert("s1".to_owned(), (false, 1));
+    let read = session.send(love());
+    let loved: Vec<_> = read.into_iter().flat_map(|it| session.send(it)).collect();
+    // The heart is drawn before the server has taken it.
+    let (shown, loved): (Vec<_>, Vec<_>) = loved.into_iter().partition(|message| {
+        let of = HotkeyMessage::SongStarredStatusUpdated("s1".to_owned(), true);
+        format!("{message:?}") == format!("{:?}", key(of))
+    });
+    hand_on(&mut session, shown);
+    assert!(drawn(&session).0, "precondition");
+    let mut late = session.send(love());
+    late.extend(loved);
+    hand_on(&mut session, late);
+    assert_eq!(writes(&session), ["star s1", "s1 = 5", "unstar s1"]);
+}
+
+/// Two presses of a slow server's love cancel out, and say so.
+#[test]
+fn loves_that_cancel_out_say_how_it_is() {
+    for (is_loved, says) in [(true, "★ Already starred"), (false, "☆ Already unstarred")] {
+        let (mut session, server) = session();
+        let id = on_first(&mut session.app, TopTab::Songs);
+        let name = session.app.stats.top()[0].name.clone();
+        server.lock().marks.insert(id, (is_loved, 3));
+        let mut answers = session.send(love());
+        answers.extend(session.send(love()));
+        hand_on(&mut session, answers);
+        assert_eq!(writes(&session), [""; 0]);
+        assert_eq!(toasts(&session.app), [format!("{says}: {name}")]);
+    }
+}
+
+/// Nothing shows of a press while the server takes its time, so the words do,
+/// and for the next press at once.
+#[test]
+fn a_press_on_a_slow_server_says_that_it_waits() {
+    let (mut session, server) = session();
+    on_first(&mut session.app, TopTab::Songs);
+    let name = session.app.stats.top()[0].name.clone();
+    session.app.marks.patience = Duration::from_millis(700);
+    server.lock().is_silent = true;
+    let mut answers = session.send(up()).into_iter();
+    let says = format!("Waiting for the server: {name}");
+    session.send(answers.next().expect("a word"));
+    assert_eq!(toasts(&session.app), [says.as_str()]);
+    assert!(session.send(up()).is_empty(), "one ask");
+    assert_eq!(toasts(&session.app), [says.as_str(); 2]);
+    hand_on(&mut session, answers);
+    let gives_up = format!("Couldn't read \"{name}\" from the server");
+    assert_eq!(toasts(&session.app).last(), Some(&gives_up.as_str()));
+    assert_eq!(toasts(&session.app).len(), 3);
+}
+
+/// A change without an answer: what waits behind it is dropped, with words, and
+/// the keys work again.
+#[test]
+fn what_waits_for_a_change_without_an_answer_is_dropped() {
+    let (mut session, server) = session();
+    let id = on_first(&mut session.app, TopTab::Songs);
+    let name = session.app.stats.top()[0].name.clone();
+    server.lock().marks.insert(id.clone(), (false, 5));
+    let read = session.send(down());
+    server.lock().holds_writes = true;
+    session.app.marks.patience = Duration::from_millis(100);
+    let mut late = Vec::new();
+    for answer in read {
+        late.extend(send_for(&mut session, answer, Duration::from_millis(400)));
+    }
+    session.app.marks.patience = Duration::from_secs(10);
+    assert_eq!(writes(&session), [format!("{id} = 4")], "precondition");
+    session.app.toast.toasts.clear();
+    assert!(session.send(down()).is_empty(), "it waits");
+    hand_on(&mut session, late);
+    let says = format!("No answer from the server yet: \"{name}\" wasn't changed again");
+    assert_eq!(toasts(&session.app), [says]);
+    assert_eq!(writes(&session).len(), 1, "not done later on either");
+
+    server.lock().holds_writes = false;
+    all(&mut session, down());
+    assert_eq!(writes(&session)[1..], [format!("{id} = 3")]);
+}
+
+/// A click whose change is slow, then the key: it counts on from the click.
+#[test]
+fn a_key_after_a_click_comes_after_its_change() {
+    use crate::views::HistoryMessage;
+    let (mut session, server) = history(Some(true));
+    server.lock().marks.insert("s1".to_owned(), (true, 2));
+    let first = session.run(|app| {
+        let click = app.update(Message::History(HistoryMessage::ClickSetRating(1, 4)));
+        // The server hears of the click last.
+        app.update(up()).chain(click)
+    });
+    hand_on(&mut session, first);
+    assert_eq!(writes(&session), ["s1 = 4", "s1 = 5"]);
+}
+
+/// The same song loved or rated in another view, its change still on its way
+/// or begun while the key's own question is out.
+#[test]
+fn a_key_comes_after_a_change_from_another_view() {
+    use crate::views::QueueMessage;
+    for is_first in [true, false] {
+        let (mut session, server) = session();
+        session.queue(3, 0);
+        let id = on_first(&mut session.app, TopTab::Songs);
+        let row = (session.app.library.queue_songs.iter())
+            .position(|song| song.id == id)
+            .expect("queued too");
+        server.lock().marks.insert(id.clone(), (false, 1));
+        let click = Message::Queue(QueueMessage::ClickSetRating(row, 3));
+        let first = session.run(|app| {
+            if is_first {
+                let click = app.update(click);
+                app.update(up()).chain(click)
+            } else {
+                // Its answer is from before the click.
+                let asked = app.update(up());
+                asked.chain(app.update(click))
+            }
+        });
+        hand_on(&mut session, first);
+        let sent = [format!("{id} = 3"), format!("{id} = 4")];
+        assert_eq!(writes(&session), sent, "click first: {is_first}");
+    }
+}
+
+/// The row is plainly selected, so the words say what is wrong with it.
+#[test]
+fn a_history_row_that_can_not_be_loved_says_why() {
+    let (mut session, _) = history(None);
+    let total = session.app.history.rows.len();
+    let common = &mut session.app.history_page.common;
+    common.handle_centre_offset(0, total);
+    for press in [love(), up()] {
+        session.send(press);
+        assert_eq!(toasts(&session.app).last(), Some(&"Pick a song first"));
+    }
+}
+
+/// The session ends between a press and its answer: nothing is written, and the
+/// same key works in the next one.
+#[test]
+fn a_session_that_ends_under_a_press_leaves_nothing_behind() {
+    use crate::update::components::SessionEnd;
+    for end in [SessionEnd::Ended, SessionEnd::Parked] {
+        // Between the press and the answer, and between the change and its word.
+        for answers in 0..2 {
+            let (mut session, server) = session();
+            let id = on_first(&mut session.app, TopTab::Songs);
+            let mut late = session.run_stamped(|app| app.update(up()));
+            for _ in 0..answers {
+                let next = std::mem::take(&mut late).into_iter();
+                late = next
+                    .flat_map(|it| session.run_stamped(|app| app.update(it)))
+                    .collect();
+            }
+            let before = writes(&session).len();
+            assert_eq!(before, answers, "precondition");
+            // The changes are numbered anew in the next session.
+            let is_word = |it: &Message| format!("{it:?}").contains("Mark");
+            let is_stamped = |it: &Message| matches!(it, Message::SessionScoped { .. });
+            let mut words = late.iter().filter(|it| is_word(it)).peekable();
+            assert!(words.peek().is_some(), "precondition: {late:?}");
+            assert!(words.all(is_stamped), "{late:?}");
+            let shell = session.app.app_service.clone();
+            let stats = std::mem::take(&mut session.app.stats);
+            let history = std::mem::take(&mut session.app.history);
+            session.run(|app| {
+                let _teardown = app.reset_session_state(end);
+                Task::none()
+            });
+            let app = &mut session.app;
+            (app.app_service, app.stats, app.history) = (shell, stats, history);
+            app.current_view = View::Stats;
+            server.lock().marks.insert(id.clone(), (false, 1));
+            // Pressed again before the old answers are in.
+            let next = session.run_stamped(|app| app.update(up()));
+            hand_on(&mut session, late);
+            assert_eq!(writes(&session).len(), before, "{end:?}: an old answer");
+            hand_on(&mut session, next);
+            assert_eq!(writes(&session)[before..], [format!("{id} = 2")], "{end:?}");
+        }
+    }
+}
+
+#[test]
+fn a_token_that_is_no_good_ends_the_session() {
+    let (mut session, server) = session();
+    on_first(&mut session.app, TopTab::Songs);
+    server.lock().is_expired = true;
+    let sent = session.send(up());
+    assert!(matches!(&sent[..], [Message::SessionExpired]), "{sent:?}");
 }

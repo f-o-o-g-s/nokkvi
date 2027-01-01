@@ -81,8 +81,9 @@ pub(in crate::update) enum CenterItem {
     /// A song, album, artist or (Navidrome 0.64+) playlist: the star and
     /// rating keys act on it.
     Rateable(CenterItemInfo),
-    /// The same, but its love and rating here are none or an old copy's: the
-    /// keys ask the server first ([`Nokkvi::press_mark`]).
+    /// The same, but its love and rating here are none or an old copy's (Stats,
+    /// the History): the keys ask the server first
+    /// ([`Nokkvi::press_mark`]).
     Unread(UnreadItem),
     /// A row Shift+A enqueues that nothing stars or rates: a genre parent,
     /// a playlist on a server that doesn't star them, a Harbour item or
@@ -290,6 +291,7 @@ impl Nokkvi {
                                 starred: song.starred,
                                 rating: song.rating.unwrap_or(0),
                             }),
+                            shows_heart: self.history_page.column_visibility.love,
                             ..UnreadItem::song(song)
                         }))
                     }
@@ -392,25 +394,35 @@ impl Nokkvi {
     pub(crate) fn handle_toggle_star(&mut self) -> Task<Message> {
         debug!(" ToggleStar (Shift+L) hotkey pressed");
 
-        match self.item_to_mark(MarkPress::Love) {
+        match self.item_to_mark(UnreadItem::love) {
             Ok(info) => self.toggle_star_of(info),
             Err(task) => task,
         }
     }
 
     /// What the ring is on, for a key that loves or rates it. `Err` where there
-    /// is nothing to, which is said, or where the server is asked first.
-    fn item_to_mark(&mut self, press: MarkPress) -> Result<CenterItemInfo, Task<Message>> {
+    /// is nothing to, which is said, or where the server is asked first and then
+    /// told what `press` comes to.
+    fn item_to_mark(
+        &mut self,
+        press: impl FnOnce(&UnreadItem) -> MarkPress,
+    ) -> Result<CenterItemInfo, Task<Message>> {
         match self.center_item() {
             Some(CenterItem::Rateable(info)) => return Ok(info),
-            Some(CenterItem::Unread(item)) => return Err(self.press_mark(item, press)),
+            Some(CenterItem::Unread(item)) => {
+                let press = press(&item);
+                return Err(self.press_mark(item, press));
+            }
             Some(CenterItem::Named(_)) | None => {}
         }
-        if self.current_target_view() == Some(View::Stats) {
-            let why = self.stats_unmarkable();
-            self.toast_info(why);
-        } else {
-            self.toast_warn("No item selected");
+        let why = match self.current_target_view() {
+            Some(View::Stats) => Some(self.stats_unmarkable()),
+            Some(View::History) => self.history_unmarkable(),
+            _ => None,
+        };
+        match why {
+            Some(why) => self.toast_info(why),
+            None => self.toast_warn("No item selected"),
         }
         Err(Task::none())
     }
@@ -521,12 +533,9 @@ impl Nokkvi {
                 )
             },
         );
-        // A key's love is through with its stars.
-        let write = if self.marks.writes_more(ItemKind::Song, &loved) {
-            self.then_written(write, ItemKind::Song, loved)
-        } else {
-            write
-        };
+        // Counted before the star is told as through, so a love is through with
+        // its stars.
+        let write = self.counting_change(ItemKind::Song, &loved, write);
         Task::batch([local, write])
     }
 
@@ -617,7 +626,7 @@ impl Nokkvi {
         debug!(" {} rating hotkey pressed", direction);
 
         let press = MarkPress::Rate { up: increase };
-        match self.item_to_mark(press) {
+        match self.item_to_mark(|_| press) {
             Ok(info) => {
                 let mark = Mark {
                     starred: info.starred,
