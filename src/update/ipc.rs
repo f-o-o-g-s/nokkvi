@@ -180,10 +180,14 @@
 //! |               |           | `name`). Read.                                 |
 //! | `love`        | act       | `{"loved":bool}`; toggle star on playing track.|
 //! |               |           | `no_playing_track` error if nothing playing.   |
-//! |               |           | `unavailable` during radio.                    |
+//! |               |           | `unavailable` during radio. `null` while the   |
+//! |               |           | server is asked first (a song queued from      |
+//! |               |           | Stats, the History or a mix whose marks aren't |
+//! |               |           | read yet); how that ends is said in the window.|
 //! | `rate`        | act_str   | `{"rating":0..5}`; arg `delta` `"+N"`/`"-N"`    |
 //! |               |           | (delta, clamped 0..=5) or `"0".."5"` absolute. |
-//! |               |           | Same playing-track rules as `love`.            |
+//! |               |           | Same playing-track rules as `love`, and `null` |
+//! |               |           | as there for a delta.                          |
 //! | `queue-push`  | act       | `{"dispatched":"push","tracks":N}`; save the    |
 //! |               |           | queue to the server (async — failures toast).  |
 //! |               |           | `unsupported` without indexBasedQueue;          |

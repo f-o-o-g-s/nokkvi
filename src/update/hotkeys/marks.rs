@@ -218,7 +218,11 @@ impl Nokkvi {
         // The answer is as good for the queue's old copy, with the change that
         // goes out now already in it.
         let queue = if kind == ItemKind::Song && self.marks.is_unread_in_queue(id) {
-            self.mark_queued([(item.id.clone(), (now, None))].into())
+            let put_right = self.mark_queued([(item.id.clone(), (now, None))].into());
+            match self.marks.queued_unread(id) {
+                Some(queued) => put_right.chain(self.say_shown(vec![item.id.clone()], queued)),
+                None => put_right,
+            }
         } else {
             Task::none()
         };
@@ -310,7 +314,9 @@ impl Nokkvi {
         play.chain(Task::done(Self::session_scoped(generation, read)))
     }
 
-    pub(super) fn read_queued_marks(&self, ids: Vec<String>, asked: Instant) -> Task<Message> {
+    /// The play that queued `ids` at `asked` is through.
+    pub(super) fn read_queued_marks(&mut self, ids: Vec<String>, asked: Instant) -> Task<Message> {
+        self.marks.queue_took(&ids, asked);
         // Nobody waits for it, and four requests share the line.
         let patience = self.marks.patience * 3;
         self.shell_task(
@@ -351,9 +357,15 @@ impl Nokkvi {
             *mark = self.marks.own.over(id, asked, *mark);
         }
         let ids = marks.keys().cloned().collect();
-        let shown = Message::Hotkey(HotkeyMessage::QueuedMarksShown(ids, asked));
+        (self.mark_queued(marks)).chain(self.say_shown(ids, asked))
+    }
+
+    /// The word that the rows of `ids`, queued at `queued`, draw what the server
+    /// has.
+    fn say_shown(&self, ids: Vec<String>, queued: Instant) -> Task<Message> {
+        let shown = Message::Hotkey(HotkeyMessage::QueuedMarksShown(ids, queued));
         let generation = self.session_generation.current();
-        (self.mark_queued(marks)).chain(Task::done(Self::session_scoped(generation, shown)))
+        Task::done(Self::session_scoped(generation, shown))
     }
 
     /// Put the queue's copies right, all at once. The rows are read from the

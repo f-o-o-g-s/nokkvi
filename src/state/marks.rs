@@ -6,7 +6,7 @@
 //! a press for the changes other views have on their way.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -135,36 +135,73 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// waited for.
 pub(crate) const SLOW_AFTER: Duration = Duration::from_millis(500);
 
-/// The loves and ratings of songs changed in nokkvi itself, and when: an answer
-/// asked for before one, or right after it, can be older than it.
+/// A love or a rating changed in nokkvi itself.
+#[derive(Debug)]
+struct OwnChange<T> {
+    to: T,
+    at: Instant,
+    /// When the server was through with it.
+    through: Option<Instant>,
+}
+
+impl<T> OwnChange<T> {
+    fn new(to: T) -> Self {
+        Self {
+            to,
+            at: Instant::now(),
+            through: None,
+        }
+    }
+
+    /// Whether what the server says, asked at `asked`, can be from before it.
+    fn is_over(&self, asked: Instant) -> bool {
+        match self.through {
+            Some(through) => asked < through,
+            // A change can take the server as long as an answer.
+            None => asked.saturating_duration_since(self.at) < PATIENCE,
+        }
+    }
+}
+
+/// The loves and ratings of songs changed in nokkvi itself: an answer asked for
+/// before the server was through with one can be older than it.
 #[derive(Debug, Default)]
 pub struct OwnMarks {
-    loves: HashMap<String, (Instant, bool)>,
-    ratings: HashMap<String, (Instant, u32)>,
+    loves: HashMap<String, OwnChange<bool>>,
+    ratings: HashMap<String, OwnChange<u32>>,
 }
 
 impl OwnMarks {
     pub fn loved(&mut self, song_id: &str, starred: bool) {
         self.loves
-            .insert(song_id.to_owned(), (Instant::now(), starred));
+            .insert(song_id.to_owned(), OwnChange::new(starred));
     }
 
     pub fn rated(&mut self, song_id: &str, rating: u32) {
         self.ratings
-            .insert(song_id.to_owned(), (Instant::now(), rating));
+            .insert(song_id.to_owned(), OwnChange::new(rating));
+    }
+
+    /// Nothing of this song is on its way to the server any more.
+    fn through(&mut self, song_id: &str) {
+        let now = Some(Instant::now());
+        if let Some(love) = self.loves.get_mut(song_id) {
+            love.through = love.through.or(now);
+        }
+        if let Some(stars) = self.ratings.get_mut(song_id) {
+            stars.through = stars.through.or(now);
+        }
     }
 
     /// What `song_id` is marked by now, where the server, asked at `asked`,
     /// says `answer`.
     #[must_use]
     pub fn over(&self, song_id: &str, asked: Instant, answer: Mark) -> Mark {
-        // A change can take the server as long as an answer.
-        let is_newer = |at: Instant| asked.saturating_duration_since(at) < PATIENCE;
-        let love = self.loves.get(song_id).filter(|(at, _)| is_newer(*at));
-        let stars = self.ratings.get(song_id).filter(|(at, _)| is_newer(*at));
+        let love = self.loves.get(song_id).filter(|love| love.is_over(asked));
+        let stars = (self.ratings.get(song_id)).filter(|stars| stars.is_over(asked));
         Mark {
-            starred: love.map_or(answer.starred, |(_, starred)| *starred),
-            rating: stars.map_or(answer.rating, |(_, rating)| *rating),
+            starred: love.map_or(answer.starred, |love| love.to),
+            rating: stars.map_or(answer.rating, |stars| stars.to),
         }
     }
 }
@@ -221,6 +258,8 @@ pub struct Marks {
     /// Queued songs whose love and rating in the queue are an old copy's, and
     /// when they were queued.
     unread: HashMap<String, Instant>,
+    /// Those of them that are in the queue by now: no old copy comes after.
+    landed: HashSet<String>,
     pub patience: Duration,
     pub own: OwnMarks,
 }
@@ -231,6 +270,7 @@ impl Default for Marks {
             turns: HashMap::new(),
             last_write: 0,
             unread: HashMap::new(),
+            landed: HashSet::new(),
             patience: PATIENCE,
             own: OwnMarks::default(),
         }
@@ -327,11 +367,15 @@ impl Marks {
     /// The server took a change, or refused it. Returns what waited for it and
     /// is to be asked about.
     pub fn written(&mut self, kind: ItemKind, id: &str, write: u64) -> Option<UnreadItem> {
-        self.turn(kind, id, |turn| {
+        let (is_last, asks) = self.turn(kind, id, |turn| {
             turn.writes.retain(|other| *other != write);
             turn.is_slow &= !turn.writes.is_empty();
-            turn.asks()
-        })
+            (turn.writes.is_empty(), turn.asks())
+        });
+        if is_last && kind == ItemKind::Song {
+            self.own.through(id);
+        }
+        asks
     }
 
     /// A change got no answer in time: it is no longer waited for. Returns what
@@ -353,8 +397,27 @@ impl Marks {
     /// These songs are queued from copies that can be old: until
     /// [`Self::queue_has`] the keys don't go by their rows.
     pub fn queue_lacks(&mut self, song_ids: &[String], queued: Instant) {
-        let lacks = song_ids.iter().map(|id| (id.clone(), queued));
-        self.unread.extend(lacks);
+        for id in song_ids {
+            self.unread.insert(id.clone(), queued);
+            self.landed.remove(id);
+        }
+    }
+
+    /// What was queued at `queued` is in the queue.
+    pub fn queue_took(&mut self, song_ids: &[String], queued: Instant) {
+        for id in song_ids {
+            if self.unread.get(id).is_some_and(|since| *since <= queued) {
+                self.landed.insert(id.clone());
+            }
+        }
+    }
+
+    /// When this song was queued, where its rows still wait for an answer and
+    /// one put into them now would stay: for [`Self::queue_has`].
+    #[must_use]
+    pub fn queued_unread(&self, song_id: &str) -> Option<Instant> {
+        let queued = self.unread.get(song_id)?;
+        self.landed.contains(song_id).then_some(*queued)
     }
 
     /// The rows of these draw what the server has, where they weren't queued
@@ -363,15 +426,17 @@ impl Marks {
         for id in song_ids {
             if self.unread.get(id).is_some_and(|since| *since <= queued) {
                 self.unread.remove(id);
+                self.landed.remove(id);
             }
         }
     }
 
-    /// Whether the love and the rating of this song's queue rows are an old
-    /// copy's.
+    /// Whether a key can't go by this song's queue rows: their love and rating
+    /// are an old copy's, or a press before it still waits.
     #[must_use]
     pub fn is_unread_in_queue(&self, song_id: &str) -> bool {
-        self.unread.contains_key(song_id)
+        let turn = self.turns.get(&(ItemKind::Song, song_id.to_owned()));
+        self.unread.contains_key(song_id) || turn.is_some_and(|turn| !turn.presses.is_empty())
     }
 }
 
@@ -549,5 +614,23 @@ mod tests {
         assert!(marks.is_unread_in_queue("s1"));
         marks.queue_has(&ids, second);
         assert!(!marks.is_unread_in_queue("s1"));
+    }
+
+    /// An answer put into the rows while the add is still on its way would be
+    /// followed by the old copy: only what is in the queue can be known.
+    #[test]
+    fn a_song_still_being_queued_is_not_put_right() {
+        let mut marks = Marks::default();
+        let ids = ["s1".to_owned()];
+        let first = Instant::now();
+        marks.queue_lacks(&ids, first);
+        assert_eq!(marks.queued_unread("s1"), None, "on its way");
+        marks.queue_took(&ids, first);
+        assert_eq!(marks.queued_unread("s1"), Some(first));
+
+        let again = first + Duration::from_secs(1);
+        marks.queue_lacks(&ids, again);
+        marks.queue_took(&ids, first);
+        assert_eq!(marks.queued_unread("s1"), None, "on its way again");
     }
 }

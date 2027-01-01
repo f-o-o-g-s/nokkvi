@@ -487,3 +487,53 @@ fn the_cli_asks_about_a_playing_song_with_old_marks() {
         assert_eq!(reply.data, Some(says), "{verb}");
     }
 }
+
+/// The heart comes with the play's own answer while the first press still waits
+/// for the server. The second is for the heart drawn by then, and comes after
+/// the first: sent at once it would be overtaken, and the first love it again.
+#[test]
+fn a_press_on_a_row_known_by_now_comes_after_the_one_that_waits() {
+    let (mut session, server) = queued_right();
+    let late = up_to_the_answer(&mut session, pick(LibraryContextEntry::AddToQueue));
+    in_the_queue(&mut session, 1);
+    assert!(!session.app.library.queue_songs[1].starred, "the old copy");
+    let first = session.send(love());
+    hand_on(&mut session, late);
+    assert!(session.app.library.queue_songs[1].starred, "the heart came");
+
+    let second = session.send(love());
+    hand_on(&mut session, second.into_iter().chain(first));
+    assert_eq!(writes(&session), ["unstar s1"]);
+    assert_eq!(server.lock().marks["s1"], (false, 4), "the stars stay");
+}
+
+/// The read after the play failed, and a key has put the row right since: the
+/// next one goes by it, whether the server answers or not.
+#[test]
+fn a_row_a_key_has_put_right_is_known() {
+    let (mut session, server) = queued_right();
+    server.lock().is_down = true;
+    all(&mut session, pick(LibraryContextEntry::AddToQueue));
+    server.lock().is_down = false;
+    in_the_queue(&mut session, 1);
+    all(&mut session, up());
+    assert_eq!(writes(&session), ["s1 = 5"]);
+
+    server.lock().is_down = true;
+    all(&mut session, love());
+    assert_eq!(writes(&session), ["s1 = 5", "unstar s1"], "sent at once");
+}
+
+/// A rating the server has confirmed is older than all it says from then on:
+/// another app's change a moment later isn't overwritten by it.
+#[test]
+fn a_change_from_elsewhere_right_after_ones_own_counts() {
+    let (mut session, server) = played(&[("s1", 9)]);
+    all(&mut session, up());
+    all(&mut session, love());
+    assert_eq!(server.lock().marks["s1"], (false, 3), "nokkvi's own");
+    server.lock().marks.insert("s1".to_owned(), (true, 5));
+
+    all(&mut session, pick(LibraryContextEntry::AddToQueue));
+    assert_eq!(queue(&session), [("s1".to_owned(), true, 5)]);
+}
