@@ -479,18 +479,22 @@ impl HistoryState {
             .collect()
     }
 
+    /// Whether no play can be shown. The log comes first, and no play has a row
+    /// before its song is here.
+    fn has_nothing(&self) -> bool {
+        self.plays.is_empty() || self.known == 0
+    }
+
     /// Whether the view has nothing to show but that it is loading.
     pub fn shows_loading(&self) -> bool {
-        // The log comes first, and no play has a row before its song is here.
         // Nor does the log kept on disk say that a song was never played.
-        let nothing_yet = self.plays.is_empty() || self.known == 0;
-        nothing_yet && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
+        self.has_nothing() && matches!(self.load, HistoryLoad::Idle | HistoryLoad::Loading)
     }
 
     /// Whether the view has nothing to show but why the log can't be read.
     pub fn shows_failure(&self) -> bool {
         let failed = matches!(self.load, HistoryLoad::Failed | HistoryLoad::ServerTooOld);
-        self.plays.is_empty() && failed
+        self.has_nothing() && failed
     }
 
     /// Take `plays` as the log and note the songs it names that are not held.

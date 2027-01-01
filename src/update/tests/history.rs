@@ -659,6 +659,36 @@ fn show_plays_of_a_song_never_played_shows_the_song() {
     }
 }
 
+/// The log came and its songs could not be read: the view says that it couldn't
+/// load, and no "0 plays" stands beside that.
+#[test]
+fn a_log_whose_songs_could_not_be_read_has_no_count() {
+    use crate::widgets::view_header::Counted;
+    let counted = |app: &Nokkvi| {
+        let data = app.history_toolbar_data(ToolbarRoom::line(1200.0, 38.0));
+        data.base.counted
+    };
+    let mut app = app_with(&[]);
+    app.history.load = HistoryLoad::Idle;
+    let _ = app.handle_load_history();
+    let generation = app.history.generation.current();
+    let result = Ok(history_of(&TWO_DAYS).plays);
+    let _ = app.handle_history_loader(HistoryLoaderMessage::Log { generation, result });
+    let _ = app.handle_history_loader(HistoryLoaderMessage::Songs {
+        generation,
+        asked: vec!["s0".into(), "s1".into(), "s2".into()],
+        result: Err(HistoryReadError::Other("502".into())),
+    });
+    let data = app.build_history_view_data(true, Default::default());
+    let says = app.history_page.empty_text(&data);
+    assert_eq!(says, "Couldn't load the history. Refresh to try again.");
+    assert_eq!(counted(&app), Counted::Failed);
+    // With plays on show they are counted, whatever failed since.
+    app.history = history_of(&TWO_DAYS);
+    app.history.load = HistoryLoad::Failed;
+    assert_eq!(counted(&app), Counted::Whole);
+}
+
 /// A play of a song the server doesn't know has no row, and the song is asked
 /// for once, not at every look at the log; a scan that brings it is another
 /// matter.
