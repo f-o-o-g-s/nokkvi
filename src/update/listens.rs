@@ -267,7 +267,7 @@ impl Nokkvi {
                 ListensAim::Newer | ListensAim::Again(_) => Held::First,
                 ListensAim::Newest | ListensAim::Day(_) | ListensAim::Older => Held::ByShift,
             };
-            self.lay_history_out(held, None)
+            self.lay_history_out(held)
         } else {
             // Other rows, with nothing to stay on.
             self.history_search_changed()

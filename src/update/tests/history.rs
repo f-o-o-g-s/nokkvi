@@ -2219,29 +2219,154 @@ fn an_open_run_that_grows_stays_open() {
     assert_eq!(rows(&app.history)[2], "run 4", "and closes whole");
 }
 
-/// A new play can make its neighbours a run: the cursor goes along into it, and
-/// their ticks don't become one of the whole run.
-#[test]
-fn a_new_play_can_make_a_run_around_the_cursor() {
+/// Two plays of the album `a1` on the 9th and one of another the day before,
+/// with runs on; `ticked` rows of 9, s1, s2, 8, s0.
+fn app_before_a_run(ticked: &[usize]) -> Nokkvi {
     let mut app = app_with(&[("s1", 9), ("s2", 9), ("s0", 8)]);
     for id in ["s1", "s2"] {
         (app.history).update_song(id, |song| song.album_id = Some("a1".to_owned()));
     }
     let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
     aim(&mut app, 2);
-    let list = &mut app.history_page.common.slot_list;
-    list.selected_indices = [1, 4].into();
+    for row in ticked {
+        let _ = app.update(slot(SlotListPageMessage::SelectionToggle(*row)));
+    }
+    app
+}
+
+/// The log with a play of `song` on top, moments after the last.
+fn with_another(app: &Nokkvi, song: &str) -> Vec<Play> {
     let mut plays = (*app.history.plays).clone();
     let mut news = plays[0].clone();
     news.id = nokkvi_data::types::history::PlayId::Server(99);
+    news.track = nokkvi_data::types::history::PlayTrack::Library(song.to_owned());
     plays.insert(0, news);
-    let generation = app.history.generation.current();
-    let result = Ok(Some(Arc::new(plays)));
-    let _ = app.handle_history_loader(HistoryLoaderMessage::News { generation, result });
+    plays
+}
+
+/// The ticked plays, by their ids.
+fn plays_ticked(app: &Nokkvi) -> std::collections::HashSet<nokkvi_data::types::history::PlayId> {
+    let rows = app.history_page.common.activation_batch();
+    let plays = app.history.plays_for(rows.unwrap_or_default());
+    plays
+        .map(|play| app.history.plays[play].id.clone())
+        .collect()
+}
+
+/// A new play can make its neighbours a run: the cursor goes along into it.
+#[test]
+fn a_new_play_can_make_a_run_around_the_cursor() {
+    let mut app = app_before_a_run(&[4]);
+    let plays = with_another(&app, "s1");
+    news(&mut app, plays);
     assert_eq!(rows(&app.history), ["9", "run 3", "8", "s0"]);
     let list = &app.history_page.common.slot_list;
     assert_eq!(list.cursor(), 1);
     assert_eq!(list.selected_indices, [3].into());
+}
+
+/// A run with ticked plays in it opens as it forms, so that none loses its tick:
+/// Shift+A took fewer songs without a word. The new play has no tick.
+#[test]
+fn a_run_that_forms_around_ticked_plays_keeps_their_ticks() {
+    for ticked in [&[1, 4][..], &[1, 2, 4]] {
+        let mut app = app_before_a_run(ticked);
+        let before = plays_ticked(&app);
+        assert_eq!(before.len(), ticked.len(), "precondition");
+        let on = play_at_cursor(&app);
+        let plays = with_another(&app, "s1");
+        news(&mut app, plays);
+        let open = ["9", "open 3", "s1", "s1", "s2", "8", "s0"];
+        assert_eq!(rows(&app.history), open);
+        assert_eq!(plays_ticked(&app), before);
+        assert_eq!(play_at_cursor(&app), on);
+    }
+}
+
+/// The same where the play between two stretches of an album goes, where a
+/// song's details come late, and where a ticked run grows: a selection is the
+/// plays that were ticked. With every play of a run ticked it can stay closed.
+#[test]
+fn ticks_stay_on_their_plays_however_a_run_changes() {
+    // s4 is of another album.
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    let _ = app.update(slot(SlotListPageMessage::SelectionToggle(2)));
+    let before = plays_ticked(&app);
+    assert_eq!(before.len(), 3, "precondition: the whole run");
+    let mut plays = (*app.history.plays).clone();
+    plays.remove(0);
+    news(&mut app, plays);
+    assert_eq!(rows(&app.history), ["9", "run 3", "8", "s1", "s2"]);
+    assert_eq!(plays_ticked(&app), before, "it only moved up");
+    let plays = with_another(&app, "s2");
+    news(&mut app, plays);
+    assert_eq!(rows(&app.history)[1], "open 4");
+    assert_eq!(plays_ticked(&app), before, "it grew");
+
+    // With the cursor on that run: it goes on to a ticked play, as the line over
+    // an open run has no tick to be drawn with.
+    let mut app = app_with_a_run();
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    click(&mut app, 5, iced::keyboard::Modifiers::default());
+    click(&mut app, 2, iced::keyboard::Modifiers::CTRL);
+    let before = plays_ticked(&app);
+    assert_eq!(before.len(), 4, "precondition: the run and a play");
+    let mut plays = with_another(&app, "s2");
+    plays.swap(0, 1);
+    news(&mut app, plays);
+    assert_eq!(rows(&app.history)[2], "open 4");
+    assert_eq!(plays_ticked(&app), before);
+    let list = &app.history_page.common.slot_list;
+    assert_eq!(list.selected_offset, Some(4), "the newest ticked one");
+
+    let mut app = app_with(&[("s1", 9), ("s4", 9), ("s1", 9), ("s1", 9)]);
+    (app.history).update_song("s1", |song| song.album_id = Some("a1".to_owned()));
+    let _ = app.update(Message::History(HistoryMessage::ShowRuns(true)));
+    let _ = app.update(slot(SlotListPageMessage::SelectionToggle(3)));
+    let before = plays_ticked(&app);
+    let mut plays = (*app.history.plays).clone();
+    plays.remove(1);
+    news(&mut app, plays);
+    assert_eq!(rows(&app.history), ["9", "open 3", "s1", "s1", "s1"]);
+    assert_eq!(plays_ticked(&app), before, "the play between went");
+
+    let mut app = app_before_a_run(&[1]);
+    let before = plays_ticked(&app);
+    let plays = with_another(&app, "new");
+    news(&mut app, plays);
+    assert_eq!(rows(&app.history)[1], "s1", "no row without its song");
+    let mut song = (*app.history.songs["s1"]).clone();
+    song.song.id = "new".to_owned();
+    let songs = [("new".to_owned(), Arc::new(song))].into();
+    let generation = app.history.generation.current();
+    let asked = vec!["new".to_owned()];
+    let _ = app.update(Message::HistoryLoader(HistoryLoaderMessage::Songs {
+        generation,
+        asked,
+        result: Ok(songs),
+    }));
+    assert_eq!(rows(&app.history)[1], "open 3");
+    assert_eq!(plays_ticked(&app), before, "its song came late");
+}
+
+/// A day's line carried to the queue is no tick, and stays in hand as a play
+/// lands.
+#[test]
+fn a_carried_heading_stays_in_hand_as_a_play_lands() {
+    let mut session = dragging(&TWO_DAYS, 3);
+    let app = &mut session.app;
+    assert_eq!(
+        app.history_page.common.slot_list.selected_indices,
+        [3].into()
+    );
+    land(app, 500);
+    // A day of its own and a play came in above.
+    assert_eq!(app.cross_pane_drag.pressed_item, Some(5));
+    assert_eq!(
+        app.history_page.common.slot_list.selected_indices,
+        [5].into()
+    );
 }
 
 /// Enter on a run plays it as it was heard, the repeat too; its menu is a

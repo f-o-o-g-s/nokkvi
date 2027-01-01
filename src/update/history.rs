@@ -625,13 +625,12 @@ impl Nokkvi {
     /// The plays, their songs or how they are listed changed: work the rows out
     /// again, with the cursor and the ticks on the rows they were on.
     fn history_rows_changed(&mut self) -> Task<Message> {
-        self.lay_history_out(Held::ByShift, None)
+        self.lay_history_out(Held::ByShift)
     }
 
     /// [`Self::history_rows_changed`] with a say in what stays in place. The
-    /// plays `ticked`, by their place in the log, are ticked again whatever rows
-    /// they are in now.
-    pub(super) fn lay_history_out(&mut self, held: Held, ticked: Option<&[bool]>) -> Task<Message> {
+    /// plays ticked are ticked again whatever rows they are in now.
+    pub(super) fn lay_history_out(&mut self, held: Held) -> Task<Message> {
         let menu_on = self.history_menu_row();
         let common = &mut self.history_page.common;
         let history = &mut self.history;
@@ -652,7 +651,13 @@ impl Nokkvi {
         let newest_of_run = held_row
             .filter(|row| Some(*row) == first)
             .and_then(|row| history.newest_of_run(row));
-        let any_ticked = common.activation_batch().is_some();
+        let batch = common.activation_batch();
+        let any_ticked = batch.is_some();
+        // A heading among them is the one a drag has picked up.
+        let (ticks, headings): (Vec<_>, Vec<_>) =
+            (batch.into_iter().flatten()).partition(|row| history.takes_tick(*row));
+        let ticked = (!ticks.is_empty()).then(|| history.plays_ticked(ticks.iter().copied()));
+        let on_a_tick = (common.slot_list.selected_offset).filter(|row| ticks.contains(row));
         let total = history.rows.len();
         let menu_slot = menu_on.and_then(|row| {
             let slots = &common.slot_list;
@@ -661,7 +666,7 @@ impl Nokkvi {
         // Rows stand still under an open menu.
         let at_top =
             held == Held::ByShift && menu_slot.is_none() && common.slot_list.shows_item(0, total);
-        let moved = history.rebuild_following(&common.search_query, places, ticked);
+        let moved = history.rebuild_following(&common.search_query, places, ticked.as_deref());
         let last = history.rows.len().saturating_sub(1);
         let held_now = held_row.and_then(|row| {
             let now = newest_of_run.and_then(|play| history.row_with(&play));
@@ -685,8 +690,19 @@ impl Nokkvi {
             }
         });
         if let Some(ticked) = ticked {
-            common.slot_list.selected_indices = history.rows_ticked(ticked);
+            let selected = &mut common.slot_list.selected_indices;
+            *selected = history.rows_ticked(&ticked);
+            selected.extend(headings.iter().filter_map(|row| moved.same.get(row)));
+            let opened = |row: &usize| !history.takes_tick(*row);
+            if on_a_tick
+                .and_then(|row| moved.same.get(&row))
+                .is_some_and(opened)
+            {
+                // The cursor was on a closed run, whose line takes none now.
+                self.history_page.untick_headings(history);
+            }
         }
+        let common = &mut self.history_page.common;
         if let Some((row, now)) = held_now {
             common.slot_list.hold_row(row, now);
         }
@@ -849,9 +865,7 @@ impl Nokkvi {
         if std::mem::replace(&mut self.history.shows_runs, show) == show {
             return Task::none();
         }
-        let ticked = self.history_page.common.activation_batch();
-        let ticked = ticked.map(|rows| self.history.plays_ticked(rows));
-        self.lay_history_out(Held::InSight, ticked.as_deref())
+        self.lay_history_out(Held::InSight)
     }
 
     /// Show Plays: the History view with the plays of one song alone, the

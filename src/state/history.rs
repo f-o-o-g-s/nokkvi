@@ -773,15 +773,25 @@ impl HistoryState {
         moved
     }
 
-    /// Which plays the rows at `rows` stand for, by their place in the log.
+    /// Which plays the rows at `rows` stand for, by their place in the log there
+    /// is now: a new one can wait for its rows.
     pub fn plays_ticked(&self, rows: impl IntoIterator<Item = usize>) -> Vec<bool> {
-        let mut ticked = vec![false; self.plays.len()];
-        for play in self.plays_for(rows) {
-            if let Some(tick) = ticked.get_mut(play) {
-                *tick = true;
+        let of_these = self.plays_for(rows);
+        if Arc::ptr_eq(&self.laid_out, &self.plays) {
+            let mut ticked = vec![false; self.plays.len()];
+            for play in of_these {
+                if let Some(tick) = ticked.get_mut(play) {
+                    *tick = true;
+                }
             }
+            return ticked;
         }
-        ticked
+        let ids: HashSet<&PlayId> = of_these
+            .filter_map(|play| self.laid_out.get(play))
+            .map(|play| &play.id)
+            .collect();
+        let plays = self.plays.iter();
+        plays.map(|play| ids.contains(&play.id)).collect()
     }
 
     /// How many of the plays of `row` are among `ticked`, and whether that is
