@@ -70,6 +70,11 @@ impl HistoryStore {
 
     /// The kept log, if there is one this version can read. Blocks.
     pub fn load(&self) -> Option<KeptLog> {
+        // Not what this run is at: another session's save can outlive it.
+        let running = self.half_written();
+        if let Err(e) = self.remove_leftovers(|path| *path != running) {
+            tracing::warn!("Could not delete what a broken save left of a play log: {e:#}");
+        }
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(e) => {
@@ -96,9 +101,7 @@ impl HistoryStore {
         }
         let dir = self.path.parent().context("the play log has no folder")?;
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-        let tmp = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
+        let tmp = self.half_written();
         let written = write_private(&tmp, &bytes)
             .and_then(|()| std::fs::rename(&tmp, &self.path))
             .with_context(|| format!("write {}", self.path.display()));
@@ -113,12 +116,17 @@ impl HistoryStore {
         let mut closed = self.closed.lock();
         *closed = true;
         remove(&self.path)?;
-        self.remove_leftovers()
+        self.remove_leftovers(|_| true)
+    }
+
+    /// Where this run writes the log until it is whole.
+    fn half_written(&self) -> PathBuf {
+        (self.path).with_extension(format!("{}.tmp", std::process::id()))
     }
 
     /// Delete what an app that ended in the middle of a save left: a part of
-    /// the log, under that run's process id.
-    fn remove_leftovers(&self) -> Result<()> {
+    /// the log, under that run's process id. Of those only `which`.
+    fn remove_leftovers(&self, which: impl Fn(&PathBuf) -> bool) -> Result<()> {
         let (Some(dir), Some(account)) = (self.path.parent(), self.path.file_stem()) else {
             return Ok(());
         };
@@ -131,7 +139,7 @@ impl HistoryStore {
             let path = entry?.path();
             let half_written = path.extension().is_some_and(|ext| ext == "tmp")
                 && path.file_stem().map(Path::new).and_then(Path::file_stem) == Some(account);
-            if half_written {
+            if half_written && which(&path) {
                 remove(&path)?;
             }
         }
@@ -327,6 +335,28 @@ mod tests {
         let mut wanted = [ben.path, bens];
         wanted.sort();
         assert_eq!(left, wanted);
+    }
+
+    /// A run that was killed in the middle of a save never comes back to it.
+    #[test]
+    fn a_start_deletes_what_a_broken_save_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ann, ben) = (store(dir.path(), "ann"), store(dir.path(), "ben"));
+        ann.save(&log()).unwrap();
+        let left_by = |store: &HistoryStore, run: u32| {
+            let path = store.path.with_extension(format!("{run}.tmp"));
+            std::fs::write(&path, "half a log").unwrap();
+            path
+        };
+        let broken = left_by(&ann, 0);
+        let bens = left_by(&ben, 0);
+        // A save of this very run can still be at it.
+        let running = left_by(&ann, std::process::id());
+        assert!(ann.load().is_some());
+        assert!(!broken.exists());
+        assert!(running.exists() && bens.exists() && ann.path.exists());
+        let _ = (left_by(&ben, 1), ben.load());
+        assert!(!bens.exists(), "without a log of its own too");
     }
 
     /// The join of a big log can outlive a sign-out: what it saves then must
