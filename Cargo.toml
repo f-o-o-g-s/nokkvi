@@ -153,9 +153,9 @@ ksni = "0.4"
 # Desktop notifications via org.freedesktop.Notifications. zbus is already in
 # the dependency graph (pulled by mpris-server + ksni); this promotes it to a
 # direct dep so the notification service can hand-roll a Notify proxy. The
-# tokio transport matches iced's runtime (the subscription runs on it). 6.10.0 is
-# the first 6.x release without RUSTSEC-2026-0740.
-zbus = { version = "6.10", default-features = false, features = ["tokio", "proxy"] }
+# tokio transport matches iced's runtime (the subscription runs on it). 6.12.0 is
+# the first 6.x release without RUSTSEC-2026-0752.
+zbus = { version = "6.12", default-features = false, features = ["tokio", "proxy"] }
 notify = "8"
 parking_lot = "0.12.5"
 arc-swap = "1.7"
