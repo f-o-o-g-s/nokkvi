@@ -1266,6 +1266,41 @@ fn a_held_listen_gets_its_song_with_a_later_page() {
     assert_eq!(app.history.plays[0].track.song_id(), Some("s7"));
 }
 
+/// A file that was replaced can come back under another id. What the log no
+/// longer names is the old one, and a listen it was given to can't be played.
+#[test]
+fn listens_are_matched_with_songs_the_log_still_names() {
+    use nokkvi_data::types::history::HistorySong;
+    let mut app = home_app();
+    app.history = history_of(&[("s0", 9), ("s1", 8)]);
+    app.history.listens_token = Some(1);
+    let gone = crate::test_helpers::make_song("gone", "Song s0", "Singer").into();
+    let gone = HistorySong::new(gone, false, None);
+    (app.history.songs).insert("gone".to_owned(), std::sync::Arc::new(gone));
+    for source in [HistorySource::Server, HistorySource::ListenBrainz] {
+        let _ = app.update(pick(source));
+        let songs = app.history.songs_to_match();
+        let mut ids: Vec<_> = songs.iter().map(|song| song.song.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["s0", "s1"], "{source:?}");
+    }
+}
+
+/// A list of names is a crash in an older server's log.
+#[test]
+fn a_matcher_knows_what_the_server_takes() {
+    for (version, one_by_one) in [
+        (Some("0.65.0"), true),
+        (Some("0.66.0"), false),
+        (None, false),
+    ] {
+        for mut app in [home_app(), showing()] {
+            app.server_version = version.map(str::to_owned);
+            assert_eq!(app.listens_matcher().asks_one_by_one(), one_by_one);
+        }
+    }
+}
+
 /// A row's menu names a row of the log it was opened on.
 #[test]
 fn a_row_menu_closes_with_its_log() {

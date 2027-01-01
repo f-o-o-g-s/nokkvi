@@ -333,6 +333,17 @@ impl HistoryState {
         self.of_server()?.songs.get(id)
     }
 
+    /// The songs at hand to match listens with. One the log no longer names can
+    /// have left the library, and would win over its new copy.
+    pub fn songs_to_match(&self) -> Vec<Arc<HistorySong>> {
+        let server = self.of_server();
+        let named = |id: &String| server.is_none_or(|it| it.counts.contains_key(id));
+        (server.unwrap_or(self).songs.iter())
+            .filter(|(id, _)| named(id))
+            .map(|(_, song)| Arc::clone(song))
+            .collect()
+    }
+
     /// The server's log itself, newest play first.
     pub fn server_plays(&self) -> &[Play] {
         self.of_server().map_or(&[], |server| &server.plays[..])

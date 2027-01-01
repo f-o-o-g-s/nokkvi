@@ -226,10 +226,9 @@ impl Nokkvi {
             return Task::none();
         };
         let generation = history.generation.current();
-        let matcher = history.listens.matcher.clone();
         // The server's songs, before anything was matched.
         let known = if history.plays.is_empty() {
-            history.songs.values().cloned().collect()
+            history.songs_to_match()
         } else {
             Vec::new()
         };
@@ -238,6 +237,7 @@ impl Nokkvi {
         } else {
             Vec::new()
         };
+        let matcher = self.listens_matcher();
         let read = self.shell_task(
             move |shell| async move { shell.read_listens(ask, matcher, known, unmatched).await },
             move |result| {

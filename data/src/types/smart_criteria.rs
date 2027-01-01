@@ -831,6 +831,10 @@ pub struct ServerCaps {
     /// `album_id`, `<role>_id`, `<tag>_id` and their kin are fields
     /// (`fields.go`). ≥0.66.0.
     pub id_fields: bool,
+    /// `/api/song` takes `title` several times and searches for any of them.
+    /// Before, a list panics in the server (`fullTextFilter`): HTTP 500, and a
+    /// stack trace in its log. ≥0.66.0.
+    pub title_lists: bool,
 }
 
 impl ServerCaps {
@@ -854,6 +858,7 @@ impl ServerCaps {
             tag_ranges: v >= (0, 66, 0),
             timestamps_are_instants: v >= (0, 66, 0),
             id_fields: v >= (0, 66, 0),
+            title_lists: v >= (0, 66, 0),
         }
     }
 }

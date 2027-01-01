@@ -157,10 +157,14 @@ impl Nokkvi {
     /// What finds the library's songs: the History's, where that has read
     /// ListenBrainz's plays.
     pub(super) fn listens_matcher(&mut self) -> ListenMatcher {
-        (self.history.listens_held()).map_or_else(
+        let matcher = (self.history.listens_held()).map_or_else(
             || self.stats.listened.matcher.clone(),
             |listens| listens.matcher.clone(),
-        )
+        );
+        if let Some(version) = &self.server_version {
+            matcher.server_is(version);
+        }
+        matcher
     }
 
     fn ask_listened(&mut self) -> Option<Task<Message>> {
@@ -169,9 +173,7 @@ impl Nokkvi {
         debug!(" [STATS] Asking ListenBrainz for {part:?} of {range:?}");
         let matcher = self.listens_matcher();
         let known = match part {
-            ListenedPart::Top(_) => (self.history.server_log())
-                .map(|log| log.songs.into_values().collect())
-                .unwrap_or_default(),
+            ListenedPart::Top(_) => self.history.songs_to_match(),
             ListenedPart::Activity | ListenedPart::Hours => Vec::new(),
         };
         let ask = self.shell_task(

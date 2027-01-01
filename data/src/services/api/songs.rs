@@ -1,4 +1,10 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use anyhow::{Context, Result};
 use futures::{StreamExt, TryStreamExt, stream};
@@ -13,7 +19,7 @@ use crate::{
         sort::{self, SortDomain},
     },
     types::{
-        error::ServerTrouble,
+        error::{NokkviError, ServerTrouble},
         filter::LibraryFilter,
         genre::GenreRef,
         history::{Credit, HistorySong},
@@ -43,7 +49,39 @@ const TEXTS_PER_REQUEST: usize = 25;
 
 /// Most songs one lookup for a listen reads. A recording or an artist and
 /// title name a handful of copies.
-const LOOKUP_ROWS: &str = "2000";
+const LOOKUP_ROWS: usize = 2000;
+
+/// After this many failures a search for texts ends: it is the server, not the
+/// texts.
+const MOST_FAILURES: usize = 3;
+
+/// Whether the server takes several texts in one search
+/// ([`SongsApiService::search_songs_by_texts`]), as far as is known. Clones
+/// share it; one per session.
+#[derive(Debug, Clone, Default)]
+pub struct TextLists(Arc<AtomicBool>);
+
+impl TextLists {
+    /// It doesn't: search for one at a time from now on.
+    pub fn refuse(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn are_refused(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// What [`SongsApiService::search_songs_by_texts`] brought.
+#[derive(Debug, Default)]
+pub struct TextSearch {
+    pub songs: Vec<HistorySong>,
+    /// The texts the server answered for.
+    pub asked: Vec<String>,
+    /// Why the others have no answer: the first failure. What was found beside
+    /// it is in `songs`.
+    pub failed: Option<anyhow::Error>,
+}
 
 #[derive(Clone)]
 pub struct SongsApiService {
@@ -359,60 +397,102 @@ impl SongsApiService {
     /// every copy of each. The column is indexed and, ending in "id", matched
     /// exactly, so a list of them is one `IN (...)`.
     pub async fn load_songs_by_recording(&self, mbids: &[String]) -> Result<Vec<HistorySong>> {
-        self.look_up("mbz_recording_id", mbids, RECORDINGS_PER_REQUEST)
-            .await
-    }
-
-    /// The songs that have every word of one of `texts` in their title, artist
-    /// or album: the server's own search, so a caller compares the names.
-    ///
-    /// Navidrome takes several texts in a request since 0.66; an older one
-    /// answers a list with a server error, and is asked for one at a time. After
-    /// any other failure that would be the same one again, many times over.
-    /// `more` are searched for too where that costs a request at most.
-    pub async fn search_songs_by_texts(
-        &self,
-        texts: &[String],
-        more: &[String],
-    ) -> Result<Vec<HistorySong>> {
-        let all = [texts, more].concat();
-        // The first request alone says which kind of server this is.
-        let (first, rest) = all.split_at(all.len().min(TEXTS_PER_REQUEST));
-        match self.look_up("title", first, TEXTS_PER_REQUEST).await {
-            Ok(mut songs) => {
-                songs.extend(self.look_up("title", rest, TEXTS_PER_REQUEST).await?);
-                Ok(songs)
-            }
-            Err(e) if first.len() > 1 && ServerTrouble::is(&e) => {
-                tracing::debug!("The server takes no list of texts: searching one at a time");
-                self.look_up("title", texts, 1).await
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    /// `/api/song` filtered by `filter` being any of `values`, `per_request`
-    /// of them to a request, [`CONCURRENT_REQUESTS`] at once.
-    async fn look_up(
-        &self,
-        filter: &str,
-        values: &[String],
-        per_request: usize,
-    ) -> Result<Vec<HistorySong>> {
         // Built up front, as in `load_history_songs`.
-        let requests: Vec<_> = values
-            .chunks(per_request)
-            .map(|batch| async move {
-                let mut params = vec![("_start", "0"), ("_end", LOOKUP_ROWS)];
-                params.extend(batch.iter().map(|value| (filter, value.as_str())));
-                self.history_rows(&params).await
-            })
+        let requests: Vec<_> = mbids
+            .chunks(RECORDINGS_PER_REQUEST)
+            .map(|batch| self.lookup_rows("mbz_recording_id", batch))
             .collect();
         let batches: Vec<Vec<HistorySong>> = stream::iter(requests)
             .buffered(CONCURRENT_REQUESTS)
             .try_collect()
             .await?;
         Ok(batches.into_iter().flatten().collect())
+    }
+
+    /// The songs that have every word of one of `texts` in their title, artist
+    /// or album: the server's own search, so a caller compares the names.
+    ///
+    /// Navidrome takes several texts in a request since 0.66; an older one
+    /// answers a list with a server error and a stack trace in its log, and is
+    /// asked for one at a time. `lists` remembers that. After any other failure
+    /// that would be the same one again, many times over. `more` are searched
+    /// for too where that costs a request at most.
+    pub async fn search_songs_by_texts(
+        &self,
+        texts: &[String],
+        more: &[String],
+        lists: &TextLists,
+    ) -> TextSearch {
+        let mut search = TextSearch::default();
+        if !lists.are_refused() {
+            let all = [texts, more].concat();
+            // The first request alone says which kind of server this is.
+            let (first, rest) = all.split_at(all.len().min(TEXTS_PER_REQUEST));
+            self.search_each(first, TEXTS_PER_REQUEST, &mut search)
+                .await;
+            match &search.failed {
+                None => {
+                    self.search_each(rest, TEXTS_PER_REQUEST, &mut search).await;
+                    return search;
+                }
+                Some(e) if first.len() > 1 && ServerTrouble::is(e) => search.failed = None,
+                Some(_) => return search,
+            }
+        }
+        self.search_each(texts, 1, &mut search).await;
+        // A server that answers none of them is in trouble of another kind.
+        if !search.asked.is_empty() && !lists.are_refused() {
+            tracing::debug!("The server takes no list of texts: searching one at a time");
+            lists.refuse();
+        }
+        search
+    }
+
+    /// Search for `texts`, `per_request` of them at once, into `search`. An
+    /// answer that fills [`LOOKUP_ROWS`] is cut, and nobody knows for which of
+    /// its texts: those are searched for one by one.
+    async fn search_each(&self, texts: &[String], per_request: usize, search: &mut TextSearch) {
+        let mut cut = Vec::new();
+        let mut failures = 0;
+        {
+            // Built up front, as in `load_history_songs`.
+            let requests: Vec<_> = texts
+                .chunks(per_request)
+                .map(|batch| async move { (batch, self.lookup_rows("title", batch).await) })
+                .collect();
+            let mut answers = stream::iter(requests).buffered(CONCURRENT_REQUESTS);
+            while let Some((batch, answer)) = answers.next().await {
+                match answer {
+                    Ok(rows) => {
+                        if rows.len() >= LOOKUP_ROWS && batch.len() > 1 {
+                            cut.extend_from_slice(batch);
+                        } else {
+                            search.asked.extend_from_slice(batch);
+                        }
+                        search.songs.extend(rows);
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        let ends = NokkviError::is_unauthorized(&e) || failures >= MOST_FAILURES;
+                        search.failed.get_or_insert(e);
+                        if ends {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        if !cut.is_empty() {
+            Box::pin(self.search_each(&cut, 1, search)).await;
+        }
+    }
+
+    /// `/api/song` filtered by `filter` being any of `values`.
+    async fn lookup_rows(&self, filter: &str, values: &[String]) -> Result<Vec<HistorySong>> {
+        let end = LOOKUP_ROWS.to_string();
+        let mut params = vec![("_start", "0"), ("_end", end.as_str())];
+        params.extend(values.iter().map(|value| (filter, value.as_str())));
+        self.history_rows(&params).await
     }
 
     /// Whether a song with this id exists on the server: an empty answer is
@@ -764,11 +844,12 @@ mod tests {
             let texts: Vec<String> = (0..30).map(|i| format!("text {i}")).collect();
             let more: Vec<String> = (0..5).map(|i| format!("more {i}")).collect();
             let found = api(&server)
-                .search_songs_by_texts(&texts, &more)
-                .await
-                .expect("searches");
+                .search_songs_by_texts(&texts, &more, &TextLists::default())
+                .await;
+            assert!(found.failed.is_none());
             // One at a time, more texts would cost a request each.
-            assert_eq!(found.len(), if lists { 35 } else { 30 });
+            assert_eq!(found.songs.len(), if lists { 35 } else { 30 });
+            assert_eq!(found.asked.len(), found.songs.len());
             let requests = server.requests().len();
             assert_eq!(requests, if lists { 2 } else { 31 });
         }
@@ -791,8 +872,9 @@ mod tests {
         })
         .await;
         for (api, address) in [(nobody, &address), (api(&garbled), &garbled.base_url)] {
-            let error = api.search_songs_by_texts(&texts, &[]).await;
-            let error = format!("{:#}", error.expect_err("no answer"));
+            let lists = TextLists::default();
+            let search = api.search_songs_by_texts(&texts, &[], &lists).await;
+            let error = format!("{:#}", search.failed.expect("no answer"));
             let address = address.trim_start_matches("http://");
             for secret in ["made", "second", address] {
                 assert!(!error.contains(secret), "{error}");
@@ -806,10 +888,10 @@ mod tests {
     async fn a_rejected_session_ends_the_search() {
         let server = ScriptedServer::start(|_| (401, String::new())).await;
         let texts = ["one".to_owned(), "two".to_owned()];
-        let error = api(&server)
-            .search_songs_by_texts(&texts, &[])
-            .await
-            .expect_err("a 401");
+        let search = api(&server)
+            .search_songs_by_texts(&texts, &[], &TextLists::default())
+            .await;
+        let error = search.failed.expect("a 401");
         assert!(crate::types::error::NokkviError::is_unauthorized(&error));
         assert_eq!(server.requests().len(), 1);
     }

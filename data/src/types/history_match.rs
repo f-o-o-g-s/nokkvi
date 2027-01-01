@@ -347,6 +347,12 @@ impl SongIndex {
         self.asked_texts.extend(texts);
     }
 
+    /// Leave of `texts` those the server was not asked for yet, each once.
+    pub fn retain_unasked(&self, texts: &mut Vec<String>) {
+        let mut seen = HashSet::new();
+        texts.retain(|text| !self.asked_texts.contains(text) && seen.insert(text.clone()));
+    }
+
     /// Ask again for what the server lacked: the library changed.
     pub fn forget_misses(&mut self) {
         self.asked_recordings.clear();

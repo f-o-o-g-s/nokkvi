@@ -139,8 +139,8 @@ pub(super) async fn look_for(
     known: &[Arc<HistorySong>],
 ) -> (Vec<Option<Found>>, Option<anyhow::Error>) {
     let mut failed = None;
+    matcher.learn(known);
     let found = if kind == TopKind::Songs {
-        matcher.learn(known);
         let plays = entries.iter().map(as_play).collect();
         let songs;
         (songs, failed) = matcher.songs_of(api.as_ref().ok(), plays).await;
@@ -148,7 +148,8 @@ pub(super) async fn look_for(
             .map(|song| song.as_ref().map(Found::song))
             .collect()
     } else {
-        let mut names = Names::of(kind, known);
+        // What earlier looks brought too: nothing is asked for twice.
+        let mut names = Names::of(kind, &matcher.held());
         let lacks: Vec<String> = (entries.iter())
             .filter(|entry| names.find(entry).is_none())
             .map(|entry| match kind {
@@ -158,10 +159,9 @@ pub(super) async fn look_for(
             .filter(|words| !words.is_empty())
             .collect();
         if let (Ok(api), false) = (&api, lacks.is_empty()) {
-            match api.search_songs_by_texts(&lacks, &[]).await {
-                Ok(more) => names.learn(&more.into_iter().map(Arc::new).collect::<Vec<_>>()),
-                Err(e) => failed = Some(e),
-            }
+            let more;
+            (more, failed) = matcher.songs_by_texts(api, lacks).await;
+            names.learn(&more);
         }
         entries.iter().map(|entry| names.find(entry)).collect()
     };
@@ -547,6 +547,58 @@ mod tests {
             assert!(top.songs.contains_key("s2"), "its cover, the {look} look");
         }
         assert_eq!(server.requests().len(), 1, "looked up once");
+    }
+
+    /// What the library lacks is asked for once, on a server that takes one name
+    /// at a time above all; what it has keeps being found.
+    #[tokio::test]
+    async fn the_next_range_asks_for_no_name_twice() {
+        let server = ScriptedServer::start(|request| {
+            if request.query.matches("title=").count() > 1 {
+                return (500, String::new());
+            }
+            let found = request
+                .param("title")
+                .is_some_and(|text| text.contains("echo"));
+            let rows = serde_json::json!([{"id": "s7", "title": "Fog", "artist": "Echo",
+                "album": "Echo Songs", "albumId": "al7",
+                "participants": {"artist": [{"id": "a7", "name": "Echo"}]}}]);
+            (
+                200,
+                if found {
+                    rows.to_string()
+                } else {
+                    "[]".to_owned()
+                },
+            )
+        })
+        .await;
+        let matcher = ListenMatcher::default();
+        for look in ["first", "second"] {
+            for (kind, entries, id) in [
+                (
+                    TopKind::Artists,
+                    vec![entry("Echo", "", 9), entry("Nobody", "", 5)],
+                    "a7",
+                ),
+                (
+                    TopKind::Albums,
+                    vec![entry("Echo Songs", "Echo", 9), entry("None", "Nobody", 5)],
+                    "al7",
+                ),
+            ] {
+                let api = Ok(songs_api_of(&server));
+                let (found, trouble) = look_for(api, kind, &entries, &matcher, &[]).await;
+                assert!(trouble.is_none());
+                let ids: Vec<_> = (found.iter())
+                    .map(|found| found.as_ref().map(|found| found.id.as_str()))
+                    .collect();
+                assert_eq!(ids, [Some(id), None], "{kind:?}, the {look} look");
+            }
+        }
+        // The refused list, both artists, and the one album the answer about
+        // the artist didn't bring.
+        assert_eq!(server.requests().len(), 4);
     }
 
     #[test]

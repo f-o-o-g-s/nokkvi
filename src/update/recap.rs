@@ -200,11 +200,8 @@ impl Nokkvi {
     /// The summary ListenBrainz made of a finished `year`: one request to it.
     fn ask_for_listened_year(&mut self, year: i32) -> Task<Message> {
         let opened = self.recap.opened.bump();
-        let matcher = (self.history.listens_held())
-            .map(|listens| listens.matcher.clone())
-            .unwrap_or_default();
-        let known = self.history.server_log().map(|log| log.songs);
-        let known = known.into_iter().flat_map(HashMap::into_values).collect();
+        let matcher = self.listens_matcher();
+        let known = self.history.songs_to_match();
         self.toast_info(format!("Reading {year} from ListenBrainz..."));
         self.shell_task(
             move |shell| async move {

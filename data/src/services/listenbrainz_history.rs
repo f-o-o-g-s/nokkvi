@@ -35,12 +35,13 @@ use tokio::time::Instant;
 
 use crate::{
     services::{
-        api::songs::SongsApiService,
+        api::songs::{SongsApiService, TextLists},
         radio_scrobble::listenbrainz::{DEFAULT_API_URL, auth_header},
     },
     types::{
         history::{HistorySong, ListenText, Play, PlayId, PlayTrack},
         history_match::SongIndex,
+        smart_criteria::ServerCaps,
     },
 };
 
@@ -666,6 +667,7 @@ pub struct ListenMatcher {
     index: Arc<Mutex<SongIndex>>,
     /// Every song in the index, by id, as it was last seen.
     songs: Arc<Mutex<HashMap<String, Arc<HistorySong>>>>,
+    text_lists: TextLists,
 }
 
 /// What [`ListenMatcher::resolve`] made of some listens.
@@ -690,6 +692,25 @@ impl ListenMatcher {
         let by_id = songs.iter().map(|song| (song.song.id.clone(), song));
         (self.songs.lock()).extend(by_id.map(|(id, song)| (id, Arc::clone(song))));
         self.index.lock().extend(songs.iter().map(Arc::as_ref));
+    }
+
+    /// The server's version, where the app knows it: one that takes no list of
+    /// names is never sent one. Else the first it refuses tells.
+    pub fn server_is(&self, version: &str) {
+        let caps = ServerCaps::from_version_str(version);
+        if caps.version.is_some() && !caps.title_lists {
+            self.text_lists.refuse();
+        }
+    }
+
+    /// Whether names are searched for one at a time.
+    pub fn asks_one_by_one(&self) -> bool {
+        self.text_lists.are_refused()
+    }
+
+    /// Every song at hand.
+    pub fn held(&self) -> Vec<Arc<HistorySong>> {
+        self.songs.lock().values().cloned().collect()
     }
 
     /// Ask again for what the library lacked: call it when the library changed
@@ -764,15 +785,33 @@ impl ListenMatcher {
                 index.wanted_more(listens(plays)),
             )
         };
-        let answer = shared(songs.search_songs_by_texts(&texts, &more).await?);
-        self.learn(&answer);
-        {
-            let mut index = self.index.lock();
-            index.asked_texts(texts);
-            index.asked_texts(more);
-        }
+        let (answer, failed) = self.search(songs, &texts, &more).await;
         found.extend(by_id(answer));
-        Ok(())
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// The songs the server has for `texts` it was not asked for yet, and why
+    /// some have no answer.
+    pub async fn songs_by_texts(
+        &self,
+        server: &SongsApiService,
+        mut texts: Vec<String>,
+    ) -> (Vec<Arc<HistorySong>>, Option<anyhow::Error>) {
+        self.index.lock().retain_unasked(&mut texts);
+        self.search(server, &texts, &[]).await
+    }
+
+    async fn search(
+        &self,
+        server: &SongsApiService,
+        texts: &[String],
+        more: &[String],
+    ) -> (Vec<Arc<HistorySong>>, Option<anyhow::Error>) {
+        let search = (server.search_songs_by_texts(texts, more, &self.text_lists)).await;
+        let songs = shared(search.songs);
+        self.learn(&songs);
+        self.index.lock().asked_texts(search.asked);
+        (songs, search.failed)
     }
 }
 
@@ -1398,6 +1437,147 @@ mod tests {
         let matched = matcher.resolve(&songs_api_of(&server), vec![play]).await;
         assert_eq!(matched.plays[0].track.song_id(), Some("mix"));
         assert_eq!(server.requests().len(), 1);
+    }
+
+    fn texts_of(request: &Recorded) -> Vec<String> {
+        url::form_urlencoded::parse(request.query.as_bytes())
+            .filter_map(|(key, value)| (key == "title").then(|| value.into_owned()))
+            .collect()
+    }
+
+    /// A server before 0.66: it takes one text at a time, and can't search for
+    /// `broken`.
+    async fn older_server(broken: &'static str) -> ScriptedServer {
+        ScriptedServer::start(move |request| {
+            let texts = texts_of(request);
+            if texts.len() > 1 || texts.iter().any(|text| text.contains(broken)) {
+                return (500, String::new());
+            }
+            let rows: Vec<_> = (texts.iter())
+                .filter_map(|text| text.strip_suffix(" band"))
+                .filter(|title| title.starts_with("song"))
+                .map(|title| json!({"id": title, "title": title, "artist": "Band"}))
+                .collect();
+            (200, Value::Array(rows).to_string())
+        })
+        .await
+    }
+
+    fn songs_named(kind: &str, numbers: std::ops::Range<usize>) -> Vec<Play> {
+        numbers
+            .map(|n| said("Band", &format!("{kind} {n}"), None))
+            .collect()
+    }
+
+    fn lists_in(server: &ScriptedServer) -> usize {
+        let requests = server.requests();
+        requests.iter().filter(|r| texts_of(r).len() > 1).count()
+    }
+
+    /// Every list is a crash report in an older server's log.
+    #[tokio::test]
+    async fn an_older_server_refuses_one_list_a_session() {
+        let server = older_server("nothing").await;
+        let api = songs_api_of(&server);
+        let matcher = ListenMatcher::default();
+        for page in 0..3 {
+            let plays = songs_named("song", page * 10..page * 10 + 10);
+            let matched = matcher.clone().resolve(&api, plays).await;
+            assert!(matched.failed.is_none());
+            assert!(matched.plays.iter().all(|it| it.track.song_id().is_some()));
+        }
+        assert_eq!(lists_in(&server), 1);
+        assert_eq!(server.requests().len(), 31);
+
+        // Not even that one where its version is known.
+        for (version, lists) in [("0.65.2 (abc)", 0), ("0.66.0", 1), ("dev", 1)] {
+            let server = older_server("nothing").await;
+            let matcher = ListenMatcher::default();
+            matcher.server_is(version);
+            let plays = songs_named("song", 0..10);
+            let matched = matcher.resolve(&songs_api_of(&server), plays).await;
+            assert!(matched.failed.is_none(), "{version}");
+            assert_eq!(lists_in(&server), lists, "{version}");
+        }
+    }
+
+    /// Trouble that had nothing to do with the list teaches nothing.
+    #[tokio::test]
+    async fn a_server_in_trouble_is_not_taken_for_an_older_one() {
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let answers = up.clone();
+        let server = ScriptedServer::start(move |_| {
+            let up = answers.load(std::sync::atomic::Ordering::SeqCst);
+            (if up { 200 } else { 502 }, "[]".to_owned())
+        })
+        .await;
+        let api = songs_api_of(&server);
+        let matcher = ListenMatcher::default();
+        let failed = matcher.resolve(&api, songs_named("song", 0..50)).await;
+        assert!(failed.failed.is_some());
+        let asked = server.requests().len();
+        assert!(asked < 12, "{asked} requests to a server that is down");
+        let lists = lists_in(&server);
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        let matched = matcher.resolve(&api, failed.plays).await;
+        assert!(matched.failed.is_none());
+        assert_eq!(lists_in(&server), lists + 2, "asked by lists again");
+    }
+
+    /// One text the server can't search for takes no other's answer away, and
+    /// none of those is asked for again.
+    #[tokio::test]
+    async fn a_failed_search_keeps_the_others() {
+        let server = older_server("song 50").await;
+        let api = songs_api_of(&server);
+        let matcher = ListenMatcher::default();
+        let plays = [songs_named("song", 0..100), songs_named("other", 0..10)].concat();
+        let matched = matcher.resolve(&api, plays).await;
+        let found = |plays: &[Play]| {
+            (plays.iter())
+                .filter(|it| it.track.song_id().is_some())
+                .count()
+        };
+        assert!(matched.failed.is_some());
+        assert_eq!(found(&matched.plays), 99);
+        let asked = server.requests().len();
+        assert_eq!(asked, 111);
+        let again = matcher.resolve(&api, matched.plays).await;
+        assert_eq!(found(&again.plays), 99);
+        assert_eq!(
+            server.requests().len(),
+            asked + 1,
+            "only the one that failed"
+        );
+    }
+
+    /// 25 texts share 2,000 rows, and one short name can fill them.
+    #[tokio::test]
+    async fn an_answer_cut_short_is_no_answer_for_the_others() {
+        let server = ScriptedServer::start(|request| {
+            let texts = texts_of(request);
+            let rows: Vec<_> = if texts.iter().any(|text| text == "you band") {
+                (0..2000)
+                    .map(|n| json!({"id": format!("y{n}"), "title": format!("You {n}"), "artist": "Band"}))
+                    .collect()
+            } else {
+                (texts.iter())
+                    .map(|text| json!({"id": text, "title": text.trim_end_matches(" band"), "artist": "Band"}))
+                    .collect()
+            };
+            (200, Value::Array(rows).to_string())
+        })
+        .await;
+        let api = songs_api_of(&server);
+        let matcher = ListenMatcher::default();
+        let plays = [vec![said("Band", "You", None)], songs_named("song", 0..3)].concat();
+        let matched = matcher.resolve(&api, plays).await;
+        let found = matched.plays.iter().map(|it| it.track.song_id().is_some());
+        assert_eq!(found.collect::<Vec<_>>(), [false, true, true, true]);
+        let asked = server.requests().len();
+        assert_eq!(asked, 5, "the list, then one by one");
+        matcher.resolve(&api, matched.plays).await;
+        assert_eq!(server.requests().len(), asked, "and never again");
     }
 
     /// The listens still show, and the next ask tries again.
