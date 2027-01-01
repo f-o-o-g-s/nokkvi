@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file.
 - When the saved queue can't be read and starts empty, the Queue no longer names the playlist it was playing from.
 - Importing a smart playlist, Create new without a name no longer takes the Update button away.
 - In Settings, a click on the title bar or the edge of the font or theme picker no longer closes it.
+- Dragging a row takes the one under the pointer, also right after the wheel scrolled the list (in the slot look).
 - Resizing the window or switching views no longer clears the rows you picked in Genres and Playlists.
 - Genres keep their rows and your place when the server announces a change, instead of showing "Loading..." and jumping to the top.
 - `nokkvi switch-account` opens a window closed to the tray when the account needs its password.
