@@ -507,6 +507,7 @@ impl Nokkvi {
             let loaded = self.history.load == HistoryLoad::Loading || self.history.filling;
             self.history.load = HistoryLoad::Ready;
             self.history.filling = false;
+            self.history.listens.songs_read();
             let calendar = if loaded {
                 self.recount_calendar()
             } else {
@@ -535,6 +536,9 @@ impl Nokkvi {
         if std::mem::take(&mut self.history.news_running) {
             return self.small_history_read_failed(error);
         }
+        if self.history.is_listens() && self.history.known > 0 {
+            return self.listens_songs_failed(error);
+        }
         self.history.load = HistoryLoad::Failed;
         self.history.filling = false;
         match error {
@@ -554,7 +558,7 @@ impl Nokkvi {
 
     /// A load ended under the open calendar, whose days and counts were those
     /// of the plays there were at its opening.
-    fn recount_calendar(&mut self) -> Task<Message> {
+    pub(super) fn recount_calendar(&mut self) -> Task<Message> {
         if !matches!(&self.open_menu, Some(OpenMenu::Days { view, .. }) if *view == View::History) {
             return Task::none();
         }

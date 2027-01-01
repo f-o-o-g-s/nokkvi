@@ -420,10 +420,13 @@ impl HistoryPage {
             );
         }
         if history.is_listens() {
-            return (history.listens.trouble.as_ref()).map_or_else(
-                || "No plays on ListenBrainz yet.".to_owned(),
-                listens_trouble,
-            );
+            if let Some(trouble) = &history.listens.trouble {
+                return listens_trouble(trouble);
+            }
+            // It failed otherwise where the server gave no songs for the plays.
+            if history.load != HistoryLoad::Failed {
+                return "No plays on ListenBrainz yet.".to_owned();
+            }
         }
         if let (HistoryLoad::Ready, Some(of)) = (history.load, history.one_song()) {
             return format!("No plays of \"{}\" in the server's log.", of.title);

@@ -23,14 +23,16 @@ use nokkvi_data::{
 /// How near its end the rows on show come before more are read.
 const NEAR: usize = 60;
 
+/// How long a first failure rests.
+const FIRST_REST: Duration = Duration::from_secs(15);
+
 /// How long nothing is asked again by itself after `failures` in a row, the last
 /// of them `error`: twice as long after each, five minutes at the most. `None`
 /// where another try would answer the same.
 fn rest_after(error: &ListensError, failures: u32) -> Option<Duration> {
-    const FIRST: Duration = Duration::from_secs(15);
     const LONGEST: Duration = Duration::from_secs(300);
     let doubled = 1 << failures.saturating_sub(1).min(8);
-    let rest = (FIRST * doubled).min(LONGEST);
+    let rest = (FIRST_REST * doubled).min(LONGEST);
     match error {
         ListensError::RateLimited { retry_in } => Some(rest.max(*retry_in)),
         ListensError::Offline(_) | ListensError::ServerDown(_) | ListensError::Unreadable(_) => {
@@ -139,6 +141,10 @@ pub struct Listens {
     again_at: Option<Instant>,
     /// Failures since a read last landed.
     failures: u32,
+    /// The songs of a page couldn't be read: nothing older or newer is read by
+    /// itself before this. Plays without their song have no row, so the view
+    /// would read on down the years for nothing.
+    without_songs: Option<Instant>,
     /// The day of a jump that failed, for Refresh to try again.
     failed_jump: Option<Day>,
     pub months: MonthCounts,
@@ -162,9 +168,32 @@ impl Listens {
     /// The user asks for another try: nothing rests. The day of a jump that
     /// failed, which is to be tried again.
     pub fn try_again(&mut self) -> Option<Day> {
+        self.without_songs = None;
+        self.recovered()
+    }
+
+    /// A read landed, or is asked for anew: [`Self::try_again`] but for the
+    /// songs, which are the server's to give.
+    fn recovered(&mut self) -> Option<Day> {
         self.trouble = None;
         self.failures = 0;
         self.failed_jump.take()
+    }
+
+    /// The library songs the last page names couldn't be read from the server.
+    /// Whether that is news.
+    pub fn songs_failed(&mut self, now: Instant) -> bool {
+        self.without_songs.replace(now + FIRST_REST).is_none()
+    }
+
+    /// Every library song named is here.
+    pub fn songs_read(&mut self) {
+        self.without_songs = None;
+    }
+
+    /// Nothing is being read, as the last read failed.
+    pub fn has_stopped(&self) -> bool {
+        self.reading.is_none() && (self.trouble.is_some() || self.without_songs.is_some())
     }
 
     /// There is none older than those held.
@@ -208,7 +237,8 @@ impl Listens {
     /// What to read on with when `shown` of `rows` rows are on screen or near
     /// it. A look at what is new gives way to it.
     pub fn wants(&self, shown: &Range<usize>, rows: usize, now: Instant) -> Option<ListensAim> {
-        let waits = self.trouble.is_some() && self.again_at.is_none_or(|again| now < again);
+        let waits = (self.trouble.is_some() && self.again_at.is_none_or(|again| now < again))
+            || self.without_songs.is_some_and(|again| now < again);
         let reads = self.reading.is_some_and(|aim| aim != ListensAim::Newest);
         if reads || rows == 0 || waits {
             return None;
@@ -245,7 +275,7 @@ impl Listens {
             // The new listens are in the month of the newest one before, or later.
             self.months.forget(day_of(was).map(Month::of));
         }
-        self.try_again();
+        self.recovered();
         let newest = newest(self.whole);
         // Where the stretch ends that has every listen of `day`.
         let end_of = |day: Day| {

@@ -1283,6 +1283,100 @@ fn a_log_that_grew_aside_comes_back_on_its_play() {
     }
 }
 
+/// Of a page's songs, those the matcher knew and the view had not.
+fn songs_answer(app: &Nokkvi, failed: bool) -> Message {
+    let song = crate::test_helpers::make_song("s7", "Known", "Singer").into();
+    let song = nokkvi_data::types::history::HistorySong::new(song, false, None);
+    Message::HistoryLoader(HistoryLoaderMessage::Songs {
+        generation: app.history.generation.current(),
+        asked: vec!["s7".to_owned()],
+        result: if failed {
+            Err(crate::app_message::HistoryReadError::Other("502".into()))
+        } else {
+            Ok([("s7".to_owned(), std::sync::Arc::new(song))].into())
+        },
+    })
+}
+
+/// A page's library songs can't be read from Navidrome: the last line says that
+/// it stopped and not "Loading..." for good, a Refresh goes on at once, and so
+/// does the view by itself after a while. It doesn't walk down the years
+/// meanwhile, past pages it can show nothing of, and says it once.
+#[test]
+fn reading_goes_on_after_a_pages_songs_could_not_be_read() {
+    let known = |day, count| {
+        let mut plays = listens(day, count);
+        for play in &mut plays {
+            play.track = PlayTrack::Library("s7".to_owned());
+        }
+        plays
+    };
+    let at_the_end = || {
+        let mut app = showing();
+        let last = app.history.rows.len() - 1;
+        aim(&mut app, last);
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.history.listens.reading, Some(ListensAim::Older));
+        let older = page(&app, ListensAim::Older, known(27, 100), false);
+        let _ = app.update(older);
+        let failed = songs_answer(&app, true);
+        let _ = app.update(failed);
+        app
+    };
+    let mut app = at_the_end();
+    assert_eq!(app.history.load, HistoryLoad::Ready);
+    let _ = app.update(Message::NoOp);
+    // One that was asked for before its songs failed still lands.
+    if app.history.listens.reading.is_some() {
+        let older = page(&app, ListensAim::Older, known(26, 100), false);
+        let _ = app.update(older);
+        let failed = songs_answer(&app, true);
+        let _ = app.update(failed);
+        let _ = app.update(Message::NoOp);
+    }
+    assert_eq!(app.history.listens.reading, None, "no walk down the years");
+    assert!(app.history.listens.has_stopped());
+    assert_eq!(said(&app).len(), 1, "{:?}", said(&app));
+
+    // By itself, after its rest.
+    app.history
+        .listens
+        .songs_failed(std::time::Instant::now() - Duration::from_secs(20));
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Older));
+    assert!(!app.history.listens.has_stopped(), "it is loading");
+    let read = songs_answer(&app, false);
+    let _ = app.update(read);
+    let oldest = page(&app, ListensAim::Older, known(25, 5), true);
+    let _ = app.update(oldest);
+    assert!(!app.history.listens.has_stopped());
+
+    let mut app = at_the_end();
+    let _ = app.update(Message::LoadHistory);
+    assert_eq!(app.history.listens.reading, Some(ListensAim::Newest));
+    assert!(!app.history.listens.has_stopped());
+}
+
+/// With none of the page's songs read there is nothing to show, and the view
+/// doesn't say that ListenBrainz has no plays.
+#[test]
+fn a_first_page_without_its_songs_says_that_it_could_not_load() {
+    let mut app = picked();
+    app.history.songs.clear();
+    let mut plays = listens(28, 20);
+    for play in &mut plays {
+        play.track = PlayTrack::Library("s7".to_owned());
+    }
+    let first = page(&app, ListensAim::Newest, plays, false);
+    let _ = app.update(first);
+    let failed = songs_answer(&app, true);
+    let _ = app.update(failed);
+    assert_eq!(
+        empty_text(&app),
+        "Couldn't load the history. Refresh to try again."
+    );
+}
+
 /// A listen held in words gets its song once the matcher has it, which other
 /// listens' reads and a Refresh bring: no answer names it.
 #[test]

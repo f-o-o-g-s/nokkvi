@@ -22,7 +22,7 @@ use tracing::{debug, warn};
 
 use crate::{
     Nokkvi, View,
-    app_message::{ContextMenuId, HistoryLoaderMessage, Message, OpenMenu},
+    app_message::{ContextMenuId, HistoryLoaderMessage, HistoryReadError, Message, OpenMenu},
     state::{DragSource, HistoryLoad, ListensAim},
     update::history::Held,
     views::history::listens_trouble,
@@ -303,6 +303,28 @@ impl Nokkvi {
             self.toast_warn(says);
         }
         Task::none()
+    }
+
+    /// The library songs of the plays just read can't be read from the server:
+    /// those with a row stay, and older ones are asked for after a while.
+    pub(super) fn listens_songs_failed(&mut self, error: HistoryReadError) -> Task<Message> {
+        let history = &mut self.history;
+        history.load = HistoryLoad::Ready;
+        history.filling = false;
+        let is_news = history.listens.songs_failed(Instant::now());
+        match error {
+            HistoryReadError::SessionEnded => return self.handle_session_expired(),
+            HistoryReadError::ServerTooOld => {
+                warn!(" [HISTORY] The server has no songs for the listens");
+            }
+            HistoryReadError::Other(e) => {
+                warn!(" [HISTORY] The listens' songs can't be read: {e}");
+            }
+        }
+        if is_news {
+            self.toast_warn("Couldn't update the history. Refresh to try again.");
+        }
+        self.recount_calendar()
     }
 
     /// Whether ListenBrainz has to count `month`: not where its listens are

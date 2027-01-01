@@ -269,9 +269,7 @@ pub(super) fn more_line<'a>(
     from: DrawnFrom<'_>,
     ctx: &SlotListRowContext,
 ) -> Element<'a, HistoryMessage> {
-    let listens = &from.history.listens;
-    let failed = listens.trouble.is_some() && listens.reading.is_none();
-    let says = if failed {
+    let says = if from.history.listens.has_stopped() {
         "Couldn't load more. Refresh to try again."
     } else {
         "Loading..."
