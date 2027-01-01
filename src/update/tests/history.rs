@@ -2031,6 +2031,29 @@ fn a_heading_dragged_nowhere_is_not_ticked() {
     assert_eq!(*ticked, [2].into());
 }
 
+/// A fold, a search or a jump by key while a play is carried makes other rows:
+/// the drag ends, and nothing else is dropped in its place.
+#[test]
+fn a_drag_ends_when_the_user_changes_the_rows() {
+    use crate::app_message::CrossPaneDragMessage as Drag;
+    let query = || SlotListPageMessage::SearchQueryChanged("s2".to_owned());
+    let changes: [(&str, Message); 3] = [
+        ("a fold", Message::History(HistoryMessage::ToggleSection(0))),
+        ("a search", slot(query())),
+        ("everything", Message::History(HistoryMessage::ShowAllPlays)),
+    ];
+    for (what, change) in changes {
+        let mut session = dragging(&TWO_DAYS, 4);
+        let before = session.queued();
+        let _ = session.send(change);
+        assert!(session.app.cross_pane_drag.active.is_none(), "{what}");
+        assert_eq!(session.app.cross_pane_drag.pressed_item, None, "{what}");
+        session.app.queue_page.common.slot_list.hovered_slot = Some(over(1, before.len()));
+        let _ = session.follow(Message::CrossPaneDrag(Drag::Released));
+        assert_eq!(session.queued(), before, "{what}");
+    }
+}
+
 /// The History beside the queue.
 fn two_panes(app: &mut Nokkvi) {
     let layout = nokkvi_data::types::pane_layout::PaneLayout::parse("row(50, history, queue)");

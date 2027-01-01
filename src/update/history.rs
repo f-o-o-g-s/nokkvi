@@ -764,10 +764,19 @@ impl Nokkvi {
     /// Work the rows out again for a step of the user's own (a search, a fold,
     /// a jump). A row menu closes with it, as with a view switch.
     fn relist_history(&mut self) {
+        self.let_go_of_history_rows();
+        (self.history).rebuild(&self.history_page.common.search_query);
+    }
+
+    /// Close the open row menu and end a drag: each names its row by number, and
+    /// other rows are about to come.
+    fn let_go_of_history_rows(&mut self) {
         if self.history_menu_row().is_some() {
             self.open_menu = None;
         }
-        (self.history).rebuild(&self.history_page.common.search_query);
+        if self.cross_pane_drag.source == Some(DragSource::History) {
+            self.cancel_cross_pane_drag();
+        }
     }
 
     /// Another search: its rows from the top, the cursor on the first hit and
@@ -893,9 +902,7 @@ impl Nokkvi {
     /// Everything again, with the cursor on the play it was on, in the middle
     /// of what was played around it.
     pub(crate) fn show_all_plays(&mut self) -> Task<Message> {
-        if self.history_menu_row().is_some() {
-            self.open_menu = None;
-        }
+        self.let_go_of_history_rows();
         let common = &mut self.history_page.common;
         let on = common.slot_list.cursor();
         if let Some(query) = self.history.search_left.take() {
