@@ -1158,14 +1158,14 @@ pub(crate) fn time_heard(seconds: u64) -> String {
     }
 }
 
-/// "Most played: Night Bus", "Sample Trio • 45 plays".
+/// "Most played album: Night Bus", "Sample Trio • 45 plays".
 fn most_played(top: Option<&Ranked>) -> Vec<String> {
     let Some(top) = top else {
         return Vec::new();
     };
     let plays = count_with_commas(top.plays as usize, Noun::PLAY);
     vec![
-        format!("Most played: {}", top.name),
+        format!("Most played album: {}", top.name),
         if top.by.is_empty() {
             plays
         } else {

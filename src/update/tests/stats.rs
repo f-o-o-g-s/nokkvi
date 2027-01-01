@@ -789,7 +789,7 @@ fn the_cover_pane_speaks_of_the_row_at_the_cursor() {
     // Worked out from the songs' lengths, and it says so.
     assert!(words.subtitle.ends_with(" estimated hours"), "{words:?}");
     let album = bar.top_album.expect("an album");
-    assert_eq!(words.facts[0], format!("Most played: {}", album.name));
+    assert_eq!(words.facts[0], format!("Most played album: {}", album.name));
     assert_eq!(
         words.before.as_deref(),
         Some("Enter shows the month in History")
