@@ -23,6 +23,11 @@
 //! the overwrite just reset. That never rebuilds the input's state, so focus,
 //! caret, selection and an IME composition all stay.
 //!
+//! The first letter: an editor laid out without room for text (a toolbar's
+//! field folded to its icon) scrolls past the letter at its caret, and doesn't
+//! scroll back once it is wide. Words the app put there start afresh as the
+//! field widens, or once nobody types in it.
+//!
 //! Every text input in nokkvi is built through [`text_field`]
 //! (`every_text_input_is_a_text_field` scans the sources for a bare one).
 //!
@@ -88,6 +93,8 @@ where
 struct Laid {
     id: Option<Id>,
     value: String,
+    /// How wide the field was when the app last put `value` into it.
+    put_at: Option<f32>,
 }
 
 /// Reads a `text_input`'s id and the text it holds. An empty input reports
@@ -96,6 +103,7 @@ struct Laid {
 struct ReadInput {
     id: Option<Id>,
     text: Option<String>,
+    is_focused: bool,
 }
 
 impl Operation for ReadInput {
@@ -111,6 +119,15 @@ impl Operation for ReadInput {
     ) {
         self.id = id.cloned();
         self.text = Some(state.text().into_owned());
+    }
+
+    fn focusable(
+        &mut self,
+        _id: Option<&Id>,
+        _bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        self.is_focused = state.is_focused();
     }
 }
 
@@ -211,6 +228,17 @@ where
             input = input.font(self.font);
         }
         Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
+        let width = child.size.width;
+        if pending {
+            laid.put_at = Some(width);
+        } else if !held.is_focused && laid.put_at.is_some_and(|put_at| put_at < width) {
+            laid.put_at = None;
+            *child = Tree::new::<Message, Theme, Renderer>(&input);
+            input = input.font(other_font(self.font));
+            Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
+            input = input.font(self.font);
+            Widget::<Message, Theme, Renderer>::layout(&mut input, child, renderer, limits);
+        }
         tree.size = child.size;
         self.input = Some(input);
     }
@@ -362,6 +390,8 @@ mod tests {
     #[derive(Default)]
     struct FamilyProbe {
         families: RefCell<Vec<String>>,
+        /// How far the last editor drawn is scrolled sideways.
+        scrolled: std::cell::Cell<f32>,
     }
 
     impl FamilyProbe {
@@ -436,6 +466,7 @@ mod tests {
             _color: Color,
             _clip_bounds: Rectangle,
         ) {
+            self.scrolled.set(editor.buffer().scroll().horizontal);
             if let Some(line) = editor.buffer().lines.first() {
                 self.families
                     .borrow_mut()
@@ -491,8 +522,12 @@ mod tests {
         /// What one frame does to a view the app rebuilt: diff, lay out,
         /// draw. Returns the family the text was drawn in.
         fn show(&mut self, field: &mut Field<'_>) -> String {
+            self.show_in(300.0, field)
+        }
+
+        fn show_in(&mut self, width: f32, field: &mut Field<'_>) -> String {
             field.diff(&mut self.tree);
-            let limits = layout::Limits::new(Size::ZERO, Size::new(300.0, 40.0));
+            let limits = layout::Limits::new(Size::ZERO, Size::new(width, 40.0));
             field.layout(&mut self.tree, &self.probe, &limits);
             field.draw(
                 &self.tree,
@@ -564,10 +599,11 @@ mod tests {
         assert_eq!(mounted.show(&mut bare("Hail 10")), IN_FALLBACK);
     }
 
-    /// Whether the mounted field holds the keyboard; `take` gives it.
-    fn focused(field: &mut Field<'_>, mounted: &mut Mounted, take: bool) -> bool {
+    /// Whether the mounted field holds the keyboard; `give` hands it over or
+    /// takes it away first.
+    fn focused(field: &mut Field<'_>, mounted: &mut Mounted, give: Option<bool>) -> bool {
         struct Keyboard {
-            take: bool,
+            give: Option<bool>,
             held: bool,
         }
         impl Operation for Keyboard {
@@ -581,13 +617,15 @@ mod tests {
                 _bounds: Rectangle,
                 state: &mut dyn operation::Focusable,
             ) {
-                if self.take {
-                    state.focus();
+                match self.give {
+                    Some(true) => state.focus(),
+                    Some(false) => state.unfocus(),
+                    None => {}
                 }
                 self.held = state.is_focused();
             }
         }
-        let mut keyboard = Keyboard { take, held: false };
+        let mut keyboard = Keyboard { give, held: false };
         let size = mounted.tree.size;
         field.operate(
             &mut mounted.tree,
@@ -611,21 +649,42 @@ mod tests {
         };
         let mut first = named("albums", "disc");
         let mut mounted = Mounted::new(&mut first);
-        assert!(focused(&mut first, &mut mounted, true));
+        assert!(focused(&mut first, &mut mounted, Some(true)));
 
         // Typed into, it keeps the keyboard and its font.
         let mut typed = named("albums", "disco");
         assert_eq!(mounted.show(&mut typed), IN_APP_FONT);
-        assert!(focused(&mut typed, &mut mounted, false));
+        assert!(focused(&mut typed, &mut mounted, None));
 
         for value in ["disco", "", "other"] {
             let mut albums = named("albums", "disco");
             mounted.show(&mut albums);
-            assert!(focused(&mut albums, &mut mounted, true));
+            assert!(focused(&mut albums, &mut mounted, Some(true)));
             let mut queue = named("queue", value);
             assert_eq!(mounted.show(&mut queue), IN_APP_FONT);
-            assert!(!focused(&mut queue, &mut mounted, false), "{value:?}");
+            assert!(!focused(&mut queue, &mut mounted, None), "{value:?}");
         }
+    }
+
+    /// A toolbar's field folded to its icon has no room for text. Words the app
+    /// puts into it there are shown from their first letter once it is wide
+    /// again, and a field being typed in keeps the keyboard.
+    #[test]
+    fn words_put_into_a_folded_field_show_from_the_first_letter() {
+        let mut mounted = Mounted::new(&mut field("0040"));
+        mounted.show_in(10.0, &mut field(""));
+        mounted.show_in(10.0, &mut field("0040"));
+        assert_eq!(mounted.show(&mut field("0040")), IN_APP_FONT);
+        assert_eq!(mounted.probe.scrolled.get(), 0.0);
+
+        mounted.show_in(10.0, &mut field("0041"));
+        let mut typed = field("0041");
+        assert!(focused(&mut typed, &mut mounted, Some(true)));
+        mounted.show(&mut typed);
+        assert!(focused(&mut typed, &mut mounted, None));
+        assert!(!focused(&mut typed, &mut mounted, Some(false)));
+        mounted.show(&mut typed);
+        assert_eq!(mounted.probe.scrolled.get(), 0.0);
     }
 
     #[test]
