@@ -167,7 +167,19 @@ impl Nokkvi {
         let yet = if year + 1 == today.year { " yet" } else { "" };
         let why = format!("ListenBrainz has no summary of {year}{yet}");
         if recap_year(self.history.server_plays(), year) != Some(year) {
-            self.toast_info(why);
+            // The log can still have it where it isn't all here.
+            let load = self.history.server_load();
+            let is_coming = load == HistoryLoad::Loading
+                || load == HistoryLoad::Idle && self.history.server_plays().is_empty();
+            if load == HistoryLoad::Failed {
+                self.toast_warn(format!(
+                    "{why}. Couldn't load your plays. Refresh to try again."
+                ));
+            } else if is_coming {
+                self.toast_info(format!("{why}. Your plays aren't loaded yet."));
+            } else {
+                self.toast_info(why);
+            }
             return Task::none();
         }
         let work = self.work_out_of_the_log(year, today);

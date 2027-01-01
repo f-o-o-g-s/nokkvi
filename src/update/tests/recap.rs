@@ -221,6 +221,24 @@ fn a_year_without_a_summary_is_the_logs() {
             assert_eq!(without(&mut session, year), (None, has_none(year)));
         }
     }
+    // Nor does one that isn't here: its year can come yet.
+    let log = std::mem::take(&mut session.app.history);
+    use crate::state::HistoryLoad::{Failed, Loading, ServerTooOld};
+    for (load, why) in [
+        (Loading, ". Your plays aren't loaded yet."),
+        (Failed, ". Couldn't load your plays. Refresh to try again."),
+        (ServerTooOld, ""),
+    ] {
+        session.app.history.load = load;
+        let said = format!("{}{why}", has_none(2025));
+        assert_eq!(without(&mut session, 2025), (None, said));
+    }
+    // What the disk had of it can lack the year, too.
+    session.app.history = history_of(&[("s0", 9)]);
+    session.app.history.load = Loading;
+    let said = format!("{}. Your plays aren't loaded yet.", has_none(2025));
+    assert_eq!(without(&mut session, 2025), (None, said));
+    session.app.history = log;
     // A log that isn't whole yet says that alone.
     session.app.history.songs.remove("s1");
     session.app.history.load = crate::state::HistoryLoad::Loading;
