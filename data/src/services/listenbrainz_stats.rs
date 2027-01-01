@@ -184,6 +184,8 @@ pub struct TopEntry {
     pub name: String,
     /// Empty for an artist.
     pub artist: String,
+    /// A song's: which of the recordings of its name it is.
+    pub album: Option<String>,
     /// Of the recording, the artist or the release. `None` for the albums of a
     /// [`YearInMusic`]: those are release groups, which no library file names.
     pub mbid: Option<String>,
@@ -418,6 +420,9 @@ fn entries(kind: TopKind, payload: Vec<EntryPayload>) -> Vec<TopEntry> {
         .into_iter()
         .filter_map(|entry| {
             let artist = entry.artist_name;
+            let album = (kind == TopKind::Songs)
+                .then(|| entry.release_name.clone())
+                .flatten();
             let (name, artist, mbid) = match kind {
                 TopKind::Songs => (entry.track_name?, artist, entry.recording_mbid),
                 TopKind::Artists => (artist?, None, entry.artist_mbid),
@@ -430,6 +435,7 @@ fn entries(kind: TopKind, payload: Vec<EntryPayload>) -> Vec<TopEntry> {
             Some(TopEntry {
                 name,
                 artist: artist.unwrap_or_default(),
+                album,
                 mbid,
                 plays: entry.listen_count,
             })
@@ -672,6 +678,7 @@ mod tests {
             artist: artist.to_owned(),
             mbid: mbid.map(str::to_owned),
             plays,
+            ..TopEntry::default()
         };
         let top = async |kind| {
             let answer = client.top(kind, StatsRange::LastYear).await;
@@ -682,7 +689,10 @@ mod tests {
         assert_eq!(
             songs.value.entries,
             [
-                entry("Green Tea", "Trio", Some("rec-1"), 9),
+                TopEntry {
+                    album: Some("Kettle".to_owned()),
+                    ..entry("Green Tea", "Trio", Some("rec-1"), 9)
+                },
                 entry("Steam", "Trio", None, 7)
             ]
         );

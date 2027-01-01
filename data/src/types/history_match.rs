@@ -26,11 +26,12 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+pub(crate) use crate::types::history_names::names_a_part;
 use crate::types::{
     history::{HistorySong, ListenText},
     history_names::{
         Name, Version, artists, first_artist, fold, guests, is_live_album, loose_title, name,
-        names_a_part, names_no_song, own_words, without_guests,
+        names_no_song, own_words, without_guests,
     },
     lyrics::normalize::{casefold, reduce},
 };

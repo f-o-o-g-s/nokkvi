@@ -40,7 +40,8 @@ pub struct PlaysInput {
 pub struct Ranked {
     /// `None`: the library lacks it (a ListenBrainz entry).
     pub id: Option<String>,
-    /// The MusicBrainz id ListenBrainz has for one the library lacks.
+    /// The MusicBrainz id ListenBrainz has for one the library lacks, where that
+    /// tells it from others of its name.
     pub mbid: Option<String>,
     pub name: String,
     /// The artist of a song or an album.

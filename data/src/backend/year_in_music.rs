@@ -57,6 +57,7 @@ pub(super) fn as_play(song: &TopEntry) -> Play {
         track: PlayTrack::Unmatched(ListenText {
             title: song.name.clone(),
             artist: song.artist.clone(),
+            album: song.album.clone(),
             guessed_mbid: song.mbid.clone(),
             ..ListenText::default()
         }),
@@ -134,8 +135,8 @@ mod tests {
         TopEntry {
             name: name.to_owned(),
             artist: artist.to_owned(),
-            mbid: None,
             plays,
+            ..TopEntry::default()
         }
     }
 

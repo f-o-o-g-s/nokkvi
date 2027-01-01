@@ -18,7 +18,7 @@ use crate::{
     types::{
         error::NokkviError,
         history::HistorySong,
-        history_match::{name_key, words_for},
+        history_match::{name_key, names_a_part, words_for},
         stats::Ranked,
     },
 };
@@ -360,8 +360,8 @@ impl Shared {
         Self(wanted)
     }
 
-    /// Leave each to the entry with its `own` id, else to the most played one:
-    /// for the others the library has nothing.
+    /// Leave each to the entry with its `own` id, or where that isn't known to
+    /// the most played one: for the others the library has nothing.
     fn settle(
         &self,
         entries: &[TopEntry],
@@ -373,10 +373,9 @@ impl Shared {
             else {
                 continue;
             };
-            let its_own = by.iter().find(|(mbid, _)| own.get(id) == Some(mbid));
             // `rev`: of several with the most plays the first.
             let most_played = || by.iter().rev().max_by_key(|(_, plays)| *plays);
-            let theirs = its_own.or_else(most_played).map(|(mbid, _)| mbid);
+            let theirs = (own.get(id)).or_else(|| most_played().map(|(mbid, _)| mbid));
             if mbid_of(entry).is_some_and(|mbid| Some(&mbid) != theirs) {
                 *place = None;
             }
@@ -390,8 +389,9 @@ fn mbid_of(entry: &TopEntry) -> Option<String> {
 
 /// `entries` as the page lists them. Two that are one in the library, as two
 /// recordings of a song are, stand there once with the plays of both. Among
-/// those the library lacks a name is one entry as long as no two MusicBrainz ids
-/// tell them apart.
+/// those the library lacks a name is one entry too: two ids tell artists apart,
+/// and works that share a title ("I. Allegro"), not the editions of an album or
+/// the recordings of a song.
 pub(super) fn ranked(
     kind: TopKind,
     entries: Vec<TopEntry>,
@@ -404,13 +404,18 @@ pub(super) fn ranked(
         songs: HashMap::new(),
         session_ended: false,
     };
+    let ids_tell = |entry: &TopEntry| match kind {
+        TopKind::Artists => true,
+        TopKind::Songs => names_a_part(&entry.name),
+        TopKind::Albums => false,
+    };
     let mut places: HashMap<(Option<String>, String, String), Vec<usize>> = HashMap::new();
     for (entry, found) in entries.into_iter().zip(found) {
         let (key, mbid) = match &found {
             Some(found) => ((Some(found.id.clone()), String::new(), String::new()), None),
             None => (
                 (None, name_key(&entry.name), name_key(&entry.artist)),
-                mbid_of(&entry),
+                mbid_of(&entry).filter(|_| ids_tell(&entry)),
             ),
         };
         let places = places.entry(key).or_default();
@@ -464,8 +469,8 @@ mod tests {
         TopEntry {
             name: name.to_owned(),
             artist: artist.to_owned(),
-            mbid: None,
             plays,
+            ..TopEntry::default()
         }
     }
 
@@ -662,12 +667,23 @@ mod tests {
             ]
         );
         // The library knows which of them it has.
-        let owned = found_with(TopKind::Artists, entries(), vec![echo], &[("a1", "e-2")]);
+        let echoes = || vec![echo.clone()];
+        let owned = found_with(TopKind::Artists, entries(), echoes(), &[("a1", "e-2")]);
         assert_eq!(
             said(&owned),
             [
                 (None, "Echo", 40, None),
                 (Some("a1"), "Echo", 36, Some("s1"))
+            ]
+        );
+        // It is neither of them.
+        let owned = found_with(TopKind::Artists, entries(), vec![echo], &[("a1", "e-9")]);
+        assert_eq!(
+            said(&owned),
+            [
+                (None, "Echo", 40, None),
+                (None, "Echo", 31, None),
+                (Some("a1"), "Echo", 5, Some("s1"))
             ]
         );
         let lacked = found(TopKind::Artists, entries(), Vec::new());
@@ -705,6 +721,53 @@ mod tests {
         ];
         let top = found_with(TopKind::Albums, entries, vec![one], &[("al1", "r-1")]);
         assert_eq!(said(&top), [(Some("al1"), "Kettle Songs", 100, Some("s1"))]);
+    }
+
+    /// The library need not have them for that: nobody listened to two albums.
+    #[test]
+    fn editions_and_recordings_the_library_lacks_are_one_entry_too() {
+        for kind in [TopKind::Albums, TopKind::Songs] {
+            let entries = vec![
+                known_as("r-1", entry("Kettle Songs", "Sample Trio", 60)),
+                known_as("r-2", entry("Kettle Songs", "Sample Trio", 40)),
+            ];
+            let top = found(kind, entries, Vec::new());
+            assert_eq!(said(&top), [(None, "Kettle Songs", 100, None)], "{kind:?}");
+        }
+    }
+
+    /// "I. Allegro" three times over is three works, and the library can have
+    /// one of them.
+    #[tokio::test]
+    async fn works_that_share_a_title_are_not_added_up() {
+        let server = ScriptedServer::start(|_| (200, "[]".to_owned())).await;
+        let mut allegro = song("k550", "I. Allegro", "Composer", "Symphony", 500);
+        allegro.recording_mbid = Some("m-1".into());
+        let of = |album: &str, mbid: &str, plays| TopEntry {
+            album: Some(album.to_owned()),
+            ..known_as(mbid, entry("I. Allegro", "Composer", plays))
+        };
+        let entries = || {
+            vec![
+                of("Sonata", "m-2", 10),
+                of("Symphony", "m-1", 8),
+                of("Quartet", "m-3", 7),
+                of("Quartet", "M-3", 1),
+            ]
+        };
+        for (known, held) in [(vec![Arc::new(allegro)], Some("k550")), (Vec::new(), None)] {
+            let api = Ok(songs_api_of(&server));
+            let matcher = ListenMatcher::default();
+            let (found, _) = look_for(api, TopKind::Songs, &entries(), &matcher, &known).await;
+            assert_eq!(
+                said(&ranked(TopKind::Songs, entries(), found)),
+                [
+                    (None, "I. Allegro", 10, None),
+                    (held, "I. Allegro", 8, held),
+                    (None, "I. Allegro", 8, None)
+                ]
+            );
+        }
     }
 
     #[test]
