@@ -14,7 +14,11 @@
 //! 5. a title that goes on a little longer, of the same length.
 //!
 //! A wrong song is worse than a listen in its own words: when two different
-//! songs fit equally well, none is taken.
+//! songs fit equally well, none is taken. Nor is the only one of its name when the
+//! listen's album is another and more than that speaks against it
+//! ([`Said::is_of_another`]): a title many works have, a concert, another id and
+//! length. An ordinary song is taken from any album: best-of copies, remasters and
+//! imports without a length are most of what there is.
 
 use std::{
     cell::OnceCell,
@@ -25,8 +29,8 @@ use std::{
 use crate::types::{
     history::{HistorySong, ListenText},
     history_names::{
-        Name, Version, artists, first_artist, fold, guests, loose_title, name, names_no_song,
-        own_words, without_guests,
+        Name, Version, artists, first_artist, fold, guests, is_live_album, loose_title, name,
+        names_a_part, names_no_song, own_words, without_guests,
     },
     lyrics::normalize::{casefold, reduce},
 };
@@ -38,6 +42,10 @@ const MORE_TEXTS: usize = 25;
 /// agree too.
 const SAME_LENGTH: u32 = 2;
 
+/// How far a remaster's length is from the song's at most: a fade that ends a
+/// little sooner or later.
+const REMASTER_LENGTH: u32 = 5;
+
 /// What the index keeps of a song.
 #[derive(Debug, Clone)]
 struct Entry {
@@ -45,6 +53,7 @@ struct Entry {
     title: String,
     /// Folded, to choose between copies of one song.
     album: String,
+    on_live_album: bool,
     name: Name,
     artists: Vec<String>,
     guests: Vec<String>,
@@ -75,20 +84,26 @@ pub struct SongIndex {
 /// lookups.
 struct Said<'a> {
     listen: &'a ListenText,
+    sent: Option<String>,
     guess: Option<String>,
     loose_title: String,
     album: OnceCell<Option<String>>,
     version: OnceCell<Version>,
+    on_live_album: OnceCell<bool>,
+    names_a_part: OnceCell<bool>,
 }
 
 impl<'a> Said<'a> {
     fn new(listen: &'a ListenText) -> Self {
         Self {
             listen,
+            sent: listen.recording_mbid.as_deref().and_then(recording_key),
             guess: listen.guessed_mbid.as_deref().and_then(recording_key),
             loose_title: loose_title(&listen.title),
             album: OnceCell::new(),
             version: OnceCell::new(),
+            on_live_album: OnceCell::new(),
+            names_a_part: OnceCell::new(),
         }
     }
 
@@ -102,12 +117,65 @@ impl<'a> Said<'a> {
         names_no_song(&self.loose_title)
     }
 
+    fn version(&self) -> &Version {
+        (self.version).get_or_init(|| Version::of(&self.listen.title))
+    }
+
     /// Whether the listen can't have been of `song`.
     fn rules_out(&self, song: &Entry) -> bool {
         !lengths_agree(self.listen.length.unwrap_or(0), song.length)
-            || (self.version)
-                .get_or_init(|| Version::of(&self.listen.title))
-                .contradicts(&song.version)
+            || self.version().contradicts(&song.version)
+            || self.is_of_another(song)
+    }
+
+    /// Whether `song` is another recording of that name: the listen is of
+    /// another album, and its name is not enough then. A length the same to the
+    /// second still says that it is the one.
+    fn is_of_another(&self, song: &Entry) -> bool {
+        if self.is_on_album_like(song) {
+            return false;
+        }
+        let (id, another_album) = (song.recording.as_ref(), self.is_on_another_album(song));
+        let is_known_as = |said: &Option<String>| said.is_some() && said.as_ref() == id;
+        let is_guessed = is_known_as(&self.guess);
+        let names_a_part = || *(self.names_a_part).get_or_init(|| names_a_part(&self.listen.title));
+        if names_a_part() {
+            let has_other_id = id.is_some() && (self.sent.is_some() || self.guess.is_some());
+            return !is_guessed && (has_other_id || another_album && !self.is_as_long_as(song));
+        }
+        if !another_album {
+            return false;
+        }
+        let off_by = (self.listen.length)
+            .filter(|_| song.length > 0)
+            .map(|length| length.abs_diff(song.length));
+        let has_other_id = id.is_some() && self.sent.is_some() && !is_known_as(&self.sent);
+        if has_other_id && off_by.is_some_and(|off_by| off_by > REMASTER_LENGTH) {
+            return true;
+        }
+        self.is_of_another_concert(song, is_guessed) && !self.is_as_long_as(song)
+    }
+
+    /// Whether one of the two is of a concert the other is not of, going by the
+    /// albums. A guess names the studio song for a live take, and between two
+    /// live ones it can tell.
+    fn is_of_another_concert(&self, song: &Entry, is_guessed: bool) -> bool {
+        let version = self.version();
+        let live = *(self.on_live_album)
+            .get_or_init(|| self.listen.album.as_deref().is_some_and(is_live_album));
+        if version.is_named() {
+            // "(Live at the Pier)": the titles were compared.
+            return false;
+        }
+        match (live, song.on_live_album) {
+            (true, true) => !is_guessed,
+            (true, false) | (false, true) => !version.is_live(),
+            (false, false) => false,
+        }
+    }
+
+    fn is_on_another_album(&self, song: &Entry) -> bool {
+        self.album().is_some() && !song.album.is_empty() && !self.is_on_album_like(song)
     }
 
     fn is_on_album_of(&self, song: &Entry) -> bool {
@@ -178,6 +246,7 @@ impl SongIndex {
                 id: song.id.clone(),
                 title: song.title.clone(),
                 album: fold(&song.album),
+                on_live_album: is_live_album(&song.album),
                 name,
                 artists,
                 guests: guests(&song.title),
@@ -285,8 +354,7 @@ impl SongIndex {
 
     /// By the id the listen's player sent, from the file it played.
     fn sent(&self, said: &Said<'_>) -> Option<usize> {
-        let sent = recording_key(said.listen.recording_mbid.as_deref()?)?;
-        self.best(self.by_recording.get(&sent)?, said)
+        self.best(self.by_recording.get(said.sent.as_ref()?)?, said)
     }
 
     /// By the listen's own artist and title.
@@ -910,6 +978,170 @@ mod tests {
         assert_eq!(first.len(), 25, "one request");
         index.asked_texts(first);
         assert_eq!(index.wanted_more(&many)[0], "song 25 box", "then the next");
+    }
+
+    /// "I. Allegro" is on many albums of one composer, a "Main Title" on every
+    /// score of one: the same name alone says nothing there.
+    #[test]
+    fn a_title_many_works_have_is_no_song_of_another_album() {
+        let index = SongIndex::new(&[
+            long(
+                500,
+                song(
+                    "k550",
+                    "Mozart",
+                    "I. Allegro",
+                    "Symphony No. 40",
+                    Some("m1"),
+                ),
+            ),
+            long(
+                320,
+                song("sw", "Composer", "Main Title", "Far Stars", Some("f1")),
+            ),
+            song("untagged", "Salieri", "II. Andante con moto", "One", None),
+        ]);
+        let found = |l| index.find(&l).map(str::to_owned);
+        let allegro = || listen("Mozart", "I. Allegro");
+        let sonata = || on("Piano Sonata No. 5", allegro());
+        let by_player = |mbid: &str, l: ListenText| ListenText {
+            recording_mbid: Some(mbid.to_owned()),
+            ..l
+        };
+        assert_eq!(found(sonata()), None, "an import without a length");
+        assert_eq!(found(lasting(490, sonata())), None);
+        assert_eq!(found(by_player("m2", lasting(490, sonata()))), None);
+        assert_eq!(found(by_player("m2", lasting(500, sonata()))), None);
+        assert_eq!(found(taken_for("m2", allegro())), None, "no album said");
+        let score = by_player("f2", on("Sharks", listen("Composer", "Main Title")));
+        assert_eq!(found(score), None);
+        assert_eq!(
+            found(on("Two", listen("Salieri", "II. Andante con moto"))),
+            None
+        );
+
+        // Its own album, its id or its very length say that it is the one.
+        assert!(found(allegro()).is_some());
+        assert!(found(on("Symphony No. 40 (Deluxe)", allegro())).is_some());
+        assert!(found(by_player("m2", on("Symphony No. 40", allegro()))).is_some());
+        assert!(found(taken_for("M1", on("Best of Mozart", allegro()))).is_some());
+        assert!(found(lasting(501, on("Best of Mozart", allegro()))).is_some());
+    }
+
+    /// An album says "live" where its titles don't.
+    #[test]
+    fn a_song_of_a_live_album_is_not_the_studio_one() {
+        let studio = SongIndex::new(&[long(240, song("s", "A", "Tide", "Debut", Some("r1")))]);
+        let live = SongIndex::new(&[long(
+            240,
+            song("l", "A", "Tide", "Live at the Pier", Some("r2")),
+        )]);
+        let tide = || listen("A", "Tide");
+        for album in [
+            "Live at the Pier",
+            "Pier (Live)",
+            "A Live",
+            "MTV Unplugged",
+            "Ao Vivo em Lisboa",
+            "Live 1975",
+        ] {
+            assert_eq!(studio.find(&on(album, tide())), None, "{album}");
+            assert_eq!(studio.find(&lasting(245, on(album, tide()))), None);
+            // ListenBrainz takes it for the studio song all the same.
+            assert_eq!(studio.find(&taken_for("r1", on(album, tide()))), None);
+            assert_eq!(studio.find(&lasting(241, on(album, tide()))), Some("s"));
+        }
+        for album in ["Debut", "Best Of", "Live at the Mill"] {
+            assert_eq!(live.find(&on(album, tide())), None, "{album}");
+        }
+        assert_eq!(live.find(&on("Live at the Pier", tide())), Some("l"));
+        assert_eq!(live.find(&tide()), Some("l"), "nothing speaks against it");
+        let mill = || on("Live at the Mill", tide());
+        assert_eq!(live.find(&taken_for("r2", mill())), Some("l"));
+
+        // A title that says so itself is a live take on any album.
+        let noted = SongIndex::new(&[song("n", "A", "Tide (Live)", "Live at the Pier", None)]);
+        let noted = |album| noted.find(&on(album, listen("A", "Tide (Live)"))).is_some();
+        assert!(noted("Best Of") && !noted("Live at the Mill"));
+    }
+
+    /// The other side: most listens are of another album than the library's
+    /// copy, or come without a length, and are of that song all the same.
+    #[test]
+    fn an_ordinary_song_is_found_from_any_album() {
+        let index = SongIndex::new(&[long(240, song("s", "A", "Tide", "Debut", Some("r1")))]);
+        for album in [
+            "Best Of",
+            "Now That's Music 12",
+            "Live Through This",
+            "Where We Live",
+            "Long Live",
+            "Liveliness",
+            "The Remixes and Covers",
+        ] {
+            let tide = || on(album, listen("A", "Tide"));
+            let found = |l| index.find(&l).is_some();
+            assert!(found(tide()), "{album}, an import");
+            assert!(found(taken_for("r9", tide())), "{album}, a wrong guess");
+            assert!(found(lasting(252, tide())), "{album}, a longer fade");
+            let by_player = |length| ListenText {
+                recording_mbid: Some("r2".to_owned()),
+                length,
+                ..tide()
+            };
+            assert!(found(by_player(None)), "{album}, by another id");
+            assert!(found(by_player(Some(245))), "{album}, a remaster");
+            assert!(!found(by_player(Some(246))), "{album}, another recording");
+        }
+        let own = ListenText {
+            recording_mbid: Some("r2".to_owned()),
+            length: Some(250),
+            ..on("Debut (2009 Remaster)", listen("A", "Tide"))
+        };
+        assert!(index.find(&own).is_some(), "its own album, tagged anew");
+    }
+
+    #[test]
+    fn another_key_is_another_piece() {
+        let index = SongIndex::new(&[
+            song("c", "Pianist", "Prelude in C minor", "P", None),
+            song("e", "Pianist", "Prelude in E major", "P", None),
+            song("f", "Pianist", "Prelude in F-sharp minor", "P", None),
+        ]);
+        let found = |title| index.find(&on("P", listen("Pianist", title)));
+        assert_eq!(found("Prelude in C minor"), Some("c"));
+        for title in [
+            "Prelude in C# minor",
+            "Prelude in C♯ minor",
+            "Prelude in E♭ major",
+        ] {
+            assert_eq!(found(title), None, "{title}");
+        }
+        assert_eq!(found("Prelude in F♯ minor"), Some("f"));
+        assert_eq!(found("Prelude in F# minor"), Some("f"));
+    }
+
+    /// A guess names the plain song for a live take in any language.
+    #[test]
+    fn live_is_understood_in_other_languages() {
+        let index = SongIndex::new(&[long(200, song("s", "B", "Cais", "Um", Some("g1")))]);
+        let found = |title| index.find(&taken_for("g1", listen("B", title)));
+        for title in [
+            "Cais (Ao Vivo)",
+            "Cais (Ao Vivo no Rio)",
+            "Cais - En Vivo",
+            "Cais [En Directo]",
+            "Cais (En Concert)",
+            "Cais (Dal Vivo)",
+            "海 (ライブ)",
+            "海 (ライブバージョン)",
+            "Море (концертная версия)",
+        ] {
+            assert_eq!(found(title), None, "{title}");
+        }
+        for title in ["Quay", "海", "Vivo", "Quay (Alive)"] {
+            assert_eq!(found(title), Some("s"), "{title}");
+        }
     }
 
     /// A song that comes back in a second answer is not a second copy.

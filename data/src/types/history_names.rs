@@ -1,6 +1,8 @@
 //! What the names of a song say, for `history_match`: folded for comparing, the
 //! artists one by one, and which version of the song a title speaks of.
 
+use std::borrow::Cow;
+
 use crate::types::lyrics::normalize::{casefold, reduce};
 
 /// Artist and title, folded for comparing.
@@ -49,6 +51,129 @@ const PLAIN_NOTES: [&str; 6] = [
 /// are not alike for their "the".
 const SMALL_WORDS: [&str; 10] = ["a", "and", "at", "by", "from", "in", "of", "on", "s", "the"];
 
+/// "Live" in other languages, folded.
+const LIVE_ABROAD: [&str; 14] = [
+    "ao vivo",
+    "dal vivo",
+    "em concerto",
+    "en concert",
+    "en concierto",
+    "en directo",
+    "en public",
+    "en vivo",
+    "in concert",
+    "in concerto",
+    "na zywo",
+    "концерт",
+    "концертная",
+    "лайв",
+];
+
+/// The same in scripts that leave no space between words.
+const LIVE_UNSPACED: [&str; 5] = ["ライブ", "ライヴ", "라이브", "演唱会", "演唱會"];
+
+/// Words before a closing "live" that make it a verb: "Where We Live".
+const LIVE_IS_A_VERB: [&str; 14] = [
+    "and", "dont", "i", "let", "long", "must", "not", "or", "people", "they", "to", "us", "we",
+    "you",
+];
+
+/// Names of movements, dances and cues: one composer has many of each.
+const WORK_PARTS: [&str; 43] = [
+    "adagietto",
+    "adagio",
+    "allegretto",
+    "allegro",
+    "allemande",
+    "andante",
+    "andantino",
+    "aria",
+    "bourree",
+    "chorale",
+    "courante",
+    "epilogue",
+    "etude",
+    "finale",
+    "fuga",
+    "fugue",
+    "gavotte",
+    "gigue",
+    "intermezzo",
+    "larghetto",
+    "largo",
+    "lento",
+    "mazurka",
+    "menuet",
+    "menuetto",
+    "minuet",
+    "moderato",
+    "nocturne",
+    "overture",
+    "postlude",
+    "prelude",
+    "presto",
+    "prologue",
+    "recitative",
+    "rondo",
+    "sarabande",
+    "scherzo",
+    "theme",
+    "toccata",
+    "variation",
+    "variations",
+    "vivace",
+    "waltz",
+];
+
+/// What stands beside them and still names no work: "Allegro ma non troppo",
+/// "Main Title", "Prelude in E flat minor". Numbers and single letters do too.
+const PART_WORDS: [&str; 44] = [
+    "alla",
+    "and",
+    "assai",
+    "brio",
+    "cantabile",
+    "closing",
+    "con",
+    "credits",
+    "da",
+    "di",
+    "dur",
+    "ed",
+    "end",
+    "espressivo",
+    "flat",
+    "fuoco",
+    "grazioso",
+    "in",
+    "ma",
+    "maestoso",
+    "main",
+    "major",
+    "meno",
+    "minor",
+    "moll",
+    "molto",
+    "mosso",
+    "moto",
+    "no",
+    "non",
+    "nr",
+    "opening",
+    "part",
+    "piu",
+    "poco",
+    "quasi",
+    "sharp",
+    "sostenuto",
+    "spirito",
+    "tempo",
+    "the",
+    "title",
+    "titles",
+    "troppo",
+];
+
 /// Titles many songs of one artist have.
 const NO_TITLES: [&str; 5] = ["untitled", "intro", "outro", "interlude", "skit"];
 
@@ -65,7 +190,7 @@ impl Version {
     pub fn of(title: &str) -> Self {
         let mut version = Self::default();
         for (text, is_note) in pieces(&title.to_lowercase()) {
-            let folded = fold(text);
+            let folded = with_live_in_english(fold(text), is_note);
             if is_note && is_plain_note(&folded) {
                 continue;
             }
@@ -92,10 +217,95 @@ impl Version {
         self.kinds != other.kinds || strangers
     }
 
+    /// Whether it is a live take.
+    pub fn is_live(&self) -> bool {
+        self.kinds.contains(&"live")
+    }
+
+    /// Whether it says whose or where.
+    pub fn is_named(&self) -> bool {
+        !self.names.is_empty()
+    }
+
     /// The words to search a named version by: "harbour mix".
     pub fn search_words(&self) -> Option<String> {
         (!self.names.is_empty()).then(|| self.names.join(" "))
     }
+}
+
+/// `folded` with "live" for what another language calls it.
+fn with_live_in_english(folded: String, is_note: bool) -> String {
+    let abroad = LIVE_ABROAD.iter().chain(&LIVE_UNSPACED);
+    if !abroad.into_iter().any(|live| folded.contains(live)) {
+        return folded;
+    }
+    let spaced = |text: &str| format!(" {text} ");
+    let mut text = spaced(&folded);
+    for live in LIVE_ABROAD {
+        if text.contains(&spaced(live)) {
+            text = text.replace(&spaced(live), " live ");
+        }
+    }
+    if is_note {
+        for live in LIVE_UNSPACED {
+            if text.contains(live) {
+                text = text.replace(live, " live ");
+            }
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether an album's name says that it was recorded live: "Live at the Pier",
+/// "Pier (Live)", "Unplugged", "Ao Vivo". Not "Live Through This" and "Where We
+/// Live".
+pub(super) fn is_live_album(album: &str) -> bool {
+    let folded = with_live_in_english(fold(album), true);
+    let words: Vec<_> = folded.split(' ').collect();
+    if words.contains(&"unplugged") {
+        return true;
+    }
+    if !words.contains(&"live") {
+        return false;
+    }
+    if fold(album) != folded {
+        // Another language's, which is no verb.
+        return true;
+    }
+    let lower = album.to_lowercase();
+    let in_a_note = (pieces(&lower).into_iter())
+        .any(|(text, is_note)| is_note && fold(text).split(' ').any(|word| word == "live"));
+    in_a_note
+        || words.iter().enumerate().any(|(at, word)| {
+            let (before, after) = (&words[..at], &words[at + 1..]);
+            *word == "live"
+                && match after {
+                    [] => before.last().is_none_or(|it| !LIVE_IS_A_VERB.contains(it)),
+                    ["at" | "from" | "in", _, ..]
+                    | ["album" | "ep" | "recordings" | "session" | "sessions", ..] => true,
+                    numbers => (numbers.iter()).all(|it| it.chars().all(char::is_numeric)),
+                }
+        })
+}
+
+/// Whether many works of one artist have a part of this title: "I. Allegro",
+/// "Main Title", "Prelude in C minor". Only its album, length or recording id
+/// tells which one it is.
+pub(crate) fn names_a_part(title: &str) -> bool {
+    let folded = fold(title);
+    let words = || folded.split(' ');
+    let is_cue = || {
+        words().any(|word| matches!(word, "title" | "titles" | "credits"))
+            && words().any(|word| matches!(word, "closing" | "end" | "main" | "opening"))
+    };
+    let is_number = |word: &str| {
+        word.chars().count() == 1
+            || word.chars().all(char::is_numeric)
+            || word.chars().all(|c| "ivx".contains(c))
+    };
+    (words().any(|word| WORK_PARTS.contains(&word)) || is_cue())
+        && words()
+            .all(|word| WORK_PARTS.contains(&word) || PART_WORDS.contains(&word) || is_number(word))
 }
 
 /// `word` as [`VERSION_WORDS`] has it, with the words for a mix as one.
@@ -148,8 +358,10 @@ fn pieces(title: &str) -> Vec<(&str, bool)> {
 }
 
 /// Case, accents, punctuation and `&` folded away. A name of punctuation alone
-/// ("()", "!!!") keeps it, or every such name would be the same one.
+/// ("()", "!!!") keeps it, or every such name would be the same one. So does the
+/// sign of a key: a prelude in C# is not the one in C.
 pub(super) fn fold(text: &str) -> String {
+    let text = &*with_key_signs(text);
     let reduced = if text.is_ascii() {
         reduce(text)
     } else {
@@ -160,6 +372,27 @@ pub(super) fn fold(text: &str) -> String {
     } else {
         reduced
     }
+}
+
+/// "C sharp" for "C#" and "C♯", "E flat" for "E♭": after a letter that is a note
+/// and a word of its own.
+fn with_key_signs(text: &str) -> Cow<'_, str> {
+    if !text.contains(['#', '♯', '♭']) {
+        return Cow::Borrowed(text);
+    }
+    let mut written = String::with_capacity(text.len() + 8);
+    // Whether the letter before is a note, and whether a word is running.
+    let (mut is_note, mut in_word) = (false, false);
+    for letter in text.chars() {
+        match letter {
+            '#' | '♯' if is_note => written.push_str(" sharp "),
+            '♭' if is_note => written.push_str(" flat "),
+            letter => written.push(letter),
+        }
+        is_note = !in_word && matches!(letter.to_ascii_lowercase(), 'a'..='h');
+        in_word = letter.is_alphanumeric();
+    }
+    Cow::Owned(written)
 }
 
 pub(super) fn name(artist: &str, title: &str) -> Name {
