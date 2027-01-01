@@ -838,6 +838,9 @@ impl Nokkvi {
             common.handle_centre_offset(row, self.history.rows.len());
         } else if let Some(place) = place {
             self.history.stand_at(&place, &mut common.slot_list);
+            // Under Show Plays that can be the play it started on, still.
+            let hit = (self.history.first_hit()).filter(|hit| *hit == common.slot_list.cursor());
+            self.history.starts_from(hit);
         }
         self.history_covers()
     }

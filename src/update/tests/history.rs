@@ -1408,6 +1408,13 @@ fn show_plays_of_an_old_play_leads_back_to_it() {
         assert_eq!(app.history_page.common.search_query, query);
         assert_eq!((play_at_cursor(&app), first_row(&app)), was, "{query:?}");
 
+        // A search in there, cleared again, is no move.
+        show_plays(&mut app, row);
+        search(&mut app, "zz");
+        search(&mut app, "");
+        let _ = app.show_all_plays();
+        assert_eq!((play_at_cursor(&app), first_row(&app)), was, "{query:?}");
+
         show_plays(&mut app, row);
         let _ = app.update(slot(SlotListPageMessage::NavigateDown));
         let on = play_at_cursor(&app);
