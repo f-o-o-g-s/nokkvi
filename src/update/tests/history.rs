@@ -1387,6 +1387,35 @@ fn show_plays_gives_the_search_back() {
     assert_eq!(app.history_page.common.search_query, "");
 }
 
+/// Show Plays starts on the song's newest play. Left without a move there, it
+/// leads back to where it was picked, a year further down, and not to that one;
+/// after a move, to the play moved to.
+#[test]
+fn show_plays_of_an_old_play_leads_back_to_it() {
+    let plays: Vec<_> = (0..120)
+        .map(|n| (["s0", "s1", "s2"][n % 3], 28 - n as i64 / 6))
+        .collect();
+    for query in ["", "song s1"] {
+        let mut app = app_with(&plays);
+        search(&mut app, query);
+        let row = app.history.rows.len() - 10;
+        aim(&mut app, row);
+        let was = (play_at_cursor(&app), first_row(&app));
+        show_plays(&mut app, row);
+        assert_ne!(play_at_cursor(&app), was.0, "the newest one");
+
+        let _ = app.update(Message::Hotkey(HotkeyMessage::ClearSearch));
+        assert_eq!(app.history_page.common.search_query, query);
+        assert_eq!((play_at_cursor(&app), first_row(&app)), was, "{query:?}");
+
+        show_plays(&mut app, row);
+        let _ = app.update(slot(SlotListPageMessage::NavigateDown));
+        let on = play_at_cursor(&app);
+        let _ = app.show_all_plays();
+        assert_eq!(play_at_cursor(&app), on, "{query:?}");
+    }
+}
+
 /// One Escape leaves Show Plays after a click too: the first one only took a
 /// mark away that nobody sees. Ticks still go first.
 #[test]
@@ -1857,7 +1886,8 @@ fn whatever_moves_the_cursor_asks_for_its_cover() {
             (HistoryMessage::JumpToDay(history_day(8)), "of-s0"),
             (HistoryMessage::ToggleSection(0), "of-s0"),
             (HistoryMessage::ContextMenuAction(3, SHOW_PLAYS), "of-s2"),
-            (HistoryMessage::ShowAllPlays, "of-s2"),
+            // Back where the cursor was as Show Plays was picked.
+            (HistoryMessage::ShowAllPlays, "of-s0"),
         ] {
             let how = format!("{does:?}, as list {as_list}");
             let sent = session.send(Message::History(does));

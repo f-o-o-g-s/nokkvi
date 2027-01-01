@@ -161,6 +161,8 @@ pub struct HistoryState {
     one_song: Option<PlaysOf>,
     /// The search Show Plays was picked under, which comes back after it.
     pub search_left: Option<String>,
+    /// Where the view stood as Show Plays was picked in it.
+    pub before_one_song: Option<Place>,
     /// The rows are those of a search, or one song's.
     narrowed: bool,
     /// Plays of one album in a row are one row (the columns menu's Albums
@@ -1080,6 +1082,7 @@ impl HistoryState {
     pub fn show_plays_of(&mut self, song: Option<PlaysOf>) {
         if song.is_none() {
             self.search_left = None;
+            self.before_one_song = None;
         }
         self.one_song = song;
         self.search_changed();

@@ -885,10 +885,13 @@ impl Nokkvi {
     /// newest first. A search made there before would hide some of them: one it
     /// was picked under comes back after it.
     pub(crate) fn show_plays_of(&mut self, of: PlaysOf) -> Task<Message> {
+        let place = self.history.place(&self.history_page.common.slot_list);
         let query = std::mem::take(&mut self.history_page.common.search_query);
         if self.history.one_song().is_none() {
-            let picked_here = self.current_view == View::History && !query.trim().is_empty();
-            self.history.search_left = picked_here.then_some(query);
+            let picked_here = self.current_view == View::History;
+            self.history.before_one_song = picked_here.then_some(place);
+            let searched = picked_here && !query.trim().is_empty();
+            self.history.search_left = searched.then_some(query);
         }
         self.history.show_plays_of(Some(of));
         let covers =
@@ -903,10 +906,14 @@ impl Nokkvi {
         Task::batch([covers, self.handle_switch_view(View::History)])
     }
 
-    /// Everything again, with the cursor on the play it was on, in the middle
-    /// of what was played around it.
+    /// Everything again, with the cursor on the play it was moved to, in the
+    /// middle of what was played around it. Without a move the view stands where
+    /// Show Plays was picked: its plays begin with the newest, which can be a
+    /// year away from there.
     pub(crate) fn show_all_plays(&mut self) -> Task<Message> {
         self.let_go_of_history_rows();
+        let is_moved = self.before_history_search().moved_to.is_some();
+        let place = (self.history.before_one_song.take()).filter(|_| !is_moved);
         let common = &mut self.history_page.common;
         let on = common.slot_list.cursor();
         if let Some(query) = self.history.search_left.take() {
@@ -925,7 +932,9 @@ impl Nokkvi {
             .or_else(|| self.history.first_hit())
             .unwrap_or(0);
         common.clear_selection_for_refresh();
-        common.handle_centre_offset(row, self.history.rows.len());
+        if !place.is_some_and(|place| self.history.stand_at(&place, &mut common.slot_list)) {
+            common.handle_centre_offset(row, self.history.rows.len());
+        }
         self.history_covers()
     }
 
