@@ -125,8 +125,9 @@ pub struct HistoryState {
     source: HistorySource,
     /// The log of the source not on show, as it was left.
     aside: Option<Box<HistoryState>>,
-    /// The play the cursor was on when this log went aside.
-    left_on: Option<usize>,
+    /// The row the cursor was on when this log went aside: more can land in it
+    /// there.
+    left_on: Option<RowId>,
     /// Which ListenBrainz token is set, as a hash: another one can be another
     /// user's. Without one the view has no trace of ListenBrainz.
     pub listens_token: Option<u64>,
@@ -266,17 +267,15 @@ impl HistoryState {
         next.search_left = self.search_left.take();
         let mut left = std::mem::replace(self, next);
         left.stop_reading();
-        // From a heading, its first play; the top is where a log starts anyway.
-        left.left_on = (row > 0)
-            .then(|| left.rows.iter().skip(row).find_map(HistoryRow::play))
-            .flatten();
+        // The top is where a log starts anyway.
+        left.left_on = (row > 0).then(|| left.id_at(row)).flatten();
         self.aside = Some(Box::new(left));
     }
 
-    /// The row of the play the cursor was on when this log last went aside.
+    /// The row the cursor was on when this log last went aside.
     pub fn row_left_on(&mut self) -> Option<usize> {
-        let play = self.left_on.take()?;
-        (self.rows.iter()).position(|row| row.play() == Some(play))
+        let row = self.left_on.take()?;
+        self.row_now(&row)
     }
 
     /// No answer to what was asked will be taken.

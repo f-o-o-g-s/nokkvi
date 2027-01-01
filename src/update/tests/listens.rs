@@ -1247,6 +1247,42 @@ fn a_log_comes_back_on_the_play_it_was_left_on() {
     assert_eq!((title(&app, row), row), (on, 52));
 }
 
+/// Plays that landed while the server's log lay aside come in above: it comes
+/// back on the play it was left on, or on that play's run, and at the top where
+/// it was left there.
+#[test]
+fn a_log_that_grew_aside_comes_back_on_its_play() {
+    let plays: Vec<_> = (0..60).map(|n| ("s0", 28 - n / 6)).collect();
+    for (row, runs) in [(30, false), (29, false), (0, false), (7, true)] {
+        let mut app = picked();
+        app.history = history_of(&plays);
+        app.history.listens_token = Some(1);
+        (app.history).update_song("s0", |song| song.album_id = Some("a1".to_owned()));
+        let _ = app.update(pick(HistorySource::Server));
+        let _ = app.update(Message::History(HistoryMessage::ShowRuns(runs)));
+        aim(&mut app, row);
+        let on = app.history.id_at(row);
+        assert!(on.is_some(), "precondition");
+        let _ = app.update(pick(HistorySource::ListenBrainz));
+        assert!(app.history.is_listens());
+        let server = app.history.server_aside().expect("aside");
+        let mut log = (*server.plays).clone();
+        for id in 100..103 {
+            let mut news = log[0].clone();
+            news.id = PlayId::Server(id);
+            log.insert(0, news);
+        }
+        server.take_log(std::sync::Arc::new(log));
+        let _ = app.update(pick(HistorySource::Server));
+        let now = app.history_page.common.slot_list.cursor();
+        if row == 0 {
+            assert_eq!(now, 0, "the top");
+        } else {
+            assert_eq!(app.history.id_at(now), on, "row {row}, runs {runs}");
+        }
+    }
+}
+
 /// A listen held in words gets its song once the matcher has it, which other
 /// listens' reads and a Refresh bring: no answer names it.
 #[test]
