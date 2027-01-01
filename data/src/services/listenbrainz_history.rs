@@ -465,6 +465,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(15);
 /// The wait after a 429 that doesn't name one.
 const WINDOW: Duration = Duration::from_secs(10);
 
+/// The longest wait that is believed: an absurd one is past what a clock holds.
+const LONGEST_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// One request's turn; the next waits until it is dropped.
 struct Turn<'a> {
     next: tokio::sync::MutexGuard<'a, Instant>,
@@ -505,7 +508,7 @@ impl Turn<'_> {
                 .or_else(|| number("retry-after"))
                 .map_or(WINDOW, Duration::from_secs);
             // Whole seconds, rounded down: "0" is still up to a second away.
-            let opens = Instant::now() + window.max(Duration::from_secs(1));
+            let opens = Instant::now() + window.clamp(Duration::from_secs(1), LONGEST_WINDOW);
             *self.next = opens.max(*self.next);
         }
         self.next.saturating_duration_since(Instant::now())
@@ -1226,6 +1229,26 @@ mod tests {
         let pace = Pace::new(Duration::from_secs(1));
         let wait = pace.turn().await.unwrap().answered(&HeaderMap::new(), true);
         assert_eq!(wait, WINDOW);
+    }
+
+    /// Added to the clock as it is, such a number panics, and the read never
+    /// answers.
+    #[tokio::test]
+    async fn an_absurd_wait_is_an_error_like_any_other() {
+        for header in ["X-RateLimit-Reset-In", "Retry-After"] {
+            let server = ScriptedServer::start_with_headers(
+                vec![(header.to_owned(), u64::MAX.to_string())],
+                |_| (429, String::new()),
+            )
+            .await;
+            let client = client(&server);
+            let told = tokio::spawn(async move { client.total().await }).await;
+            let told = told.expect("no panic");
+            assert!(
+                matches!(told, Err(ListensError::RateLimited { .. })),
+                "{told:?}"
+            );
+        }
     }
 
     fn plays(listens: &[(i64, &str)]) -> Vec<Play> {
