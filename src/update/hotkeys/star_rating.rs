@@ -82,7 +82,7 @@ pub(in crate::update) enum CenterItem {
     /// rating keys act on it.
     Rateable(CenterItemInfo),
     /// The same, but its love and rating here are none or an old copy's (Stats,
-    /// the History): the keys ask the server first
+    /// the History, a song queued from there): the keys ask the server first
     /// ([`Nokkvi::press_mark`]).
     Unread(UnreadItem),
     /// A row Shift+A enqueues that nothing stars or rates: a genre parent,
@@ -137,6 +137,10 @@ impl Nokkvi {
                     .get_center_item_index(filtered.len())
                     .and_then(|idx| filtered.get(idx).cloned())
                     .map(|song| {
+                        if self.marks.is_unread_in_queue(&song.id) {
+                            let shows_heart = self.queue_page.column_visibility.love;
+                            return CenterItem::Unread(UnreadItem::queued(&song, shows_heart));
+                        }
                         CenterItem::Rateable(CenterItemInfo {
                             id: song.id.clone(),
                             name: song.title.clone(),

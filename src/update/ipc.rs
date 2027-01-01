@@ -840,6 +840,10 @@ panels (pane layouts)");
     // A logout keeps that id, which `needs session` turns away.
     "love"        => act      (|app: &mut Nokkvi| {
         let song_id = current_playing_song_id(app)?;
+        if let Some(song) = playing_unread(app, &song_id) {
+            let press = crate::state::MarkPress::Love { drawn: None };
+            return Ok((app.press_mark(song, press), json!({ "loved": null })));
+        }
         let starred = current_starred(app, &song_id);
         let loved = !starred;
         // Mirror the Shift+L hotkey's in-window toast (handle_toggle_star) so a
@@ -861,6 +865,15 @@ panels (pane layouts)");
         let current = current_rating(app, &song_id);
         let new_rating = parse_rating_change(raw, current)
             .map_err(|message| ("invalid_args", message))?;
+        if let Some(steps) = rating_steps(raw)
+            && let Some(song) = playing_unread(app, &song_id)
+        {
+            let press = crate::state::MarkPress::Rate { up: steps > 0 };
+            let asks: Vec<_> = (0..steps.abs())
+                .map(|_| app.press_mark(song.clone(), press))
+                .collect();
+            return Ok((Task::batch(asks), json!({ "rating": null })));
+        }
         // Mirror the rating hotkey's in-window toast (handle_rating_change) so a
         // `nokkvi rate` from a WM keybind gives the same visible feedback. Acts
         // on the playing track, so its title/artist are the player-bar fields.
@@ -1209,6 +1222,26 @@ fn current_starred(app: &Nokkvi, song_id: &str) -> bool {
         .iter()
         .find(|s| s.id == song_id)
         .is_some_and(|s| s.starred)
+}
+
+/// The playing song where its queue row's love and rating are an old copy's:
+/// a verb that counts on from them asks the server first, as the keys do, and
+/// answers `null` for where that ends.
+fn playing_unread(app: &Nokkvi, song_id: &str) -> Option<crate::state::UnreadItem> {
+    let is_unread = app.marks.is_unread_in_queue(song_id);
+    let mut rows = app.library.queue_songs.iter().filter(|_| is_unread);
+    let row = rows.find(|row| row.id == song_id)?;
+    Some(crate::state::UnreadItem::queued(row, false))
+}
+
+/// The steps of a `rate` argument that is one (`+1`), no more than there are
+/// stars.
+fn rating_steps(raw: &str) -> Option<i32> {
+    let raw = raw.trim();
+    let steps = raw
+        .starts_with(['+', '-'])
+        .then(|| raw.parse::<i32>().ok())?;
+    steps.map(|steps| steps.clamp(-5, 5))
 }
 
 /// Best-effort lookup of the current rating (0–5) for a song id from the

@@ -621,11 +621,14 @@ pub enum HotkeyMessage {
     /// Songs were queued from copies that can be old, at that time: read how
     /// the server has them marked.
     ReadQueuedMarks(Vec<String>, std::time::Instant),
-    /// How the server has them marked, by song id.
+    /// How the server has them marked and how often it counts them played, by
+    /// song id. Those it said nothing of are left out.
     QueuedMarksRead(
-        std::collections::HashMap<String, crate::state::Mark>,
+        std::collections::HashMap<String, (crate::state::Mark, Option<u32>)>,
         std::time::Instant,
     ),
+    /// The Queue's rows of these songs draw that answer now.
+    QueuedMarksShown(Vec<String>, std::time::Instant),
     /// Update starred status locally (album_id, new_starred_status)
     AlbumStarredStatusUpdated(String, bool),
     /// Update starred status locally for artist (artist_id, new_starred_status)

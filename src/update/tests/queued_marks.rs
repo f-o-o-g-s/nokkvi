@@ -3,7 +3,7 @@
 
 use nokkvi_data::types::player_settings::EnterBehavior;
 
-use super::stats_marks::{Server, all, hand_on, history, session};
+use super::stats_marks::{Server, all, hand_on, history, love, session, up, writes};
 use crate::{
     View,
     app_message::{HotkeyMessage, InstantMixMessage, Message, MixOutcome, MixRequest},
@@ -11,7 +11,9 @@ use crate::{
     test_helpers::{history_of, make_song},
     test_session::Session,
     views::{HistoryMessage, StatsMessage},
-    widgets::{SlotListPageMessage, context_menu::LibraryContextEntry},
+    widgets::{
+        SlotListPageMessage, context_menu::LibraryContextEntry, trawl_modal::TrawlModalMessage,
+    },
 };
 
 /// Every row of the backend's queue: its song, its love and its stars.
@@ -181,7 +183,15 @@ fn the_marks_come_after_the_play_as_one_change() {
     assert_eq!(reads, [30, 100, 100]);
 
     let next: Vec<_> = answer.into_iter().flat_map(|it| session.send(it)).collect();
-    assert!(matches!(&next[..], [Message::LoadQueue]), "{next:?}");
+    let is_shown =
+        |it: &Message| matches!(it, Message::Hotkey(HotkeyMessage::QueuedMarksShown(_, _)));
+    let [rows, shown] = &next[..] else {
+        panic!("{next:?}");
+    };
+    assert!(
+        matches!(rows, Message::QueueLoader(_)) && is_shown(shown),
+        "{next:?}"
+    );
     hand_on(&mut session, next);
     assert!(queue(&session).iter().all(|row| row.1 && row.2 == 2));
 
@@ -189,7 +199,10 @@ fn the_marks_come_after_the_play_as_one_change() {
     server.lock().marks.insert("s0".to_owned(), (false, 0));
     let answer = up_to_the_answer(&mut session, pick(LibraryContextEntry::AddToQueue));
     let next: Vec<_> = answer.into_iter().flat_map(|it| session.send(it)).collect();
-    assert!(matches!(&next[..], [Message::NoOp]), "{next:?}");
+    let [Message::NoOp, shown] = &next[..] else {
+        panic!("{next:?}");
+    };
+    assert!(is_shown(shown), "{next:?}");
     assert_eq!(held(&session).len(), 231);
 }
 
@@ -237,4 +250,240 @@ fn the_answer_to_an_ended_session_does_nothing() {
         session.send(message);
     }
     assert_eq!(song_reads(&session), [0; 0]);
+}
+
+// ── The keys in the Queue, until such a song's marks are in ─────────────────
+
+/// The ring on row `row` of the Queue.
+fn in_the_queue(session: &mut Session, row: usize) {
+    let app = &mut session.app;
+    app.current_view = View::Queue;
+    let rows = app.library.queue_songs.len();
+    app.queue_page.common.handle_centre_offset(row, rows);
+}
+
+/// `s0` to `s2` in the Queue, all of them with a heart and four stars there and
+/// on the server; the History's copy of `s1` has neither.
+fn queued_right() -> (Session, Server) {
+    let (mut session, server) = played(&[("s1", 9)]);
+    session.queue(3, 0);
+    let ids = ["s0", "s1", "s2"];
+    for id in ids {
+        server.lock().marks.insert(id.to_owned(), (true, 4));
+    }
+    session.ask(async |shell| {
+        let queue = shell.queue().queue_manager();
+        let marks = ids.map(|id| (id, true, Some(4), None));
+        queue.lock().await.update_song_marks(marks);
+    });
+    all(&mut session, Message::LoadQueue);
+    (session, server)
+}
+
+/// A row the queue had right gets the kept copy's marks with an add. Until the
+/// server's are in, or where they never come, its keys ask first.
+#[test]
+fn a_queue_row_with_old_marks_is_asked_about_first() {
+    for fails in [true, false] {
+        let (mut session, server) = queued_right();
+        server.lock().is_down = fails;
+        let add = pick(LibraryContextEntry::AddToQueue);
+        let late = if fails {
+            all(&mut session, add);
+            Vec::new()
+        } else {
+            up_to_the_answer(&mut session, add)
+        };
+        server.lock().is_down = false;
+        in_the_queue(&mut session, 1);
+        let drawn = &session.app.library.queue_songs[1];
+        assert_eq!((drawn.starred, drawn.rating), (false, None), "precondition");
+        all(&mut session, up());
+        assert_eq!(writes(&session), ["s1 = 5"], "failed: {fails}");
+        hand_on(&mut session, late);
+        // Both rows of it, with the heart no key was pressed for.
+        let marks = ["s0 4", "s1 5", "s2 4", "s1 5"];
+        let is: Vec<_> = (queue(&session).into_iter())
+            .map(|(id, starred, rating)| {
+                assert!(starred, "{id}, failed: {fails}");
+                format!("{id} {rating}")
+            })
+            .collect();
+        assert_eq!(is, marks, "failed: {fails}");
+    }
+}
+
+/// The heart the old copy draws is what Shift+L is pressed for there too.
+#[test]
+fn a_love_on_a_queue_row_with_old_marks_keeps_the_servers_rating() {
+    let (mut session, server) = queued_right();
+    server.lock().is_down = true;
+    all(&mut session, pick(LibraryContextEntry::AddToQueue));
+    server.lock().is_down = false;
+    in_the_queue(&mut session, 1);
+    all(&mut session, love());
+    assert_eq!(writes(&session), [""; 0], "it is loved already");
+    assert_eq!(
+        queue(&session)[1],
+        ("s1".to_owned(), true, 4),
+        "and drawn so"
+    );
+}
+
+/// Known marks are gone by at once, without a word to the server first: in rows
+/// never queued from an old copy, and in the others once they are read.
+#[test]
+fn a_queue_row_with_known_marks_acts_at_once() {
+    let (mut session, server) = queued_right();
+    all(&mut session, pick(LibraryContextEntry::AddToQueue));
+    let before = song_reads(&session).len();
+    // No answer would come.
+    server.lock().is_down = true;
+    for (row, id) in [(0, "s0"), (1, "s1")] {
+        in_the_queue(&mut session, row);
+        session.send(up());
+        assert_eq!(writes(&session).last(), Some(&format!("{id} = 5")));
+        session.send(love());
+        assert_eq!(writes(&session).last(), Some(&format!("unstar {id}")));
+    }
+    assert_eq!(song_reads(&session).len(), before);
+}
+
+/// The answer is in the queue before the rows are: a key pressed between the two
+/// doesn't go by what they still draw.
+#[test]
+fn a_row_is_known_once_it_draws_the_answer() {
+    let (mut session, _) = queued_right();
+    let answer = up_to_the_answer(&mut session, pick(LibraryContextEntry::AddToQueue));
+    let next: Vec<_> = answer.into_iter().flat_map(|it| session.send(it)).collect();
+    in_the_queue(&mut session, 1);
+    assert!(!session.app.library.queue_songs[1].starred, "precondition");
+    // Whichever of the two words comes first.
+    let mut next = next.into_iter();
+    let more = session.send(next.next().expect("two words"));
+    all(&mut session, up());
+    hand_on(&mut session, more.into_iter().chain(next));
+    assert_eq!(writes(&session), ["s1 = 5"]);
+}
+
+/// The answer to one add says nothing of the copy a second one puts in after it.
+#[test]
+fn a_second_add_is_read_for_itself() {
+    let (mut session, _) = queued_right();
+    let add = || pick(LibraryContextEntry::AddToQueue);
+    let first = up_to_the_answer(&mut session, add());
+    session.app.current_view = View::History;
+    let second = up_to_the_answer(&mut session, add());
+    // The first answer's rows come with the second copy in them.
+    hand_on(&mut session, first);
+    session.ask(async |shell| {
+        let queue = shell.queue().queue_manager();
+        queue
+            .lock()
+            .await
+            .update_song_marks([("s1", false, None, None)]);
+    });
+    all(&mut session, Message::LoadQueue);
+    in_the_queue(&mut session, 1);
+    all(&mut session, up());
+    assert_eq!(writes(&session), ["s1 = 5"]);
+    hand_on(&mut session, second);
+    assert_eq!(queue(&session)[1], ("s1".to_owned(), true, 5));
+}
+
+/// The songs are read a hundred at a time: one request that fails, or never
+/// comes back, leaves the others' answers standing.
+#[test]
+fn one_failed_request_leaves_the_other_answers() {
+    for is_silent in [false, true] {
+        let songs: Vec<_> = (0..230).map(|i| format!("s{i}")).collect();
+        let songs: Vec<_> = songs.iter().map(|id| (id.as_str(), 9)).collect();
+        let (mut session, server) = played(&songs);
+        server.lock().lost = Some(("s150".to_owned(), is_silent));
+        session.app.marks.patience = std::time::Duration::from_millis(300);
+        all(&mut session, enter());
+        session.app.marks.patience = std::time::Duration::from_secs(10);
+        server.lock().lost = None;
+        all(&mut session, Message::LoadQueue);
+        let right = queue(&session).iter().filter(|row| row.1).count();
+        assert_eq!(right, 130, "silent: {is_silent}");
+        for (row, asks) in [(0, 0), (150, 1)] {
+            let before = song_reads(&session).len();
+            in_the_queue(&mut session, row);
+            all(&mut session, up());
+            assert_eq!(writes(&session).last(), Some(&format!("s{row} = 3")));
+            assert_eq!(song_reads(&session).len() - before, asks, "s{row}");
+        }
+    }
+}
+
+/// A song goes into the mix as the row's copy, and lies there until it is
+/// played.
+#[test]
+fn songs_queued_by_a_mix_are_marked_as_on_the_server() {
+    for go in [TrawlModalMessage::PlayMix, TrawlModalMessage::AddMixToQueue] {
+        let case = format!("{go:?}");
+        let (mut session, server) = played(&[("s1", 9)]);
+        server.lock().marks.insert("s1".to_owned(), (true, 4));
+        all(&mut session, pick(LibraryContextEntry::AddToMix));
+        all(&mut session, Message::TrawlModal(go));
+        all(&mut session, Message::LoadQueue);
+        assert_eq!(queue(&session), [("s1".to_owned(), true, 4)], "{case}");
+        in_the_queue(&mut session, 0);
+        all(&mut session, up());
+        assert_eq!(writes(&session), ["s1 = 5"], "{case}");
+    }
+}
+
+/// The kept copy's play count is as old as its heart. A play counted here while
+/// the server was asked can be missing in the answer.
+#[test]
+fn a_play_count_is_not_set_back() {
+    for (counted, is) in [(0, 9), (11, 11)] {
+        let (mut session, server) = queued_right();
+        server.lock().plays = 9;
+        let answer = up_to_the_answer(&mut session, pick(LibraryContextEntry::AddToQueue));
+        session.ask(async |shell| {
+            let queue = shell.queue().queue_manager();
+            let mut queue = queue.lock().await;
+            (0..counted).for_each(|_| queue.increment_song_play_count("s1"));
+        });
+        hand_on(&mut session, answer);
+        let rows = &session.app.library.queue_songs;
+        let counts: Vec<_> = rows.iter().map(|row| row.play_count).collect();
+        assert_eq!((counts[1], counts[3]), (Some(is), Some(is)));
+    }
+}
+
+/// `nokkvi love` and a step of `nokkvi rate` count on from the playing song's
+/// row too, and can't say yet where they end.
+#[test]
+fn the_cli_asks_about_a_playing_song_with_old_marks() {
+    use serde_json::json;
+    for (verb, args, sent, says) in [
+        (
+            "rate",
+            json!({ "delta": "-2" }),
+            "s1 = 2",
+            json!({ "rating": null }),
+        ),
+        (
+            "rate",
+            json!({ "delta": "3" }),
+            "s1 = 3",
+            json!({ "rating": 3 }),
+        ),
+        ("love", json!({}), "unstar s1", json!({ "loved": null })),
+    ] {
+        let (mut session, server) = queued_right();
+        server.lock().is_down = true;
+        all(&mut session, pick(LibraryContextEntry::AddToQueue));
+        server.lock().is_down = false;
+        session.app.scrobble.tracked_song_id = Some("s1".to_owned());
+        let (incoming, reply) = super::ipc::make_incoming_with_args(verb, args);
+        all(&mut session, Message::Ipc(Box::new(incoming)));
+        assert_eq!(writes(&session), [sent], "{verb}");
+        let reply = reply.blocking_recv().expect("a reply");
+        assert_eq!(reply.data, Some(says), "{verb}");
+    }
 }

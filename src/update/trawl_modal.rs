@@ -18,6 +18,7 @@ use tracing::error;
 use crate::{
     Nokkvi,
     app_message::Message,
+    update::hotkeys::song_ids_of,
     views::harbour::{SEARCH_MIN_CHARS, SEARCH_PREVIEW_LIMIT},
     widgets::trawl_modal::{
         TRAWL_SEARCH_INPUT_ID, TrawlModalMessage, TrawlModalState, TrawlRow, TrawlTrayControl,
@@ -174,11 +175,13 @@ impl Nokkvi {
                 // modal open: "every song was under 1:00" is actionable right
                 // here (lower the minimum, re-play).
                 let mix = self.trawl.mix.clone();
-                self.queue_play_task(
+                let picked = song_ids_of(mix.seeds.iter().map(|seed| &seed.item));
+                let play = self.queue_play_task(
                     move |shell| async move { shell.play_trawl(&mix).await },
                     || Message::TrawlModal(TrawlModalMessage::PlayMixPlayed),
                     "Failed to play mix".into(),
-                )
+                );
+                self.reading_marks(picked, play)
             }
             TrawlModalMessage::PlayMixPlayed => {
                 self.trawl.modal = None;
@@ -194,14 +197,16 @@ impl Nokkvi {
                     return Task::none();
                 }
                 let mix = self.trawl.mix.clone();
-                self.shell_task(
+                let picked = song_ids_of(mix.seeds.iter().map(|seed| &seed.item));
+                let add = self.shell_task(
                     move |shell| async move { shell.add_trawl_to_queue(&mix).await },
                     |result| {
                         Message::TrawlModal(TrawlModalMessage::AddMixCompleted(
                             result.map_err(|e| format!("{e:#}")),
                         ))
                     },
-                )
+                );
+                self.reading_marks(picked, add)
             }
             TrawlModalMessage::AddMixCompleted(result) => match result {
                 Ok(count) => {

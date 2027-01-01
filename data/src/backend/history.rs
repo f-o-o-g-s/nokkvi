@@ -14,16 +14,20 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
+use futures::{StreamExt, stream};
 
 use crate::{
     backend::app_service::AppService,
     services::{
         api::{
+            CONCURRENT_REQUESTS,
             pagination::{self, FULL_LOAD_PAGE_SIZE},
             scrobble_log::{Scrobble, ScrobbleLogApi},
+            songs::HISTORY_SONGS_PER_REQUEST,
         },
         history_store::KeptLog,
     },
@@ -86,6 +90,26 @@ impl AppService {
             .into_iter()
             .map(|(id, song)| (id, Arc::new(song)))
             .collect())
+    }
+
+    /// [`Self::history_songs`] a request's worth at a time, each with an answer
+    /// of its own: one that fails, or takes longer than `patience`, leaves the
+    /// others standing.
+    pub async fn history_songs_in_parts(
+        &self,
+        ids: &[String],
+        patience: Duration,
+    ) -> Vec<Result<HashMap<String, Arc<HistorySong>>>> {
+        let parts: Vec<_> = (ids.chunks(HISTORY_SONGS_PER_REQUEST))
+            .map(|part| async move {
+                (tokio::time::timeout(patience, self.history_songs(part)).await)
+                    .context("No answer about the songs of the play log")?
+            })
+            .collect();
+        stream::iter(parts)
+            .buffered(CONCURRENT_REQUESTS)
+            .collect()
+            .await
     }
 }
 

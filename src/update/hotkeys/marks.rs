@@ -22,7 +22,7 @@ use tracing::warn;
 use super::CenterItemInfo;
 use crate::{
     Nokkvi,
-    app_message::{HotkeyMessage, Message},
+    app_message::{HotkeyMessage, Message, QueueLoaderMessage},
     state::{Answered, Mark, MarkPress, SLOW_AFTER, UnreadItem},
     update::components::session_expired_message,
     views::RowAction,
@@ -31,7 +31,14 @@ use crate::{
 /// The songs among `payload`'s rows. An album, an artist or a genre is read
 /// from the server when it is queued.
 pub(in crate::update) fn songs_in(payload: &BatchPayload) -> Vec<String> {
-    (payload.items.iter())
+    song_ids_of(&payload.items)
+}
+
+/// The songs among `items`, each queued as the copy it is.
+pub(in crate::update) fn song_ids_of<'a>(
+    items: impl IntoIterator<Item = &'a BatchItem>,
+) -> Vec<String> {
+    (items.into_iter())
         .filter_map(|item| match item {
             BatchItem::Song(song) => Some(song.id.clone()),
             BatchItem::Album(_)
@@ -48,7 +55,8 @@ pub(in crate::update) fn songs_queued_by(action: &RowAction) -> Vec<String> {
         RowAction::Play(payload)
         | RowAction::ShufflePlay(payload)
         | RowAction::AddToQueue(payload) => songs_in(payload),
-        // An Instant Mix sees to its own once it lands.
+        // An Instant Mix sees to its own once it lands, and the mix they are
+        // added to once it is played or queued.
         RowAction::InstantMix(_)
         | RowAction::AddToDefaultPlaylist(_)
         | RowAction::AddToPlaylist(_)
@@ -207,6 +215,13 @@ impl Nokkvi {
                 .songs_changed(Some(std::slice::from_ref(&item.id)));
         }
         let now = presses.iter().copied().fold(was, Mark::after);
+        // The answer is as good for the queue's old copy, with the change that
+        // goes out now already in it.
+        let queue = if kind == ItemKind::Song && self.marks.is_unread_in_queue(id) {
+            self.mark_queued([(item.id.clone(), (now, None))].into())
+        } else {
+            Task::none()
+        };
         let item = item.with(was);
         let write = match presses.first() {
             Some(MarkPress::Rate { .. }) => self.rate_item(item, now.rating),
@@ -224,7 +239,7 @@ impl Nokkvi {
         };
         // Nothing more goes out while the change is on its way.
         let next = self.marks.next(kind, id);
-        Task::batch([write, self.ask_for_marks_of(next)])
+        Task::batch([queue, write, self.ask_for_marks_of(next)])
     }
 
     /// `write`, a love or a rating of this that goes to the server, and the word
@@ -277,8 +292,9 @@ impl Nokkvi {
 
     /// `play`, which queues the songs `ids` from copies that can be old, and
     /// after it the word to read how the server has them marked.
+    /// Until then the Queue's keys on them ask the server first.
     pub(in crate::update) fn reading_marks(
-        &self,
+        &mut self,
         mut ids: Vec<String>,
         play: Task<Message>,
     ) -> Task<Message> {
@@ -287,66 +303,82 @@ impl Nokkvi {
         if ids.is_empty() || self.app_service.is_none() {
             return play;
         }
-        let read = Message::Hotkey(HotkeyMessage::ReadQueuedMarks(ids, Instant::now()));
+        let asked = Instant::now();
+        self.marks.queue_lacks(&ids, asked);
+        let read = Message::Hotkey(HotkeyMessage::ReadQueuedMarks(ids, asked));
         let generation = self.session_generation.current();
         play.chain(Task::done(Self::session_scoped(generation, read)))
     }
 
     pub(super) fn read_queued_marks(&self, ids: Vec<String>, asked: Instant) -> Task<Message> {
+        // Nobody waits for it, and four requests share the line.
+        let patience = self.marks.patience * 3;
         self.shell_task(
-            move |shell| async move { shell.history_songs(&ids).await },
-            move |answer| {
-                let songs = match answer {
-                    Ok(songs) => songs,
-                    Err(e) => {
-                        if let Some(expired) = session_expired_message(&e) {
-                            return expired;
+            move |shell| async move { shell.history_songs_in_parts(&ids, patience).await },
+            move |parts| {
+                let mut marks = HashMap::new();
+                for part in parts {
+                    match part {
+                        Ok(songs) => marks.extend(songs.into_iter().map(|(id, song)| {
+                            let mark = Mark {
+                                starred: song.song.starred,
+                                rating: song.song.rating.unwrap_or(0),
+                            };
+                            (id, (mark, song.song.play_count))
+                        })),
+                        Err(e) => {
+                            if let Some(expired) = session_expired_message(&e) {
+                                return expired;
+                            }
+                            // As above, the error stays out of the log.
+                            warn!(" Can't read the loves and ratings of some queued songs");
                         }
-                        // As above, the error stays out of the log.
-                        warn!(" Can't read the loves and ratings of the queued songs");
-                        return Message::NoOp;
                     }
-                };
-                let marks = (songs.into_iter())
-                    .map(|(id, song)| {
-                        let mark = Mark {
-                            starred: song.song.starred,
-                            rating: song.song.rating.unwrap_or(0),
-                        };
-                        (id, mark)
-                    })
-                    .collect();
+                }
                 Message::Hotkey(HotkeyMessage::QueuedMarksRead(marks, asked))
             },
         )
     }
 
+    /// The server's answer about queued songs. Their rows count as known once
+    /// they draw it; one that got none stays unread.
+    pub(super) fn handle_queued_marks_read(
+        &self,
+        mut marks: HashMap<String, (Mark, Option<u32>)>,
+        asked: Instant,
+    ) -> Task<Message> {
+        for (id, (mark, _)) in &mut marks {
+            *mark = self.marks.own.over(id, asked, *mark);
+        }
+        let ids = marks.keys().cloned().collect();
+        let shown = Message::Hotkey(HotkeyMessage::QueuedMarksShown(ids, asked));
+        let generation = self.session_generation.current();
+        (self.mark_queued(marks)).chain(Task::done(Self::session_scoped(generation, shown)))
+    }
+
     /// Put the queue's copies right, all at once. The rows are read from the
     /// queue again rather than changed here: the read after the play may still
     /// be on its way with the old ones.
-    pub(super) fn handle_queued_marks_read(
-        &self,
-        mut marks: HashMap<String, Mark>,
-        asked: Instant,
-    ) -> Task<Message> {
-        for (id, mark) in &mut marks {
-            *mark = self.marks.own.over(id, asked, *mark);
-        }
+    fn mark_queued(&self, marks: HashMap<String, (Mark, Option<u32>)>) -> Task<Message> {
         self.shell_task(
             move |shell| async move {
                 let queue = shell.queue().queue_manager();
-                let mut queue = queue.lock().await;
-                queue.update_song_marks(marks.iter().map(|(id, mark)| {
-                    let rating = (mark.rating > 0).then_some(mark.rating);
-                    (id.as_str(), mark.starred, rating)
-                }))
-            },
-            |changed| {
+                let changed = queue.lock().await.update_song_marks(marks.iter().map(
+                    |(id, (mark, play_count))| {
+                        let rating = (mark.rating > 0).then_some(mark.rating);
+                        (id.as_str(), mark.starred, rating, *play_count)
+                    },
+                ));
                 if changed {
-                    Message::LoadQueue
+                    Some(shell.queue().rows().await)
                 } else {
-                    Message::NoOp
+                    None
                 }
+            },
+            |rows| {
+                rows.map_or(Message::NoOp, |rows| {
+                    Message::QueueLoader(QueueLoaderMessage::Loaded(Ok(rows)))
+                })
             },
         )
     }

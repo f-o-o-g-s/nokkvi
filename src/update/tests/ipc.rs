@@ -20,7 +20,7 @@ fn make_incoming(command: &str) -> (IpcIncoming, oneshot::Receiver<IpcResponse>)
     make_incoming_with_args(command, serde_json::Value::Null)
 }
 
-fn make_incoming_with_args(
+pub(super) fn make_incoming_with_args(
     command: &str,
     args: serde_json::Value,
 ) -> (IpcIncoming, oneshot::Receiver<IpcResponse>) {

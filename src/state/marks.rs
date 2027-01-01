@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nokkvi_data::types::{ItemKind, song::Song};
+use nokkvi_data::{
+    backend::queue::QueueSongUIViewData,
+    types::{ItemKind, song::Song},
+};
 
 /// A key that loves or rates what the ring is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +98,22 @@ impl UnreadItem {
             artist_id: song.artist_id.clone(),
             drawn: None,
             shows_heart: false,
+        }
+    }
+
+    /// A song as the Queue draws it.
+    pub fn queued(song: &QueueSongUIViewData, shows_heart: bool) -> Self {
+        Self {
+            kind: ItemKind::Song,
+            id: song.id.clone(),
+            name: song.title.clone(),
+            artist: song.artist.clone(),
+            artist_id: Some(song.artist_id.clone()).filter(|id| !id.is_empty()),
+            drawn: Some(Mark {
+                starred: song.starred,
+                rating: song.rating.unwrap_or(0),
+            }),
+            shows_heart,
         }
     }
 
@@ -199,6 +218,9 @@ pub struct Marks {
     turns: HashMap<(ItemKind, String), Turn>,
     /// The number of the last change.
     last_write: u64,
+    /// Queued songs whose love and rating in the queue are an old copy's, and
+    /// when they were queued.
+    unread: HashMap<String, Instant>,
     pub patience: Duration,
     pub own: OwnMarks,
 }
@@ -208,6 +230,7 @@ impl Default for Marks {
         Self {
             turns: HashMap::new(),
             last_write: 0,
+            unread: HashMap::new(),
             patience: PATIENCE,
             own: OwnMarks::default(),
         }
@@ -325,6 +348,30 @@ impl Marks {
             turn.presses.clear();
             turn.item.take()
         })
+    }
+
+    /// These songs are queued from copies that can be old: until
+    /// [`Self::queue_has`] the keys don't go by their rows.
+    pub fn queue_lacks(&mut self, song_ids: &[String], queued: Instant) {
+        let lacks = song_ids.iter().map(|id| (id.clone(), queued));
+        self.unread.extend(lacks);
+    }
+
+    /// The rows of these draw what the server has, where they weren't queued
+    /// again since `queued`.
+    pub fn queue_has(&mut self, song_ids: &[String], queued: Instant) {
+        for id in song_ids {
+            if self.unread.get(id).is_some_and(|since| *since <= queued) {
+                self.unread.remove(id);
+            }
+        }
+    }
+
+    /// Whether the love and the rating of this song's queue rows are an old
+    /// copy's.
+    #[must_use]
+    pub fn is_unread_in_queue(&self, song_id: &str) -> bool {
+        self.unread.contains_key(song_id)
     }
 }
 
@@ -487,5 +534,20 @@ mod tests {
         let _ = done(&mut marks);
         assert!(marks.slow(SONG, "s1").is_none());
         assert!(!marks.is_slow(SONG, "s1"), "nothing is on its way");
+    }
+
+    /// The answer about one add says nothing of the copy a later one put in.
+    #[test]
+    fn a_queued_song_is_known_by_the_answer_to_its_last_add() {
+        let mut marks = Marks::default();
+        let ids = ["s1".to_owned()];
+        let first = Instant::now();
+        let second = first + Duration::from_millis(1);
+        marks.queue_lacks(&ids, first);
+        marks.queue_lacks(&ids, second);
+        marks.queue_has(&ids, first);
+        assert!(marks.is_unread_in_queue("s1"));
+        marks.queue_has(&ids, second);
+        assert!(!marks.is_unread_in_queue("s1"));
     }
 }

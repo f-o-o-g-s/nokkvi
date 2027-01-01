@@ -12,7 +12,7 @@ mod queue;
 mod star_rating;
 
 use iced::Task;
-pub(in crate::update) use marks::{songs_in, songs_queued_by};
+pub(in crate::update) use marks::{song_ids_of, songs_in, songs_queued_by};
 use nokkvi_data::types::{hotkey_config::HotkeyAction, info_modal::InfoModalItem};
 pub(in crate::update) use star_rating::{CenterItem, CenterItemInfo};
 use tracing::{debug, trace};
@@ -335,6 +335,10 @@ impl Nokkvi {
             HotkeyMessage::ReadQueuedMarks(ids, asked) => self.read_queued_marks(ids, asked),
             HotkeyMessage::QueuedMarksRead(marks, asked) => {
                 self.handle_queued_marks_read(marks, asked)
+            }
+            HotkeyMessage::QueuedMarksShown(ids, asked) => {
+                self.marks.queue_has(&ids, asked);
+                Task::none()
             }
             HotkeyMessage::AlbumStarredStatusUpdated(album_id, new_starred_status) => {
                 self.handle_album_starred_status_updated(album_id, new_starred_status)

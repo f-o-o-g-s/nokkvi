@@ -1437,14 +1437,16 @@ impl QueueManager {
         }
     }
 
-    /// Set the love and the rating of many songs as one change. Returns whether
-    /// any of them was another one before; a song not in the queue has no say.
+    /// Set the love and the rating of many songs as one change, and raise their
+    /// play counts to the ones given: a play counted here since may not be in
+    /// them. Returns whether any of it was another one before; a song not in the
+    /// queue has no say.
     pub fn update_song_marks<'a>(
         &mut self,
-        marks: impl IntoIterator<Item = (&'a str, bool, Option<u32>)>,
+        marks: impl IntoIterator<Item = (&'a str, bool, Option<u32>, Option<u32>)>,
     ) -> bool {
         let mut changed = false;
-        for (song_id, starred, rating) in marks {
+        for (song_id, starred, rating, play_count) in marks {
             let Some(song) = self.pool.get_mut(song_id) else {
                 continue;
             };
@@ -1452,6 +1454,10 @@ impl QueueManager {
             if song.starred != starred || song.rating.unwrap_or(0) != rating.unwrap_or(0) {
                 song.starred = starred;
                 song.rating = rating;
+                changed = true;
+            }
+            if play_count.unwrap_or(0) > song.play_count.unwrap_or(0) {
+                song.play_count = play_count;
                 changed = true;
             }
         }
@@ -1486,9 +1492,9 @@ pub(crate) mod tests {
         let songs = ["a", "b"].map(make_test_song).to_vec();
         let (mut qm, _temp) = make_test_manager(songs, Some(0));
         let marks = [
-            ("a", true, None),
-            ("b", false, Some(4)),
-            ("gone", true, None),
+            ("a", true, None, None),
+            ("b", false, Some(4), Some(0)),
+            ("gone", true, None, Some(3)),
         ];
         assert!(qm.update_song_marks(marks));
         let marked = |id: &str| (qm.pool.get(id)).map(|song| (song.starred, song.rating));
@@ -1496,8 +1502,22 @@ pub(crate) mod tests {
         assert_eq!(marked("b"), Some((false, Some(4))));
         assert_eq!(marked("gone"), None);
         assert!(!qm.update_song_marks(marks), "the same again");
-        assert!(!qm.update_song_marks([("a", true, Some(0))]), "no stars");
-        assert!(qm.update_song_marks([("a", true, Some(1))]));
+        assert!(
+            !qm.update_song_marks([("a", true, Some(0), None)]),
+            "no stars"
+        );
+        assert!(qm.update_song_marks([("a", true, Some(1), None)]));
+    }
+
+    /// The server's count can be from before a play counted here.
+    #[test]
+    fn a_play_count_only_goes_up() {
+        let (mut qm, _temp) = make_test_manager(vec![make_test_song("a")], Some(0));
+        let count = |qm: &QueueManager| qm.pool.get("a").and_then(|song| song.play_count);
+        assert!(qm.update_song_marks([("a", false, None, Some(4))]));
+        assert!(!qm.update_song_marks([("a", false, None, Some(3))]));
+        assert!(!qm.update_song_marks([("a", false, None, None)]));
+        assert_eq!(count(&qm), Some(4));
     }
 
     fn below_the_last(qm: &QueueManager) -> MoveBatchTarget {
